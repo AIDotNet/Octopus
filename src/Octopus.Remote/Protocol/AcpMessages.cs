@@ -893,6 +893,13 @@ public sealed class AcpSessionLoadRequestMessage
 }
 
 /// <summary>How much of a conversation goes over the wire.</summary>
+/// <summary>Status lines a host sends in English and a device may recognize, to show its own words for them.</summary>
+public static class AcpStatusLines
+{
+    /// <summary>The desktop app has the session now. Older hosts send the same text: do not change it.</summary>
+    public const string ContinuedOnDesktop = "This session continued in the desktop app.";
+}
+
 public static class AcpLimits
 {
     public const int SnapshotEntries = 40;

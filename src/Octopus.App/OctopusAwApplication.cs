@@ -1022,10 +1022,8 @@ public sealed class OctopusAwApplication : Application
         AwCrashLog.RecordBreadcrumb("window:activated");
         OnMainWindowVisibilityChanged(window);
         _isMainWindowActive = true;
-        if (window.WindowState == WindowState.Minimized)
-        {
-            ChromeController?.RestoreForeground();
-        }
+        // Never restore from here: Windows can activate a window that is still minimized, and restoring it would undo a
+        // minimize the user just asked for (#483). The tray and notifications restore it explicitly.
 
         ApplyWindowGlass();
     }

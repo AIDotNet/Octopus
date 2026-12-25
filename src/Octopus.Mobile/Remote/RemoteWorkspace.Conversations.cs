@@ -466,8 +466,15 @@ internal sealed partial class RemoteWorkspace
             var beforeId = Entries[0].Id;
             Timeline.ExpectEarlier();
             AcpHistoryMessage? page = null;
-            await workspace.WithClientAsync(Host, async client =>
-                page = await client.ReadConversationHistoryAsync(Session.Id, beforeId, cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+            try
+            {
+                await workspace.WithClientAsync(Host, async client =>
+                    page = await client.ReadConversationHistoryAsync(Session.Id, beforeId, cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+            catch (IOException e) when (e.InnerException is RemoteException { Code: RemoteMethods.Conflict })
+            {
+                throw new IOException(MobileLangResources.Get(MobileLangResourceKind.ConversationHistoryOnComputer), e);
+            }
             await UiAsync(() =>
             {
                 if (!IsDisposed) Timeline.PrependEarlier(beforeId, page!);

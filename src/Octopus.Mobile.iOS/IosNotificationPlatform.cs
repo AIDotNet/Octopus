@@ -22,17 +22,21 @@ internal sealed class IosNotificationPlatform : IMobileNotificationPlatform
     {
         if (_delegateInstalled) return;
         _delegateInstalled = true;
-        UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        // At once during launch: iOS wants the delegate before FinishedLaunching returns.
+        if (NSThread.IsMain) SetDelegate();
+        else NSRunLoop.Main.BeginInvokeOnMainThread(SetDelegate);
+    }
+
+    private void SetDelegate()
+    {
+        try
         {
-            try
-            {
-                UNUserNotificationCenter.Current.Delegate = _delegate;
-            }
-            catch (Exception ex)
-            {
-                MobileDiagnostics.Warn("NOTIFY", $"Failed to install iOS notification delegate: {ex.Message}");
-            }
-        });
+            UNUserNotificationCenter.Current.Delegate = _delegate;
+        }
+        catch (Exception ex)
+        {
+            MobileDiagnostics.Warn("NOTIFY", $"Failed to install iOS notification delegate: {ex.Message}");
+        }
     }
 
     public async Task<NotificationPermissionStatus> GetPermissionStatusAsync(CancellationToken cancellationToken = default)

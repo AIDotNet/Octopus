@@ -113,9 +113,6 @@ public static class WindowsMinimizeRestorePolicy
 /// </summary>
 public static partial class WindowsMinimizeRestoreGuard
 {
-    private const uint MfByCommand = 0x0000;
-    private const uint MfEnabled = 0x0000;
-    private const uint MfGrayed = 0x0001;
     private const int DwmwaCloaked = 14;
 
     public static void EnsureRestoredAndForeground(Window window)
@@ -144,11 +141,8 @@ public static partial class WindowsMinimizeRestoreGuard
         var isCloaked = !isIconic && IsCloaked(hWnd);
         var isZoomed = isCloaked && IsZoomed(hWnd) != 0;
 
-        if (isIconic)
-        {
-            ApplyMinimizedSystemMenu(hWnd, window.Resizable);
-        }
-
+        // Leave the system menu alone: Windows 10 reads SC_MINIMIZE from it when the taskbar button is clicked, so graying the
+        // item here would stop the restored window from minimizing (#483).
         if (WindowsMinimizeRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed) is { } showCommand)
         {
             _ = ShowWindow(hWnd, showCommand);
@@ -166,27 +160,6 @@ public static partial class WindowsMinimizeRestoreGuard
         }
     }
 
-    public static void ApplyMinimizedSystemMenu(IntPtr hWnd, bool canMaximize)
-    {
-        if (!OperatingSystem.IsWindows() || hWnd == IntPtr.Zero)
-        {
-            return;
-        }
-
-        var menu = GetSystemMenu(hWnd, false);
-        if (menu == IntPtr.Zero)
-        {
-            return;
-        }
-
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScRestore, MfByCommand | MfEnabled);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMove, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScSize, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMinimize, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMaximize, MfByCommand | (canMaximize ? MfEnabled : MfGrayed));
-        _ = SetMenuDefaultItem(menu, WindowsMinimizeRestorePolicy.ScRestore, 0);
-    }
-
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsIconic(IntPtr hWnd);
@@ -194,19 +167,6 @@ public static partial class WindowsMinimizeRestoreGuard
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsZoomed(IntPtr hWnd);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial IntPtr GetSystemMenu(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bRevert);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetMenuDefaultItem(IntPtr hMenu, uint uItem, uint fByPos);
 
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Protocol;
 using Octopus.App.Composition;
@@ -102,6 +103,16 @@ public sealed class FleetTaskTests
     }
 
     [Fact]
+    public async Task Task_whose_agent_does_not_start_is_shown_as_failed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var app = await App.StartAsync(ct);
+        app.Agents.OnCreate = static _ => throw new InvalidOperationException("The agent is broken.");
+        Assert.Null(await app.SendAsync("Go", inPlace: true, ct));
+        WaitUntil(() => app.Task?.State == FleetTaskState.Failed, ct);
+    }
+
+    [Fact]
     public void Last_answer_is_the_newest_thing_said_after_the_last_question()
     {
         static AcpEntryMessage Said(string kind, string? text, string? note = null) =>
@@ -122,6 +133,12 @@ public sealed class FleetTaskTests
             new AcpPermissionOption { OptionId = "reject_once", Name = "Deny", Kind = "reject_once" },
         ],
     };
+
+    private sealed class GitLocator(IExecutableLocator real, IExecutableLocator agents) : IExecutableLocator
+    {
+        public IReadOnlyList<string> FindAll(string name, string? pathVariable) =>
+            (Path.GetFileNameWithoutExtension(name) == "git" ? real : agents).FindAll(name, pathVariable);
+    }
 
     private sealed class App : IDisposable
     {
@@ -159,10 +176,14 @@ public sealed class FleetTaskTests
             var fakes = AwAppHost.ConfigureOverrides!;
             AwAppHost.ConfigureOverrides = services =>
             {
-                // The agent is made up, but git has to be found.
-                var real = services.Where(static s => s.ServiceType == typeof(IExecutableLocator) || s.ServiceType == typeof(ILoginEnvironment)).ToList();
+                // Git has to be real. The agent must stay made up: when it is not installed, its adapter would be downloaded.
+                var locator = services.Last(static s => s.ServiceType == typeof(IExecutableLocator));
+                var login = services.Last(static s => s.ServiceType == typeof(ILoginEnvironment));
                 fakes(services);
-                foreach (var service in real) _ = services.Replace(service);
+                _ = services.Replace(login);
+                _ = services.Replace(ServiceDescriptor.Singleton<IExecutableLocator>(provider =>
+                    new GitLocator((IExecutableLocator)(locator.ImplementationInstance ?? locator.ImplementationFactory?.Invoke(provider)
+                        ?? ActivatorUtilities.CreateInstance(provider, locator.ImplementationType!)), new StubExecutableLocator())));
             };
             app.Runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             await app.Runtime.InitializeAsync(cancellationToken);

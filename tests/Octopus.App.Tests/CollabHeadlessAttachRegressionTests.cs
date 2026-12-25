@@ -727,7 +727,7 @@ public sealed class CollabHeadlessAttachRegressionTests
             installs.FirstOrDefault(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
     }
 
-    private sealed class StubExecutableLocator : IExecutableLocator
+    internal sealed class StubExecutableLocator : IExecutableLocator
     {
         public IReadOnlyList<string> FindAll(string name, string? pathVariable) => [$"/usr/local/bin/{name}"];
     }

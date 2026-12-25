@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.Mobile.Localization;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.Mobile.Workspace;
@@ -105,7 +106,7 @@ public sealed class ConversationTimeline
         ProtocolVersion = snapshot.ProtocolVersion >= AcpProtocolVersions.V2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1;
         HasSnapshot = true;
         target.State = StateOf(snapshot.State);
-        target.StatusDetail = NullIfEmpty(snapshot.StatusDetail);
+        target.StatusDetail = StatusLine(snapshot.StatusDetail);
         target.ErrorText = NullIfEmpty(snapshot.ErrorText);
         target.AgentName = snapshot.AgentName;
         target.HasEarlier = snapshot.HasEarlier;
@@ -206,7 +207,7 @@ public sealed class ConversationTimeline
             if (update.ErrorText is null && next != ConversationState.Error) target.ErrorText = null;
             target.State = next;
         }
-        if (update.StatusDetail is not null) target.StatusDetail = NullIfEmpty(update.StatusDetail);
+        if (update.StatusDetail is not null) target.StatusDetail = StatusLine(update.StatusDetail);
         if (update.ErrorText is not null) target.ErrorText = NullIfEmpty(update.ErrorText);
         if (update.QueuedPrompts is { } queuedPrompts)
         {
@@ -525,6 +526,11 @@ public sealed class ConversationTimeline
         }
         while (collection.Count > target.Count) collection.RemoveAt(collection.Count - 1);
     }
+
+    // Hosts write their lines in English; the ones known here are shown in the phone's language.
+    private static string? StatusLine(string? text) => text == AcpStatusLines.ContinuedOnDesktop
+        ? MobileLangResources.Get(MobileLangResourceKind.ConversationContinuedOnComputer)
+        : NullIfEmpty(text);
 
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 }
