@@ -4,18 +4,19 @@
 
 # Octopus
 
-**开源跨平台 ADE（智能体开发环境）与原生 AI 编码智能体工作台**
+**开源跨平台 ADE（智能体开发环境）与原生 AI 编码工作台**
 
-按项目组织终端、64 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、文件、Git 工作树、沙盒隔离、SSH 隧道与远程设备 —— NativeAOT 原生编译，端到端加密。
+按项目组织终端、64 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、Bot 与 IM 渠道、文件、Git 工作树、多后端沙盒、SSH 隧道、云桌面与远程设备 —— 基于 .NET 11、**AwAUI** 与 NativeAOT 原生编译，全程端到端加密。
 
 [English](README.md) · **简体中文**
 
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
-[![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
-[![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
+[![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
+[![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
 
 [官网](https://octoterm.si/) · [什么是 ADE？](https://octoterm.si/docs/concepts/ade) · [文档中心](https://octoterm.si/docs) · [64 款智能体](https://octoterm.si/agents) · [下载安装包](https://octoterm.si/download) · [X (@octoterm)](https://x.com/octoterm) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/AIDotNet/Octopus/issues) · [交流群](#交流群)
 
@@ -25,38 +26,39 @@
 
 ## 什么是 ADE（智能体开发环境）？
 
-传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款 ACP 图形审批 ⇄ 真终端双模式**、**多智能体协作与 Fleet 设备工作台**、**常驻 Bot 与 9 大 IM 渠道桥接**、**Git Worktree 与 6 种沙盒隔离后端**、**无头 CLI / 守护进程**，并支持通过 Android / iOS / 鸿蒙端到端加密随时远程接管与操控云桌面。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 
 | 维度 | Octopus 提供的能力 |
 | --- | --- |
-| **原生高性能** | 基于 .NET 11、Avalonia 12 与 NativeAOT 原生编译，覆盖 macOS / Windows / Linux —— 启动快、内存占用低，无浏览器内核开销。 |
-| **64 款智能体 · 双模式** | 自动探测 64 款主流编码智能体 CLI；其中 **51 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
-| **零知识远程接管** | 通过局域网直连、官方密文中转或自托管服务，在另一台电脑或 Android 手机端继续操控主机 —— 私钥永不出设备。 |
-| **插件与透明安全** | 内置 `Jaunt` 独立 JS 插件引擎与细粒度授权、92 天多账户用量账单导出，以及 ECDSA P-256 签名校验的自动更新。 |
+| **原生 AwAUI + NativeAOT** | 基于 **.NET 11**、**AwAUI**、**AwAUI.Arc** 与 **NativeAOT** 原生构建，覆盖 macOS / Windows / Linux 及 Android / iOS / HarmonyOS NEXT —— GPU 硬件加速渲染、启动快、内存占用低，零 Electron / 浏览器内核开销。 |
+| **64 款智能体 · 双模式** | 自动探测 64 款主流编码智能体 CLI；其中 **51 款支持 ACP 图形界面**（新安装默认开启），可与真终端随时互切，并支持多订阅账户隔离。 |
+| **协作、Fleet 与多后端沙盒** | 通过 Git Worktree、6 种容器/云沙盒后端、跨设备 `@` 委派与可视化 **Fleet 设备工作台**，让多台电脑与多个智能体并行交付。 |
+| **Bot、IM 渠道与定时任务** | 创建带持久记忆与定时调度的常驻 Bot，原生接入飞书、钉钉、企业微信、微信 ClawBot、QQ Bot、Telegram、Discord、Slack 及本地桥接。 |
+| **零知识远程、云桌面与 CLI** | 通过局域网直连、官方密文中转或自托管服务，在另一台电脑、手机端或无头 `octopus` CLI 中远程接管项目、终端与硬件加速**云桌面**。 |
 
 ---
 
 ## 核心特性
 
 ### 项目化工作台
-- **项目与分组管理**：按项目与项目组收纳终端、编码智能体与打开的文件，切换项目时后台会话持续运行；支持 Lucide 图标、像素图标与自定义图片，以及拖放排序。
+- **项目与分组管理**：按项目与项目组收纳终端、编码智能体与打开的文件，切换项目时后台会话持续运行；支持 Lucide 图标、像素图标、自定义图片，以及项目与会话列表拖拽排序。
 - **项目组共享工作目录**：在项目组右键开启「合并工作目录」后，启动支持附加目录的智能体时会自动携带同组其他本地项目路径。
-- **拖拽分屏与分支工作区**：支持左右 / 上下自由分屏并按项目记忆布局；内置 **Git Worktree 分支工作区**，可让多个智能体在相互隔离的分支中并行开发。
-- **Collab 委派**可用已验证的源快照建立隔离的本地工作树。独立裁判要求双方使用已知且不同的模型供应商。单一供应商的路由可在「设置 → 服务商 → 高级」填写实际供应商。`read_delegated_artifact` 仅在 macOS arm64/x64 和 Linux x64 上提供验证后的产物读取。Windows 与其他 Linux 架构会返回 `artifact_unavailable`。
-- **精致桌面体验**：支持**紧凑 / 宽松**界面风格切换、明暗主题与中英双语界面；支持系统托盘 / 菜单栏常驻、重启后自动恢复标签与智能体会话，并在 `~/.octopus/logs/` 记录异常日志保障主程序稳定运行。
+- **灵活 Dock、分屏与独立浮窗**：支持左右 / 上下自由分屏并按项目记忆布局，标签溢出时提供「全部标签」快速检索与内联重命名；会话可随时分离为**独立浮动窗口**并一键收回，侧栏状态实时同步。
+- **Git Worktree 分支工作区**：一键派生隔离的分支工作区，让多个智能体在不同分支并行修改互不冲突，并提供工作区健康检查与自动清理复核。
+- **原生桌面体验**：基于 `AwAUI` 与 `AwAUI.Arc` 打造，支持**紧凑 / 宽松**密度、明暗主题、系统原生毛玻璃材质（macOS Vibrancy、Windows Acrylic / Mica）、中英双语、带实时运行计数的系统托盘 / 菜单栏常驻、重启自动恢复标签与会话、一键从 **Orca / T3 Code** 导入工作区，并在 `~/.octopus/logs/` 记录崩溃与诊断日志。
 
 ### 64 款内置 AI 编码智能体与 ACP 图形界面
-- **双模式工作流（终端 ⇄ ACP GUI）**：
-  - 既可在原生终端中运行任意智能体 CLI，也可一键切换至 **ACP（Agent Client Protocol）图形界面**（内置 **51 款**智能体支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry）。
-  - 提供统一工作时间线与停靠式活动托盘、可视化权限确认卡片与表单问答、可折叠工具调用与内联代码 Diff、提示词队列与**立即发送**、内置模型 / 服务商品牌图标、第三方 API 模型自动发现与切换，以及一键**在终端中继续**无缝接力。
-- **多订阅账户与会话管理**：
-  - 支持为同一智能体配置多个订阅账户（按环境变量隔离独立目录并发运行，或按系统钥匙串保存 / 切换登录快照），可绑定项目专属账户或启动时按需选用。
-  - 右侧面板「会话」标签支持浏览历史会话、按 ID 恢复、跨账户复制以及跨智能体交接。
-- **实时状态与后台任务追踪**：
-  - 跨轮次追踪活跃后台工作流与异步子智能体状态；通过智能体钩子与内置轻量可执行文件 `octopus-signal`（仅限当前用户的本地通道）实时显示运行状态与等待回复提醒。
-  - 默认自动向命令行及 ACP 子进程注入系统代理（`HTTP_PROXY` / `HTTPS_PROXY`），且不会覆盖用户显式设置的代理变量。
+- **双模式工作流（ACP GUI ⇄ 真终端）**：
+  - 支持的智能体在新安装时默认以 **ACP（Agent Client Protocol）图形界面**打开（内置 **51 款**支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry），并可随时一键**在终端中继续**无缝接力。
+  - 提供统一工作时间线与停靠式活动托盘、**提示词目录（Prompt TOC）**快速跳转、流式文字入场动效、按智能体动态适配的权限审批卡片与表单问答、可折叠工具调用（内联代码 Diff 与可放大图片结果）、**提示词增强**（支持一键还原）、消息引用卡片与 Side Quest、提示词队列与**立即发送**、内置模型/服务商品牌图标、第三方 API 模型自动发现、`octopus://provider/import`（OPIP v1）深链导入，以及**桌面端语音输入**（系统原生、OpenAI Whisper、Deepgram、Azure Speech）。
+- **自定义智能体、技能与多账户隔离**：
+  - 支持配置项目级与用户级自定义 Agent / Skill 目录（兼容 `.claude/agents`、`.github/agents`、`~/.copilot/agents` 等路径）。
+  - 支持为同一智能体管理多个订阅账户（独立配置目录并发运行或钥匙串快照切换），按项目绑定默认账户，并可在设置中直接检查和升级各智能体 CLI。
+- **会话生命周期、实时遥测与空闲回收**：
+  - 支持浏览历史会话、按 ID 恢复、从任意轮次分叉会话、重新生成回复、跨账户复制、跨智能体交接，以及导出完整对话（Markdown / JSON / HTML，自动脱敏密钥与主目录路径）。
+  - 通过钩子与随附的轻量信号转发器 `octopus-signal` 跨轮次追踪活跃后台工作流与异步子智能体；支持按分钟/小时自动回收空闲 ACP 子进程，并自动向 CLI / ACP 子进程注入系统代理（不覆盖用户显式代理设置）。
 
 <details>
 <summary><strong>查看全部 64 款内置编码智能体（32 款原生 ACP · 19 款 ACP 适配器 · 13 款终端 CLI）</strong></summary>
@@ -70,7 +72,7 @@
 | Doubao CLI | Factory Droid | Gemini CLI | GitHub Copilot CLI |
 | Goose | Grok CLI | Hermes Agent | IBM Bob |
 | Junie | Kilo Code | Kimi Code CLI | Kiro |
-| MiniMax Code | MiMo Code | Muse Code | omp |
+| MiMo Code | MiniMax Code | Muse Code | omp |
 | OpenCode | OpenHands CLI | Qoder CLI | Qoder CLI CN |
 | Qwen Code | rpi | Stakpak | VT Code |
 
@@ -97,57 +99,87 @@
 
 </details>
 
-### 高性能原生终端
-- 基于 `MiniPty` 与 `TKCode.Arc.Terminal` 构建，支持同步渲染（`RenderHold`）以减少画面撕裂与闪烁。
-- 支持历史滚动条（回滚行数最高可配至 100,000 行）、可点击的 **OSC 8 超链接**（悬停预览真实地址）、按住 `Ctrl` / `Cmd` 点击文件路径（含 `:行:列`）直达工作区查看器、剪贴板图片自动转存临时 PNG 并粘贴路径、Kitty 扩展键盘协议、完整中文输入法支持以及贴合各平台习惯的快捷键。
+### 多智能体协作与 Fleet 设备工作台
+- **跨项目 / 跨设备协作（`octopus-collab`）**：
+  - 通过 `@` 提及同一工作区、其他项目或已授权远程设备上的活跃会话与智能体。
+  - 内置无头协作 MCP 工具（`delegate_task`、`await_events`、`workspace_status`、`fetch_workspace`、`remove_workspace`、`list_peers`、`reply_thread`），支持**共享**、**独立 Git 工作树**（基于已验证的源快照）与**只读（计划模式）**三种隔离方式。
+  - 被委派的子会话在侧栏（及手机端）按父子层级嵌套展示，跨设备任务完成后默认将提交取回本机 `octopus/device/…` 分支（不自动合并）。
+  - 独立裁判要求双方使用已知且不同的模型供应商（单一供应商路由可在「设置 → 服务商 → 高级」填写实际供应商）。`read_delegated_artifact` 的产物验证读取目前在 macOS arm64/x64 与 Linux x64 上可用，Windows 与其他 Linux 架构返回 `artifact_unavailable`。
+- **Fleet 设备工作台**：
+  - 可缩放的可视化画布，一屏总览所有已连接电脑与云主机、进行中的任务与活跃会话。
+  - 支持跨设备派发任务、右键直接管理任意设备，以及自定义设备房间与外观素材（可通过 `octopus assets check` 校验与预览）。
 
-### 文件、查看器与 Git 集成
-- **按需加载的右侧工作区**：面板关闭时不读文件树、不监听变更、不执行 Git；展开后呈现彩色 VS Code 风格文件图标、完整文件树增删改（支持回收站）以及全局文件名快速搜索。
-- **内置多格式查看器**：代码语法高亮查看器、左右分栏 **Markdown 编辑器与实时预览（原生支持 Mermaid 图表渲染，无需浏览器）**、图片查看器（支持 SVG 与动图）以及高亮 Diff 视图。
-- **Git 工作流**：内置改动列表、暂存 / 取消暂存、提交（完整透传 Git 原始提示）、分支与提交记录浏览，以及工作树（Worktree）管理。
+### Bot、IM 渠道与定时自动化
+- **常驻 Bot 与 Bot 群组**：创建自带 `SOUL.md` / `MEMORY.md` 的常驻 Bot，按 Bot 独立配置智能体、接口平台与默认模型、授权工作目录、多 Bot 群组协作、带审计日志的跨主机委派；云主机 Bot 右侧栏还内嵌**云桌面**标签页，支持浏览器登录接管。
+- **9 大内置 IM 渠道桥接**：原生对接**飞书 / Lark**（CardKit 2.0 流式卡片）、**钉钉**（Stream 模式 AI 卡片）、**企业微信智能机器人**、**微信 ClawBot**、**QQ 机器人**、**Telegram**、**Discord**、**Slack**（Socket Mode 与 Block Kit 审批），以及支持自定义 Node/Python/Go 适配器的**本地桥接（`ws://127.0.0.1`）**。
+- **项目级定时任务**：通过 `ProjectScheduler` 或 `octopus schedule` 为项目配置周期性智能体任务，支持执行历史记录、暂停/恢复以及用量预算熔断保护。
+
+### 多后端沙盒隔离
+- 支持 **6 种沙盒后端**：**Docker**、**Podman**、**Apple Container**（macOS）、**Remote Docker**、**OpenSandbox** 与 **Octopus Cloud**。
+- 支持**单工作树 1:1 容器绑定**、**DevContainer** 配置导入、出口代理（Egress Proxy）与安全护栏，并提供官方多架构基础镜像 `ghcr.io/aidotnet/octopus-sandbox`（`linux/amd64`、`linux/arm64`）。
+
+### 高性能原生终端
+- 基于 `MiniPty` 与 `AwAUI.Arc.Terminal`（`Octopus.Terminal.AwAUI`）构建，支持同步渲染、跟随主题实时切换配色（含 DEC 2031 通知）、**命令块（Command Blocks）**与**内联图片**显示。
+- 支持最高 100,000 行历史回滚、可点击的 **OSC 8 超链接**、按住 `Ctrl` / `Cmd` 点击本地文件路径（含 `:行:列`）直达工作区编辑器、剪贴板图片自动转存临时 PNG 并输入路径、Kitty 扩展键盘协议、完整中文输入法及平台原生快捷键。
+
+### 文件、代码编辑器、查看器与 Git 集成
+- **按需加载的右侧工作区**：面板关闭时零开销；展开后提供彩色 VS Code 风格文件图标、完整文件树增删改（支持回收站）、拖拽文件/文件夹直接加入对话上下文，以及全工作区文件名快速搜索。
+- **代码编辑器与内置查看器**：支持语法高亮与 **LSP** 代码导航（`AwAUI.Arc.Editor.Controls.Lsp`）、内联 AI 编辑与 Diff 审阅、内置 **`octopus.git-gutter`** 实时变更槽列、左右分栏 **Markdown 编辑器与实时预览（原生支持 Mermaid 图表与 RaTeX 数学公式）**、原生 **Web / HTML 预览**（`AwAUI.WebView`）、图片（含 SVG 与动图）及 Diff 查看器。
+- **多仓库 Git 与分支图**：自动发现并同屏展示工作区内的多个 Git 仓库；支持改动列表、文件/单 Hunk 暂存、提交与 Amend 预填、真实泳道 **Git 分支图（Branch Graph）**与 Worktree 管理。
 
 ### SSH 主机与可视化端口隧道
-- **SSH 配置管理**：在设置中直接新增、编辑、删除 `~/.ssh/config` 主机并测试连通性，支持 **SSH / Mosh / Telnet** 协议，并自动兼容中文等非 ASCII 主机别名。
-- **远程项目与端口转发**：SSH 项目提供独立远程终端、远端目录浏览器与文件树、本机与远程文件复制，以及可视化**本地（`-L`）/ 远程（`-R`）端口转发隧道**管理与实时日志查看。
+- **SSH 配置管理**：直接读写 `~/.ssh/config` 主机并测试连通性，支持 **SSH / Mosh / Telnet**、密钥与密码认证，并自动兼容中文等非 ASCII 主机别名。
+- **远程项目与端口转发**：SSH 项目内置交互式远程终端、支持主动刷新与变更自动刷新的远端文件树、跨机器文件复制，以及可视化**本地（`-L`）/ 远程（`-R`）端口转发隧道**与实时日志。
 
-### 远程访问、手机端与端到端安全
-无需账号即可完整使用本地桌面端与局域网直连；需要跨网远程接管时，可登录官方中转或自建服务。
+### 远程访问、云桌面与全平台手机端
+本地桌面端与局域网直连无需注册账号；跨网络远程接管时，可登录官方密文中转或部署自托管服务。
 
 | 连接方式 | 需要账号 | 说明 |
 | --- | --- | --- |
-| **局域网直连** | 否 | 同一网络内通过 6 位验证码或配对链接直接配对连接，全程端到端加密。 |
-| **官方密文中转（`octoterm.si`）** | 是 | 登录同一账号即可看到账号下全部在线 / 离线设备，跨网络经零知识中转仅转发密文。 |
+| **局域网直连** | 否 | 同一网络内通过 6 位验证码、二维码或配对链接直接配对，全程端到端加密。 |
+| **官方密文中转（`octoterm.si`）** | 是 | 登录同一账号即可查看账号下全部在线/离线主机与云主机，跨网络经零知识中转仅转发密文。 |
 | **自托管服务** | 自定义 | 自行部署 Octopus Server 并在登录处填写服务器地址，体验与加密强度完全一致。 |
 
-在**设置 → 远程主机**中，可为每台已配对的电脑开启**优先局域网直连**。通过 Wi-Fi 或网线接入同一私有 IPv4 子网时，Octopus 会验证主机身份并优先直连，直连不可用时自动回到原有线路。首次连接需要已有的主机地址，或一条能获取该地址的可用线路。
+在**设置 → 远程主机**中可为每台已配对电脑开启**优先局域网直连**：当两端处于同一私有 IPv4 子网（Wi-Fi 或有线）时，Octopus 会校验主机身份并优先直连，不可达时平滑回退到中转线路。
 
-- **零知识端到端加密**：每台设备本地生成 **ECDSA P-256** 身份密钥（私钥永不上传）；每次连接通过临时 **ECDH P-256** + **HKDF-SHA256** 协商会话密钥，所有消息以 **AES-256-GCM** 加密传输，中转服务无法读取任何明文。
-- **8 位设备访问密码**：已登录主机在本地钥匙串生成（或自定义）8 位访问密码；同账号设备首次接入时仅在两端之间通过 **PBKDF2-SHA256 + HMAC-SHA256** 完成零知识验证，密码不经过也不存放在中转服务，已授权设备随时可撤销。
-- **手机配套端（`Octopus.Mobile`）**：基于 `TKCode.Arc.Mobile` 打造的触控优先客户端，支持远程 **ACP 图形对话**（统一工作区与滑动实时状态条）、远程交互式终端、远程文件浏览与 Git Diff 查看、项目搜索与状态筛选、工作区分组、图片上传以及 Android 应用内自动更新。
+- **零知识端到端加密**：每台设备本地生成 **ECDSA P-256** 身份密钥（私钥永不离开设备）；每次连接通过临时 **ECDH P-256 + HKDF-SHA256** 协商会话密钥，全部消息以 **AES-256-GCM** 加密传输。8 位设备访问密码通过端到端 **PBKDF2-SHA256 + HMAC-SHA256** 完成零知识授权，绝不经由或存储在中转服务器。
+- **原生云桌面（`Octopus.RemoteDesktop.AwAUI`）**：在桌面端与手机端原生连接并操控云主机桌面，采用自研 **ODP（Octopus Desktop Protocol）**与 RFB/VNC 协议，并全面接入各平台 **H.264 硬件解码**（macOS VideoToolbox、Windows Media Foundation、Android MediaCodec、HarmonyOS AVCodec 及 FFmpeg 回退）。
+- **手机配套端（Android / iOS / 鸿蒙 HarmonyOS NEXT）**：基于 **AwAUI** 与 **`AwAUI.Arc.Mobile`** 打造，支持远程 **ACP 图形对话**（完整输入栏、`@` 提及、附件、审批、分叉与重试、子智能体）、远程终端、远程文件浏览与编辑、Git Diff、Bot、团队管理、云桌面、语音输入、离线扫码配对、Android 应用内自动更新，以及 iOS Metal GPU 硬件渲染与灵动岛实时活动（Live Activity）。
 
-### 插件系统、多账户用量账单与签名更新
-- **沙盒化 JS 插件引擎**：插件以目录包形式运行在独立的 **`Jaunt`** JavaScript 运行时中，通过声明式清单与细粒度权限授予机制控制能力边界（智能体信号 / 探针、限定范围文件读取、白名单域名网络访问、系统钥匙串）。
-- **内置用量与账单插件（`octopus.agent-usage`）**：汇总多账户订阅配额窗口（Claude Code、Codex、Antigravity CLI、Copilot、Grok、Cursor、OpenCode）与第三方 API 余额，保留 **92 天**本地 token 与估算费用历史，支持阈值提醒以及导出可打印的 **HTML 小票账单**与 **CSV** 明细。
-- **ECDSA 签名自动更新**：更新清单（`update.json`）通过内置受信任 **ECDSA P-256** 公钥验签，并校验安装包大小与 **SHA-256**；支持正式版 / 预览版通道切换与 Markdown 更新说明预览。
+### 无头 CLI、守护进程与云主机
+- **`octopus` CLI（`Octopus.Cli`）**：独立 NativeAOT 命令行工具，支持运行无头远程宿主与后台服务（`octopus daemon`、`octopus service install`）、接入远程终端或执行命令（`octopus attach`、`octopus exec`）、管理云主机与团队（`octopus cloud`、`octopus team`）、管理定时任务（`octopus schedule`）、导入工作区（`octopus import`）、环境诊断（`octopus doctor`）及签名自更新（`octopus update`）。
+- **`octopus-host`（`Octopus.Host`）**：无头云容器运行时（`ghcr.io/aidotnet/octopus-cloud-host`），驱动云端工作区、云端 Bot、浏览器接管与 ODP/VNC 云桌面。
+
+### 插件生态、用量账单与签名更新
+- **沙盒化 JS 插件引擎（`Jaunt`）**：目录包插件运行在独立的 **`Jaunt`** JavaScript 运行时中（插件引擎 v2.8+），提供声明式清单、细粒度权限授权、丰富的 AwAUI UI 组件（面板、Tabs、表格、图表、Markdown、树形列表、弹窗）、输入框/时间线/侧边栏/LSP 扩展点、按项目可选开启的 SQLite 生命周期事件日志，并随附 `octopus-plugin` 开发技能包。
+- **12 款内置插件**：
+  - **`octopus.agent-usage`**：汇总多账户订阅配额窗口（Claude Code、Codex、Antigravity CLI、Copilot、Grok、Cursor、OpenCode）与 API 余额，保留 **92 天**本地 token 与费用历史，支持预算告警及导出可打印 **HTML 小票账单**与 **CSV** 明细。
+  - **`octopus.session-telemetry`**：在状态栏实时展示吞吐速度（TPS）、提示词缓存命中率、Token 组成条与上下文窗口占用百分比。
+  - **`octopus.git-gutter`**：在代码编辑器槽列实时显示 Git 增删改标记，支持内联 Hunk 预览、撤销、单块暂存与快捷键跳转。
+  - **9 款 Bot IM 渠道插件**：飞书、钉钉、企业微信、微信 ClawBot、QQ 机器人、Telegram、Discord、Slack 与本地桥接。
+- **ECDSA 签名自动更新**：更新清单（`update.json`）使用内置受信任 **ECDSA P-256** 公钥验签，并校验文件大小与 **SHA-256**，支持正式版 / 预览版通道切换。
 
 ---
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/AIDotNet/Octopus/releases) 或 [官网](https://octoterm.si/) 下载对应平台安装包（桌面端均采用 NativeAOT 编译）：
+前往 [GitHub Releases](https://github.com/AIDotNet/Octopus/releases) 或 [官网](https://octoterm.si/) 下载对应平台安装包与命令行工具（桌面端、CLI 与鸿蒙端均采用 NativeAOT 编译）：
 
 | 平台 | 发行产物 | 系统要求与说明 |
 | --- | --- | --- |
-| **macOS** | `Octopus-<版本>-osx-arm64.dmg`<br>`Octopus-<版本>-osx-x64.dmg` | **macOS 13+**（Apple 芯片 / Intel）。拖入应用程序目录即可；另提供 `.zip` 供自动更新。卸载前可运行 `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` 清理外部智能体钩子。 |
-| **Windows** | `Octopus-<版本>-win-x64-setup.exe`<br>`Octopus-<版本>-win-x64.zip` | **Windows 10/11（64 位）**。Inno Setup 安装向导支持自定义目录与所有用户安装，卸载时自动清理外部智能体钩子；另提供免安装 `.zip` 便携包。 |
-| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-arm64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` / `Octopus-<版本>-linux-arm64.tar.gz` | **Linux x64 / ARM64**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时自动清理外部智能体钩子；另提供便携 `.tar.gz`。 |
-| **Android** | `Octopus-<版本>-android.apk` | **Android 7.0+（API 24+）**。正式发布包由发布密钥签名并纳入 `update.json`，支持直接覆盖升级与应用内自动更新。*（未配置签名密钥的自定义构建会生成 `*-android-debug.apk`。）* |
+| **macOS** | `Octopus-<版本>-osx-arm64.dmg`<br>`Octopus-<版本>-osx-x64.dmg` | **macOS 13+**（Apple 芯片 / Intel），已完成签名与公证。拖入应用程序目录即可；匹配 `.zip` 供自动更新。卸载前可选运行 `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` 清理外部智能体钩子。 |
+| **Windows** | `Octopus-<版本>-win-x64-setup.exe`<br>`Octopus-<版本>-win-x64.zip` | **Windows 10/11（64 位）**，已完成 Authenticode 代码签名。Inno Setup 安装向导支持自定义目录与多用户安装，卸载时自动清理外部智能体钩子；另提供便携 `.zip`。 |
+| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-arm64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64（glibc 2.28+）**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时清理钩子；另提供便携 `.tar.gz`。 |
+| **Android** | `Octopus-<版本>-android.apk` | **Android 7.0+（API 24+）**，发布密钥签名并纳入 `update.json`，支持覆盖升级与应用内自动更新。*（未配置签名的 dry-run 构建产物为 `*-android-debug.apk`。）* |
+| **HarmonyOS NEXT** | `Octopus-<版本>-ohos-arm64.hap` | **HarmonyOS NEXT（arm64-v8a）**，基于 `AwAUI.HarmonyOS` 原生编译为 `libAwAUIApp.so`。 |
+| **Octopus CLI** | `Octopus-Cli-<版本>-osx-{arm64,x64}.tar.gz`<br>`Octopus-Cli-<版本>-linux-{x64,arm64}.tar.gz`<br>`Octopus-Cli-<版本>-win-{x64,arm64}.zip` | 独立无头 CLI 与守护进程（`octopus`），支持签名自更新（`octopus update`）。 |
 
-> **iOS**：iPhone 客户端源码（iOS 15+，真机采用 NativeAOT 编译）已包含在 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx) 中，暂未上架 App Store。
+> **iOS**：iPhone 客户端源码（iOS 15+，NativeAOT + Metal GPU + 灵动岛实时活动）已包含在 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx) 中，暂未上架 App Store。
+> **容器镜像**：官方多架构镜像发布于 GHCR：`ghcr.io/aidotnet/octopus-sandbox` 与 `ghcr.io/aidotnet/octopus-cloud-host`。
 
 ### 数据、缓存与日志目录
 
-桌面端数据现统一存放在用户主目录下的 `.octopus`（旧版本数据会在首次启动时自动一次性迁移）：
+桌面端与 CLI 数据统一存放在用户主目录下的 `.octopus`（旧版本路径会在首次启动时自动一次性迁移）：
 
 | 平台 | 应用数据与崩溃日志 | 可清理缓存 |
 | --- | --- | --- |
@@ -160,41 +192,27 @@
 ## 终端使用提示与平台说明
 
 <details>
-<summary><strong>快捷键、历史滚动、路径跳转与 Windows / Linux 平台说明</strong></summary>
+<summary><strong>快捷键、历史滚动、路径跳转与各平台说明</strong></summary>
 
 ### 常用交互与快捷键
-- **历史滚动**：存在历史输出时，终端右侧自动显示滚动条；支持滚轮、`Shift+PageUp` / `Shift+PageDown` 翻页及 `Shift+Home` / `Shift+End` 跳至顶部 / 底部。当程序开启鼠标上报时，普通滚轮交由程序处理，按住 `Shift` 滚轮可翻看终端历史。全屏备用屏（`vim`、`less` 等）由程序自行管理滚动。
-- **链接与文件路径跳转**：终端中的 OSC 8 超链接可直接点击打开（悬停显示真实目标地址）；按住 `Ctrl`（macOS 为 `Cmd`）悬停真实存在的文件路径（含 `:行:列`）可点击在工作区新标签页打开，文件夹则在系统文件管理器中显示*（暂仅限本地终端）*。
+- **历史滚动**：存在历史输出时，终端右侧自动显示滚动条；支持滚轮、`Shift+PageUp` / `Shift+PageDown` 翻页及 `Shift+Home` / `Shift+End` 跳至顶部 / 底部。当程序开启鼠标上报时，按住 `Shift` 滚轮可翻看终端历史。全屏备用屏（`vim`、`less` 等）由程序自行管理滚动。
+- **链接与文件路径跳转**：终端中的 OSC 8 超链接可直接点击打开（悬停预览真实地址）；按住 `Ctrl`（macOS 为 `Cmd`）点击本地真实文件路径（含 `:行:列`）可在工作区新标签页打开，文件夹则在系统文件管理器中显示*（限本地终端）*。
 - **编辑、复制粘贴与图片**：
   - `Shift+Enter` 与 `Ctrl+J` 可在智能体命令行中插入换行而不直接提交。
-  - 剪贴板仅有图片时粘贴会自动存为临时 PNG 并输入路径（临时文件超过一天自动清理）。
+  - 剪贴板仅有图片时粘贴会自动存为临时 PNG 并输入路径（临时文件超过 24 小时自动清理）。
   - **macOS**：支持 `Cmd+←/→`、`Cmd+Backspace`、`Option+←/→` 等原生行编辑习惯，不影响全屏程序与 Kitty 协议程序。
-  - **Windows / Linux**：选中文字后按 `Ctrl+C` 复制（取消选区后再次按下仍发送中断）；右键有选区时复制、无选区时粘贴；全平台支持 `Shift+Insert` 粘贴，Windows 另支持直接 `Ctrl+V` 粘贴。
+  - **Windows / Linux**：选中文字后按 `Ctrl+C` 复制（无选区时发送 `SIGINT`）；右键有选区时复制、无选区时粘贴；全平台支持 `Shift+Insert` 粘贴，Windows 另支持直接 `Ctrl+V` 粘贴。
 
 ### Windows 平台说明
-- 使用系统原生 **ConPTY**，无需安装 Bash 或 WSL；默认按 **PowerShell 7 → Windows PowerShell → cmd** 顺序选择 Shell，也可在「设置 → 终端」切换 Git Bash 等本机已安装的其他 Shell。
-- 终端启动时自动合并注册表中最新的用户 / 系统 `PATH`，新安装的命令行工具无需重启 Octopus 即可直接使用。
-- npm 等工具安装的 `.cmd` / `.bat` 智能体通过 `cmd.exe` 执行探测（保留输出捕获与超时控制），ACP 原生适配器也会自动解析 Windows 批处理包装脚本。
-- 为兼容商店版 PowerShell，终端沿用 ConPTY 控制台会话生命周期，不强制把子进程放入 Job Object；关闭终端会结束控制台会话，但不会强行终止已独立拉起的 GUI 程序。
+- 使用原生 **Windows ConPTY**（内置新版 `Microsoft.Windows.Console.ConPTY`），无需安装 Bash 或 WSL；默认按 **PowerShell 7 → Windows PowerShell → cmd** 顺序选择 Shell，也可在「设置 → 终端」切换 Git Bash 等其他已安装 Shell。
+- 终端启动时自动合并注册表中最新的用户 / 系统 `PATH`，新安装的命令行工具无需重启 Octopus 即可生效。
+- 自动兼容 npm 等包管理器安装的 `.cmd` / `.bat` 智能体包装脚本（具备输出捕获与超时保护）。
+- 沿用 ConPTY 控制台会话生命周期以兼容商店版 PowerShell，关闭终端时不会强行终止已独立拉起的 GUI 程序。
 
-### Linux 平台说明
-- 桌面端在 Linux 上使用 Avalonia X11 后端（在 KDE Plasma 6 / Kubuntu 26 等 Wayland 桌面下通过 XWayland 运行）。Octopus 默认采用 **EGL → GLX → Software** 优先级，开启 EGL 局部提交（`UsePartialPresentation`），并启用 MIT-SHM 共享内存（`UseXShmFramebuffer`）与保留帧缓冲（`UseRetainedFramebuffer`）以保证回退 CPU 渲染时依然流畅；若环境设置了 `LIBGL_ALWAYS_SOFTWARE=1`，会跳过软件 OpenGL（`llvmpipe`）直接使用 `Software + MIT-SHM`。
-- 如在特定显卡驱动、双显卡、分数缩放、高刷屏或 Wayland / XWayland 合成器下遇到界面卡顿或掉帧，可通过环境变量切换渲染模式排查：
-  ```bash
-  # 指定渲染后端优先级（支持逗号分隔；始终保留 software 兜底）
-  OCTOPUS_LINUX_RENDERER=egl octopus       # 默认（egl -> glx -> software）
-  OCTOPUS_LINUX_RENDERER=vulkan octopus    # 尝试 Vulkan
-  OCTOPUS_LINUX_RENDERER=glx octopus       # 尝试 GLX
-  OCTOPUS_LINUX_RENDERER=software octopus  # 强制 CPU + MIT-SHM 渲染
-
-  # 若特定驱动/合成器存在兼容性问题，可单独关闭局部提交或 MIT-SHM
-  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
-  OCTOPUS_LINUX_XSHM=0 octopus
-
-  # 仅打字卡顿时可临时禁用输入法集成以定位 fcitx5 / IBus 问题
-  AVALONIA_IM_MODULE=none octopus
-  ```
-- 启动日志 `~/.octopus/logs/startup-*.log` 会自动记录 Linux 显示会话/输入法环境变量、实际生效的 X11 渲染配置、合成器 GPU Interop 状态以及窗口缩放与透明状态，反馈问题时可附带该日志。
+### Linux 与移动端平台说明
+- **Linux**：基于 `AwAUI.Desktop.Linux` 构建并在 AlmaLinux 8 环境下针对 **glibc 2.28** 编译，广泛兼容主流 x64 / ARM64 发行版；无边框窗口内置边缘拖拽缩放命中处理。启动与异常诊断日志位于 `~/.octopus/logs/`。
+- **Android**：启动时自动探测 `GL_RENDERER` —— 真机 GPU（Adreno / Mali / Immortalis 等）默认启用 OpenGL ES 3 硬件加速；在 SwiftShader / llvmpipe 等软件模拟器环境下自动切换至局部光栅软件渲染路径以保持流畅（必要时可通过环境变量 `AWAUI_RENDERER` 手动覆盖）。
+- **iOS 与 HarmonyOS NEXT**：iOS 使用 `AwAUI.Rhi.Metal` GPU 硬件渲染（失败自动回退软件渲染）；HarmonyOS NEXT 通过官方 `AwAUI.HarmonyOS` 直接编译为 NativeAOT 共享库 `libAwAUIApp.so`。
 
 </details>
 
@@ -203,67 +221,91 @@
 ## 开发与架构
 
 ### 环境要求
-- **.NET 11 SDK**（具体版本见 [`global.json`](global.json)）；macOS 13 及以上可运行。
-- 可选：构建移动端原生包需安装 `android` / `ios` 工作负载（见 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx)）。
+- **.NET 11 SDK**（版本锁定在 [`global.json`](global.json)）；支持 macOS 13+、Windows 10/11 或 Linux（glibc 2.28+）。
+- 可选：构建移动端原生包需安装 `android` / `ios` .NET 工作负载，或配置 OpenHarmony 命令行工具 / DevEco Studio（见 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx)）。
 
 ### 快速运行与测试
 
 ```bash
-# 运行桌面端
+# 运行桌面端（AwAUI）
 dotnet run --project src/Octopus.App
 
 # 运行手机端桌面预览壳
 dotnet run --project src/Octopus.Mobile.Desktop
 
-# 构建并运行全部测试
+# 运行无头 CLI
+dotnet run --project src/Octopus.Cli -- --help
+
+# 构建并校验代码格式
 dotnet build Octopus.slnx
-dotnet test Octopus.slnx
+dotnet format whitespace Octopus.slnx --verify-no-changes
+
+# 运行测试（Octopus.App.Tests 请使用分片测试脚本）
+dotnet test tests/Octopus.Agents.Tests
+tools/run-app-tests.sh -c Release
 ```
+
+> **提示**：运行 `Octopus.App.Tests` 时请使用 `tools/run-app-tests.sh` 而非直接 `dotnet test` —— 该脚本会将无头 AwAUI UI 测试类分片到多个进程中隔离运行，速度更快且避免窗口跨用例残留。
 
 ### 项目结构
 
 ```text
 src/
 ├── Octopus.Core                              领域模型、设置与服务端点定义
-├── Octopus.Storage                           本地持久化（projects.json、settings.json 等）
+├── Octopus.Storage                           JSON / SQLite 持久化与配置备份
 ├── Octopus.Platform(.MacOS/.Linux/.Windows)  Shell 发现、环境、路径、系统钥匙串与数据迁移
-├── Octopus.Terminal(.MiniPty/.Avalonia)      PTY 抽象、MiniPty 后端与 Avalonia 终端控件
+├── Octopus.Localization.Generator            编译期 .xlf 本地化 Roslyn 源码生成器
+├── Octopus.Terminal(.MiniPty/.AwAUI)         PTY 抽象、MiniPty 后端与 AwAUI 终端控件
 ├── Octopus.Agents                            64 款智能体定义、扫描、多账户、会话与状态信号
-├── Octopus.Acp                               ACP JSON-RPC 引擎、19 种方言适配与适配器托管
-├── Octopus.SignalForwarder                   随附的 NativeAOT 本地信号转发器（octopus-signal）
+├── Octopus.Acp                               ACP JSON-RPC 引擎、23 种方言适配与适配器托管
+├── Octopus.SignalForwarder                   轻量本地 IPC 信号转发器（octopus-signal）
 ├── Octopus.FileSystem                        文件树、监听、搜索与目录浏览
-├── Octopus.Git                               Git 状态、Diff、暂存提交与 Worktree 管理
+├── Octopus.Git                               Git 状态、Diff、单块暂存、提交、分支图与 Worktree 管理
 ├── Octopus.Ssh                               SSH / Mosh / Telnet 配置、远端文件树与端口隧道
+├── Octopus.Sandbox                           多后端容器沙盒、DevContainer 导入与出口代理
 ├── Octopus.Plugins(.Jaunt)                   插件清单、权限策略与 Jaunt JS 运行时
 ├── Octopus.Updates                           ECDSA 签名更新清单校验与自动更新状态机
 ├── Octopus.Remote(.Host/.Client)             P-256 设备身份、端到端安全通道、局域网与中转传输
-├── Octopus.App                               跨平台 Avalonia 桌面端主程序与内置插件
-└── Octopus.Mobile(.Desktop/.Android/.iOS)    手机端界面与各平台壳（Android/iOS 位于 Octopus.Mobile.slnx）
-tests/                                        各模块单元测试与无头 UI 测试
-packaging/                                    macOS 配置、Windows（Inno Setup）与 Linux 安装器资源
-tools/                                        打包、图标生成、更新签名与发布辅助脚本
+├── Octopus.RemoteDesktop.AwAUI               ODP 与 RFB/VNC 远程桌面控件与跨平台 H.264 硬件解码
+├── Octopus.Runtime                           桌面端、CLI 与云主机共享的无 UI 核心层
+├── Octopus.Cli                               独立 NativeAOT 命令行工具与守护进程（octopus）
+├── Octopus.Host                              无头云容器宿主（octopus-host）
+├── Octopus.App                               跨平台 AwAUI 桌面端主程序与 12 款内置插件
+└── Octopus.Mobile(.Desktop/.Android/.iOS/.Ohos)
+                                              手机端界面与各平台壳（位于 Octopus.Mobile.slnx）
+tests/                                        各模块单元测试与无头 AwAUI UI 测试
+deploy/                                       云主机与沙盒 Dockerfile 及容器启动脚本
+packaging/                                    macOS、Windows（Inno Setup）、Linux 与鸿蒙打包资源
+tools/                                        打包、图标生成、签名策略校验与测试辅助脚本
 ```
 
 ### CI、打包与发布
 
 | 工作流 | 触发条件 | 用途 |
 | --- | --- | --- |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | 推送 `main` 与 PR | 在 Linux / macOS / Windows 上自动构建并运行全部测试。 |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | 推送 `main` 与 PR | 格式校验、公钥核验、Release 构建以及 Linux / macOS / Windows 全量测试。 |
 | [`.github/workflows/mobile.yml`](.github/workflows/mobile.yml) | 移动端及共享模块变更 | 构建 Android Release APK 与 iOS 模拟器 / 未签名 NativeAOT 真机包。 |
-| [`.github/workflows/release.yml`](.github/workflows/release.yml) | 标签 `vX.Y.Z` / `vX.Y.Z-preview.N` | 自动构建 macOS (arm64/x64)、Windows (x64)、Linux (x64) 与 Android APK，签名 `update.json` 并发布至 GitHub Release 与 Octopus Server*（手动触发为 dry run，仅出产物不发版）*。 |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | 标签 `vX.Y.Z` / `vX.Y.Z-preview.N` | 严格 fail-closed 签名发布：macOS (arm64/x64)、Windows (x64)、Linux (x64/arm64)、Android APK、HarmonyOS HAP 与 6 平台 Octopus CLI，并签名发布 `update.json`*（手动触发为 dry run）*。 |
+| [`.github/workflows/cloud-host.yml`](.github/workflows/cloud-host.yml) | 云主机 / 核心变更与标签 | 构建并推送 `ghcr.io/aidotnet/octopus-cloud-host` 镜像与热更新包。 |
+| [`.github/workflows/sandbox-image.yml`](.github/workflows/sandbox-image.yml) | `deploy/sandbox/**` 变更与标签 | 构建并推送多架构 `ghcr.io/aidotnet/octopus-sandbox`（`amd64`/`arm64`）。 |
 
 ```bash
 # 本地打包脚本
 tools/package-macos.sh osx-arm64 1.0.0 dist
 tools/package-linux.sh 1.0.0 <linux-x64 发布目录> dist linux-x64
+packaging/awaui/pack-ohos.sh --release --no-install --out-dir dist
 ```
 
 <details>
 <summary><strong>发布签名密钥配置与发版核对流程</strong></summary>
 
-- **自动更新清单签名**：发布时由 `tools/make-update-manifest.py` 生成 `update.json`，使用仓库 Secret `UPDATE_SIGNING_KEY`（ECDSA P-256 PEM 私钥，可由 `tools/make-update-key.sh` 生成，受信任公钥位于 [`src/Octopus.Updates/UpdateEndpoints.cs`](src/Octopus.Updates/UpdateEndpoints.cs)）签名；配置 `OCTOPUS_RELEASE_TOKEN` 后还会同步发布至 Octopus Server（默认 `https://octoterm.si`）。
-- **macOS 签名与公证**：通过仓库 Secrets `APPLE_CERTIFICATE`（`.p12` base64）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 启用；未配置时仅做 ad-hoc 签名、不公证。Windows 安装包当前无代码签名。
-- **Android 正式签名**：通过仓库 Secrets `ANDROID_KEYSTORE`（由 `tools/make-android-keystore.sh` 生成的 base64 keystore）、`ANDROID_KEYSTORE_PASSWORD` 与 `ANDROID_KEY_ALIAS` 启用；未配置时产出 `*-android-debug.apk` 且不纳入 `update.json`。
+- **Fail-Closed 标签发布策略**：正式版（`vX.Y.Z`）与预览版（`vX.Y.Z-preview.N`）标签均会推送给全部用户，因此 `signing-policy` 任务会在任何平台构建前校验全部签名凭据是否齐备（缺失时仅打印 Secret 名称，绝不输出值）。手动 `workflow_dispatch` 演练与本地打包仍可产出未签名测试包。
+- **自动更新清单签名**：`tools/make-update-manifest.py` 使用 `UPDATE_SIGNING_KEY`（由 `tools/make-update-key.sh` 生成的 ECDSA P-256 PEM 私钥，受信任公钥固定于 [`src/Octopus.Updates/UpdateEndpoints.cs`](src/Octopus.Updates/UpdateEndpoints.cs)）签名 `update.json`；配置可选 Secret `OCTOPUS_RELEASE_TOKEN` 后还会同步发布至 Octopus Server（默认 `https://octoterm.si`）。
+- **macOS 签名与公证**：通过 `APPLE_CERTIFICATE`（`.p12` base64）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 启用。
+- **Windows Authenticode 签名**：通过 `WINDOWS_CERTIFICATE`（`.pfx` base64）与 `WINDOWS_CERTIFICATE_PASSWORD` 启用，由 `tools/sign-windows.ps1` 对可执行文件与 Inno 安装包执行签名及校验。
+- **Android 正式签名**：通过 `ANDROID_KEYSTORE`（由 `tools/make-android-keystore.sh` 生成）、`ANDROID_KEYSTORE_PASSWORD` 与 `ANDROID_KEY_ALIAS` 启用。
+- **HarmonyOS HAP 签名**：通过 `OHOS_KEYSTORE`、`OHOS_KEYSTORE_PASSWORD`、`OHOS_CERTIFICATE` 与 `OHOS_PROFILE` 启用。
+- **本地策略校验**：可运行 `python3 -I tools/check-release-signing-policy.py workflow` 与 `python3 -I tools/test-release-signing-policy.py -v`。
 - **完整发版流程**：见 [`.agents/skills/publish-release/SKILL.md`](.agents/skills/publish-release/SKILL.md)。
 
 </details>
@@ -275,6 +317,12 @@ tools/package-linux.sh 1.0.0 <linux-x64 发布目录> dist linux-x64
 欢迎扫码加入 Octopus 微信交流群：
 
 <img src="images/wechat.png" alt="Octopus 微信交流群" width="260" />
+
+---
+
+## 开源协议
+
+Octopus 基于 [MIT License](LICENSE) 开源。
 
 ---
 

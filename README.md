@@ -6,16 +6,17 @@
 
 **Open-Source Agentic Development Environment (ADE) & Native AI Coding Workbench**
 
-Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), files, Git worktrees, sandboxes, SSH tunnels, and remote devices by project — compiled natively with NativeAOT and protected with end-to-end encryption.
+Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), Bots, IM channels, files, Git worktrees, multi-backend sandboxes, SSH tunnels, cloud desktops, and remote devices — built natively with .NET 11, **AwAUI**, and NativeAOT, protected with end-to-end encryption.
 
 **English** · [简体中文](README.zh-CN.md)
 
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
-[![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
-[![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
+[![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
+[![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
 
 [Website](https://octoterm.si/en) · [What is an ADE?](https://octoterm.si/en/docs/concepts/ade) · [Docs](https://octoterm.si/en/docs) · [64 Agents](https://octoterm.si/en/agents) · [Downloads](https://octoterm.si/en/download) · [X (@octoterm)](https://x.com/octoterm) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/AIDotNet/Octopus/issues) · [WeChat Group](#community)
 
@@ -25,38 +26,39 @@ Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 
 ## Why an ADE (Agentic Development Environment)?
 
-Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (51 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **ACP Visual GUI ⇄ PTY Terminal** switching (51 ACP-capable agents), **multi-agent collaboration & Fleet Workbench**, **persistent Bots & 9 IM channels**, **Git Worktree & 6-backend sandbox isolation**, **standalone CLI/daemon**, and **end-to-end encrypted mobile & cloud desktop control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 
 | Pillar | What Octopus Gives You |
 | --- | --- |
-| **Native Performance** | Built on .NET 11, Avalonia 12, and NativeAOT across macOS, Windows, and Linux — fast startup, low memory usage, no browser runtime. |
-| **64 Agents · Dual Mode** | Auto-detects 64 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (51 agents supported) with multi-account isolation. |
-| **Zero-Knowledge Remote** | Pick up work from another computer or the Android companion app over LAN, official encrypted relay, or self-hosted server — keys never leave your device. |
-| **Extensible & Transparent** | Sandboxed JavaScript plugin engine (`Jaunt`) with explicit permission grants, built-in 92-day usage & cost billing, and ECDSA-signed updates. |
+| **Native AwAUI + NativeAOT** | Built on **.NET 11**, **AwAUI**, **AwAUI.Arc**, and **NativeAOT** across macOS, Windows, Linux, Android, iOS, and HarmonyOS NEXT — GPU-accelerated native rendering, fast startup, low memory, zero Electron or browser runtime overhead. |
+| **64 Agents · Dual Mode** | Auto-detects 64 coding agent CLIs; **51 agents** run in the rich **ACP Visual GUI** (default on fresh installs) with instant switch to real PTY terminals and isolated multi-account support. |
+| **Collab, Fleet & Sandboxes** | Parallelize work with Git Worktrees, 6 sandbox backends (Docker, Podman, Apple Container, Remote Docker, OpenSandbox, Cloud), cross-device `@` delegation, and a visual **Fleet Workbench**. |
+| **Bots, IM Channels & Schedules** | Run persistent Bots with memory, schedules, and cross-host delegation — bridged natively to Feishu/Lark, DingTalk, WeCom, WeChat ClawBot, QQ Bot, Telegram, Discord, Slack, and Local Bridge. |
+| **Zero-Knowledge Remote & CLI** | Control desktops, cloud hosts, and hardware-accelerated **Cloud Desktops** from another computer, phone, or the headless `octopus` CLI/daemon over LAN, official encrypted relay, or self-hosted server. |
 
 ---
 
 ## Features
 
 ### Project-Centric Workbench
-- **Projects & Groups**: Group terminals, coding agents, and open files under each project; switching projects keeps background sessions running. Customize project tiles with Lucide icons, pixel icons, or your own images, and reorder via drag-and-drop.
+- **Projects & Groups**: Organize terminals, coding agents, and open files per project; switching projects keeps background sessions alive. Customize project tiles with Lucide icons, pixel icons, or custom images, and drag-and-drop to reorder projects and sessions.
 - **Shared Group Directories**: Enable *Merge Working Directories* on a project group to automatically pass sibling local project folders to agents that support additional directories.
-- **Split Layouts & Branch Workspaces**: Drag tabs into horizontal or vertical split panes saved per project. Spin up **Git Worktree** branch workspaces so multiple agents can edit isolated branches in parallel without conflicts.
-- **Collab Delegation** uses verified source snapshots for isolated local worktrees. Independent judges require known, distinct model vendors. Set the actual vendor for a single-vendor route under **Settings → Providers → Advanced**. Verified artifact reads with `read_delegated_artifact` are available on macOS arm64/x64 and Linux x64. Windows and other Linux architectures return `artifact_unavailable`.
-- **Refined Desktop Experience**: Switch between **Compact** and **Comfortable** UI density, light/dark themes, and English / Simplified Chinese UI. Supports system tray / menu bar residency, automatic session & open-tab restore on startup, and crash resilience with logs stored under `~/.octopus/logs/`.
+- **Flexible Dock, Split Panes & Detached Windows**: Split tabs horizontally or vertically with per-project saved layouts, scrollable tab overflow with an **All Tabs** quick filter, inline tab rename, and pop-out **detached floating session windows** that stay synced with the sidebar.
+- **Git Worktree Branch Workspaces**: Spin up isolated branch workspaces so multiple agents edit separate branches concurrently without file conflicts, complete with workspace health inspection and cleanup prompts.
+- **Native Desktop Polish**: Built with `AwAUI` and `AwAUI.Arc` supporting **Compact** and **Comfortable** density, light/dark themes, OS-native window glass (macOS Vibrancy, Windows Acrylic/Mica), English / Simplified Chinese UI, system tray / menu bar residency with live activity status, startup session/tab restore, one-click import from **Orca** or **T3 Code**, and crash resilience under `~/.octopus/logs/`.
 
 ### 64 Built-in AI Coding Agents & ACP Visual GUI
-- **Dual-Mode Workflow (Terminal ⇄ ACP GUI)**:
-  - Run any agent in a native terminal, or switch to the **ACP (Agent Client Protocol)** visual interface (supported by **51 of 64** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration).
-  - Features a unified work timeline and docked activity tray, interactive permission approval cards and form prompts, collapsible tool calls and inline code diffs, queued prompts with **Immediate Send**, bundled model/provider brand icons, third-party API model discovery, and one-click **Continue in Terminal** handoff.
-- **Multi-Account & Session Lifecycle**:
-  - Manage multiple subscription accounts per agent with isolated config directories (concurrent across projects/tabs) or keychain credential snapshots. Bind default accounts per project or pick one at launch.
-  - Browse, resume by ID, copy across accounts, or hand off session histories between agents in the Explorer's **Sessions** tab.
-- **Live Telemetry & Background Tracking**:
-  - Tracks active background workflows and async subagents across turn pauses, showing real-time running indicators and wait-for-reply notifications via hooks and the bundled `octopus-signal` local IPC forwarder.
-  - Automatic system proxy injection (`HTTP_PROXY` / `HTTPS_PROXY`) for CLI and ACP child processes without overriding explicit user proxy variables.
+- **Dual-Mode Workflow (ACP GUI ⇄ Terminal)**:
+  - Supported agents open directly in the **ACP (Agent Client Protocol)** visual interface by default (**51 of 64** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration), with one-click **Continue in Terminal** handoff at any point.
+  - Includes a unified work timeline and docked activity tray, **Prompt TOC** overlay for jumping across user turns, streaming text entrance animations, interactive permission approval cards (scoped per agent) and form prompts, collapsible tool calls with inline code diffs and zoomable image results, **Prompt Enhancer** with one-click undo, quote cards & side quests, queued prompts with **Immediate Send**, bundled model/provider icons, third-party API model discovery, `octopus://provider/import` (OPIP v1) deep-link import, and **desktop voice input** (OS native, OpenAI Whisper, Deepgram, Azure Speech).
+- **Custom Agents, Skills & Multi-Account Isolation**:
+  - Configure project-level and user-level custom Agent / Skill directories (compatible with `.claude/agents`, `.github/agents`, `~/.copilot/agents`, etc.).
+  - Manage multiple subscription accounts per agent via isolated config directories (concurrent across projects/tabs) or keychain snapshots, bind default accounts per project, and check/upgrade agent CLIs from settings.
+- **Session Lifecycle, Telemetry & Idle Reclamation**:
+  - Browse, resume by ID, fork from any turn, regenerate replies, copy across accounts, hand off histories between agents, or export full conversations (Markdown / JSON / HTML with automatic secret and home-directory redaction).
+  - Tracks background workflows and async subagents across turn pauses via agent hooks and the bundled tiny `octopus-signal` local IPC forwarder, automatically reaps idle ACP child processes on configurable schedules, and injects system proxy settings (`HTTP_PROXY` / `HTTPS_PROXY`) without overriding explicit user variables.
 
 <details>
 <summary><strong>View all 64 built-in coding agents (32 Native ACP · 19 ACP Adapter · 13 Terminal CLI)</strong></summary>
@@ -70,7 +72,7 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 | Doubao CLI | Factory Droid | Gemini CLI | GitHub Copilot CLI |
 | Goose | Grok CLI | Hermes Agent | IBM Bob |
 | Junie | Kilo Code | Kimi Code CLI | Kiro |
-| MiniMax Code | MiMo Code | Muse Code | omp |
+| MiMo Code | MiniMax Code | Muse Code | omp |
 | OpenCode | OpenHands CLI | Qoder CLI | Qoder CLI CN |
 | Qwen Code | rpi | Stakpak | VT Code |
 
@@ -93,61 +95,91 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 | Letta Code | Nanocoder | OpenClaw | Trae Agent |
 | Warp Oz CLI | | | |
 
-> You can also add custom agents or override launch commands, arguments, and environment variables in **Settings → Agents**.
+> You can also define custom agents or override launch commands, arguments, and environment variables in **Settings → Agents**.
 
 </details>
 
-### High-Performance Native Terminal
-- Powered by `MiniPty` and `TKCode.Arc.Terminal` with synchronized output (`RenderHold`) to reduce tearing and flicker.
-- Supports scrollback scrollbar (configurable up to 100,000 lines), clickable **OSC 8 hyperlinks** with URL preview, `Ctrl` / `Cmd` + click on existing file paths (including `:line:col`) to open directly in the workspace viewer, clipboard image paste (auto-saved to a temporary PNG path), Kitty extended keyboard protocol, full IME / CJK input, and platform-native shortcuts.
+### Multi-Agent Collaboration & Fleet Workbench
+- **Cross-Project & Cross-Device Collab (`octopus-collab`)**:
+  - Mention active sessions, agents, or authorized remote devices with `@` across projects and machines.
+  - Headless MCP collaboration tools (`delegate_task`, `await_events`, `workspace_status`, `fetch_workspace`, `remove_workspace`, `list_peers`, `reply_thread`) support **shared**, **isolated Git worktree** (built from verified source snapshots), and **read-only (plan)** isolation modes.
+  - Delegated child sessions nest beneath their parent in the sidebar (and mobile), display live cross-device progress, and fetch completed remote commits back to local `octopus/device/…` branches without auto-merging.
+  - Independent judges require known, distinct model vendors (configure the actual vendor for a single-vendor route under **Settings → Providers → Advanced**). Verified artifact reads with `read_delegated_artifact` are available on macOS arm64/x64 and Linux x64; Windows and other Linux architectures return `artifact_unavailable`.
+- **Fleet Workbench**:
+  - Interactive zoomable canvas showing your connected computers and cloud hosts, live tasks, and running sessions in one place.
+  - Dispatch tasks across machines, manage any connected device from its right-click menu, and customize visual room looks and avatars (validated with `octopus assets check`).
 
-### Files, Viewers & Git Integration
-- **Lazy-Loaded Explorer Panel**: Stays completely idle when closed; loads on demand with colored VS Code-style file icons, full file-tree CRUD (move to Trash where supported), and fast global filename search.
-- **Built-In Viewers**: Syntax-highlighted code viewer, side-by-side **Markdown editor & live preview with native Mermaid diagram rendering** (no browser needed), image viewer (including SVG and animated formats), and syntax-highlighted Diff viewer.
-- **Git Workflow**: Inspect changes, stage/unstage hunks or files, commit with raw Git error reporting, browse branches and commit diffs, and manage Git Worktrees directly from the right panel.
+### Bots, IM Channels & Scheduled Automation
+- **Persistent Bots & Bot Groups**: Create long-lived Bots with `SOUL.md` / `MEMORY.md`, per-bot agent, provider & default model overrides, authorized project roots, multi-bot group coordination, cross-host delegation with audit logs, and an embedded **Cloud Desktop** tab for cloud bots (including browser login handoff).
+- **9 Built-in IM Channel Bridges**: Connect Bots directly to **Feishu / Lark** (CardKit 2.0 streaming), **DingTalk** (Stream Mode AI Card), **WeCom Intelligent Bot**, **WeChat ClawBot**, **QQ Bot**, **Telegram**, **Discord**, **Slack** (Socket Mode & Block Kit approvals), or a **Local Bridge** (`ws://127.0.0.1`) for custom Node/Python/Go adapters.
+- **Project Scheduled Tasks**: Schedule recurring agent jobs per project (`ProjectScheduler` / `octopus schedule`) with run history, pause/resume controls, and usage budget circuit breakers.
+
+### Multi-Backend Sandboxes
+- Isolate agent terminals and ACP runs across **6 sandbox backends**: **Docker**, **Podman**, **Apple Container** (macOS), **Remote Docker**, **OpenSandbox**, and **Octopus Cloud**.
+- Supports **1:1 per-worktree container binding**, **DevContainer** configuration import, egress proxy & security guardrails, and an official multi-arch base image (`ghcr.io/aidotnet/octopus-sandbox` for `linux/amd64` and `linux/arm64`).
+
+### High-Performance Native Terminal
+- Built on `MiniPty` and `AwAUI.Arc.Terminal` (`Octopus.Terminal.AwAUI`) with synchronized rendering, live theme switching (including DEC 2031 notifications), **command blocks**, and **inline images**.
+- Supports scrollback up to 100,000 lines, clickable **OSC 8 hyperlinks**, `Ctrl` / `Cmd` + click on local file paths (including `:line:col`) to open in the workspace editor, clipboard image paste (auto-saved to a temporary PNG path), Kitty extended keyboard protocol, full IME / CJK input, and platform-native shortcuts.
+
+### Files, Code Editor, Viewers & Git Integration
+- **Lazy-Loaded Explorer**: Zero background overhead when closed; loads on demand with colored VS Code-style file icons, full file-tree CRUD (move to Trash where supported), drag-and-drop into agent prompts, and fast workspace-wide filename search.
+- **Code Editor & Built-In Viewers**: Syntax-highlighted editor with **LSP** navigation (`AwAUI.Arc.Editor.Controls.Lsp`), inline AI edit & diff review, built-in **`octopus.git-gutter`** live gutter bars, side-by-side **Markdown editor & live preview with native Mermaid diagrams and RaTeX math**, native **Web / HTML Preview** (`AwAUI.WebView`), image/SVG/animated viewer, and Diff viewer.
+- **Multi-Repo Git & Branch Graph**: Auto-detects multiple Git repositories in one workspace; inspect changes, stage/unstage files or individual hunks, commit/amend with raw Git output, browse commit diffs on a **real-lane Git Branch Graph**, and manage Git Worktrees.
 
 ### SSH Hosts & Port Forwarding Tunnels
-- **SSH Config Manager**: Add, edit, delete, and test connections directly against `~/.ssh/config` (supports **SSH**, **Mosh**, and **Telnet**, including Unicode / non-ASCII host aliases via isolated generated wrappers).
-- **Remote Workspace & Tunnels**: SSH projects include an interactive remote terminal, remote directory browser & file tree, cross-machine file copy, and a visual **Tunnels** tab for **Local (`-L`)** and **Remote (`-R`)** port forwarding with start/stop controls and live logs.
+- **SSH Config Manager**: Add, edit, delete, and test connections directly against `~/.ssh/config` (supports **SSH**, **Mosh**, and **Telnet**, key or password auth, and Unicode host aliases).
+- **Remote Workspace & Tunnels**: SSH projects include an interactive remote terminal, remote directory browser & file tree with active refresh and change-driven auto-refresh, cross-machine file copy, and visual **Local (`-L`) / Remote (`-R`)** port forwarding tunnels with live logs.
 
-### Remote Access, Mobile Companion & End-to-End Security
-Control your desktop projects, terminals, and ACP agents from another computer or your phone — no account required for local desktop use or LAN direct pairing.
+### Remote Access, Cloud Desktop & Mobile Companions
+No account is required for local desktop use or LAN direct pairing. Sign in to connect across networks via the official encrypted relay or your own self-hosted server.
 
 | Mode | Account Needed | How It Works |
 | --- | --- | --- |
-| **LAN Direct** | No | Pair directly on the same network via 6-digit verification code or pairing link; all traffic is encrypted end to end. |
-| **Official Relay (`octoterm.si`)** | Yes | Sign in on your devices to view online/offline hosts under your account and connect across networks through a zero-knowledge ciphertext relay. |
+| **LAN Direct** | No | Pair on the same network via 6-digit code, QR code, or pairing link; all traffic is encrypted end to end. |
+| **Official Relay (`octoterm.si`)** | Yes | Sign in to see online/offline hosts and cloud machines under your account and connect across networks through a zero-knowledge ciphertext relay. |
 | **Self-Hosted Server** | Custom | Deploy your own Octopus Server and point clients to its URL at sign-in — identical end-to-end encryption guarantees. |
 
-In **Settings → Remote hosts**, enable **Prefer direct LAN connections** for a paired desktop. Octopus verifies the host on the same private IPv4 subnet over Wi-Fi or Ethernet and falls back to your configured connection if needed. For the first connection, it needs a saved address or a working route to learn one.
+Enable **Prefer direct LAN connections** per paired desktop under **Settings → Remote hosts**: Octopus verifies the host on the same private IPv4 subnet over Wi-Fi or Ethernet and falls back smoothly to the relay route whenever needed.
 
-- **Zero-Knowledge End-to-End Encryption**: Every device generates a local **ECDSA P-256** identity key (private keys never leave the device). Sessions negotiate ephemeral **ECDH P-256** keys with **HKDF-SHA256** and encrypt all frames with **AES-256-GCM**. The relay only forwards opaque ciphertext.
-- **Device Access Password**: Signed-in desktop hosts generate an 8-character access password stored in the OS keychain (or customizable). Another device under the same account authorizes once via end-to-end **PBKDF2-SHA256 + HMAC-SHA256** proof — the password is never sent to or stored by the relay, and any paired device can be revoked immediately.
-- **Mobile Companion (`Octopus.Mobile`)**: Touch-first app built with `TKCode.Arc.Mobile` featuring remote **ACP GUI conversations** with a unified work area and sliding live ticker, remote interactive terminals, remote file browser, Git changes & Diff viewer, project search, activity filters, workspace grouping, image upload, and Android in-app updates.
+- **Zero-Knowledge End-to-End Encryption**: Every device generates a local **ECDSA P-256** identity key (private keys never leave the device). Sessions negotiate ephemeral **ECDH P-256** keys with **HKDF-SHA256** and encrypt all frames with **AES-256-GCM**. Device access passwords are authorized once via end-to-end **PBKDF2-SHA256 + HMAC-SHA256** proof and never touch the relay.
+- **Native Cloud Desktop (`Octopus.RemoteDesktop.AwAUI`)**: View and interact with cloud host desktops directly inside desktop and mobile apps over Octopus's **ODP (Octopus Desktop Protocol)** or RFB/VNC — accelerated with platform-native **H.264 hardware decoding** (VideoToolbox on macOS, Media Foundation on Windows, MediaCodec on Android, AVCodec on HarmonyOS, plus FFmpeg fallback).
+- **Mobile Companions (`Android`, `iOS`, `HarmonyOS NEXT`)**: Built with **AwAUI** and **`AwAUI.Arc.Mobile`** featuring remote **ACP GUI conversations** (full composer, `@` mentions, attachments, approvals, fork/regenerate, subagents), remote terminals, remote file browser & editor, Git Diff viewer, Bots, Teams, Cloud Desktop, voice input, offline QR pairing, Android in-app updates, and iOS Metal GPU rendering with Dynamic Island Live Activity.
 
-### Plugins, Usage Billing & Signed Updates
-- **Sandboxed JS Plugins**: Directory-packaged plugins run inside the standalone **`Jaunt`** JavaScript engine with declarative manifests and explicit per-capability permission grants (agent signals/probes, scoped file reads, allowlisted hosts, keychain secrets).
-- **Built-In Usage & Billing (`octopus.agent-usage`)**: Aggregates multi-account subscription windows (Claude Code, Codex, Antigravity CLI, Copilot, Grok, Cursor, OpenCode) and API provider balances, retains **92 days** of local token/cost history, sends threshold alerts, and exports printable **HTML receipts** or **CSV** breakdowns.
-- **Signed Auto-Updates**: Update manifests (`update.json`) are verified against pinned **ECDSA P-256** public keys alongside package size and **SHA-256** checksums. Supports Stable / Preview channel switching and Markdown release notes preview.
+### Headless CLI, Daemon & Cloud Host
+- **`octopus` CLI (`Octopus.Cli`)**: Standalone NativeAOT binary for running a headless remote host (`octopus daemon`, `octopus service install`), attaching local TTYs or executing commands on remote/cloud hosts (`octopus attach`, `octopus exec`), managing cloud machines and teams (`octopus cloud`, `octopus team`), scheduling tasks (`octopus schedule`), importing workspaces (`octopus import`), running diagnostics (`octopus doctor`), and applying signed CLI updates (`octopus update`).
+- **`octopus-host` (`Octopus.Host`)**: Headless cloud container runtime (`ghcr.io/aidotnet/octopus-cloud-host`) powering cloud workspaces, cloud bots, cloud browser handoff, and ODP/VNC Cloud Desktops.
+
+### Plugin Ecosystem, Usage Billing & Signed Updates
+- **Sandboxed JS Plugins (`Jaunt`)**: Directory-packaged plugins run inside the standalone **`Jaunt`** JavaScript engine (plugin API v2.8+) with declarative manifests, explicit permission grants, rich AwAUI UI components (panels, tabs, tables, charts, Markdown, trees, dialogs), Composer/Timeline/Sidebar/LSP hooks, opt-in resumable SQLite lifecycle events, and a bundled `octopus-plugin` authoring skill.
+- **12 Built-In Plugins**:
+  - **`octopus.agent-usage`**: Aggregates multi-account subscription windows (Claude Code, Codex, Antigravity CLI, Copilot, Grok, Cursor, OpenCode) and API balances, retains **92 days** of local token/cost history, triggers budget alerts, and exports printable **HTML receipts** or **CSV** breakdowns.
+  - **`octopus.session-telemetry`**: Shows live tokens/sec (TPS), prompt cache hit rate, token breakdown bar, and context window occupancy in the status bar.
+  - **`octopus.git-gutter`**: Live Git diff bars in the code editor gutter with inline hunk preview, revert, single-hunk staging, and keyboard navigation.
+  - **9 Bot IM Channel Plugins**: Feishu, DingTalk, WeCom, WeChat ClawBot, QQ Bot, Telegram, Discord, Slack, and Local Bridge.
+- **ECDSA-Signed Auto-Updates**: Update manifests (`update.json`) are verified against pinned **ECDSA P-256** public keys alongside package sizes and **SHA-256** checksums, with Stable / Preview channel switching.
 
 ---
 
 ## Download & Installation
 
-Download installers for your platform from [GitHub Releases](https://github.com/AIDotNet/Octopus/releases) or [octoterm.si](https://octoterm.si/en). All desktop builds are NativeAOT compiled binaries.
+Download installers and binaries from [GitHub Releases](https://github.com/AIDotNet/Octopus/releases) or [octoterm.si](https://octoterm.si/en). All desktop, CLI, and HarmonyOS releases are NativeAOT compiled.
 
 | Platform | Artifacts | Requirements & Notes |
 | --- | --- | --- |
-| **macOS** | `Octopus-<ver>-osx-arm64.dmg`<br>`Octopus-<ver>-osx-x64.dmg` | **macOS 13+** (Apple Silicon & Intel). Drag into Applications. Matching `.zip` packages are published for auto-updates. Before uninstalling, optionally run `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` to remove external agent hooks. |
-| **Windows** | `Octopus-<ver>-win-x64-setup.exe`<br>`Octopus-<ver>-win-x64.zip` | **Windows 10/11 (64-bit)**. Inno Setup installer supports custom install paths and per-user / all-users install, and automatically cleans up external agent hooks on uninstall. Portable `.zip` also provided. |
-| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-arm64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` / `Octopus-<ver>-linux-arm64.tar.gz` | **Linux x64 / ARM64**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and includes `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. |
-| **Android** | `Octopus-<ver>-android.apk` | **Android 7.0+ (API 24+)**. Official release APKs are release-signed, included in `update.json`, and support in-place upgrades and in-app updates. *(Custom/fork builds without signing secrets produce `*-android-debug.apk`.)* |
+| **macOS** | `Octopus-<ver>-osx-arm64.dmg`<br>`Octopus-<ver>-osx-x64.dmg` | **macOS 13+** (Apple Silicon & Intel), signed & notarized. Drag into Applications. Matching `.zip` packages power auto-updates. Optionally run `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` before uninstalling. |
+| **Windows** | `Octopus-<ver>-win-x64-setup.exe`<br>`Octopus-<ver>-win-x64.zip` | **Windows 10/11 (64-bit)**, Authenticode signed. Inno Setup installer supports custom directories, per-user/all-users install, and automatic hook cleanup on uninstall. Portable `.zip` also provided. |
+| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-arm64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64 (glibc 2.28+)**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and ships `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. |
+| **Android** | `Octopus-<ver>-android.apk` | **Android 7.0+ (API 24+)**, release-signed, included in `update.json` for in-place and in-app updates. *(Unsigned dry-run builds produce `*-android-debug.apk`.)* |
+| **HarmonyOS NEXT** | `Octopus-<ver>-ohos-arm64.hap` | **HarmonyOS NEXT (arm64-v8a)**, built natively on `AwAUI.HarmonyOS` (`libAwAUIApp.so`). |
+| **Octopus CLI** | `Octopus-Cli-<ver>-osx-{arm64,x64}.tar.gz`<br>`Octopus-Cli-<ver>-linux-{x64,arm64}.tar.gz`<br>`Octopus-Cli-<ver>-win-{x64,arm64}.zip` | Standalone headless CLI & daemon (`octopus`) with signed self-updates (`octopus update`). |
 
-> **iOS**: Source code for iPhone (`iOS 15+`, NativeAOT device builds) is included in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx); App Store release is not yet published.
+> **iOS**: Source code for iPhone (`iOS 15+`, NativeAOT + Metal GPU + Dynamic Island Live Activity) is in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx); App Store release is not yet published.
+> **Container Images**: Official multi-arch images are published to GHCR at `ghcr.io/aidotnet/octopus-sandbox` and `ghcr.io/aidotnet/octopus-cloud-host`.
 
 ### Data, Cache & Crash Logs
 
-Desktop app data is stored uniformly under `.octopus` in your home directory (existing installations automatically migrate once from legacy OS config paths on first launch):
+Desktop and CLI data are stored uniformly under `.octopus` in your home directory (legacy OS config paths migrate automatically once on first launch):
 
 | Platform | App Data & Crash Logs | Disposable Cache |
 | --- | --- | --- |
@@ -160,41 +192,27 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 ## Terminal Tips & Platform Notes
 
 <details>
-<summary><strong>Shortcuts, Scrollback, File Links, Windows &amp; Linux Platform Details</strong></summary>
+<summary><strong>Shortcuts, Scrollback, File Links &amp; Platform Details</strong></summary>
 
 ### Terminal Shortcuts & Interactions
-- **Scrollback Navigation**: A scrollbar appears automatically when scrollback history exists. Use mouse wheel, `Shift+PageUp` / `Shift+PageDown`, or `Shift+Home` / `Shift+End`. When an app/agent enables mouse reporting, normal wheel events go to the app — hold `Shift` while scrolling to inspect terminal history. Alternate-screen apps (`vim`, `less`) manage their own scrolling.
-- **Hyperlinks & File Jumps**: Click OSC 8 links directly (hover reveals the real URL). Hold `Ctrl` (`Cmd` on macOS) and hover over existing file paths (including `:line:col`) to open files in a workspace tab or reveal folders in the file manager *(local terminals only)*.
+- **Scrollback Navigation**: A scrollbar appears automatically when scrollback history exists. Use mouse wheel, `Shift+PageUp` / `Shift+PageDown`, or `Shift+Home` / `Shift+End`. When an app/agent enables mouse reporting, hold `Shift` while scrolling to inspect terminal history. Alternate-screen apps (`vim`, `less`) manage their own scrolling.
+- **Hyperlinks & File Jumps**: Click OSC 8 links directly (hover previews the target URL). Hold `Ctrl` (`Cmd` on macOS) and click existing file paths (including `:line:col`) to open files in a workspace tab or reveal folders in the file manager *(local terminals only)*.
 - **Editing, Copy/Paste & Images**:
   - `Shift+Enter` and `Ctrl+J` insert newlines without submitting in CLI agents.
-  - Pasting when the clipboard contains only an image saves a temporary PNG and pastes its path (auto-cleaned after 24h).
+  - Pasting a clipboard image saves a temporary PNG and pastes its path (auto-cleaned after 24h).
   - **macOS**: Native line editing (`Cmd+←/→`, `Cmd+Backspace`, `Option+←/→`) in normal mode without interfering with fullscreen or Kitty-protocol apps.
-  - **Windows / Linux**: `Ctrl+C` copies when text is selected and sends interrupt (`SIGINT`) when no selection is active; right-click copies selection or pastes when unselected; `Shift+Insert` pastes on all platforms, and plain `Ctrl+V` pastes on Windows.
+  - **Windows / Linux**: `Ctrl+C` copies when text is selected and sends `SIGINT` when unselected; right-click copies selection or pastes when unselected; `Shift+Insert` pastes everywhere, and plain `Ctrl+V` pastes on Windows.
 
 ### Windows Platform Notes
-- Uses native **Windows ConPTY** — no Bash or WSL required. Automatically selects the default shell in priority order: **PowerShell 7 → Windows PowerShell → cmd** (or pick any installed shell such as Git Bash in **Settings → Terminal**).
+- Uses native **Windows ConPTY** (bundled modern `Microsoft.Windows.Console.ConPTY`) — no Bash or WSL required. Defaults to **PowerShell 7 → Windows PowerShell → cmd** (or select Git Bash and other installed shells in **Settings → Terminal**).
 - Merges the latest user and system registry `PATH` on terminal launch so newly installed CLIs work immediately without restarting Octopus.
-- Probes npm/package-manager `.cmd` / `.bat` agent shims via `cmd.exe` with output capture and timeout protection, and resolves Windows batch shims for native ACP adapters.
-- Follows ConPTY console session lifetime (without forcing children into a Job Object) for Microsoft Store PowerShell compatibility — closing a terminal ends the console session without killing detached GUI apps.
+- Resolves npm/package-manager `.cmd` / `.bat` agent shims safely with output capture and timeout protection.
+- Follows ConPTY console session lifetime for Microsoft Store PowerShell compatibility without killing detached GUI apps when a terminal closes.
 
-### Linux Platform Notes
-- Runs on Avalonia's X11 backend (via XWayland on Wayland desktops such as KDE Plasma 6 / Kubuntu 26). By default Octopus prioritizes **EGL → GLX → Software**, enables EGL partial presentation (`UsePartialPresentation`), and enables MIT-SHM (`UseXShmFramebuffer`) and retained framebuffers (`UseRetainedFramebuffer`) so CPU fallback stays responsive. When `LIBGL_ALWAYS_SOFTWARE=1` is set, Octopus skips EGL/GLX and uses `Software` + MIT-SHM directly.
-- If you experience lag, stuttering, or frame-pacing issues on specific GPU drivers, hybrid graphics, fractional scaling, or Wayland/XWayland compositors, you can override the rendering behavior via environment variables:
-  ```bash
-  # Switch rendering backend priority (supports comma-separated lists; software fallback is always kept)
-  OCTOPUS_LINUX_RENDERER=egl octopus       # default (egl -> glx -> software)
-  OCTOPUS_LINUX_RENDERER=vulkan octopus    # try Vulkan
-  OCTOPUS_LINUX_RENDERER=glx octopus       # try GLX
-  OCTOPUS_LINUX_RENDERER=software octopus  # force CPU rendering with MIT-SHM
-
-  # Disable EGL partial presentation or MIT-SHM if a driver/compositor misbehaves
-  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
-  OCTOPUS_LINUX_XSHM=0 octopus
-
-  # Isolate IME (e.g. fcitx5 / IBus) when diagnosing typing lag
-  AVALONIA_IM_MODULE=none octopus
-  ```
-- Startup logs in `~/.octopus/logs/startup-*.log` automatically record Linux display/IME environment variables, effective X11 rendering options, compositor GPU interop availability, and window scaling/transparency to aid troubleshooting.
+### Linux & Mobile Platform Notes
+- **Linux**: Built on `AwAUI.Desktop.Linux` and compiled against **glibc 2.28** (AlmaLinux 8) for wide distro compatibility across x64 and ARM64. Frameless windows include native edge-resize hit testing on compositors without server-side borders. Startup and crash diagnostics are written to `~/.octopus/logs/`.
+- **Android**: Automatically probes `GL_RENDERER` at launch — real GPUs (Adreno, Mali, Immortalis, etc.) use OpenGL ES 3 hardware acceleration, while software emulators (SwiftShader / llvmpipe) automatically switch to partial-raster software rendering to stay responsive. Override manually with `AWAUI_RENDERER` if needed.
+- **iOS & HarmonyOS NEXT**: iOS uses `AwAUI.Rhi.Metal` hardware rendering (with automatic software fallback); HarmonyOS NEXT compiles directly via `AwAUI.HarmonyOS` to NativeAOT `libAwAUIApp.so`.
 
 </details>
 
@@ -203,70 +221,91 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 ## Development & Architecture
 
 ### Prerequisites
-- **.NET 11 SDK** (exact version pinned in [`global.json`](global.json)); macOS 13+ supported.
-- Optional: `android` / `ios` .NET workloads for building mobile heads in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx).
+- **.NET 11 SDK** (pinned in [`global.json`](global.json)); macOS 13+, Windows 10/11, or Linux (glibc 2.28+).
+- Optional: `android` / `ios` .NET workloads (or OpenHarmony Command Line Tools / DevEco Studio) for building mobile heads in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx).
 
 ### Quick Start
 
 ```bash
-# Run the desktop application
+# Run the desktop application (AwAUI)
 dotnet run --project src/Octopus.App
 
 # Run the mobile companion desktop preview shell
 dotnet run --project src/Octopus.Mobile.Desktop
 
-# Build and run all tests
+# Run the headless CLI
+dotnet run --project src/Octopus.Cli -- --help
+
+# Build and verify formatting
 dotnet build Octopus.slnx
-dotnet test Octopus.slnx
+dotnet format whitespace Octopus.slnx --verify-no-changes
+
+# Run tests (use the chunked runner for Octopus.App.Tests)
+dotnet test tests/Octopus.Agents.Tests
+tools/run-app-tests.sh -c Release
 ```
+
+> **Tip**: Run `Octopus.App.Tests` via `tools/run-app-tests.sh` rather than a bare `dotnet test` — it chunks headless AwAUI UI test classes across parallel processes for fast, isolated execution.
 
 ### Project Structure
 
 ```text
 src/
 ├── Octopus.Core                              Domain models, settings & service endpoints
-├── Octopus.Storage                           Local persistence (projects.json, settings.json, etc.)
+├── Octopus.Storage                           JSON & SQLite persistence, config backup
 ├── Octopus.Platform(.MacOS/.Linux/.Windows)  Shell discovery, env, paths, OS keychain & migration
-├── Octopus.Terminal(.MiniPty/.Avalonia)      PTY abstractions, MiniPty backend & Avalonia control
+├── Octopus.Localization.Generator            Compile-time Roslyn source generator for .xlf resources
+├── Octopus.Terminal(.MiniPty/.AwAUI)         PTY abstractions, MiniPty backend & AwAUI terminal control
 ├── Octopus.Agents                            64 built-in agent definitions, scanner, accounts, sessions & signals
-├── Octopus.Acp                               ACP JSON-RPC runtime, 19 agent dialects & adapter installer
-├── Octopus.SignalForwarder                   Bundled NativeAOT IPC signal forwarder (octopus-signal)
+├── Octopus.Acp                               ACP JSON-RPC runtime, 23 agent dialects & adapter installer
+├── Octopus.SignalForwarder                   Tiny local IPC signal forwarder (octopus-signal)
 ├── Octopus.FileSystem                        File tree, watcher, search & directory browser
-├── Octopus.Git                               Git status, diff, staging, commits & worktrees
+├── Octopus.Git                               Git status, diff, hunk staging, commits, branch graph & worktrees
 ├── Octopus.Ssh                               SSH / Mosh / Telnet config, remote tree & port tunnels
+├── Octopus.Sandbox                           Multi-backend container sandboxes, DevContainer import & egress proxy
 ├── Octopus.Plugins(.Jaunt)                   Plugin manifest, permission model & Jaunt JS runtime
 ├── Octopus.Updates                           ECDSA-signed update manifest verification & updater state machine
 ├── Octopus.Remote(.Host/.Client)             P-256 identity, E2E secure channel, LAN & relay transport
-├── Octopus.App                               Cross-platform Avalonia desktop app & built-in plugins
-└── Octopus.Mobile(.Desktop/.Android/.iOS)    Mobile companion UI & platform heads (Android/iOS in Octopus.Mobile.slnx)
-tests/                                        Module unit tests & headless UI tests
-packaging/                                    macOS plist/entitlements, Windows Inno Setup & Linux installer assets
-tools/                                        Packaging, icon generation, update signing & release helper scripts
+├── Octopus.RemoteDesktop.AwAUI               ODP & RFB/VNC remote desktop control with hardware H.264 decoding
+├── Octopus.Runtime                           UI-free core shared by desktop, CLI & cloud host
+├── Octopus.Cli                               Standalone NativeAOT CLI & background daemon (octopus)
+├── Octopus.Host                              Headless cloud container host (octopus-host)
+├── Octopus.App                               Cross-platform AwAUI desktop app & 12 built-in plugins
+└── Octopus.Mobile(.Desktop/.Android/.iOS/.Ohos)
+                                              Mobile companion UI & platform heads (in Octopus.Mobile.slnx)
+tests/                                        Module unit tests & headless AwAUI UI tests
+deploy/                                       Cloud host & sandbox Dockerfiles and container scripts
+packaging/                                    macOS, Windows (Inno Setup), Linux & HarmonyOS packaging assets
+tools/                                        Packaging, icon generation, signing policy & test scripts
 ```
 
 ### CI, Packaging & Releases
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Push to `main` & PRs | Restores, builds, and runs all tests on Linux, macOS, and Windows. |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Push to `main` & PRs | Format check, public-key verification, Release build, and full test suite on Linux, macOS, and Windows. |
 | [`.github/workflows/mobile.yml`](.github/workflows/mobile.yml) | Mobile/shared path changes | Builds Android Release APK and iOS simulator + unsigned NativeAOT device binaries. |
-| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Tags `vX.Y.Z` / `vX.Y.Z-preview.N` | Builds macOS (arm64/x64), Windows (x64), Linux (x64), and Android APK, signs `update.json`, and publishes GitHub Release & Octopus Server *(manual trigger runs a dry run)*. |
+| [`.github/workflows/release.yml`](.github/workflows/release.yml) | Tags `vX.Y.Z` / `vX.Y.Z-preview.N` | Fail-closed signed release for macOS (arm64/x64), Windows (x64), Linux (x64/arm64), Android APK, HarmonyOS HAP, and Octopus CLI (6 targets), plus signed `update.json` *(manual dispatch runs a dry run)*. |
+| [`.github/workflows/cloud-host.yml`](.github/workflows/cloud-host.yml) | Cloud host / core changes & tags | Builds and publishes `ghcr.io/aidotnet/octopus-cloud-host` images and hot-update bundles. |
+| [`.github/workflows/sandbox-image.yml`](.github/workflows/sandbox-image.yml) | `deploy/sandbox/**` changes & tags | Builds and pushes multi-arch `ghcr.io/aidotnet/octopus-sandbox` (`amd64`/`arm64`). |
 
 ```bash
 # Local packaging scripts
 tools/package-macos.sh osx-arm64 1.0.0 dist
 tools/package-linux.sh 1.0.0 <linux-x64-publish-dir> dist linux-x64
+packaging/awaui/pack-ohos.sh --release --no-install --out-dir dist
 ```
 
 <details>
-<summary><strong>Release Signing Secrets & Maintainer Checklist</strong></summary>
+<summary><strong>Release Signing Secrets &amp; Maintainer Checklist</strong></summary>
 
-- **Fail-closed tag policy**: both stable (`vX.Y.Z`) and preview (`vX.Y.Z-preview.N`) tags publish to users, so the `signing-policy` job requires every platform/update signing credential before any platform job starts. Missing credentials fail by secret name only. `workflow_dispatch` dry runs are not tag publications and may still produce unsigned test packages, as may local packaging commands.
-- **Update Manifest Signing**: `tools/make-update-manifest.py` signs `update.json` with `UPDATE_SIGNING_KEY` (ECDSA P-256 PEM private key generated via `tools/make-update-key.sh`; trusted public keys live in [`src/Octopus.Updates/UpdateEndpoints.cs`](src/Octopus.Updates/UpdateEndpoints.cs)). The publish action fails closed if this key is absent. Setting `OCTOPUS_RELEASE_TOKEN` also syncs the release to Octopus Server (`https://octoterm.si` by default); that token controls mirroring and remains optional.
-- **macOS Signing & Notarization**: Configured via `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`. Unsigned dry-run `.dmg` builds remain ad-hoc signed and unnotarized.
-- **Windows Authenticode**: Configured via `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`. Tag builds sign and verify publish binaries and the Inno installer with `tools/sign-windows.ps1`; these placeholders must be provisioned before the next formal tag.
-- **Android Release Signing**: Configured via `ANDROID_KEYSTORE` (base64 keystore from `tools/make-android-keystore.sh`), `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS`. Unsigned dry runs emit `*-android-debug.apk` and omit Android from `update.json`.
-- **Local policy checks**: `python3 -I tools/check-release-signing-policy.py workflow` statically checks the workflow wiring; `python3 -I tools/test-release-signing-policy.py -v` exercises credential fixtures without accessing secrets.
+- **Fail-Closed Tag Policy**: Both stable (`vX.Y.Z`) and preview (`vX.Y.Z-preview.N`) tags publish to users, so the `signing-policy` job requires every platform/update signing credential before any platform job runs. Missing credentials fail by secret name only. Manual `workflow_dispatch` dry runs and local packaging may still emit unsigned test artifacts.
+- **Update Manifest Signing**: `tools/make-update-manifest.py` signs `update.json` with `UPDATE_SIGNING_KEY` (ECDSA P-256 PEM private key from `tools/make-update-key.sh`; pinned public keys live in [`src/Octopus.Updates/UpdateEndpoints.cs`](src/Octopus.Updates/UpdateEndpoints.cs)). Optional `OCTOPUS_RELEASE_TOKEN` mirrors releases to Octopus Server (`https://octoterm.si`).
+- **macOS Signing & Notarization**: Configured via `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`.
+- **Windows Authenticode**: Configured via `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD`; binaries and Inno installers are signed and verified with `tools/sign-windows.ps1`.
+- **Android Release Signing**: Configured via `ANDROID_KEYSTORE` (from `tools/make-android-keystore.sh`), `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS`.
+- **HarmonyOS HAP Signing**: Configured via `OHOS_KEYSTORE`, `OHOS_KEYSTORE_PASSWORD`, `OHOS_CERTIFICATE`, and `OHOS_PROFILE`.
+- **Local Policy Checks**: Run `python3 -I tools/check-release-signing-policy.py workflow` and `python3 -I tools/test-release-signing-policy.py -v`.
 - **Full Release Procedure**: See [`.agents/skills/publish-release/SKILL.md`](.agents/skills/publish-release/SKILL.md).
 
 </details>
@@ -278,6 +317,12 @@ tools/package-linux.sh 1.0.0 <linux-x64-publish-dir> dist linux-x64
 Scan the QR code below to join the Octopus WeChat group:
 
 <img src="images/wechat.png" alt="Octopus WeChat Group" width="260" />
+
+---
+
+## License
+
+Octopus is open-source software licensed under the [MIT License](LICENSE).
 
 ---
 
