@@ -338,6 +338,8 @@
 
     public AwThemeEffectsState? EffectsState { get; set; }
 
+    public LayoutCustomizerState? LayoutState { get; set; }
+
     [State]
     private int _langVersion;
 
@@ -411,7 +413,7 @@
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
-    private LayoutCustomizerState? EffectiveLayoutState => AwSettingsServices.Resolve<LayoutCustomizerState>(null);
+    private LayoutCustomizerState? EffectiveLayoutState => AwSettingsServices.Resolve(LayoutState);
 
     private IReadOnlyList<SegmentedOption> ThemeModeOptions =>
     [
@@ -848,28 +850,19 @@
         {
             case nameof(ShowActivityBar):
                 ShowActivityBar = visible;
-                if (visible && string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
-                {
-                    SidebarMode = SidebarLayoutModes.Classic;
-                }
-
-                // The theme reads the layout from the settings, so the open window has to change with them.
-                if (EffectiveLayoutState is { } layoutState && layoutState.ShowActivityBar != visible)
-                {
-                    layoutState.ToggleActivityBar();
-                }
-
-                LayoutPreset = WorkbenchLayoutPresets.Custom;
+                EffectiveLayoutState?.SetShowActivityBar(visible);
                 break;
             case nameof(ShowPrimarySidebar):
                 ShowPrimarySidebar = visible;
-                LayoutPreset = WorkbenchLayoutPresets.Custom;
+                EffectiveLayoutState?.SetShowPrimarySidebar(visible);
                 break;
             case nameof(ShowSecondarySidebar):
                 ShowSecondarySidebar = visible;
+                EffectiveLayoutState?.SetShowSecondarySidebar(visible);
                 break;
             case nameof(ShowStatusBar):
                 ShowStatusBar = visible;
+                EffectiveLayoutState?.SetShowStatusBar(visible);
                 break;
         }
 

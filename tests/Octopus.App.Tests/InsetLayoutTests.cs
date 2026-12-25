@@ -361,7 +361,7 @@ public sealed class InsetLayoutTests
     }
 
     [Fact]
-    public void Turning_the_icon_rail_on_in_the_settings_brings_the_classic_sidebar_back()
+    public void Toggling_slot_switches_in_settings_keeps_the_inset_preset_selected_and_preserves_inset_layout()
     {
         // Tall enough to show the whole page without scrolling.
         using var shell = new Workbench(height: 3200);
@@ -369,17 +369,60 @@ public sealed class InsetLayoutTests
         shell.Pump(40);
         shell.Shot("settings");
 
+        Assert.Contains("selected", shell.Need(null, "data-layout-preset", WorkbenchLayoutPresets.Inset).GetAttribute("class"), StringComparison.Ordinal);
+
+        // Checking Activity Bar must not deselect the inset preset or force classic sidebar mode.
         shell.Click(shell.CheckboxLabelled("Activity Bar"));
         shell.Pump(30);
 
         var layout = AwAppHost.Get<ISettingsStore>().Current.Layout;
         Assert.True(layout.ShowActivityBar);
-        Assert.Equal(SidebarLayoutModes.Classic, layout.SidebarMode);
-        Assert.False(shell.Runtime.LayoutState.IsInset);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layout.Preset);
+        Assert.Equal(SidebarLayoutModes.Inset, layout.SidebarMode);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, shell.Runtime.LayoutState.ActivePreset);
+        Assert.True(shell.Runtime.LayoutState.IsInset);
+        Assert.True(shell.Runtime.LayoutState.ShowActivityBar);
+        Assert.Contains("selected", shell.Need(null, "data-layout-preset", WorkbenchLayoutPresets.Inset).GetAttribute("class"), StringComparison.Ordinal);
+
         shell.Runtime.CloseSettings();
         shell.Pump(30);
         Assert.NotNull(shell.Find("octopus-rail"));
-        Assert.Null(shell.Find("octopus-inset-sidebar"));
+        Assert.NotNull(shell.Find("octopus-inset-sidebar"));
+
+        // Toggling all remaining slot switches keeps the inset preset selected and updates live state cleanly.
+        shell.Runtime.OpenSettings("appearance");
+        shell.Pump(40);
+
+        shell.Click(shell.CheckboxLabelled("Activity Bar"));
+        shell.Click(shell.CheckboxLabelled("Primary Sidebar"));
+        shell.Pump(20);
+        layout = AwAppHost.Get<ISettingsStore>().Current.Layout;
+        Assert.False(layout.ShowActivityBar);
+        Assert.False(layout.ShowPrimarySidebar);
+        Assert.False(shell.Runtime.LayoutState.ShowPrimarySidebar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layout.Preset);
+        Assert.Equal(SidebarLayoutModes.Inset, layout.SidebarMode);
+        Assert.Contains("selected", shell.Need(null, "data-layout-preset", WorkbenchLayoutPresets.Inset).GetAttribute("class"), StringComparison.Ordinal);
+
+        shell.Click(shell.CheckboxLabelled("Primary Sidebar"));
+        shell.Click(shell.CheckboxLabelled("Secondary Sidebar"));
+        shell.Click(shell.CheckboxLabelled("Status Bar"));
+        shell.Pump(20);
+        layout = AwAppHost.Get<ISettingsStore>().Current.Layout;
+        Assert.True(layout.ShowPrimarySidebar);
+        Assert.True(AwAppHost.Get<ISettingsStore>().Current.RightPanel.IsOpen);
+        Assert.True(shell.Runtime.LayoutState.ShowSecondarySidebar);
+        Assert.True(layout.ShowStatusBar);
+        Assert.True(shell.Runtime.LayoutState.ShowStatusBar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layout.Preset);
+        Assert.Equal(SidebarLayoutModes.Inset, layout.SidebarMode);
+        Assert.True(shell.Runtime.LayoutState.IsInset);
+        Assert.Contains("selected", shell.Need(null, "data-layout-preset", WorkbenchLayoutPresets.Inset).GetAttribute("class"), StringComparison.Ordinal);
+
+        shell.Runtime.CloseSettings();
+        shell.Pump(30);
+        Assert.Null(shell.Find("octopus-rail"));
+        Assert.NotNull(shell.Find("octopus-inset-sidebar"));
     }
 
     [Fact]

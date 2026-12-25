@@ -1679,8 +1679,7 @@
             ? "octopus-main-card inset flush"
             : IsSidebarHidden ? "octopus-main-card inset alone" : "octopus-main-card inset";
 
-    // The inset sidebar holds what the rail has.
-    private bool ShowActivityBar => !IsInsetLayout && EffectiveLayoutState.ShowActivityBar;
+    private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
 
     // The workbench uses the whole window; only the rail stays, to go back to a project. Without a rail the sidebar has to.
     private bool ShowPrimarySidebar => (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar;
@@ -1762,9 +1761,13 @@
         get
         {
             var left = LeftTrafficLightInset > 0 ? LeftTrafficLightInset : 12.0;
-            return IsInsetLayout
-                ? "position: absolute; bottom: 60px; left: 10px; z-index: 48;"
-                : FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
+            if (IsInsetLayout)
+            {
+                var insetLeft = (ShowActivityBar ? (EffectiveThemeService?.Metrics.ProjectRailWidth ?? 46.0) : 0.0) + 10.0;
+                return FormattableString.Invariant($"position: absolute; bottom: 60px; left: {insetLeft:0.##}px; z-index: 48;");
+            }
+
+            return FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
         }
     }
 

@@ -20,6 +20,7 @@ using Octopus.App.Settings.Remote;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Wallet;
+using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
 using Octopus.Core.Plugins;
@@ -956,6 +957,67 @@ public sealed class SettingsPagesTests
         Assert.Contains("0.31 Credits", usageText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Appearance_slot_switches_keep_inset_preset_selected_and_sync_layout_state()
+    {
+        using var session = AwTestApp.Fresh();
+        var layoutState = new LayoutCustomizerState(session.Settings);
+        layoutState.ApplyPreset(WorkbenchLayoutPresets.Inset);
+
+        var appearance = new AwAppearancePageView
+        {
+            ThemeService = session.ThemeService,
+            Settings = session.Settings,
+            LayoutState = layoutState,
+        };
+        using var handle = session.MountNode(appearance, new Size(920, 3200));
+        session.PumpFrames(4);
+
+        var insetCard = FindByAttribute(handle.Root.RootElement, "data-layout-preset", WorkbenchLayoutPresets.Inset);
+        Assert.NotNull(insetCard);
+        Assert.Contains("selected", insetCard!.GetAttribute("class"), StringComparison.Ordinal);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Activity Bar"));
+        Assert.True(session.Settings.Current.Layout.ShowActivityBar);
+        Assert.True(layoutState.ShowActivityBar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+        Assert.Equal(SidebarLayoutModes.Inset, session.Settings.Current.Layout.SidebarMode);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.True(layoutState.IsInset);
+        insetCard = FindByAttribute(handle.Root.RootElement, "data-layout-preset", WorkbenchLayoutPresets.Inset);
+        Assert.Contains("selected", insetCard!.GetAttribute("class"), StringComparison.Ordinal);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Primary Sidebar"));
+        Assert.False(session.Settings.Current.Layout.ShowPrimarySidebar);
+        Assert.False(layoutState.ShowPrimarySidebar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.True(layoutState.IsInset);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Secondary Sidebar"));
+        Assert.True(session.Settings.Current.RightPanel.IsOpen);
+        Assert.True(layoutState.ShowSecondarySidebar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Status Bar"));
+        Assert.True(session.Settings.Current.Layout.ShowStatusBar);
+        Assert.True(layoutState.ShowStatusBar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+
+        // LayoutCustomizerState direct toggle methods also preserve the active Inset preset.
+        layoutState.ToggleActivityBar();
+        layoutState.TogglePrimarySidebar();
+        layoutState.ToggleSecondarySidebar();
+        layoutState.ToggleStatusBar();
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.Equal(SidebarLayoutModes.Inset, layoutState.SidebarMode);
+        Assert.True(layoutState.IsInset);
+        Assert.False(layoutState.ShowActivityBar);
+        Assert.True(layoutState.ShowPrimarySidebar);
+        Assert.False(layoutState.ShowSecondarySidebar);
+        Assert.False(layoutState.ShowStatusBar);
+    }
+
     private sealed class FakeBillingWalletService : ICoWorkWalletService
     {
         public event EventHandler? Changed;
@@ -1073,6 +1135,46 @@ public sealed class SettingsPagesTests
         }
     }
 
+    private static Element? FindByAttribute(Element root, string name, string value)
+    {
+        if (string.Equals(root.GetAttribute(name), value, StringComparison.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByAttribute(child, name, value) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element FindSlotCheckbox(Element root, string labelPart)
+    {
+        Element? matchedRow = null;
+        Visit(root);
+        Assert.NotNull(matchedRow);
+        return matchedRow!.Children.First();
+
+        void Visit(Element element)
+        {
+            if (string.Equals(element.GetAttribute("class"), "octo-layout-check-row", StringComparison.Ordinal)
+                && element.TextContent.Contains(labelPart, StringComparison.Ordinal))
+            {
+                matchedRow = element;
+            }
+
+            foreach (var child in element.Children)
+            {
+                Visit(child);
+            }
+        }
+    }
+
     private sealed class FakeAgentsScrollScanner : IAgentScanner
     {
         public FakeAgentsScrollScanner(IEnumerable<string> installedIds)
@@ -1151,6 +1253,19 @@ public sealed class SettingsPagesTests
 
         public AgentCommand BuildTerminalCommand(AgentInstallPlan plan, bool elevated) =>
             new(plan.Shell, plan.ShellArguments, new Dictionary<string, string>());
+    }
+
+    private static void ClickElement(AwAUI.Headless.HeadlessWindow window, AwTestSession session, Element element)
+    {
+        var box = element.GetBoundingClientRect();
+        var at = new Point(box.Left + (box.Width / 2), box.Top + (box.Height / 2));
+        var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, at, PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+        var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, at, PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(20));
+        var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, at, PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(30));
+        window.SendPointer(in move);
+        window.SendPointer(in down);
+        window.SendPointer(in up);
+        session.PumpFrames(4);
     }
 
     private static Element? FindByClass(Element root, string className)

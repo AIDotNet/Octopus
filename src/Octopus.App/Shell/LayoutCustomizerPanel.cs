@@ -136,36 +136,57 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         PersistAndNotify();
     }
 
-    public void ToggleActivityBar()
+    public void SetShowActivityBar(bool visible)
     {
-        ShowActivityBar = !ShowActivityBar;
-        if (ShowActivityBar && IsInset)
+        if (ShowActivityBar == visible)
         {
-            SidebarMode = SidebarLayoutModes.Classic;
+            return;
         }
 
-        ActivePreset = WorkbenchLayoutPresets.Custom;
+        ShowActivityBar = visible;
         PersistAndNotify();
     }
 
-    public void TogglePrimarySidebar()
+    public void SetShowPrimarySidebar(bool visible)
     {
-        ShowPrimarySidebar = !ShowPrimarySidebar;
-        ActivePreset = WorkbenchLayoutPresets.Custom;
+        if (ShowPrimarySidebar == visible)
+        {
+            return;
+        }
+
+        ShowPrimarySidebar = visible;
         PersistAndNotify();
     }
 
-    public void ToggleSecondarySidebar()
+    public void SetShowSecondarySidebar(bool visible)
     {
-        ShowSecondarySidebar = !ShowSecondarySidebar;
+        if (ShowSecondarySidebar == visible)
+        {
+            return;
+        }
+
+        ShowSecondarySidebar = visible;
         PersistAndNotify();
     }
 
-    public void ToggleStatusBar()
+    public void SetShowStatusBar(bool visible)
     {
-        ShowStatusBar = !ShowStatusBar;
+        if (ShowStatusBar == visible)
+        {
+            return;
+        }
+
+        ShowStatusBar = visible;
         PersistAndNotify();
     }
+
+    public void ToggleActivityBar() => SetShowActivityBar(!ShowActivityBar);
+
+    public void TogglePrimarySidebar() => SetShowPrimarySidebar(!ShowPrimarySidebar);
+
+    public void ToggleSecondarySidebar() => SetShowSecondarySidebar(!ShowSecondarySidebar);
+
+    public void ToggleStatusBar() => SetShowStatusBar(!ShowStatusBar);
 
     public void ToggleSectionVisibility(string sectionId)
     {
