@@ -74,7 +74,7 @@ public sealed partial class AgentInstaller
                 var result = await RunPackageProbeAsync(tool, arguments, cancellationToken).ConfigureAwait(false);
                 if (!result.Succeeded) return null;
                 using var document = JsonDocument.Parse(result.StandardOutput);
-                return AgentReleaseClient.Newest(AgentReleaseClient.ReadNpm(document.RootElement));
+                return AgentReleaseClient.NewestNpm(document.RootElement);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException)
@@ -124,10 +124,31 @@ public sealed partial class AgentInstaller
     private bool IsUserPrefix(string prefix) => _userPrefix is not null
         && string.Equals(prefix, _userPrefix, _isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    /// <summary>Points an npm command at the user folder. The path may contain spaces, so it is one argument, not text.</summary>
-    private AgentInstallPlan? WithUserPrefix(AgentInstallPlan plan, string command, string[] arguments)
+    private bool IsOwnPrefix(string prefix) => IsUserPrefix(prefix) || _managedNode?.Owns(prefix) == true;
+
+    /// <summary>Whether the Node that would run an agent installed with the npm on <paramref name="path"/> is in <paramref name="range"/>.</summary>
+    private async Task<bool> HasNodeAsync(string range, string? path, CancellationToken cancellationToken)
     {
-        if (_userPrefix is not { } prefix) return null;
+        if (_locator.FindAll("node", path).FirstOrDefault() is not { } node) return false;
+        var result = await RunPackageProbeAsync(node, ["--version"], cancellationToken).ConfigureAwait(false);
+        return result.Succeeded && ManagedNodeRuntime.Satisfies(result.StandardOutput.Trim(), range);
+    }
+
+    /// <summary>The same npm command, run by Octopus' own Node and into its folder. Node itself is downloaded when the plan runs.</summary>
+    private AgentInstallPlan? PlanManagedNodeInstall(
+        string id, AgentInstallHint hint, List<string> words, (string Program, IReadOnlyList<string> Arguments) shell, ManagedNodeRuntime node)
+    {
+        var npm = node.NpmPath;
+        if (_isWindows && npm.AsSpan().IndexOfAny(UnsafeWindowsPathCharacters) >= 0) return null;
+        string[] arguments = [.. Words(WithNpmRegistry(hint, words).Command).Skip(1)];
+        var command = (_isWindows ? '"' + npm + '"' : ShellQuote(npm)) + " " + string.Join(' ', arguments);
+        var plan = new AgentInstallPlan(id, hint, "npm", shell.Program, [.. shell.Arguments, command]) { ToolPath = npm, UsesManagedNode = true };
+        return WithOwnPrefix(plan, command, arguments, AgentUpgradePlanner.Normalize(node.Prefix));
+    }
+
+    /// <summary>Points an npm command at a folder of Octopus. The path may contain spaces, so it is one argument, not text.</summary>
+    private AgentInstallPlan? WithOwnPrefix(AgentInstallPlan plan, string command, string[] arguments, string prefix)
+    {
         if (_isWindows && prefix.AsSpan().IndexOfAny(UnsafeWindowsPathCharacters) >= 0) return null;
         command += " --prefix " + (_isWindows ? '"' + prefix + '"' : ShellQuote(prefix));
         return plan with

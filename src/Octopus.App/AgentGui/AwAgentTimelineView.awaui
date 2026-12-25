@@ -9,7 +9,8 @@
 @using StreamMark.AwAUI.Extensions
 @using StreamMark.AwAUI.Rendering
 
-<div class="aw-agent-timeline"
+<div @ref="_timelineHostRef"
+     class="aw-agent-timeline"
      data-slot="agent-timeline-view"
      data-count="@State.Messages.Count"
      @onpointerup="HandleTimelinePointerUp">
@@ -67,10 +68,10 @@
                        Style="@($"flex: 1; width: 100%; height: 100%; box-sizing: border-box; padding: {StreamPadding};")" />
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(EffectivePendingSelectionQuote))
+    @if (ShowQuoteActions && !string.IsNullOrWhiteSpace(EffectivePendingSelectionQuote))
     {
         <div @key="@("timeline-selection-quote")" class="aw-selection-quote-bar" data-slot="agent-timeline-selection-quote-bar">
-            <div class="aw-selection-quote-pill">
+            <div class="aw-selection-quote-pill" @onpointerdown="HandleQuoteBarPointerDown">
                 <span class="aw-selection-quote-icon">
                     <Icon Document="@ArcIcons.Quote" Size="12px" />
                 </span>
@@ -178,7 +179,9 @@
     private const double FollowBottomThreshold = 48.0;
 
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _timelineHostRef = new();
     private global::AwAUI.UI.UIRoot? _subscribedRoot;
+    private bool _hasRootSelectionQuote;
     private AwAgentGuiTabState? _subscribedState;
     private AwTimelineMessageItem? _subscribedStreamingMessage;
     private bool _hasScrolledInitialHistory;
@@ -339,6 +342,7 @@
         _pendingBottomSnap = false;
         _deferNonTailRowsUntilBottomJump = false;
         _pendingPromptJumpMessageId = null;
+        _hasRootSelectionQuote = false;
         UnsubscribeStreamingMessage();
         UnsubscribeState();
     }
@@ -437,6 +441,9 @@
         {
             _subscribedRoot = root;
             _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
+            _subscribedRoot.Selection.SelectionChanged += HandleRootSelectionChanged;
+            _subscribedRoot.Input.PreviewPointerDown += HandleRootPreviewPointerDown;
+            _subscribedRoot.Input.PreviewKeyDown += HandleRootPreviewKeyDown;
         }
     }
 
@@ -448,6 +455,9 @@
         }
 
         _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
+        _subscribedRoot.Selection.SelectionChanged -= HandleRootSelectionChanged;
+        _subscribedRoot.Input.PreviewPointerDown -= HandleRootPreviewPointerDown;
+        _subscribedRoot.Input.PreviewKeyDown -= HandleRootPreviewKeyDown;
         _subscribedRoot = null;
     }
 
@@ -762,6 +772,7 @@
         if (stateChanged && IsMounted)
         {
             PersistScrollStateTo(State);
+            _hasRootSelectionQuote = false;
         }
 
         State = next.State;
@@ -1247,12 +1258,182 @@
     {
         _pointerHeld = false;
         ResumeDeferredFollow();
+        SyncRootSelectionQuote();
+    }
+
+    private void HandleRootSelectionChanged() => SyncRootSelectionQuote();
+
+    private void SyncRootSelectionQuote()
+    {
+        if (!IsMounted || !State.IsHostVisible)
+        {
+            return;
+        }
 
         var sel = ShowQuoteActions ? Root?.Selection : null;
-        if (sel is { HasSelection: true } && !string.IsNullOrWhiteSpace(sel.SelectedText))
+        if (sel is { HasSelection: true }
+            && !string.IsNullOrWhiteSpace(sel.SelectedText)
+            && IsSelectionInsideTimeline(sel))
         {
-            State.SetPendingSelectionQuote(sel.SelectedText, "selection");
+            _hasRootSelectionQuote = true;
+            State.RequestClearSelection();
+            var (role, messageId) = ResolveRootSelectionSource(sel);
+            State.SetPendingSelectionQuote(sel.SelectedText, role, messageId);
+            return;
         }
+
+        if (_hasRootSelectionQuote)
+        {
+            _hasRootSelectionQuote = false;
+            State.ClearPendingSelectionQuote();
+        }
+    }
+
+    private void HandleRootPreviewPointerDown(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!IsMounted || !State.IsHostVisible || e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        if (!State.HasPendingSelectionQuote)
+        {
+            return;
+        }
+
+        if (IsSelectionPreservingElement(e.Target))
+        {
+            return;
+        }
+
+        // Root.Selection handles its own pointer-down clearing/extension and notifies HandleRootSelectionChanged.
+        if (_hasRootSelectionQuote && Root?.Selection is { HasSelection: true })
+        {
+            return;
+        }
+
+        // Clicking inside the Markdown block that owns the active selection lets MarkdownView's SelectionController
+        // handle single-click clear, double-click, or Shift+click extension.
+        if (IsInsideOwningMarkdown(e.Target, State.PendingSelectionMessageId))
+        {
+            return;
+        }
+
+        _hasRootSelectionQuote = false;
+        State.RequestClearSelection();
+        State.ClearPendingSelectionQuote();
+    }
+
+    private void HandleRootPreviewKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (!IsMounted || !State.IsHostVisible || !string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (State.HasPendingSelectionQuote || !string.IsNullOrWhiteSpace(PendingSelectionQuote))
+        {
+            _hasRootSelectionQuote = false;
+            PendingSelectionQuote = null;
+            State.ClearPendingSelectionQuote();
+            State.RequestClearSelection();
+            Root?.Selection.Clear();
+            Invalidate();
+        }
+    }
+
+    private void HandleQuoteBarPointerDown(global::AwAUI.UI.PointerEvent e)
+    {
+        // Keep Root.Selection intact on pointer-down so clicking an action button on the pill still sees it.
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private bool IsSelectionInsideTimeline(global::AwAUI.UI.TextSelection sel) =>
+        _timelineHostRef.Current is { } host
+        && sel.AnchorElement is { } anchor
+        && sel.FocusElement is { } focus
+        && host.IsInclusiveAncestorOf(anchor)
+        && host.IsInclusiveAncestorOf(focus);
+
+    private static (string Role, string? MessageId) ResolveRootSelectionSource(global::AwAUI.UI.TextSelection sel)
+    {
+        var anchorItem = FindTimelineItemElement(sel.AnchorElement);
+        var focusItem = FindTimelineItemElement(sel.FocusElement);
+        if (anchorItem is not null && ReferenceEquals(anchorItem, focusItem))
+        {
+            var id = anchorItem.GetAttribute("data-item-id");
+            var kind = anchorItem.GetAttribute("data-kind");
+            var role = string.Equals(kind, nameof(AwTimelineItemKind.User), StringComparison.Ordinal)
+                ? "user"
+                : "assistant";
+            return (role, string.IsNullOrWhiteSpace(id) ? null : id);
+        }
+
+        return ("selection", null);
+    }
+
+    private static global::AwAUI.UI.Element? FindTimelineItemElement(global::AwAUI.UI.Element? element)
+    {
+        for (var el = element; el is not null; el = el.Parent)
+        {
+            if (string.Equals(el.GetAttribute("data-slot"), "timeline-item", StringComparison.Ordinal))
+            {
+                return el;
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool IsSelectionPreservingElement(global::AwAUI.UI.Element? target)
+    {
+        for (var el = target; el is not null; el = el.Parent)
+        {
+            var slot = el.GetAttribute("data-slot");
+            if (slot is "agent-timeline-selection-quote-bar" or "arc-menu-item" or "arc-menu-content")
+            {
+                return true;
+            }
+
+            var action = el.GetAttribute("data-action");
+            if (action is not null && action.StartsWith("quote-", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (el.Role is global::AwAUI.UI.Role.Menu or global::AwAUI.UI.Role.MenuItem)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsInsideOwningMarkdown(global::AwAUI.UI.Element? target, string? owningMessageId)
+    {
+        if (target is null || string.IsNullOrWhiteSpace(owningMessageId))
+        {
+            return false;
+        }
+
+        var insideMarkdown = false;
+        for (var el = target; el is not null; el = el.Parent)
+        {
+            var slot = el.GetAttribute("data-slot");
+            if (slot is "timeline-markdown-body" or "timeline-collab-body" or "approval-plan-markdown")
+            {
+                insideMarkdown = true;
+            }
+            else if (string.Equals(slot, "timeline-item", StringComparison.Ordinal))
+            {
+                return insideMarkdown
+                    && string.Equals(el.GetAttribute("data-item-id"), owningMessageId, StringComparison.Ordinal);
+            }
+        }
+
+        return false;
     }
 
     private void HandleRowQuoteMessage(AwQuoteChip quote)
@@ -1262,6 +1443,7 @@
             return;
         }
 
+        _hasRootSelectionQuote = false;
         State.ClearPendingSelectionQuote();
         if (OnQuoteMessage is not null)
         {
@@ -1292,6 +1474,7 @@
             Text: AwQuoteChip.NormalizeText(raw),
             MessageId: messageId);
 
+        _hasRootSelectionQuote = false;
         PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
         State.RequestClearSelection();
@@ -1312,6 +1495,7 @@
     private void HandleDismissPendingSelection(global::AwAUI.UI.PointerEvent e)
     {
         e.StopPropagation();
+        _hasRootSelectionQuote = false;
         PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
         State.RequestClearSelection();
@@ -1525,6 +1709,7 @@
             OnSideQuest?.Invoke(selected);
         }
 
+        _hasRootSelectionQuote = false;
         PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
         State.RequestClearSelection();

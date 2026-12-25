@@ -110,6 +110,31 @@
     color: var(--arc-foreground);
 }
 
+.octo-dialog-label-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.octo-dialog-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-accent-strong);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.octo-dialog-link-btn:hover {
+    text-decoration: underline;
+}
+
 .octo-dialog-hint {
     font-size: 11px;
     color: var(--arc-text-muted);

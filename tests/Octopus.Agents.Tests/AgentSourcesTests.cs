@@ -172,6 +172,17 @@ public sealed class AgentSourcesTests
     }
 
     [Fact]
+    public async Task Npm_packages_whose_latest_is_a_prerelease_list_their_prereleases_up_to_latest()
+    {
+        const string view = """
+            {"versions":["0.1.0-rc.1","0.1.0-rc.2","0.1.0-rc.10","0.1.0-rc.11","0.2.0"],"dist-tags":{"latest":"0.1.0-rc.10"}}
+            """;
+        var installer = Installer("/opt/homebrew", view: view);
+        var list = await installer.ListReleasesAsync(Agent("npm i -g demo"), At("/opt/homebrew/lib/node_modules/demo/cli.js"), Token);
+        Assert.Equal(["0.1.0-rc.10", "0.1.0-rc.2", "0.1.0-rc.1"], list?.Select(r => r.Version));
+    }
+
+    [Fact]
     public void Release_feeds_in_the_catalog_have_an_address()
     {
         var feeds = Builtins.All.Definitions.Where(d => d.Detect.Latest is not null).ToArray();

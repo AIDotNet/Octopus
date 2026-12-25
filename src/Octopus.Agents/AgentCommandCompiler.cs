@@ -38,6 +38,13 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
                 executable = DefaultExecutable(def, request.InstalledPath);
             }
         }
+        else if (ManagedNodeRuntime.NodeFor(request.InstalledPath) is { } node && request.InstalledPath is { } managed)
+        {
+            // Octopus' own folder is not on the PATH of the user's shell, and neither is the Node the script asks for. On
+            // Windows npm's .cmd file finds the node.exe beside it.
+            executable = OperatingSystem.IsWindows() ? managed : node;
+            if (!OperatingSystem.IsWindows()) args.Add(managed);
+        }
         else
         {
             executable = DefaultExecutable(def, request.InstalledPath);

@@ -36,6 +36,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private readonly PipeOutputStream _outputStream;
     private readonly CancellationTokenSource _cts = new();
     private readonly Lock _x11Gate = new();
+    private readonly SemaphoreSlim _clipboardPollSignal = new(0, 1);
     private readonly nint _rootWindow;
     private readonly int _damageEventBase;
     private readonly int _screen;
@@ -59,6 +60,9 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private int _consecutiveMotionFrames;
     private bool _needsIdleLosslessRefinement;
     private long _lastH264FrameTickMs;
+    private long _lastUserInputTickMs;
+    private bool _controlKeyDown;
+    private string? _lastSyncedClipboardText;
     private int _disposed;
 
     private X11OdpCaptureAttachment(
@@ -225,13 +229,14 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 serverCaps,
                 ct).ConfigureAwait(false);
 
-            // Start client control/input pump in parallel with XDamage capture loop.
+            // Start client control/input pump in parallel with XDamage capture loop and X11 clipboard monitor.
             var inputTask = Task.Run(() => PumpClientMessagesAsync(inputStream, ct), CancellationToken.None);
             var captureTask = Task.Run(() => PumpCaptureLoopAsync(ct), CancellationToken.None);
+            var clipboardTask = Task.Run(() => PumpClipboardMonitorAsync(ct), CancellationToken.None);
 
             await Task.WhenAny(inputTask, captureTask).ConfigureAwait(false);
             await _cts.CancelAsync().ConfigureAwait(false);
-            try { await Task.WhenAll(inputTask, captureTask).ConfigureAwait(false); }
+            try { await Task.WhenAll(inputTask, captureTask, clipboardTask).ConfigureAwait(false); }
             catch (Exception) { }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or OperationCanceledException)
@@ -697,7 +702,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                     if (len is < 0 or > OdpProtocol.MaxPayloadBytes) throw new InvalidDataException($"Invalid ODP clipboard text length {len}.");
                     var buf = new byte[len];
                     if (len > 0) await input.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
-                    await WriteXClipAsync("text/plain;charset=utf-8", buf, ct).ConfigureAwait(false);
+                    Volatile.Write(ref _lastSyncedClipboardText, Encoding.UTF8.GetString(buf));
+                    await WriteXClipAsync(mimeType: null, buf, ct).ConfigureAwait(false);
                     break;
                 }
                 case OdpClientMessageType.ClipboardImage:
@@ -724,6 +730,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
     private void InjectPointerEvent(int x, int y, byte buttonMask)
     {
+        Volatile.Write(ref _lastUserInputTickMs, Environment.TickCount64);
+        var releasedButton = (_lastButtonMask & ~buttonMask) != 0;
         lock (_x11Gate)
         {
             if (!IsDisplayUsable) return;
@@ -742,11 +750,23 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             _lastButtonMask = buttonMask;
             _ = XFlush(_display);
         }
+
+        if (releasedButton)
+        {
+            SignalClipboardCheck();
+        }
     }
 
     private void InjectKeyEvent(uint keySym, bool down)
     {
         if (keySym == 0) return;
+        Volatile.Write(ref _lastUserInputTickMs, Environment.TickCount64);
+        if (keySym is RfbKeySyms.ControlL or RfbKeySyms.ControlR)
+        {
+            _controlKeyDown = down;
+        }
+
+        var mayHaveCopied = !down && _controlKeyDown && keySym is 'c' or 'C' or 'x' or 'X';
         lock (_x11Gate)
         {
             if (!IsDisplayUsable) return;
@@ -754,6 +774,11 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             if (keycode == 0) return;
             _ = XTestFakeKeyEvent(_display, keycode, down ? 1 : 0, 0);
             _ = XFlush(_display);
+        }
+
+        if (mayHaveCopied)
+        {
+            SignalClipboardCheck();
         }
     }
 
@@ -786,7 +811,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
 
         // For CJK / Emoji / non-ASCII Unicode, stage into X11 clipboard and trigger Ctrl+V.
-        await WriteXClipAsync("text/plain;charset=utf-8", Encoding.UTF8.GetBytes(text), ct).ConfigureAwait(false);
+        Volatile.Write(ref _lastSyncedClipboardText, text);
+        await WriteXClipAsync(mimeType: null, Encoding.UTF8.GetBytes(text), ct).ConfigureAwait(false);
         InjectKeyEvent(RfbKeySyms.ControlL, down: true);
         InjectKeyEvent('v', down: true);
         InjectKeyEvent('v', down: false);
@@ -834,7 +860,115 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
     }
 
-    private async Task WriteXClipAsync(string mimeType, byte[] data, CancellationToken ct)
+    private async Task WriteXClipAsync(string? mimeType, byte[] data, CancellationToken ct)
+    {
+        try
+        {
+            // Do not redirect stdout/stderr: xclip forks a background owner child that inherits pipes,
+            // and leaving stdout/stderr unredirected lets WaitForExitAsync return as soon as the parent
+            // has claimed the X11 CLIPBOARD selection (before a subsequent Ctrl+V is injected).
+            // For plain text, omit -t so xclip advertises UTF8_STRING, STRING, TEXT and text/plain;charset=utf-8.
+            var psi = new ProcessStartInfo
+            {
+                FileName = "xclip",
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false,
+            };
+            psi.Environment["DISPLAY"] = _displayName;
+            psi.ArgumentList.Add("-selection");
+            psi.ArgumentList.Add("clipboard");
+            if (!string.IsNullOrWhiteSpace(mimeType))
+            {
+                psi.ArgumentList.Add("-t");
+                psi.ArgumentList.Add(mimeType);
+            }
+
+            psi.ArgumentList.Add("-i");
+            using var proc = Process.Start(psi);
+            if (proc is not null)
+            {
+                await proc.StandardInput.BaseStream.WriteAsync(data, ct).ConfigureAwait(false);
+                proc.StandardInput.Close();
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                waitCts.CancelAfter(1500);
+                try
+                {
+                    await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        {
+        }
+    }
+
+    private void SignalClipboardCheck()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try
+        {
+            if (_clipboardPollSignal.CurrentCount == 0)
+            {
+                _clipboardPollSignal.Release();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+    }
+
+    private async Task PumpClipboardMonitorAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var recentlyActive = Environment.TickCount64 - Volatile.Read(ref _lastUserInputTickMs) < 5000;
+            var delayMs = recentlyActive ? 600 : 2000;
+            try
+            {
+                var signaled = await _clipboardPollSignal.WaitAsync(delayMs, ct).ConfigureAwait(false);
+                if (signaled)
+                {
+                    // Give the target X11 app (Chrome/XFCE) a brief moment to claim CLIPBOARD after Ctrl+C or menu Copy.
+                    await Task.Delay(90, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            if (_encoder is not { } encoder || !IsDisplayUsable) continue;
+            var currentText = await ReadXClipTextAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(currentText)) continue;
+
+            var previous = Volatile.Read(ref _lastSyncedClipboardText);
+            if (string.Equals(currentText, previous, StringComparison.Ordinal)) continue;
+
+            Volatile.Write(ref _lastSyncedClipboardText, currentText);
+            try
+            {
+                await encoder.WriteClipboardTextAsync(_outputStream, currentText, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task<string?> ReadXClipTextAsync(CancellationToken ct)
     {
         try
         {
@@ -842,25 +976,37 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             {
                 FileName = "xclip",
                 UseShellExecute = false,
-                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
             psi.Environment["DISPLAY"] = _displayName;
             psi.ArgumentList.Add("-selection");
             psi.ArgumentList.Add("clipboard");
-            psi.ArgumentList.Add("-t");
-            psi.ArgumentList.Add(mimeType);
-            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add("-o");
             using var proc = Process.Start(psi);
-            if (proc is not null)
+            if (proc is null) return null;
+
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            readCts.CancelAfter(1000);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(readCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(readCts.Token);
+            try
             {
-                await proc.StandardInput.BaseStream.WriteAsync(data, ct).ConfigureAwait(false);
-                proc.StandardInput.Close();
+                await proc.WaitForExitAsync(readCts.Token).ConfigureAwait(false);
+                var text = await stdoutTask.ConfigureAwait(false);
+                _ = await stderrTask.ConfigureAwait(false);
+                if (proc.ExitCode != 0 || text.Length == 0 || text.Length > 512 * 1024) return null;
+                return text;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { proc.Kill(); } catch { }
+                return null;
             }
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
+            return null;
         }
     }
 
@@ -901,6 +1047,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
 
         _resizer.Dispose();
+        _clipboardPollSignal.Dispose();
         _cts.Dispose();
         return ValueTask.CompletedTask;
     }

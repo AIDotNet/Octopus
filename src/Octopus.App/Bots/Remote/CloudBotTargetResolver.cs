@@ -165,7 +165,7 @@ public static class CloudBotTargetResolver
             return null;
         }
 
-        if (bridgeResolver?.Invoke(hostDeviceId) is { } fromBridge)
+        if (bridgeResolver?.Invoke(hostDeviceId) is { } fromBridge && !fromBridge.Completion.IsCompleted)
         {
             return fromBridge;
         }
@@ -182,7 +182,8 @@ public static class CloudBotTargetResolver
         }
 
         var normalized = NormalizeHostId(hostDeviceId);
-        return runtime.ClientOf(hostDeviceId) ?? runtime.ClientOf(normalized);
+        var resolved = runtime.ClientOf(hostDeviceId) ?? runtime.ClientOf(normalized);
+        return resolved is not null && !resolved.Completion.IsCompleted ? resolved : null;
     }
 
     private static string NormalizeHostId(string hostDeviceKey)

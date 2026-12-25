@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
 using Octopus.Agents.Jobs;
+using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance;
@@ -164,7 +165,8 @@ internal static class AwAppRegistration
                     EventHandler handler = (_, _) => callback();
                     sidebar.Changed += handler;
                     return new SidebarSubscription(() => sidebar.Changed -= handler);
-                });
+                },
+                keySetup: sp.GetService<AgentKeySetupService>());
         });
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
         services.AddSingleton(static sp => new LayoutCustomizerState(sp.GetRequiredService<ISettingsStore>()));

@@ -149,6 +149,7 @@
                                   data-slot="timeline-quote-user-message"
                                   title="@quoteTip"
                                   aria-label="@quoteTip"
+                                  @onpointerdown="@(e => e.PreventDefault())"
                                   @onclick="HandleQuoteMessage">
                                 <Icon Document="@ArcIcons.Quote" Size="11px" />
                             </span>
@@ -734,6 +735,7 @@
                                       data-slot="timeline-quote-assistant-message"
                                       title="@quoteTip"
                                       aria-label="@quoteTip"
+                                      @onpointerdown="@(e => e.PreventDefault())"
                                       @onclick="HandleQuoteMessage">
                                     <Icon Document="@ArcIcons.Quote" Size="11.5px" />
                                 </span>
@@ -987,7 +989,8 @@
                                           ImageBaseUri="@MarkdownImageBase"
                                           OpensLinks="false"
                                           OnReady="RegisterPlanMarkdown"
-                                          OnLinkClicked="HandleMarkdownLinkClicked" />
+                                          OnLinkClicked="HandleMarkdownLinkClicked"
+                                          OnSelectionChanged="@(() => HandleMarkdownSelectionChanged(PlanMarkdownId))" />
                             </div>
                         }
                         else if (approval.Kind == AwApprovalKind.Plan && approval.PlanSteps.Count > 0)
@@ -1305,6 +1308,7 @@
     private readonly List<AwApprovalQuestionState> _subscribedApprovalQuestions = [];
     private readonly List<AwPluginLiveSurface> _mountedTimelineCards = [];
     private const string CollabMarkdownId = "collab-body";
+    private const string PlanMarkdownId = "plan-markdown";
     private readonly Dictionary<string, global::AwA.Arc.Markdown> _mountedMarkdowns = new(StringComparer.Ordinal);
     private readonly HashSet<string> _renderedMarkdownIds = new(StringComparer.Ordinal);
     private global::AwA.Arc.Markdown? _mountedPlanMarkdown;
@@ -1369,6 +1373,12 @@
 
         _mountedMarkdowns.Remove(CollabMarkdownId);
         UnsubscribeAllMarkdownLinkHovers();
+        if (HostState is not null
+            && string.Equals(HostState.PendingSelectionMessageId, Item.Id, StringComparison.Ordinal)
+            && TryGetAnyMarkdownSelectedText() is null)
+        {
+            HostState.ClearPendingSelectionQuote();
+        }
     }
 
     private void RegisterPlanMarkdown(global::AwA.Arc.Markdown markdown)
@@ -1452,7 +1462,7 @@
         {
             _subscribedRoot = root;
             _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
-            _subscribedRoot.Input.PreviewPointerDown += FocusPressedMarkdownInPlace;
+            _subscribedRoot.Input.PreviewPointerDown += HandleRootPreviewPointerDown;
         }
     }
 
@@ -1464,7 +1474,7 @@
         }
 
         _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
-        _subscribedRoot.Input.PreviewPointerDown -= FocusPressedMarkdownInPlace;
+        _subscribedRoot.Input.PreviewPointerDown -= HandleRootPreviewPointerDown;
         _subscribedRoot = null;
     }
 
@@ -1592,6 +1602,12 @@
 
     private string? TryGetMarkdownSelectedText(string segmentId)
     {
+        if (string.Equals(segmentId, PlanMarkdownId, StringComparison.Ordinal))
+        {
+            var planText = _mountedPlanMarkdown?.GetSelectedText();
+            return string.IsNullOrWhiteSpace(planText) ? null : planText;
+        }
+
         if (_mountedMarkdowns.TryGetValue(segmentId, out var md))
         {
             var text = md.GetSelectedText();
@@ -1615,8 +1631,48 @@
             }
         }
 
-        return null;
+        var planText = _mountedPlanMarkdown?.GetSelectedText();
+        return string.IsNullOrWhiteSpace(planText) ? null : planText;
     }
+
+    private void HandleRootPreviewPointerDown(PointerEvent e)
+    {
+        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        ClearUnpressedMarkdownSelections(e.Target);
+        FocusPressedMarkdownInPlace(e);
+    }
+
+    private void ClearUnpressedMarkdownSelections(global::AwAUI.UI.Element? target)
+    {
+        if (AwAgentTimelineView.IsSelectionPreservingElement(target))
+        {
+            return;
+        }
+
+        foreach (var md in _mountedMarkdowns.Values)
+        {
+            if (md.View is { Selection.IsEmpty: false } view && !IsInsideMarkdown(md, target))
+            {
+                view.Selection.Clear();
+            }
+        }
+
+        if (_mountedPlanMarkdown is { View: { Selection.IsEmpty: false } planView }
+            && !IsInsideMarkdown(_mountedPlanMarkdown, target))
+        {
+            planView.Selection.Clear();
+        }
+    }
+
+    private static bool IsInsideMarkdown(global::AwA.Arc.Markdown? markdown, global::AwAUI.UI.Element? target) =>
+        target is not null
+        && markdown?.View is { } view
+        && view.GetRootElements() is { Count: > 0 } roots
+        && roots[0].IsInclusiveAncestorOf(target);
 
     /// <summary>
     /// The markdown view focuses itself on press, and the framework scrolls a newly focused element into view. A reply
@@ -1624,11 +1680,6 @@
     /// </summary>
     private void FocusPressedMarkdownInPlace(PointerEvent e)
     {
-        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
-        {
-            return;
-        }
-
         var target = e.Target;
         while (target is not null && !target.IsFocusable)
         {
@@ -1655,6 +1706,8 @@
         {
             md.View?.Selection.Clear();
         }
+
+        _mountedPlanMarkdown?.View?.Selection.Clear();
     }
 
     private void HandleClearSelectionRequested()
@@ -1664,14 +1717,13 @@
 
     private void HandleMarkdownSelectionChanged(string segmentId)
     {
-        if (HostState is null)
+        if (HostState is null || OnQuoteMessage is null)
         {
             return;
         }
 
         // AwA.Arc.Markdown maintains its own selection model separate from Root.Selection.
-        var selected = TryGetMarkdownSelectedText(segmentId)
-            ?? (Root?.Selection is { HasSelection: true } sel ? sel.SelectedText : null);
+        var selected = TryGetMarkdownSelectedText(segmentId);
         if (!string.IsNullOrWhiteSpace(selected))
         {
             var role = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";

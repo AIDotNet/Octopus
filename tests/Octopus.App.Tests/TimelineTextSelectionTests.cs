@@ -48,15 +48,174 @@ public sealed class TimelineTextSelectionTests
         Assert.Contains("all tests passed", mounted.Root.Selection.SelectedText, StringComparison.Ordinal);
     }
 
-    private static void DragAcross(AwMountedNodeHandle mounted, Element element)
+    [Fact]
+    public void Clearing_user_message_selection_by_click_or_escape_hides_floating_quote_bar()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude" };
+        state.Messages.Add(new AwTimelineMessageItem { Id = "u1", Kind = AwTimelineItemKind.User, Text = "please select this user message" });
+        using var mounted = session.MountNode(new AwAgentTimelineView { State = state }, new Size(760, 420));
+        session.PumpFrames(4);
+
+        var body = Find(mounted.Root.RootElement, "timeline-user-body").Children[0];
+        DragAcross(mounted, body);
+        session.PumpFrames(4);
+
+        Assert.True(state.HasPendingSelectionQuote);
+        Assert.NotNull(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Single click inside the user message (well outside the double-click window/radius) collapses Root.Selection.
+        ClickAt(mounted, new Point(body.GetBoundingRect().X + 24, body.GetBoundingRect().Y + (body.GetBoundingRect().Height / 2)), 1000);
+        session.PumpFrames(4);
+
+        Assert.False(mounted.Root.Selection.HasSelection);
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Select again and press Escape -> quote bar must hide.
+        DragAcross(mounted, body, baseMs: 2000);
+        session.PumpFrames(4);
+        Assert.True(state.HasPendingSelectionQuote);
+        Assert.NotNull(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        session.PumpFrames(4);
+
+        Assert.False(mounted.Root.Selection.HasSelection);
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+    }
+
+    [Fact]
+    public void Clicking_quote_reply_on_floating_bar_still_stages_user_message_selection()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude" };
+        state.Messages.Add(new AwTimelineMessageItem { Id = "u1", Kind = AwTimelineItemKind.User, Text = "quote this user text" });
+        using var mounted = session.MountNode(new AwAgentTimelineView { State = state }, new Size(760, 420));
+        session.PumpFrames(4);
+
+        var body = Find(mounted.Root.RootElement, "timeline-user-body").Children[0];
+        DragAcross(mounted, body);
+        session.PumpFrames(4);
+
+        var quoteBtn = Find(mounted.Root.RootElement, "agent-timeline-quote-selection-btn");
+        var rect = quoteBtn.GetBoundingRect();
+        ClickAt(mounted, new Point(rect.X + (rect.Width / 2), rect.Y + (rect.Height / 2)), 120);
+        session.PumpFrames(4);
+
+        var staged = Assert.Single(state.Composer.Quotes);
+        Assert.Equal("user", staged.SourceRole);
+        Assert.Equal("u1", staged.MessageId);
+        Assert.Equal("quote this user text", staged.Text);
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+    }
+
+    [Fact]
+    public void Clicking_outside_assistant_markdown_clears_selection_and_hides_floating_quote_bar()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude" };
+        state.Messages.Add(new AwTimelineMessageItem { Id = "u1", Kind = AwTimelineItemKind.User, Text = "first user turn" });
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "a1",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "claude",
+            MarkdownText = "Assistant markdown reply with selectable words.",
+        });
+        using var mounted = session.MountNode(
+            new AwAgentTimelineView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared },
+            new Size(760, 420));
+        session.PumpFrames(8);
+
+        var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
+        var mdRect = mdHost.GetBoundingRect();
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(180f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 10);
+        session.PumpFrames(4);
+
+        Assert.True(state.HasPendingSelectionQuote);
+        Assert.Equal("a1", state.PendingSelectionMessageId);
+        Assert.NotNull(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Clicking outside the Markdown block (empty space below messages) clears selection and hides the quote bar.
+        ClickAt(mounted, new Point(720f, 380f), 120);
+        session.PumpFrames(4);
+
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Select again and click inside the Markdown block to collapse selection -> hides the quote bar.
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(180f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 200);
+        session.PumpFrames(4);
+        Assert.True(state.HasPendingSelectionQuote);
+
+        // Single click inside the Markdown block (beyond the 6px multi-click radius) collapses selection -> hides bar.
+        ClickAt(mounted, new Point(mdRect.X + 48, mdRect.Y + 8), 1200);
+        session.PumpFrames(4);
+
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Select again and click another message -> clears selection and hides the quote bar.
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(180f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 420);
+        session.PumpFrames(4);
+        Assert.True(state.HasPendingSelectionQuote);
+
+        var userRect = Find(mounted.Root.RootElement, "timeline-user-body").GetBoundingRect();
+        ClickAt(mounted, new Point(userRect.X + 6, userRect.Y + (userRect.Height / 2)), 540);
+        session.PumpFrames(4);
+
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+
+        // Select again and press Escape -> clears selection and hides the quote bar.
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(180f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 640);
+        session.PumpFrames(4);
+        Assert.True(state.HasPendingSelectionQuote);
+
+        mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        session.PumpFrames(4);
+
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
+    }
+
+    private static void DragAcross(AwMountedNodeHandle mounted, Element element, int baseMs = 10)
     {
         var rect = element.GetBoundingRect();
         var y = rect.Y + (rect.Height / 2);
-        var start = new Point(rect.X + 1, y);
-        var end = new Point(rect.X + rect.Width - 1, y);
-        Send(mounted, RawPointerEventType.Down, start, PointerButtons.Left, PointerButtons.Left, 10);
-        Send(mounted, RawPointerEventType.Move, end, PointerButtons.None, PointerButtons.Left, 30);
-        Send(mounted, RawPointerEventType.Up, end, PointerButtons.Left, PointerButtons.None, 50);
+        DragBetween(mounted, new Point(rect.X + 1, y), new Point(rect.X + rect.Width - 1, y), baseMs);
+    }
+
+    private static void DragBetween(AwMountedNodeHandle mounted, Point start, Point end, int baseMs)
+    {
+        Send(mounted, RawPointerEventType.Down, start, PointerButtons.Left, PointerButtons.Left, baseMs);
+        Send(mounted, RawPointerEventType.Move, end, PointerButtons.None, PointerButtons.Left, baseMs + 20);
+        Send(mounted, RawPointerEventType.Up, end, PointerButtons.Left, PointerButtons.None, baseMs + 40);
+    }
+
+    private static void ClickAt(AwMountedNodeHandle mounted, Point point, int baseMs)
+    {
+        Send(mounted, RawPointerEventType.Down, point, PointerButtons.Left, PointerButtons.Left, baseMs);
+        Send(mounted, RawPointerEventType.Up, point, PointerButtons.Left, PointerButtons.None, baseMs + 20);
     }
 
     private static void Send(AwMountedNodeHandle mounted, RawPointerEventType type, Point position, PointerButtons changed, PointerButtons held, int ms)

@@ -1,4 +1,5 @@
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -12,6 +13,7 @@ using Octopus.App.Sidebar;
 using Octopus.Core.Bots;
 using Octopus.Platform;
 using Octopus.Plugins.Security;
+using Octopus.Remote.Desktop;
 using Octopus.RemoteDesktop.AwAUI;
 using Xunit;
 
@@ -142,7 +144,7 @@ public sealed class CloudDesktopPaneTests
     }
 
     [Fact]
-    public void BotRightPanel_ShowsDesktopTab_WhenActiveDeviceIsOctopusCloud_AndHidesForLocal()
+    public void BotRightPanel_ShowsFloatingDesktopTriggerInHome_WhenActiveDeviceIsOctopusCloud_AndHidesForLocal()
     {
         var previousLang = AppLangResources.CurrentLanguage;
         try
@@ -166,17 +168,30 @@ public sealed class CloudDesktopPaneTests
                 Assert.NotNull(panel);
                 Assert.Equal("false", panel.GetAttribute("data-cloud"));
                 Assert.Null(FindBySlot(localHandle.Root.RootElement, "bot-tab-desktop"));
+                Assert.Null(FindBySlot(localHandle.Root.RootElement, "bot-cloud-desktop-trigger"));
             }
 
+            CloudBotTarget? requestedTarget = null;
             var cloudDevice = new AwDeviceEntry("cloud:cm_pro", "Octopus Cloud", "运行中", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Online, CloudState: "running");
             using (var cloudHandle = session.MountNode(
-                new AwBotRightPanelView { Bot = bot, ActiveDevice = cloudDevice },
+                new AwBotRightPanelView
+                {
+                    Bot = bot,
+                    ActiveDevice = cloudDevice,
+                    OnOpenCloudDesktopRequested = t => requestedTarget = t,
+                },
                 new Size(460, 760)))
             {
                 var panel = FindBySlot(cloudHandle.Root.RootElement, "bot-right-panel");
                 Assert.NotNull(panel);
                 Assert.Equal("true", panel.GetAttribute("data-cloud"));
-                Assert.NotNull(FindBySlot(cloudHandle.Root.RootElement, "bot-tab-desktop"));
+                Assert.Null(FindBySlot(cloudHandle.Root.RootElement, "bot-tab-desktop"));
+                var trigger = FindBySlot(cloudHandle.Root.RootElement, "bot-cloud-desktop-trigger");
+                Assert.NotNull(trigger);
+                cloudHandle.Click(trigger);
+                session.PumpFrames();
+                Assert.NotNull(requestedTarget);
+                Assert.True(requestedTarget!.IsCloud);
             }
         }
         finally
@@ -188,7 +203,7 @@ public sealed class CloudDesktopPaneTests
     [Theory]
     [InlineData("cloud-host-1", true)]
     [InlineData("cloud-host-2", false)]
-    public void BotRightPanel_shows_the_desktop_tab_only_for_the_cloud_device_the_bot_runs_on(string activeDeviceId, bool shown)
+    public void BotRightPanel_shows_the_desktop_trigger_only_for_the_cloud_device_the_bot_runs_on(string activeDeviceId, bool shown)
     {
         using var session = AwTestApp.Fresh();
         var bot = new BotDefinition { Id = "bot-1", Name = "Bot", HostDeviceKey = "remote:cloud-host-1" };
@@ -196,7 +211,157 @@ public sealed class CloudDesktopPaneTests
 
         using var handle = session.MountNode(new AwBotRightPanelView { Bot = bot, ActiveDevice = device }, new Size(460, 760));
 
-        Assert.Equal(shown, FindBySlot(handle.Root.RootElement, "bot-tab-desktop") is not null);
+        Assert.Null(FindBySlot(handle.Root.RootElement, "bot-tab-desktop"));
+        Assert.Equal(shown, FindBySlot(handle.Root.RootElement, "bot-cloud-desktop-trigger") is not null);
+    }
+
+    [Fact]
+    public void FloatingCloudDesktopWindow_RendersAsInWindowPopup_AndSupportsMaximizeAndClose()
+    {
+        using var session = AwTestApp.Fresh();
+        var closed = false;
+        var target = new CloudBotTarget(
+            IsCloud: true,
+            HostDeviceId: "dev-cloud-float",
+            MachineId: "cm_float",
+            TeamId: null,
+            DesktopEnabled: true,
+            IsHibernated: false,
+            CloudState: "running");
+
+        using var handle = session.MountNode(
+            new AwFloatingCloudDesktopWindow
+            {
+                Target = target,
+                OnClose = () => closed = true,
+            },
+            new Size(1280, 800));
+
+        var floating = FindBySlot(handle.Root.RootElement, "cloud-desktop-floating-window");
+        Assert.NotNull(floating);
+        Assert.Equal("false", floating.GetAttribute("data-maximized"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "cloud-desktop-pane"));
+
+        var maxBtn = FindBySlot(handle.Root.RootElement, "cloud-desktop-maximize");
+        Assert.NotNull(maxBtn);
+        handle.Click(maxBtn);
+        session.PumpFrames();
+        floating = FindBySlot(handle.Root.RootElement, "cloud-desktop-floating-window");
+        Assert.Equal("true", floating?.GetAttribute("data-maximized"));
+
+        var closeBtn = FindBySlot(handle.Root.RootElement, "cloud-desktop-close");
+        Assert.NotNull(closeBtn);
+        handle.Click(closeBtn);
+        session.PumpFrames();
+        Assert.True(closed);
+    }
+
+    [Fact]
+    public void RemoteDesktopSurface_CmdPaste_SyncsLocalClipboardBeforeInjectingCtrlV_AndMapsCmdCopy()
+    {
+        using var session = AwTestApp.Fresh();
+        var fakeClient = new FakeDesktopClient();
+        var surface = new RemoteDesktopSurface
+        {
+            Client = fakeClient,
+            MapMetaShortcutsToControl = true,
+            ReadLocalClipboardTextAsync = () => Task.FromResult<string?>("hello from mac clipboard"),
+        };
+
+        using var handle = session.MountNode(surface, new Size(800, 600));
+        var drawingElement = handle.Root.RootElement.Children[0];
+        drawingElement.Focus();
+        session.PumpFrames();
+
+        // Dispatch Cmd+V: should push clipboard text first, then send ControlL + 'v' down/up.
+        handle.Window.TypeKey(PhysicalKey.KeyV, KeyModifiers.Meta);
+
+        WaitUntil(() => fakeClient.SnapshotEvents().Any(static e => e == "key:up:118"), TestContext.Current.CancellationToken);
+
+        var pasteEvents = fakeClient.SnapshotEvents();
+        var clipIdx = Array.FindIndex(pasteEvents, static e => e == "clip:hello from mac clipboard");
+        var ctrlDownIdx = Array.FindIndex(pasteEvents, static e => e == $"key:down:{RfbKeySyms.ControlL}");
+        var vDownIdx = Array.FindIndex(pasteEvents, static e => e == "key:down:118");
+        Assert.True(clipIdx >= 0, "Expected local clipboard text to be synced to remote.");
+        Assert.True(ctrlDownIdx > clipIdx, "Expected clipboard sync to complete before Ctrl+V is injected.");
+        Assert.True(vDownIdx > ctrlDownIdx, "Expected 'v' key down after ControlL key down.");
+
+        // Dispatch Cmd+C: should map to ControlL + 'c' on remote Linux desktop.
+        fakeClient.ClearEvents();
+        handle.Window.TypeKey(PhysicalKey.KeyC, KeyModifiers.Meta);
+
+        WaitUntil(() => fakeClient.SnapshotEvents().Any(static e => e == "key:up:99"), TestContext.Current.CancellationToken);
+        var copyEvents = fakeClient.SnapshotEvents();
+        Assert.Contains($"key:down:{RfbKeySyms.ControlL}", copyEvents);
+        Assert.Contains("key:down:99", copyEvents);
+    }
+
+    private static void WaitUntil(Func<bool> condition, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (condition()) return;
+            ct.ThrowIfCancellationRequested();
+            Thread.Sleep(10);
+        }
+
+        Assert.True(condition(), "Timed out waiting for desktop surface event.");
+    }
+
+    private sealed class FakeDesktopClient : IDesktopClient
+    {
+        private readonly List<string> _events = [];
+
+        public string[] SnapshotEvents()
+        {
+            lock (_events) return [.. _events];
+        }
+
+        public void ClearEvents()
+        {
+            lock (_events) _events.Clear();
+        }
+
+        public RfbFramebuffer Framebuffer { get; } = new();
+        public string DesktopName => "Fake";
+        public string ProtocolName => "odp2";
+        public bool SupportsRemoteResize => false;
+        public bool SupportsRichClipboard => true;
+        public bool IsDisconnected => false;
+        public string? DisconnectReason => null;
+
+        public event Action? FrameUpdated { add { } remove { } }
+        public event Action<int, int>? DesktopResized { add { } remove { } }
+        public event Action<string>? ServerClipboardReceived { add { } remove { } }
+        public event Action<byte[]>? ServerClipboardImageReceived { add { } remove { } }
+        public event Action<DesktopAudioPacket>? AudioPacketReceived { add { } remove { } }
+        public event Action<string?>? Disconnected { add { } remove { } }
+
+        public Task ConnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendPointerEventAsync(int x, int y, byte buttonMask, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SendKeyEventAsync(uint keySym, bool down, CancellationToken cancellationToken = default)
+        {
+            lock (_events) _events.Add($"key:{(down ? "down" : "up")}:{keySym}");
+            return Task.CompletedTask;
+        }
+
+        public Task SendTextAsync(string text, CancellationToken cancellationToken = default)
+        {
+            lock (_events) _events.Add($"text:{text}");
+            return Task.CompletedTask;
+        }
+
+        public Task SendClientCutTextAsync(string text, CancellationToken cancellationToken = default)
+        {
+            lock (_events) _events.Add($"clip:{text}");
+            return Task.CompletedTask;
+        }
+
+        public Task SendClientClipboardImageAsync(byte[] pngBytes, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RequestDesktopSizeAsync(int width, int height, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]

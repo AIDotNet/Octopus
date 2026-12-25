@@ -1,4 +1,5 @@
 using AwAUI.Platform;
+using Octopus.Agents.Providers;
 using Octopus.Agents.Sessions;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
@@ -36,6 +37,7 @@ public enum AwDialogKind
     SandboxLogs,
     LongText,
     AgentUpdateTerminal,
+    AgentKeySetup,
     FolderBrowser,
     CloseWindowAction,
 }
@@ -288,6 +290,18 @@ public sealed record AwLongTextDialogRequest(
     string Text,
     string? ActionLabel = null);
 
+public sealed record AwAgentKeySetupDialogRequest(
+    string AgentName,
+    string ProviderName,
+    string VendorHost,
+    string KeyPlaceholder,
+    string? DocsUrl,
+    string? ExistingProviderName,
+    string? ExistingBackendRef,
+    Func<string, CancellationToken, Task<AgentKeySetupResult>> SubmitKeyAsync);
+
+public sealed record AwAgentKeySetupDialogResult(string BackendRef);
+
 public sealed record AwFolderBrowserEntry(
     string Name,
     string Path,
@@ -470,6 +484,11 @@ public interface IAwDialogService
         string? actionLabel = null,
         CancellationToken ct = default) =>
         Task.FromResult(false);
+
+    Task<AwAgentKeySetupDialogResult?> ShowAgentKeySetupAsync(
+        AwAgentKeySetupDialogRequest request,
+        CancellationToken ct = default) =>
+        Task.FromResult<AwAgentKeySetupDialogResult?>(null);
 
     Task<string?> ShowFolderBrowserAsync(
         AwFolderBrowserRequest request,
@@ -683,6 +702,14 @@ public sealed class AwDialogCoordinator : IAwDialogService
     {
         var req = new AwLongTextDialogRequest(title, text ?? string.Empty, actionLabel);
         return EnqueueAsync(AwDialogKind.LongText, req, fallbackOnCancel: false, ct);
+    }
+
+    public Task<AwAgentKeySetupDialogResult?> ShowAgentKeySetupAsync(
+        AwAgentKeySetupDialogRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwAgentKeySetupDialogResult?>(AwDialogKind.AgentKeySetup, request, fallbackOnCancel: null, ct);
     }
 
     public Task<string?> ShowFolderBrowserAsync(

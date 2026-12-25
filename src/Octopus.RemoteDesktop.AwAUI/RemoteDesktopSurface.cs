@@ -78,6 +78,11 @@ public sealed class RemoteDesktopSurface : Component
     private int _pendingResizeWidth;
     private int _pendingResizeHeight;
 
+    // Clipboard sync deduplication state
+    private string? _lastSyncedLocalClipboard;
+    private string? _lastReceivedServerClipboard;
+    private int _clipboardSyncInFlight;
+
     public RemoteDesktopSurface()
     {
         _imeClient = new DesktopImeClient(this);
@@ -102,6 +107,15 @@ public sealed class RemoteDesktopSurface : Component
     public Action<byte[]>? OnServerClipboardImage { get; set; }
 
     public Action<DesktopAudioPacket>? OnAudioPacket { get; set; }
+
+    /// <summary>Optional async reader for local clipboard text; falls back to <c>Root?.Input.Clipboard</c>.</summary>
+    public Func<Task<string?>>? ReadLocalClipboardTextAsync { get; set; }
+
+    /// <summary>Optional async reader for local clipboard PNG image bytes (for ODP v2 rich clipboard paste).</summary>
+    public Func<Task<byte[]?>>? ReadLocalClipboardImagePngAsync { get; set; }
+
+    /// <summary>When true (default on macOS), maps Cmd+C/V/X/A/Z/F/L/T/W/R/etc. to Linux Ctrl shortcuts.</summary>
+    public bool MapMetaShortcutsToControl { get; set; } = OperatingSystem.IsMacOS();
 
     protected override void OnMount()
     {
@@ -134,6 +148,9 @@ public sealed class RemoteDesktopSurface : Component
         OnServerClipboard = o.OnServerClipboard;
         OnServerClipboardImage = o.OnServerClipboardImage;
         OnAudioPacket = o.OnAudioPacket;
+        ReadLocalClipboardTextAsync = o.ReadLocalClipboardTextAsync;
+        ReadLocalClipboardImagePngAsync = o.ReadLocalClipboardImagePngAsync;
+        MapMetaShortcutsToControl = o.MapMetaShortcutsToControl;
         BindClient(Client);
         InvalidateSurface();
     }
@@ -159,6 +176,7 @@ public sealed class RemoteDesktopSurface : Component
             OnPointerUp = OnSurfacePointerUp,
             OnPointerCancel = OnSurfacePointerCancel,
             OnWheel = OnSurfaceWheel,
+            OnFocus = OnSurfaceFocus,
             OnBlur = OnSurfaceBlur,
         };
     }
@@ -293,6 +311,8 @@ public sealed class RemoteDesktopSurface : Component
 
     private void OnRfbClipboard(string text)
     {
+        Volatile.Write(ref _lastReceivedServerClipboard, text);
+        Volatile.Write(ref _lastSyncedLocalClipboard, text);
         var handler = OnServerClipboard;
         if (handler is null) return;
         PostToUi(() => handler(text));
@@ -544,6 +564,7 @@ public sealed class RemoteDesktopSurface : Component
     {
         _surfaceRef.Current?.Focus();
         if (Client is not { } rfb) return;
+        TriggerOpportunisticClipboardSync(rfb);
 
         if (InputMode == RemoteDesktopInputMode.Trackpad)
         {
@@ -685,9 +706,40 @@ public sealed class RemoteDesktopSurface : Component
     {
         if (Client is not { } rfb) return;
 
-        var hasCommandMod = e.Modifiers.HasFlag(KeyModifiers.Control)
-            || e.Modifiers.HasFlag(KeyModifiers.Alt)
-            || e.Modifiers.HasFlag(KeyModifiers.Meta);
+        var isCtrl = e.Modifiers.HasFlag(KeyModifiers.Control);
+        var isAlt = e.Modifiers.HasFlag(KeyModifiers.Alt);
+        var isMeta = e.Modifiers.HasFlag(KeyModifiers.Meta);
+        var isShift = e.Modifiers.HasFlag(KeyModifiers.Shift);
+        var hasCommandMod = isCtrl || isAlt || isMeta;
+
+        if (hasCommandMod)
+        {
+            var shortcutChar = ResolveAsciiShortcutChar(e);
+            var isMetaOnlyShortcut = MapMetaShortcutsToControl && isMeta && !isCtrl && !isAlt;
+            var isCtrlOnlyShortcut = isCtrl && !isAlt && !isMeta;
+
+            // Paste (Cmd+V on macOS, or Ctrl+V / Ctrl+Shift+V everywhere): sync local clipboard first, then inject Ctrl+(Shift)+V.
+            if (shortcutChar == 'v' && (isMetaOnlyShortcut || isCtrlOnlyShortcut))
+            {
+                var keySym = ResolveKeySym(e);
+                if (keySym != 0) _textHandledKeySyms.Add(keySym);
+                _ = SyncClipboardAndPasteAsync(rfb, withShift: isShift, releaseMeta: isMetaOnlyShortcut);
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
+            // Map common macOS Cmd+<key> editing/browser shortcuts to remote Linux Ctrl+<key>.
+            if (isMetaOnlyShortcut && IsMappedMetaShortcutChar(shortcutChar))
+            {
+                var keySym = ResolveKeySym(e);
+                if (keySym != 0) _textHandledKeySyms.Add(keySym);
+                _ = SendMappedControlShortcutAsync(rfb, shortcutChar, withShift: isShift);
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+        }
 
         if (!hasCommandMod && !string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]))
         {
@@ -707,6 +759,144 @@ public sealed class RemoteDesktopSurface : Component
             e.StopPropagation();
         }
     }
+
+    private void OnSurfaceFocus(FocusEvent e)
+    {
+        _ = e;
+        if (Client is { } rfb)
+        {
+            TriggerOpportunisticClipboardSync(rfb);
+        }
+    }
+
+    private void TriggerOpportunisticClipboardSync(IDesktopClient client)
+    {
+        if (Interlocked.Exchange(ref _clipboardSyncInFlight, 1) != 0) return;
+        _ = SyncLocalClipboardIfChangedAsync(client);
+    }
+
+    private async Task SyncLocalClipboardIfChangedAsync(IDesktopClient client)
+    {
+        try
+        {
+            var text = await ReadLocalClipboardTextSafeAsync().ConfigureAwait(false);
+            if (string.IsNullOrEmpty(text)) return;
+            if (string.Equals(text, Volatile.Read(ref _lastSyncedLocalClipboard), StringComparison.Ordinal)) return;
+            if (string.Equals(text, Volatile.Read(ref _lastReceivedServerClipboard), StringComparison.Ordinal)) return;
+
+            Volatile.Write(ref _lastSyncedLocalClipboard, text);
+            await client.SendClientCutTextAsync(text).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _clipboardSyncInFlight, 0);
+        }
+    }
+
+    private async Task SyncClipboardAndPasteAsync(IDesktopClient client, bool withShift, bool releaseMeta)
+    {
+        try
+        {
+            var isOdp = string.Equals(client.ProtocolName, "odp2", StringComparison.OrdinalIgnoreCase);
+            var pushedClipboard = false;
+            var text = await ReadLocalClipboardTextSafeAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(text))
+            {
+                Volatile.Write(ref _lastSyncedLocalClipboard, text);
+                await client.SendClientCutTextAsync(text).ConfigureAwait(false);
+                pushedClipboard = true;
+            }
+            else if (client.SupportsRichClipboard && ReadLocalClipboardImagePngAsync is { } readImage)
+            {
+                var png = await readImage().ConfigureAwait(false);
+                if (png is { Length: > 0 })
+                {
+                    await client.SendClientClipboardImageAsync(png).ConfigureAwait(false);
+                    pushedClipboard = true;
+                }
+            }
+
+            if (pushedClipboard && !isOdp)
+            {
+                await Task.Delay(35).ConfigureAwait(false);
+            }
+
+            if (releaseMeta)
+            {
+                await client.SendKeyEventAsync(RfbKeySyms.SuperL, down: false).ConfigureAwait(false);
+                await client.SendKeyEventAsync(RfbKeySyms.SuperR, down: false).ConfigureAwait(false);
+            }
+
+            uint[] chord = withShift
+                ? [RfbKeySyms.ControlL, RfbKeySyms.ShiftL, 'v']
+                : [RfbKeySyms.ControlL, 'v'];
+            await SendChordAsync(client, chord).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static async Task SendMappedControlShortcutAsync(IDesktopClient client, uint keySym, bool withShift)
+    {
+        try
+        {
+            await client.SendKeyEventAsync(RfbKeySyms.SuperL, down: false).ConfigureAwait(false);
+            await client.SendKeyEventAsync(RfbKeySyms.SuperR, down: false).ConfigureAwait(false);
+            uint[] chord = withShift
+                ? [RfbKeySyms.ControlL, RfbKeySyms.ShiftL, keySym]
+                : [RfbKeySyms.ControlL, keySym];
+            await SendChordAsync(client, chord).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task<string?> ReadLocalClipboardTextSafeAsync()
+    {
+        if (ReadLocalClipboardTextAsync is { } reader)
+        {
+            return await reader().ConfigureAwait(false);
+        }
+
+        if (Root?.Input.Clipboard is { } clipboard)
+        {
+            return await clipboard.GetTextAsync().ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private static char ResolveAsciiShortcutChar(KeyEvent e)
+    {
+        var keyName = e.Key.ToString();
+        if (keyName.Length == 1 && char.IsAsciiLetter(keyName[0]))
+        {
+            return char.ToLowerInvariant(keyName[0]);
+        }
+
+        var physical = e.PhysicalKey.ToString();
+        if (physical.Length == 4
+            && physical.StartsWith("Key", StringComparison.Ordinal)
+            && char.IsAsciiLetter(physical[3]))
+        {
+            return char.ToLowerInvariant(physical[3]);
+        }
+
+        if (!string.IsNullOrEmpty(e.Text) && e.Text.Length == 1 && char.IsAsciiLetter(e.Text[0]))
+        {
+            return char.ToLowerInvariant(e.Text[0]);
+        }
+
+        return '\0';
+    }
+
+    private static bool IsMappedMetaShortcutChar(char ch) =>
+        ch is 'a' or 'c' or 'f' or 'k' or 'l' or 'n' or 'o' or 'p' or 'r' or 's' or 't' or 'w' or 'x' or 'y' or 'z';
 
     private void OnSurfaceKeyUp(KeyEvent e)
     {

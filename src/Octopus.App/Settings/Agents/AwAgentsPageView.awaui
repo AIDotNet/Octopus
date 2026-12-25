@@ -839,6 +839,13 @@
                                             </div>
                                         </div>
                                         <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                            @if (doneJob.Kind == AgentJobKind.Install && _updates?.NeedsKeySetup(selected.Id) == true)
+                                            {
+                                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small"
+                                                                OnClick="@(_ => OpenKeySetup(selected.Id))">
+                                                    <span data-slot="agent-key-setup-btn">@AppLangResources.Get(AppLangResourceKind.AgentKeySetupBannerAction)</span>
+                                                </AwA.Arc.Button>
+                                            }
                                             @if (canRollback)
                                             {
                                                 var backVer = doneJob.FromVersion!;
@@ -1808,6 +1815,11 @@
         if (_updates is not null) _ = _updates.InstallAsync(id, plan);
     }
 
+    private void OpenKeySetup(string id)
+    {
+        if (_updates is not null) _ = _updates.OpenKeySetupAsync(id);
+    }
+
     private void SwitchVersion(string id, string version)
     {
         if (_updates is not null) _ = _updates.SwitchVersionAsync(id, version);
@@ -2179,6 +2191,7 @@
         {
             return AppLangResources.Format(AppLangResourceKind.AgentInstallMethodMissingTool, [option.MissingTool]);
         }
+        if (option.Plan is { UsesManagedNode: true }) return AppLangResources.Get(AppLangResourceKind.AgentInstallMethodManagedNodeCaps);
         return option.Source switch
         {
             AgentSourceKind.Script => AppLangResources.Get(AppLangResourceKind.AgentInstallMethodScriptCaps),
@@ -2240,7 +2253,7 @@
 
     private static bool SameSemver(string? first, string? second) =>
         first is not null && second is not null
-        && ((AgentUpgradePlanner.TryParseSemver(first, out var a) && AgentUpgradePlanner.TryParseSemver(second, out var b) && a == b)
+        && (AgentUpgradePlanner.CompareVersions(first, second) == 0
             || string.Equals(first.TrimStart('v'), second.TrimStart('v'), StringComparison.OrdinalIgnoreCase));
 
     private static string? BuildAcpSummary(AgentDefinition def)

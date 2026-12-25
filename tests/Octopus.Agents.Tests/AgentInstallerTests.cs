@@ -475,6 +475,29 @@ public class AgentInstallerTests
     }
 
     [Theory]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.2")]
+    [InlineData("0.1.0-rc.2", "0.1.0", "0.1.0")]
+    [InlineData("0.1.0-rc.2", "0.1.0-rc.2", null)]
+    [InlineData("1.0.0", "2.0.0-rc.1", null)]
+    public async Task Prerelease_npm_agents_offer_newer_prereleases_without_pushing_them_onto_stable_users(
+        string installed, string latest, string? expected)
+    {
+        var definition = Builtins.Get("deepseek-harness");
+        var runner = new FakeRunner((_, args, _) =>
+            new ProcessResult(0, args.First() == "prefix" ? "/tools" : latest, "", false));
+        var installer = Installer(new() { ["npm"] = ["/tools/bin/npm"], ["bash"] = ["/bin/bash"] }, isWindows: false, runner);
+        var installation = new AgentInstallation
+        {
+            AgentId = definition.Id,
+            Path = "/tools/bin/dsh",
+            RealPath = "/tools/lib/node_modules/@deepseek-ai/dsh/bin/dsh.js",
+            Version = installed,
+        };
+        var offer = await installer.CheckForUpgradeAsync(definition, installation, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, offer?.AvailableVersion);
+    }
+
+    [Theory]
     [InlineData("npm ERR! code EACCES", true)]
     [InlineData("sudo: a terminal is required to read the password", true)]
     [InlineData("error: Permission denied (os error 13)", true)]

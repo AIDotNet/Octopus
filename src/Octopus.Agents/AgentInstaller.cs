@@ -33,6 +33,9 @@ public sealed record AgentInstallPlan(string AgentId, AgentInstallHint Hint, str
     /// <summary>A <c>curl … | bash</c> or <c>irm … | iex</c> installer, rather than a package manager command.</summary>
     public bool IsScript { get; init; }
 
+    /// <summary>Installs with (and, when needed, first downloads) Octopus' own Node instead of the computer's.</summary>
+    public bool UsesManagedNode { get; init; }
+
     internal IReadOnlyList<string>? DirectArguments { get; init; }
 }
 
@@ -182,6 +185,7 @@ public sealed partial class AgentInstaller : IAgentInstaller
     private readonly Func<string?>? _npmRegistry;
     /// <summary>Where <see cref="PlanUserInstallAsync"/> installs, normalized; null when the host has no data folder.</summary>
     private readonly string? _userPrefix;
+    private readonly ManagedNodeRuntime? _managedNode;
 
     public AgentInstaller(IProcessRunner runner, IExecutableLocator locator, ILoginEnvironment loginEnvironment)
         : this(runner, locator, loginEnvironment, AgentSearchPaths.ForThisMachine, OperatingSystem.IsWindows(), isWritable: null)
@@ -195,9 +199,10 @@ public sealed partial class AgentInstaller : IAgentInstaller
         ILoginEnvironment loginEnvironment,
         IAppPaths paths,
         AgentReleaseClient releases,
-        Func<string?>? npmRegistry = null)
+        Func<string?>? npmRegistry = null,
+        ManagedNodeRuntime? managedNode = null)
         : this(runner, locator, loginEnvironment, AgentSearchPaths.ForThisMachine, OperatingSystem.IsWindows(), isWritable: null,
-            releases, npmRegistry, AgentSearchPaths.UserPrefix(paths.DataDirectory))
+            releases, npmRegistry, AgentSearchPaths.UserPrefix(paths.DataDirectory), managedNode)
     {
     }
 
@@ -210,7 +215,8 @@ public sealed partial class AgentInstaller : IAgentInstaller
         Func<string, CancellationToken, Task<bool>>? isWritable = null,
         AgentReleaseClient? releases = null,
         Func<string?>? npmRegistry = null,
-        string? userPrefix = null)
+        string? userPrefix = null,
+        ManagedNodeRuntime? managedNode = null)
     {
         _runner = runner;
         _locator = locator;
@@ -221,6 +227,7 @@ public sealed partial class AgentInstaller : IAgentInstaller
         _releases = releases;
         _npmRegistry = npmRegistry;
         _userPrefix = userPrefix is null ? null : AgentUpgradePlanner.Normalize(userPrefix);
+        _managedNode = managedNode;
     }
 
     public bool CanElevateInBackground => _isWindows;
@@ -253,10 +260,13 @@ public sealed partial class AgentInstaller : IAgentInstaller
     public async Task<AgentUpgradeOffer?> CheckForUpgradeAsync(
         AgentDefinition definition, AgentInstallation installation, CancellationToken cancellationToken = default)
     {
-        if (!AgentUpgradePlanner.TryParseSemver(installation.Version, out _)) return null;
+        // npm's "latest" is what the publisher recommends. It may be a prerelease, but only somebody who already runs one is
+        // offered another: a stable version is never traded for a prerelease.
+        var runsPrerelease = AgentUpgradePlanner.IsPrerelease(installation.Version);
+        if (!runsPrerelease && !AgentUpgradePlanner.TryParseSemver(installation.Version, out _)) return null;
         if (AgentUpgradePlanner.FindSource(definition, installation, _isWindows) is not { } source)
         {
-            return await CheckReleaseFeedAsync(definition, installation, cancellationToken).ConfigureAwait(false);
+            return runsPrerelease ? null : await CheckReleaseFeedAsync(definition, installation, cancellationToken).ConfigureAwait(false);
         }
 
         try
@@ -273,7 +283,8 @@ public sealed partial class AgentInstaller : IAgentInstaller
             var version = npm
                 ? result.StandardOutput.Trim()
                 : ReadBrewVersion(result.StandardOutput, source, installation.Version);
-            return version is not null && AgentUpgradePlanner.IsStableRelease(version)
+            return version is not null
+                && (AgentUpgradePlanner.IsStableRelease(version) || (npm && runsPrerelease && AgentUpgradePlanner.IsPrerelease(version)))
                 && AgentUpgradePlanner.IsNewerVersion(installation.Version, version) ? new AgentUpgradeOffer(plan, version) : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException)
@@ -290,7 +301,7 @@ public sealed partial class AgentInstaller : IAgentInstaller
         var toolPath = await FindUpgradeToolAsync(source, cancellationToken).ConfigureAwait(false);
         if (toolPath is null) return null;
         // Windows uses the existing permission-failure/UAC retry without creating a write-test file during lookup.
-        var own = IsUserPrefix(source.Prefix);
+        var own = IsOwnPrefix(source.Prefix);
         var plan = await PlanCoreAsync(id, [source.Hint], checkNpmWritable: !_isWindows && !own, cancellationToken, toolPath).ConfigureAwait(false);
         if (plan is null) return null;
 
@@ -301,7 +312,7 @@ public sealed partial class AgentInstaller : IAgentInstaller
         var sudo = parts[0] == "sudo";
         var arguments = parts.Skip(sudo ? 2 : 1).ToArray();
         var command = (sudo ? "sudo " : "") + executable + " " + string.Join(' ', arguments);
-        if (own && !sudo) return WithUserPrefix(plan, command, arguments);
+        if (own && !sudo) return WithOwnPrefix(plan, command, arguments, source.Prefix);
         return plan with
         {
             Hint = new AgentInstallHint { Kind = source.Hint.Kind, Command = command },
@@ -323,6 +334,8 @@ public sealed partial class AgentInstaller : IAgentInstaller
         if (IsUserPrefix(source.Prefix)) return _locator.FindAll("npm", path).FirstOrDefault();
 
         var adjacent = source.Prefix + (_isWindows ? "/npm.cmd" : "/bin/npm");
+        // A managed Node keeps its npm, and a prefix in the user's npm settings has no say in it.
+        if (_managedNode?.Owns(source.Prefix) == true) return _locator.FindAll(adjacent, path).FirstOrDefault();
         var comparer = _isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var executables = _locator.FindAll(adjacent, path).Concat(_locator.FindAll("npm", path))
             .Distinct(comparer).OrderByDescending(tool => comparer.Equals(AgentUpgradePlanner.Normalize(tool), adjacent)).Take(3);
@@ -406,6 +419,12 @@ public sealed partial class AgentInstaller : IAgentInstaller
             var tool = IsPowerShell(hint.Command) ? shell.Program : words.FirstOrDefault() ?? "";
             if (tool.Length == 0) continue;
             var toolPath = managedTool ?? _locator.FindAll(tool, path).FirstOrDefault();
+            if (managedTool is null && hint.Node is { } range && _managedNode is { IsSupported: true } managedNode && IsNpmGlobalInstall(words)
+                && (toolPath is null || !await HasNodeAsync(range, path, cancellationToken).ConfigureAwait(false)
+                    || !await NpmGlobalWritableAsync(toolPath, path, cancellationToken).ConfigureAwait(false)))
+            {
+                if (PlanManagedNodeInstall(id, hint, words, shell, managedNode) is { } managedPlan) return managedPlan;
+            }
             if (toolPath is null) continue;
             if (_locator.FindAll(shell.Program, path).FirstOrDefault() is not { } shellPath) continue;
 
@@ -436,21 +455,76 @@ public sealed partial class AgentInstaller : IAgentInstaller
     public async Task<AgentInstallResult> InstallAsync(
         AgentInstallPlan plan, Action<ProcessOutputLine>? onLine, CancellationToken cancellationToken = default)
     {
+        if (plan.UsesManagedNode && _managedNode is not null)
+        {
+            try
+            {
+                await _managedNode.EnsureAsync(onLine, cancellationToken).ConfigureAwait(false);
+            }
+            catch (HttpRequestException e)
+            {
+                return new AgentInstallResult(false, "Failed to connect to the Node.js download: " + e.Message);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return new AgentInstallResult(false, "Node.js could not be prepared, error: " + e.Message);
+            }
+        }
+
         var env = await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false);
         var managedTool = plan.DirectArguments is null ? null : plan.ToolPath;
         if (managedTool is not null) PrioritizeToolDirectory(env, managedTool);
+        var ownNode = plan.ToolPath is { } tool && _managedNode?.Owns(tool) == true ? _managedNode : null;
+        if (ownNode is not null) env["NPM_CONFIG_CACHE"] = ownNode.NpmCache;
+        if (plan.UsesManagedNode)
+        {
+            // npm prints nothing until it is done.
+            onLine?.Invoke(new ProcessOutputLine("Downloading and installing packages. This can take several minutes.", IsTransient: false));
+        }
         var program = managedTool ?? plan.Shell;
         var arguments = plan.DirectArguments ?? plan.ShellArguments;
+        var (result, output) = await RunInstallAsync(program, arguments, env, onLine, cancellationToken).ConfigureAwait(false);
+        // An earlier `sudo npm` leaves files in the shared cache that only root may replace. Administrator rights would
+        // get past it, but they are not needed: the same command works with a cache of its own.
+        if (!result.Succeeded && !result.TimedOut && ownNode is null && plan.Tool == "npm" && IsNpmCachePermissionError(output))
+        {
+            onLine?.Invoke(new ProcessOutputLine("The npm cache is not writable. Trying again with a temporary cache.", IsTransient: false));
+            var cache = Directory.CreateTempSubdirectory("octopus-npm-cache-").FullName;
+            try
+            {
+                env["NPM_CONFIG_CACHE"] = cache;
+                (result, output) = await RunInstallAsync(program, arguments, env, onLine, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                try { Directory.Delete(cache, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the system clears its temp folder */ }
+            }
+        }
+        if (result.Succeeded) ownNode?.ClearNpmCache();
+        if (result.TimedOut && output.Length == 0) output = "timed out";
+        return new AgentInstallResult(result.Succeeded, output, !result.Succeeded && LooksLikePermissionError(output), result.TimedOut);
+    }
+
+    private async Task<(ProcessResult Result, string Output)> RunInstallAsync(
+        string program, IReadOnlyList<string> arguments, Dictionary<string, string> env, Action<ProcessOutputLine>? onLine, CancellationToken cancellationToken)
+    {
         var result = onLine is null
             ? await _runner.RunAsync(program, arguments, env, InstallWorkingDirectory(), InstallTimeout, cancellationToken).ConfigureAwait(false)
             : await _runner.RunWithOutputAsync(program, arguments, onLine, env, InstallWorkingDirectory(), InstallTimeout, cancellationToken)
                 .ConfigureAwait(false);
-        var output = string.Join('\n', new[] { result.StandardOutput, result.StandardError }
+        return (result, string.Join('\n', new[] { result.StandardOutput, result.StandardError }
             .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Select(t => t.Trim()));
-        if (result.TimedOut && output.Length == 0) output = "timed out";
-        return new AgentInstallResult(result.Succeeded, output, !result.Succeeded && LooksLikePermissionError(output), result.TimedOut);
+            .Select(t => t.Trim())));
     }
+
+    /// <summary>True when npm failed on files in its shared cache that belong to another user (EACCES, or a misleading EEXIST).</summary>
+    public static bool IsNpmCachePermissionError(string output) =>
+        output.Contains("_cacache", StringComparison.OrdinalIgnoreCase)
+        && (output.Contains("EACCES", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("EPERM", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("permission denied", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("EEXIST", StringComparison.OrdinalIgnoreCase));
 
     public async Task<AgentInstallResult> InstallElevatedAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default)
     {

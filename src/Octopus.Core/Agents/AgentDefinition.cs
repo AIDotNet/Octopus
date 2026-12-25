@@ -99,6 +99,11 @@ public sealed class AgentInstallHint
 {
     public string Kind { get; set; } = "";
     public string Command { get; set; } = "";
+    /// <summary>
+    /// The Node.js versions an npm package needs, as in its <c>engines</c> (<c>^24.1.0 || &gt;=26.0.0</c>). When set,
+    /// Octopus brings its own Node on a computer that has no suitable one; see <c>ManagedNodeRuntime</c>.
+    /// </summary>
+    public string? Node { get; set; }
 }
 
 public sealed class AgentCapabilities

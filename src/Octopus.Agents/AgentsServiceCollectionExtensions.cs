@@ -37,6 +37,12 @@ public static class AgentsServiceCollectionExtensions
                 preferredPath: id => settings?.Current.Agents.ProfileOf(id).PreferredPath);
         });
         services.TryAddSingleton(sp => new AgentReleaseClient(clock: sp.GetService<TimeProvider>()));
+        services.TryAddSingleton(sp =>
+        {
+            var settings = sp.GetService<ISettingsStore>();
+            return new ManagedNodeRuntime(
+                sp.GetRequiredService<IAppPaths>(), () => settings?.Current.Agents.NpmRegistry, sp.GetService<TimeProvider>());
+        });
         services.AddSingleton<IAgentInstaller>(sp =>
         {
             var settings = sp.GetService<ISettingsStore>();
@@ -46,7 +52,8 @@ public static class AgentsServiceCollectionExtensions
                 sp.GetRequiredService<ILoginEnvironment>(),
                 sp.GetRequiredService<IAppPaths>(),
                 sp.GetRequiredService<AgentReleaseClient>(),
-                () => settings?.Current.Agents.NpmRegistry);
+                () => settings?.Current.Agents.NpmRegistry,
+                sp.GetRequiredService<ManagedNodeRuntime>());
         });
         services.AddSingleton<IAgentCommandCompiler, AgentCommandCompiler>();
         services.AddSingleton<IModelDiscovery, ModelDiscovery>();
@@ -77,6 +84,7 @@ public static class AgentsServiceCollectionExtensions
             sp.GetService<ICoWorkProviderBridge>(),
             sp.GetService<ITeamProviderBridge>(),
             sp.GetService<Octopus.Core.Projects.ITeamConfigService>()));
+        services.AddSingleton<AgentKeySetupService>();
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),
             sp.GetRequiredService<IAgentCatalog>(),

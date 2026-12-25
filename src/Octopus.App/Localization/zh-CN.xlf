@@ -3282,8 +3282,12 @@
     <unit id="CloudDesktopWakeAction"><segment><source>Wake &amp; Connect</source><target state="translated">唤醒并连接</target></segment></unit>
     <unit id="CloudDesktopMaximize"><segment><source>Maximize</source><target state="translated">最大化</target></segment></unit>
     <unit id="CloudDesktopRestore"><segment><source>Split View</source><target state="translated">分栏视图</target></segment></unit>
+    <unit id="CloudDesktopRestoreWindow"><segment><source>Restore</source><target state="translated">还原窗口</target></segment></unit>
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopOpenFloating"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
+    <unit id="CloudDesktopFloatingOpenBadge"><segment><source>Open</source><target state="translated">已打开</target></segment></unit>
+    <unit id="CloudDesktopFloatingHint"><segment><source>Open in floating window</source><target state="translated">悬浮小窗查看云端桌面与浏览器</target></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
     <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
@@ -3403,6 +3407,22 @@
     <unit id="AgentInstallMethodsTitle"><segment><source>Install methods</source><target state="translated">安装方式</target></segment></unit>
     <unit id="AgentInstallMethodMissingTool"><segment><source>{0} is not installed on this computer</source><target state="translated">这台电脑没有 {0}</target></segment></unit>
     <unit id="AgentInstallMethodFullCaps"><segment><source>Supports update checks and switching versions</source><target state="translated">能检测新版本，也能换回旧版本</target></segment></unit>
+    <unit id="AgentInstallMethodManagedNodeCaps"><segment><source>One click: Octopus prepares its own Node.js; nothing on this computer changes</source><target state="translated">一键安装：自动准备专用的 Node.js，不改动电脑上已有的环境</target></segment></unit>
+    <unit id="AgentKeySetupTitle"><segment><source>Set up {0}</source><target state="translated">配置 {0}</target></segment></unit>
+    <unit id="AgentKeySetupNewDesc"><segment><source>{0} is installed. Enter your {1} API key to start using it right away. The key is stored securely in your system keychain and shared with other compatible agents.</source><target state="translated">{0} 已安装完成。填入 {1} 的 API Key 即可直接使用；密钥会安全保存在系统钥匙串中，其他支持的智能体也可共用。</target></segment></unit>
+    <unit id="AgentKeySetupExistingDesc"><segment><source>{0} is installed. You already have "{1}" configured. Use it as {0}'s default model provider?</source><target state="translated">{0} 已安装完成。检测到你已配置「{1}」，是否直接设为 {0} 的默认模型提供商？</target></segment></unit>
+    <unit id="AgentKeySetupExistingHint"><segment><source>You can change the provider anytime in Settings → Agents.</source><target state="translated">之后随时可以在「设置 → 智能体」中更换。</target></segment></unit>
+    <unit id="AgentKeySetupGetKey"><segment><source>Get API key ↗</source><target state="translated">获取 API Key ↗</target></segment></unit>
+    <unit id="AgentKeySetupUseAnotherKey"><segment><source>Enter a different API key</source><target state="translated">改用新的 API Key</target></segment></unit>
+    <unit id="AgentKeySetupBackToExisting"><segment><source>Use existing "{0}" instead</source><target state="translated">改用已有的「{0}」</target></segment></unit>
+    <unit id="AgentKeySetupUseExisting"><segment><source>Use "{0}"</source><target state="translated">使用「{0}」</target></segment></unit>
+    <unit id="AgentKeySetupSave"><segment><source>Verify &amp; Save</source><target state="translated">验证并保存</target></segment></unit>
+    <unit id="AgentKeySetupVerifying"><segment><source>Verifying…</source><target state="translated">正在验证…</target></segment></unit>
+    <unit id="AgentKeySetupLater"><segment><source>Later</source><target state="translated">稍后再说</target></segment></unit>
+    <unit id="AgentKeySetupBannerAction"><segment><source>Configure API Key</source><target state="translated">配置 API Key</target></segment></unit>
+    <unit id="AgentKeySetupErrorRejected"><segment><source>This API key was rejected. Check it and try again.</source><target state="translated">API Key 无效或被拒绝，请检查后重试。</target></segment></unit>
+    <unit id="AgentKeySetupErrorUnreachable"><segment><source>Could not reach {0} to verify the key. Check your network or proxy settings and try again.</source><target state="translated">无法连接到 {0} 验证密钥，请检查网络或代理设置后重试。</target></segment></unit>
+    <unit id="AgentKeySetupErrorNotStored"><segment><source>Could not save the key to the system keychain. Please configure it in Model Providers.</source><target state="translated">无法访问系统钥匙串保存密钥，请前往「模型提供商」页面配置。</target></segment></unit>
     <unit id="AgentInstallMethodBrewCaps"><segment><source>Supports update checks; cannot install older versions</source><target state="translated">能检测新版本，装不了旧版本</target></segment></unit>
     <unit id="AgentInstallMethodScriptCaps"><segment><source>Runs vendor script; reinstall only if versions are unavailable</source><target state="translated">会运行官网脚本，查不到新版本时只能重装</target></segment></unit>
     <unit id="AgentInstallNoCliTitle"><segment><source>No CLI install command</source><target state="translated">没有命令行安装方式</target></segment></unit>

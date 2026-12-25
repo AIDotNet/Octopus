@@ -41,6 +41,7 @@
                       data-action="quote-collab-message"
                       title="@quoteTip"
                       aria-label="@quoteTip"
+                      @onpointerdown="@(e => e.PreventDefault())"
                       @onclick="@(e => OnQuote?.Invoke(e))">
                     <Icon Document="@ArcIcons.Quote" Size="11px" />
                 </span>

@@ -50,6 +50,25 @@ public class AcpLaunchResolverTests
         Assert.Equal("grok", plan.DialectId);
     }
 
+    [Fact]
+    public async Task An_agent_in_the_managed_node_folder_finds_that_node_before_the_users()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses the Unix layout of an npm prefix.");
+        using var paths = new TempAppPaths();
+        var bin = Path.Combine(paths.DataDirectory, "node", "v1.0.0", "bin");
+        Directory.CreateDirectory(bin);
+        await File.WriteAllTextAsync(Path.Combine(bin, "..", ".octopus-node"), "", TestContext.Current.CancellationToken);
+        var dsh = Path.Combine(bin, "dsh");
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("deepseek-harness")!;
+        var resolver = new AcpLaunchResolver(new FakeLocator(new() { [dsh] = dsh }), new FakeLoginEnv());
+
+        var plan = await resolver.ResolveAsync(definition, new AgentInstallation { AgentId = definition.Id, Path = dsh },
+            new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(dsh, plan.Executable);
+        Assert.StartsWith(bin + ":", plan.Environment["PATH"], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("1.5.14", false)]
     [InlineData("1.5.15", true)]

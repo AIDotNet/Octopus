@@ -19,11 +19,11 @@
     var channels = EffectiveChannels;
     var selectedChatId = EffectiveSelectedChatId;
     var cloudTarget = EffectiveCloudTarget;
-    var effectiveTab = ActiveTab == "desktop" && !cloudTarget.IsCloud ? "home" : ActiveTab;
+    var effectiveTab = ActiveTab;
 }
 
 <div class="octo-bots-right-panel" data-slot="bot-right-panel" data-tab="@effectiveTab" data-cloud="@(cloudTarget.IsCloud ? "true" : "false")" data-has-bot="@(bot is not null ? "true" : "false")" data-lang="@LangVersion" data-rev="@Revision">
-    @BuildTopBar(bot, cloudTarget, effectiveTab)
+    @BuildTopBar(bot, effectiveTab)
 
     @if (bot is null)
     {
@@ -37,18 +37,6 @@
             <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 240px;">
                 @AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyDescription)
             </text>
-        </div>
-    }
-    else if (effectiveTab == "desktop" && cloudTarget.IsCloud)
-    {
-        <div class="octo-bots-right-stage" data-slot="bot-right-stage" style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-            <AwCloudDesktopPaneView @key="@($"bot-right-desktop-{cloudTarget.HostDeviceId}")"
-                                    Target="@cloudTarget"
-                                    Client="@EffectiveCloudClient"
-                                    ClientResolver="@Bridge?.RemoteHostClientResolver"
-                                    IsMaximized="@DesktopExpanded"
-                                    OnToggleMaximize="@ToggleDesktopExpanded"
-                                    OnClose="@(() => OnTabChanged("home"))" />
         </div>
     }
     else
@@ -448,6 +436,33 @@
                                                        InitialImage="@bot.Image"
                                                        OnColorChanged="@(hex => ApplyAvatarColor(bot, hex))"
                                                        OnAvatarChanged="@(choice => ApplyAvatarChoice(bot, choice))" />
+                            </div>
+                        }
+
+                        @if (cloudTarget.IsCloud)
+                        {
+                            <div class="@(IsCloudDesktopFloatingOpen ? "octo-bot-desktop-trigger active" : "octo-bot-desktop-trigger")"
+                                 data-slot="bot-cloud-desktop-trigger"
+                                 data-open="@(IsCloudDesktopFloatingOpen ? "true" : "false")"
+                                 @onclick="@(() => OnOpenCloudDesktopRequested?.Invoke(cloudTarget))">
+                                <div class="octo-row-inline" style="gap: 9px; flex: 1; min-width: 0;">
+                                    <div class="octo-bot-desktop-trigger-icon">
+                                        <Icon Document="@ArcIcons.Monitor" Size="15px" />
+                                    </div>
+                                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                                        <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopTitle)
+                                        </text>
+                                        <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopFloatingHint)
+                                        </text>
+                                    </div>
+                                </div>
+                                <div class="octo-row-inline" style="gap: 5px; flex-shrink: 0;">
+                                    <AwA.Arc.Badge Variant="@(IsCloudDesktopFloatingOpen ? BadgeVariant.Accent : BadgeVariant.Secondary)">
+                                        @AwBotUiHelpers.L(IsCloudDesktopFloatingOpen ? AppLangResourceKind.CloudDesktopFloatingOpenBadge : AppLangResourceKind.CloudDesktopOpenFloating)
+                                    </AwA.Arc.Badge>
+                                </div>
                             </div>
                         }
 
@@ -1274,7 +1289,7 @@
 </div>
 
 @code {
-    private static readonly string[] TabOrder = ["home", "desktop", "channels", "connectors", "chats", "files"];
+    private static readonly string[] TabOrder = ["home", "channels", "connectors", "chats", "files"];
 
     private readonly Ref<Element> _stageMotionRef = new();
     private readonly HashSet<string> _expandedFileDirs = new(StringComparer.Ordinal);
@@ -1298,7 +1313,8 @@
     public string? SelectedChatId { get; set; }
     public AwDeviceEntry? ActiveDevice { get; set; }
     public CloudBotTarget? CloudTargetOverride { get; set; }
-    public Action<bool>? OnCloudDesktopExpandRequested { get; set; }
+    public bool IsCloudDesktopFloatingOpen { get; set; }
+    public Action<CloudBotTarget>? OnOpenCloudDesktopRequested { get; set; }
 
     public Node? TopBarTrailing { get; set; }
     public Action? OnTopBarDragStart { get; set; }
@@ -1332,9 +1348,6 @@
 
     [State]
     private string _activeTab = "home";
-
-    [State]
-    private bool _desktopExpanded;
 
     [State]
     private bool _isSettingsOpen;
@@ -1546,23 +1559,14 @@
     private CloudBotTarget EffectiveCloudTarget =>
         CloudTargetOverride ?? CloudBotTargetResolver.Resolve(EffectiveBot, ActiveDevice);
 
-    private global::Octopus.Remote.Client.RemoteHostClient? EffectiveCloudClient =>
-        CloudBotTargetResolver.ResolveClient(EffectiveCloudTarget.HostDeviceId, Bridge?.RemoteHostClientResolver);
-
-    private void ToggleDesktopExpanded()
-    {
-        DesktopExpanded = !DesktopExpanded;
-        OnCloudDesktopExpandRequested?.Invoke(DesktopExpanded);
-    }
-
-    private Node BuildTopBar(BotDefinition? bot, CloudBotTarget cloudTarget, string effectiveTab)
+    private Node BuildTopBar(BotDefinition? bot, string effectiveTab)
     {
         var children = new NodeList();
         if (bot is not null)
         {
             var strip = new AwExplorerTabStrip
             {
-                Items = BuildTabItems(bot, cloudTarget),
+                Items = BuildTabItems(bot),
                 ActiveKey = effectiveTab,
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,
@@ -1618,10 +1622,10 @@
         };
     }
 
-    private List<AwExplorerTabItem> BuildTabItems(BotDefinition bot, CloudBotTarget cloudTarget)
+    private List<AwExplorerTabItem> BuildTabItems(BotDefinition bot)
     {
         var needsCount = ComputeNeedsCount(bot);
-        var items = new List<AwExplorerTabItem>(6)
+        var items = new List<AwExplorerTabItem>(5)
         {
             new(
                 Key: "home",
@@ -1633,17 +1637,6 @@
                 OnClick: () => OnTabChanged("home"),
                 BadgeColorCss: "var(--arc-warning)"),
         };
-
-        if (cloudTarget.IsCloud)
-        {
-            items.Add(new(
-                Key: "desktop",
-                Label: AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopTitle),
-                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopTitle),
-                Icon: ArcIcons.Monitor,
-                Slot: "bot-tab-desktop",
-                OnClick: () => OnTabChanged("desktop")));
-        }
 
         items.AddRange(
         [
@@ -1756,12 +1749,6 @@
         if (value != "channels")
         {
             SelectedChannelId = "";
-        }
-
-        if (value != "desktop" && DesktopExpanded)
-        {
-            DesktopExpanded = false;
-            OnCloudDesktopExpandRequested?.Invoke(false);
         }
 
         if (changed && IsMounted && _stageTransition is not null)

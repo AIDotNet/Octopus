@@ -42,6 +42,8 @@ public sealed class OdpClient : IDesktopClient
     private OdpCapabilities _serverCaps;
     private Task? _readLoop;
     private int _disposed;
+    private int _disconnected;
+    private string? _disconnectReason;
 
     private long _framesReceived;
     private long _bytesReceived;
@@ -68,6 +70,8 @@ public sealed class OdpClient : IDesktopClient
     public string ProtocolName => "odp2";
     public bool SupportsRemoteResize => (_serverCaps & OdpCapabilities.DynamicResize) != 0;
     public bool SupportsRichClipboard => true;
+    public bool IsDisconnected => Volatile.Read(ref _disconnected) != 0;
+    public string? DisconnectReason => Volatile.Read(ref _disconnectReason);
 
     public event Action? FrameUpdated;
     public event Action<int, int>? DesktopResized;
@@ -382,6 +386,8 @@ public sealed class OdpClient : IDesktopClient
         }
         finally
         {
+            Volatile.Write(ref _disconnectReason, disconnectReason);
+            Volatile.Write(ref _disconnected, 1);
             Disconnected?.Invoke(disconnectReason);
         }
     }

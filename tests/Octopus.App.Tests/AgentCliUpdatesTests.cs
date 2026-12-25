@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp.Process;
 using Octopus.Agents;
 using Octopus.Agents.Jobs;
+using Octopus.Agents.Providers;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
 using Octopus.App.Localization;
@@ -585,6 +586,101 @@ public sealed class AgentCliUpdatesTests
         else Assert.False(updates.Row("codex")?.IsError);
     }
 
+    [Fact]
+    public void Install_opens_key_setup_dialog_handles_rejected_key_and_saves_verified_provider()
+    {
+        using var session = AwTestApp.Fresh();
+        var dsh = new AgentCatalog(session.Paths).Find("deepseek-harness")!;
+        var catalog = new SingleAgentCatalog(dsh);
+        var scanner = new EmptyThenInstalledScanner(dsh.Id);
+        var installer = new SingleInstallInstaller(scanner, "0.1.0-rc.2");
+        var secrets = new InMemorySecretStore();
+        using var http = new HttpClient(new StubKeyHttpHandler());
+        var providers = new ModelProviderService(new JsonProviderStore(session.Paths), secrets, http);
+        var backends = new AgentBackendResolver(providers, new ProviderMaterializer(session.Paths));
+        var keySetup = new AgentKeySetupService(providers, backends, new EmptyLoginEnvironment(session.Paths.DataDirectory));
+        var dialogs = new AwDialogCoordinator();
+        using var updates = new AgentCliUpdates(catalog, scanner, installer, session.Settings, dialogs,
+            session.PlatformServices.Dispatcher, TimeProvider.System, keySetup: keySetup);
+
+        using var handle = session.MountNode(new AwModalDialogHost { Coordinator = dialogs }, new Size(800, 600));
+        _ = updates.InstallAsync(dsh.Id, cancellationToken: Token);
+        Pump(session, () => dialogs.ActiveKind == AwDialogKind.AgentKeySetup);
+        Assert.NotNull(Find(handle.Root.RootElement, "agent-key-setup-dialog-body"));
+        Assert.NotNull(Find(handle.Root.RootElement, "api-key", "data-dialog-input"));
+        Assert.NotNull(Find(handle.Root.RootElement, "open-docs", "data-dialog-action"));
+        Assert.True(updates.NeedsKeySetup(dsh.Id));
+
+        // Mount the dialog view with the live request to exercise invalid-key retry and valid-key completion.
+        var request = Assert.IsType<AwAgentKeySetupDialogRequest>(dialogs.ActivePayload);
+        var view = new AwAgentKeySetupDialogView
+        {
+            Request = request,
+            OnSubmit = result => dialogs.Complete(result),
+            OnCancel = dialogs.Cancel,
+        };
+        using var viewHandle = session.MountNode(view, new Size(500, 400));
+
+        // Submit an invalid key -> inline error banner appears and dialog stays open.
+        view.SetApiKey("sk-wrong");
+        _ = view.SubmitAsync();
+        Pump(session, () => !view.IsSubmitting && view.ErrorMessage is not null);
+        Assert.True(dialogs.IsOpen);
+        Assert.NotNull(Find(viewHandle.Root.RootElement, "dialog-error"));
+
+        // Submit a valid key -> saves provider, sets DefaultBackend, closes dialog, clears pending flag.
+        view.SetApiKey("sk-valid");
+        _ = view.SubmitAsync();
+        Pump(session, () => !dialogs.IsOpen && !updates.NeedsKeySetup(dsh.Id));
+        Assert.Equal("provider:deepseek-openai", session.Settings.Current.Agents.ProfileOf(dsh.Id).DefaultBackend);
+        Assert.Equal("sk-valid", secrets.Read(ModelProviderService.SecretServiceName, "deepseek-openai"));
+    }
+
+    [Fact]
+    public void Install_with_existing_provider_binds_in_one_click_and_dismissed_dialog_keeps_banner_action()
+    {
+        using var session = AwTestApp.Fresh();
+        var dsh = new AgentCatalog(session.Paths).Find("deepseek-harness")!;
+        var catalog = new SingleAgentCatalog(dsh);
+        var scanner = new EmptyThenInstalledScanner(dsh.Id);
+        var installer = new SingleInstallInstaller(scanner, "0.1.0-rc.2");
+        var secrets = new InMemorySecretStore();
+        var providerStore = new JsonProviderStore(session.Paths);
+        providerStore.Update(doc => doc.Providers.Add(new ModelProviderRecord
+        {
+            Id = "ds-existing",
+            Name = "My DeepSeek",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://api.deepseek.com/v1",
+            Enabled = true,
+        }));
+        secrets.Write(ModelProviderService.SecretServiceName, "ds-existing", "sk-existing");
+        var providers = new ModelProviderService(providerStore, secrets);
+        var backends = new AgentBackendResolver(providers, new ProviderMaterializer(session.Paths));
+        var keySetup = new AgentKeySetupService(providers, backends, new EmptyLoginEnvironment(session.Paths.DataDirectory));
+        var dialogs = new AwDialogCoordinator();
+        using var updates = new AgentCliUpdates(catalog, scanner, installer, session.Settings, dialogs,
+            session.PlatformServices.Dispatcher, TimeProvider.System, keySetup: keySetup);
+
+        using var handle = session.MountNode(new AwModalDialogHost { Coordinator = dialogs }, new Size(800, 600));
+        _ = updates.InstallAsync(dsh.Id, cancellationToken: Token);
+        Pump(session, () => dialogs.ActiveKind == AwDialogKind.AgentKeySetup);
+
+        // User clicks Later -> pending flag remains so the banner can re-open setup later.
+        dialogs.Cancel();
+        session.PumpFrames(2);
+        Assert.False(dialogs.IsOpen);
+        Assert.True(updates.NeedsKeySetup(dsh.Id));
+        Assert.Null(session.Settings.Current.Agents.ProfileOf(dsh.Id).DefaultBackend);
+
+        // Re-opening offers the existing provider for one-click binding.
+        _ = updates.OpenKeySetupAsync(dsh.Id, Token);
+        Pump(session, () => dialogs.ActiveKind == AwDialogKind.AgentKeySetup);
+        Click(handle, "confirm", "data-dialog-action");
+        Pump(session, () => !dialogs.IsOpen && !updates.NeedsKeySetup(dsh.Id));
+        Assert.Equal(AgentBackendRefs.Provider("ds-existing"), session.Settings.Current.Agents.ProfileOf(dsh.Id).DefaultBackend);
+    }
+
     private static void Pump(AwTestSession session, Func<bool> ready)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -888,5 +984,103 @@ public sealed class AgentCliUpdatesTests
                 InstallHints = [new AgentInstallHint { Kind = "npm", Command = "npm i -g " + id }],
             },
         };
+    }
+
+    private sealed class SingleAgentCatalog(AgentDefinition definition) : IAgentCatalog
+    {
+        public IReadOnlyList<AgentDefinition> Definitions { get; } = [definition];
+        public event EventHandler? Changed { add { } remove { } }
+        public AgentDefinition? Find(string agentId) =>
+            string.Equals(agentId, definition.Id, StringComparison.OrdinalIgnoreCase) ? definition : null;
+        public void Reload() { }
+    }
+
+    private sealed class EmptyThenInstalledScanner(string agentId) : IAgentScanner
+    {
+        private string? _version;
+        public AgentScanResult Current => new()
+        {
+            Installations = _version is null
+                ? []
+                : [new AgentInstallation { AgentId = agentId, Path = "/managed/bin/dsh", Version = _version }],
+        };
+        public bool IsScanning => false;
+        public event EventHandler? Changed;
+        public void SetInstalled(string version)
+        {
+            _version = version;
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
+        public Task<AgentScanResult> ScanForUpgradeAsync(string id, CancellationToken cancellationToken = default) => Task.FromResult(Current);
+        public AgentInstallation? Find(string id) => Current.Installations.Find(i => i.AgentId == id);
+    }
+
+    private sealed class SingleInstallInstaller(EmptyThenInstalledScanner scanner, string installedVersion) : IAgentInstaller
+    {
+        public bool CanElevateInBackground => true;
+        public Task<AgentInstallPlan?> PlanAsync(AgentDefinition definition, CancellationToken cancellationToken = default) =>
+            PlanAsync(definition.Id, definition.Detect.InstallHints, cancellationToken);
+        public Task<AgentInstallPlan?> PlanAsync(string id, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default) =>
+            Task.FromResult<AgentInstallPlan?>(new AgentInstallPlan(id, hints[0], "npm", "sh", ["-c", hints[0].Command]));
+        public Task<AgentInstallResult> InstallAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default)
+        {
+            scanner.SetInstalled(installedVersion);
+            return Task.FromResult(new AgentInstallResult(true, ""));
+        }
+        public Task<AgentInstallResult> InstallElevatedAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default) =>
+            InstallAsync(plan, cancellationToken);
+        public AgentCommand BuildTerminalCommand(AgentInstallPlan plan, bool elevated) =>
+            new(plan.Shell, plan.ShellArguments, new Dictionary<string, string>());
+    }
+
+    private sealed class EmptyLoginEnvironment(string home) : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string> { ["HOME"] = home });
+    }
+
+    private sealed class InMemorySecretStore : ISecretStore
+    {
+        private readonly Dictionary<(string Service, string Name), string> _values = [];
+
+        public bool IsAvailable => true;
+
+        public string? Read(string service, string name) => _values.GetValueOrDefault((service, name));
+
+        public void Write(string service, string name, string value) => _values[(service, name)] = value;
+
+        public Task<string?> GetAsync(string service, string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_values.GetValueOrDefault((service, name)));
+
+        public Task SetAsync(string service, string name, string value, CancellationToken cancellationToken = default)
+        {
+            _values[(service, name)] = value;
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(string service, string name, CancellationToken cancellationToken = default)
+        {
+            _values.Remove((service, name));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubKeyHttpHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var token = request.Headers.Authorization?.Parameter;
+            if (string.Equals(token, "sk-valid", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"""),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
+        }
     }
 }

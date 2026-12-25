@@ -614,7 +614,8 @@
                                                      Channels="@EffectiveBotChannels"
                                                      AuthorizedRoots="@GetSelectedBotAuthorizedRoots()"
                                                      TopBarTrailing="@BuildRightPanelTopTrailing()"
-                                                     OnCloudDesktopExpandRequested="HandleCloudDesktopExpandRequested"
+                                                     IsCloudDesktopFloatingOpen="@IsCloudDesktopFloatingOpenForSelectedBot"
+                                                     OnOpenCloudDesktopRequested="HandleOpenCloudDesktopRequested"
                                                      OnTopBarDragStart="BeginWindowDragMove"
                                                      OnTopBarDoubleClick="ToggleWindowMaximize"
                                                      OnAddWorkItem="HandleOpenWorkItemModal"
@@ -939,6 +940,15 @@
                                              NotesMarkdown="@notesRuntime.UpdateReleaseNotes"
                                              OnClose="notesRuntime.CloseUpdateNotes" />
                 </div>
+            }
+
+            @if (FloatingCloudDesktopTarget.IsCloud)
+            {
+                <AwFloatingCloudDesktopWindow @key="@($"floating-desktop-win-{FloatingCloudDesktopTarget.HostDeviceId}")"
+                                              Target="@FloatingCloudDesktopTarget"
+                                              Client="@CloudBotTargetResolver.ResolveClient(FloatingCloudDesktopTarget.HostDeviceId, Runtime?.BotBridge?.RemoteHostClientResolver)"
+                                              ClientResolver="@Runtime?.BotBridge?.RemoteHostClientResolver"
+                                              OnClose="@(() => FloatingCloudDesktopTarget = CloudBotTarget.NotCloud)" />
             }
 
             @if (!string.IsNullOrEmpty(ActiveBotModal))
@@ -5060,7 +5070,15 @@
 
     private void OpenLayoutCustomizer() => EffectiveLayoutState.Open();
 
-    private double? _savedRightPanelWidthBeforeDesktop;
+    [State]
+    private CloudBotTarget _floatingCloudDesktopTarget = CloudBotTarget.NotCloud;
+
+    private bool IsCloudDesktopFloatingOpenForSelectedBot =>
+        FloatingCloudDesktopTarget.IsCloud
+        && string.Equals(
+            FloatingCloudDesktopTarget.HostDeviceId,
+            CloudBotTargetResolver.Resolve(SelectedBot, EffectiveSidebarState.CurrentDevice).HostDeviceId,
+            StringComparison.Ordinal);
 
     private void ToggleRightPanel()
     {
@@ -5071,22 +5089,21 @@
         }
     }
 
-    private void HandleCloudDesktopExpandRequested(bool expanded)
+    private void HandleOpenCloudDesktopRequested(CloudBotTarget target)
     {
-        if (expanded)
+        if (!target.IsCloud)
         {
-            _savedRightPanelWidthBeforeDesktop ??= RightPanelWidth;
-            RightPanelWidth = Math.Max(RightPanelWidth, 760.0);
-        }
-        else if (_savedRightPanelWidthBeforeDesktop is { } saved)
-        {
-            _savedRightPanelWidthBeforeDesktop = null;
-            RightPanelWidth = Math.Clamp(saved, 220.0, 520.0);
+            return;
         }
 
-        if (Runtime is not null)
+        if (FloatingCloudDesktopTarget.IsCloud
+            && string.Equals(FloatingCloudDesktopTarget.HostDeviceId, target.HostDeviceId, StringComparison.Ordinal))
         {
-            Runtime.ExplorerState.AvailableTabBarWidth = RightPanelWidth;
+            FloatingCloudDesktopTarget = CloudBotTarget.NotCloud;
+        }
+        else
+        {
+            FloatingCloudDesktopTarget = target;
         }
     }
 

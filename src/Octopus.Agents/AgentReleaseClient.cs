@@ -53,10 +53,9 @@ public sealed class AgentReleaseClient : IDisposable
             if (!response.IsSuccessStatusCode) return null;
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var document = JsonDocument.Parse(text);
-            var releases = Newest(feed.Kind switch
+            var releases = feed.Kind == "npm" ? NewestNpm(document.RootElement) : Newest(feed.Kind switch
             {
                 "github" => ReadGitHub(document.RootElement),
-                "npm" => ReadNpm(document.RootElement),
                 "pypi" => ReadPyPi(document.RootElement),
                 _ => ReadCrates(document.RootElement),
             });
@@ -70,17 +69,26 @@ public sealed class AgentReleaseClient : IDisposable
         }
     }
 
-    /// <summary>Stable versions only, newest first, at most <see cref="MaxReleases"/>.</summary>
-    internal static IReadOnlyList<AgentRelease> Newest(IEnumerable<AgentRelease> releases) =>
+    /// <summary>Newest first, at most <see cref="MaxReleases"/>; without prereleases unless asked for.</summary>
+    internal static IReadOnlyList<AgentRelease> Newest(IEnumerable<AgentRelease> releases, bool withPrereleases = false) =>
     [
         .. releases
-            .Where(r => AgentUpgradePlanner.IsStableRelease(r.Version))
-            .Select(r => (Release: r, Version: AgentUpgradePlanner.TryParseSemver(r.Version, out var v) ? v : new Version(0, 0, 0)))
-            .DistinctBy(r => r.Version)
-            .OrderByDescending(r => r.Version)
-            .Take(MaxReleases)
-            .Select(r => r.Release),
+            .Where(r => AgentUpgradePlanner.IsStableRelease(r.Version) || (withPrereleases && AgentUpgradePlanner.IsPrerelease(r.Version)))
+            .DistinctBy(r => r.Version.Split('+')[0].TrimStart('v'))
+            .OrderByDescending(r => r.Version, VersionOrder)
+            .Take(MaxReleases),
     ];
+
+    /// <summary>The releases of an npm package. A package that recommends a prerelease as "latest" lists its prereleases too.</summary>
+    internal static IReadOnlyList<AgentRelease> NewestNpm(JsonElement root) =>
+        Newest(ReadNpm(root), withPrereleases: AgentUpgradePlanner.IsPrerelease(LatestTag(root)));
+
+    private static readonly Comparer<string> VersionOrder = Comparer<string>.Create((a, b) => AgentUpgradePlanner.CompareVersions(a, b) ?? 0);
+
+    private static string? LatestTag(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("dist-tags", out var tags) && tags.ValueKind == JsonValueKind.Object
+            ? ReadString(tags, "latest")
+            : null;
 
     /// <summary>The output of <c>npm view &lt;package&gt; versions time dist-tags --json</c>, or a registry document.</summary>
     internal static IEnumerable<AgentRelease> ReadNpm(JsonElement root)
@@ -89,8 +97,7 @@ public sealed class AgentReleaseClient : IDisposable
         var hasTimes = root.TryGetProperty("time", out var times) && times.ValueKind == JsonValueKind.Object;
         if (!root.TryGetProperty("versions", out var versions)) yield break;
         // A release line can move on under another tag while old numbers stay the highest: never offer more than "latest".
-        var limit = root.TryGetProperty("dist-tags", out var tags) && tags.ValueKind == JsonValueKind.Object
-            && AgentUpgradePlanner.TryParseSemver(ReadString(tags, "latest"), out var latest) ? latest : null;
+        var limit = LatestTag(root);
         var names = versions.ValueKind switch
         {
             JsonValueKind.Object => versions.EnumerateObject().Select(p => p.Name),
@@ -100,7 +107,7 @@ public sealed class AgentReleaseClient : IDisposable
         };
         foreach (var name in names)
         {
-            if (limit is not null && AgentUpgradePlanner.TryParseSemver(name, out var version) && version > limit) continue;
+            if (AgentUpgradePlanner.CompareVersions(name, limit) > 0) continue;
             yield return new AgentRelease(name, hasTimes ? ReadDate(times, name) : null);
         }
     }

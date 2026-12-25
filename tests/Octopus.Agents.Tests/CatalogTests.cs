@@ -712,7 +712,10 @@ public class CatalogTests
 
         Assert.Equal("DeepSeek Harness", def.Name);
         Assert.Equal(["dsh"], def.Detect.Executables);
-        Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@deepseek-ai/dsh", StringComparison.Ordinal));
+        // Without a tag npm looks for a stable version, and this package has only published prereleases: ETARGET.
+        var hint = Assert.Single(def.Detect.InstallHints);
+        Assert.StartsWith("npm install -g @deepseek-ai/dsh@latest ", hint.Command, StringComparison.Ordinal);
+        Assert.True(ManagedNodeRuntime.Satisfies(ManagedNodeRuntime.Version, hint.Node!));
 
         Assert.True(def.SupportsAcp);
         Assert.NotNull(def.Acp);

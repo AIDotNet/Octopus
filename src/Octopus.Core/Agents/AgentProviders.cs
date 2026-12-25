@@ -26,12 +26,29 @@ public enum ModelSlotTier
     Fast,
 }
 
+/// <summary>How a user gets an agent going with one API key, see <c>AgentKeySetupService</c>.</summary>
+public sealed class AgentKeySetup
+{
+    /// <summary>The id of the built-in provider template the key is for.</summary>
+    public string Preset { get; set; } = "";
+    /// <summary>The variable the agent reads a key from by itself. When it is set, nothing is asked.</summary>
+    public string? Env { get; set; }
+    /// <summary>
+    /// Files the agent keeps its own login or keys in. One that is not empty means the user has set the agent up outside
+    /// Octopus. Only their size is looked at. <c>~</c>, <c>$VAR</c> and <c>%VAR%</c> are expanded.
+    /// </summary>
+    public List<string> OwnFiles { get; set; } = [];
+}
+
 /// <summary>
 /// How an agent CLI consumes a managed model provider (design/20-模型提供商与模型托管.md §3.3).
 /// Null on <see cref="AgentDefinition.ProviderSupport"/> means the agent does not expose managed provider switching.
 /// </summary>
 public sealed class AgentProviderCapability
 {
+    /// <summary>What to ask a user for who has installed the agent and has no model access for it yet; null asks nothing.</summary>
+    public AgentKeySetup? KeySetup { get; set; }
+
     /// <summary>Protocols this agent can talk to directly: <c>anthropic</c>, <c>openAIResponses</c>, <c>openAIChat</c>, <c>gemini</c>, <c>geminiOfficialKey</c>.</summary>
     public List<string> Protocols { get; set; } = [];
 

@@ -3,6 +3,7 @@ using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.Agents.Providers;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
@@ -254,6 +255,13 @@ public sealed class AwModalDialogHost : Component
                     OnAction = () => coordinator.Complete(true),
                     OnClose = () => coordinator.Complete(false),
                 },
+            AwDialogKind.AgentKeySetup when coordinator.ActivePayload is AwAgentKeySetupDialogRequest req =>
+                new AwAgentKeySetupDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
             AwDialogKind.FolderBrowser when coordinator.ActivePayload is AwFolderBrowserRequest req =>
                 new AwFolderBrowserDialogView
                 {
@@ -276,6 +284,7 @@ public sealed class AwModalDialogHost : Component
                 or AwDialogKind.NameInput
                 or AwDialogKind.AccessPassword
                 or AwDialogKind.SshPassword
+                or AwDialogKind.AgentKeySetup
                 or AwDialogKind.CloseWindowAction => "octopus-modal-card octo-dialog-card compact",
             AwDialogKind.CreateWorkspace
                 or AwDialogKind.FanOutDispatch
@@ -3269,6 +3278,387 @@ public sealed class AwCloseWindowActionDialogView : Component
         var o = (AwCloseWindowActionDialogView)other;
         OnDecision = o.OnDecision;
         OnCancel = o.OnCancel;
+    }
+}
+
+/// <summary>
+/// Post-install onboarding dialog that lets the user bind an existing same-vendor provider in one click or enter and
+/// verify a new API key without leaving the current screen.
+/// </summary>
+public sealed class AwAgentKeySetupDialogView : Component
+{
+    private string _apiKey = string.Empty;
+    private bool _useNewKey;
+    private bool _isSubmitting;
+    private bool _unmounted;
+    private string? _error;
+    private CancellationTokenSource? _submitCts;
+
+    public AwAgentKeySetupDialogRequest? Request { get; set; }
+
+    public Action<AwAgentKeySetupDialogResult>? OnSubmit { get; set; }
+
+    public Action? OnCancel { get; set; }
+
+    public Action<string>? OnOpenUrl { get; set; }
+
+    public string CurrentApiKey => _apiKey;
+
+    public bool IsSubmitting => _isSubmitting;
+
+    public string? ErrorMessage => _error;
+
+    protected override void OnMount()
+    {
+        _unmounted = false;
+        AwDialogStyles.EnsureRegistered();
+    }
+
+    protected override void OnUnmount()
+    {
+        _unmounted = true;
+        CancelInFlight();
+    }
+
+    public void SetApiKey(string value)
+    {
+        _apiKey = value ?? string.Empty;
+        _error = null;
+        Invalidate();
+    }
+
+    public async Task SubmitAsync()
+    {
+        var req = Request;
+        if (req is null || _isSubmitting)
+        {
+            return;
+        }
+
+        if (IsExistingMode(req))
+        {
+            OnSubmit?.Invoke(new AwAgentKeySetupDialogResult(req.ExistingBackendRef!));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_apiKey))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorRejected);
+            Invalidate();
+            return;
+        }
+
+        CancelInFlight();
+        var cts = new CancellationTokenSource();
+        _submitCts = cts;
+        _isSubmitting = true;
+        _error = null;
+        Invalidate();
+
+        try
+        {
+            var result = await req.SubmitKeyAsync(_apiKey, cts.Token).ConfigureAwait(false);
+            if (_unmounted || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.Status == AgentKeySetupStatus.Saved && !string.IsNullOrWhiteSpace(result.BackendRef))
+            {
+                var backendRef = result.BackendRef;
+                RunOnUiThread(() =>
+                {
+                    if (!_unmounted)
+                    {
+                        _isSubmitting = false;
+                        OnSubmit?.Invoke(new AwAgentKeySetupDialogResult(backendRef));
+                    }
+                });
+                return;
+            }
+
+            var message = result.Status switch
+            {
+                AgentKeySetupStatus.Rejected => AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorRejected),
+                AgentKeySetupStatus.Unreachable => AppLangResources.Format(AppLangResourceKind.AgentKeySetupErrorUnreachable, [req.VendorHost]),
+                _ => AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorNotStored),
+            };
+            RunOnUiThread(() =>
+            {
+                if (!_unmounted)
+                {
+                    _isSubmitting = false;
+                    _error = message;
+                    Invalidate();
+                }
+            });
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _unmounted)
+        {
+            // Closing or cancelling the dialog aborts the in-flight verification.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Agent key setup verification failed ({0}).", ex.GetType().Name);
+            RunOnUiThread(() =>
+            {
+                if (!_unmounted)
+                {
+                    _isSubmitting = false;
+                    _error = AppLangResources.Format(AppLangResourceKind.AgentKeySetupErrorUnreachable, [req.VendorHost]);
+                    Invalidate();
+                }
+            });
+        }
+        finally
+        {
+            if (ReferenceEquals(_submitCts, cts))
+            {
+                _submitCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    public void CancelDialog()
+    {
+        CancelInFlight();
+        OnCancel?.Invoke();
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CancelDialog();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            _ = SubmitAsync();
+        }
+    }
+
+    protected override Node Build()
+    {
+        var req = Request;
+        if (req is null)
+        {
+            return new Fragment([]);
+        }
+
+        var title = AppLangResources.Format(AppLangResourceKind.AgentKeySetupTitle, [req.AgentName]);
+        var existingMode = IsExistingMode(req);
+        var description = existingMode
+            ? AppLangResources.Format(AppLangResourceKind.AgentKeySetupExistingDesc, [req.AgentName, req.ExistingProviderName!])
+            : AppLangResources.Format(AppLangResourceKind.AgentKeySetupNewDesc, [req.AgentName, req.ProviderName]);
+
+        var contentChildren = new NodeList();
+        if (existingMode)
+        {
+            contentChildren.Add(new Div
+            {
+                Class = "octo-dialog-preview",
+                Children =
+                [
+                    new Text(req.ExistingProviderName!) { Class = "octo-dialog-label" },
+                    new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupExistingHint)) { Class = "octo-dialog-hint" },
+                ],
+            });
+
+            var switchBtn = new Div
+            {
+                Class = "octo-dialog-link-btn",
+                OnClick = _ =>
+                {
+                    _useNewKey = true;
+                    _error = null;
+                    Invalidate();
+                },
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupUseAnotherKey))],
+            };
+            switchBtn.Attributes["data-dialog-action"] = "switch-new-key";
+            contentChildren.Add(switchBtn);
+        }
+        else
+        {
+            var labelRowChildren = new NodeList
+            {
+                new Text("API Key") { Class = "octo-dialog-label" },
+            };
+            if (!string.IsNullOrWhiteSpace(req.DocsUrl))
+            {
+                var docsUrl = req.DocsUrl;
+                var docsLink = new Div
+                {
+                    Class = "octo-dialog-link-btn",
+                    OnClick = _ => OpenDocsUrl(docsUrl),
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupGetKey))],
+                };
+                docsLink.Attributes["data-dialog-action"] = "open-docs";
+                labelRowChildren.Add(docsLink);
+            }
+
+            var passwordInput = new PasswordField
+            {
+                Value = _apiKey,
+                Placeholder = req.KeyPlaceholder,
+                Size = ControlSize.Medium,
+                Disabled = _isSubmitting,
+                ValueChanged = v =>
+                {
+                    _apiKey = v;
+                    _error = null;
+                    Invalidate();
+                },
+                Rest = new AttributeDictionary { ["data-dialog-input"] = "api-key" },
+            };
+
+            contentChildren.Add(new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Div { Class = "octo-dialog-label-row", Children = labelRowChildren },
+                    passwordInput,
+                ],
+            });
+
+            if (!string.IsNullOrWhiteSpace(req.ExistingProviderName) && !string.IsNullOrWhiteSpace(req.ExistingBackendRef))
+            {
+                var backBtn = new Div
+                {
+                    Class = "octo-dialog-link-btn",
+                    OnClick = _ =>
+                    {
+                        if (!_isSubmitting)
+                        {
+                            _useNewKey = false;
+                            _error = null;
+                            Invalidate();
+                        }
+                    },
+                    Children = [new Text(AppLangResources.Format(AppLangResourceKind.AgentKeySetupBackToExisting, [req.ExistingProviderName]))],
+                };
+                backBtn.Attributes["data-dialog-action"] = "use-existing";
+                contentChildren.Add(backBtn);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_error))
+            {
+                contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            }
+        }
+
+        var confirmLabel = existingMode
+            ? AppLangResources.Format(AppLangResourceKind.AgentKeySetupUseExisting, [req.ExistingProviderName!])
+            : (_isSubmitting
+                ? AppLangResources.Get(AppLangResourceKind.AgentKeySetupVerifying)
+                : AppLangResources.Get(AppLangResourceKind.AgentKeySetupSave));
+        var confirmDisabled = _isSubmitting || (!existingMode && string.IsNullOrWhiteSpace(_apiKey));
+
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children =
+            [
+                AwDialogUiHelper.BuildHeader(title, description, CancelDialog),
+                new Div
+                {
+                    Class = "octo-dialog-content",
+                    Children = contentChildren,
+                },
+                AwDialogUiHelper.BuildFooter(
+                    AppLangResources.Get(AppLangResourceKind.AgentKeySetupLater),
+                    confirmLabel,
+                    ButtonVariant.Primary,
+                    confirmDisabled,
+                    CancelDialog,
+                    () => { _ = SubmitAsync(); }),
+            ],
+        };
+        root.Attributes["data-slot"] = "agent-key-setup-dialog-body";
+        return root;
+    }
+
+    protected override bool PropsEqual(Component other) =>
+        other is AwAgentKeySetupDialogView o && Equals(o.Request, Request);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwAgentKeySetupDialogView)other;
+        if (!Equals(Request, o.Request))
+        {
+            CancelInFlight();
+            _apiKey = string.Empty;
+            _useNewKey = false;
+            _isSubmitting = false;
+            _error = null;
+        }
+
+        Request = o.Request;
+        OnSubmit = o.OnSubmit;
+        OnCancel = o.OnCancel;
+        OnOpenUrl = o.OnOpenUrl;
+    }
+
+    private bool IsExistingMode(AwAgentKeySetupDialogRequest req) =>
+        !_useNewKey
+        && !string.IsNullOrWhiteSpace(req.ExistingProviderName)
+        && !string.IsNullOrWhiteSpace(req.ExistingBackendRef);
+
+    private void CancelInFlight()
+    {
+        var cts = _submitCts;
+        _submitCts = null;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OpenDocsUrl(string url)
+    {
+        if (OnOpenUrl is not null)
+        {
+            OnOpenUrl(url);
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher }
+            && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
     }
 }
 

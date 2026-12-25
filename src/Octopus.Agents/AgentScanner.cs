@@ -167,7 +167,7 @@ public sealed partial class AgentScanner : IAgentScanner
     private IReadOnlyList<string> UserPrefixDirectory()
     {
         var directory = AgentSearchPaths.UserPrefixBin(_paths.DataDirectory);
-        return Directory.Exists(directory) ? [directory] : [];
+        return [.. Directory.Exists(directory) ? [directory] : Array.Empty<string>(), .. ManagedNodeRuntime.CommandDirectories(_paths.DataDirectory)];
     }
 
     private static string? GetPath(IReadOnlyDictionary<string, string> env)
@@ -427,7 +427,7 @@ public sealed partial class AgentScanner : IAgentScanner
         }
         if (parts.Count > 0)
         {
-            copy[pathKey] = string.Join(Path.PathSeparator, parts);
+            copy[pathKey] = ManagedNodeRuntime.PathFor(candidate, string.Join(Path.PathSeparator, parts)) ?? "";
         }
         return copy;
     }

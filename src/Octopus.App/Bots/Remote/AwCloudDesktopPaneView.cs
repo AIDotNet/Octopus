@@ -1,7 +1,9 @@
 using AwA.Arc;
+using AwAUI.Imaging;
 using AwAUI.UI;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Platform;
 using Octopus.App.Remote;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -19,6 +21,8 @@ namespace Octopus.App.Bots.Remote;
 public sealed class AwCloudDesktopPaneView : Component
 {
     private RemoteDesktopSession? _session;
+    private RemoteHostClient? _sessionHostClient;
+    private RemoteHostClient? _lastFailedHostClient;
     private RemoteDesktopSurface? _surface;
     private readonly CancellationTokenSource _lifecycleCts = new();
     private string _boundHostId = string.Empty;
@@ -35,8 +39,13 @@ public sealed class AwCloudDesktopPaneView : Component
     public RemoteHostClient? Client { get; set; }
     public Func<string?, RemoteHostClient?>? ClientResolver { get; set; }
     public bool IsMaximized { get; set; }
+    public bool IsFloating { get; set; }
     public Action? OnToggleMaximize { get; set; }
     public Action? OnClose { get; set; }
+    public Action<PointerEvent>? OnHeaderPointerDown { get; set; }
+    public Action<PointerEvent>? OnHeaderPointerMove { get; set; }
+    public Action<PointerEvent>? OnHeaderPointerUp { get; set; }
+    public Action? OnHeaderDoubleClick { get; set; }
 
     protected override void OnMount()
     {
@@ -79,17 +88,23 @@ public sealed class AwCloudDesktopPaneView : Component
         Client = o.Client;
         ClientResolver = o.ClientResolver;
         IsMaximized = o.IsMaximized;
+        IsFloating = o.IsFloating;
         OnToggleMaximize = o.OnToggleMaximize;
         OnClose = o.OnClose;
+        OnHeaderPointerDown = o.OnHeaderPointerDown;
+        OnHeaderPointerMove = o.OnHeaderPointerMove;
+        OnHeaderPointerUp = o.OnHeaderPointerUp;
+        OnHeaderDoubleClick = o.OnHeaderDoubleClick;
         if (hostChanged)
         {
             _errorMessage = null;
+            _lastFailedHostClient = null;
             SyncTarget();
         }
-        else if (_session is null && !_isConnecting && !_isWaking && Target.IsCloud)
+        else if ((_session is null || _sessionHostClient?.Completion.IsCompleted == true) && !_isConnecting && !_isWaking && Target.IsCloud)
         {
             var resolved = ResolveEffectiveClient();
-            if (resolved is not null)
+            if (resolved is not null && (_errorMessage is null || !ReferenceEquals(resolved, _lastFailedHostClient)))
             {
                 _ = ConnectAsync(resolved);
             }
@@ -110,7 +125,8 @@ public sealed class AwCloudDesktopPaneView : Component
                 ["data-entitled"] = "true",
             },
             Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; "
-                + "height: 100%; background-color: var(--arc-background); border-left: 1px solid var(--arc-border-subtle);",
+                + "height: 100%; background-color: var(--arc-background);"
+                + (IsFloating ? string.Empty : " border-left: 1px solid var(--arc-border-subtle);"),
             Children =
             {
                 BuildTopBar(isConnected, statusLabel),
@@ -155,6 +171,7 @@ public sealed class AwCloudDesktopPaneView : Component
         {
             Class = "octo-row-inline",
             Style = "gap: 4px; flex-shrink: 0;",
+            OnPointerDown = e => e.StopPropagation(),
         };
 
         if (isConnected)
@@ -218,7 +235,9 @@ public sealed class AwCloudDesktopPaneView : Component
                 Rest = new AttributeDictionary
                 {
                     ["data-slot"] = "cloud-desktop-maximize",
-                    ["title"] = AppLangResources.Get(IsMaximized ? AppLangResourceKind.CloudDesktopRestore : AppLangResourceKind.CloudDesktopMaximize),
+                    ["title"] = AppLangResources.Get(IsMaximized
+                        ? (IsFloating ? AppLangResourceKind.CloudDesktopRestoreWindow : AppLangResourceKind.CloudDesktopRestore)
+                        : AppLangResourceKind.CloudDesktopMaximize),
                 },
                 Children = new NodeList { new Icon { Document = IsMaximized ? ArcIcons.Minimize2 : ArcIcons.Maximize2, Size = "13px" } },
             });
@@ -243,7 +262,13 @@ public sealed class AwCloudDesktopPaneView : Component
         return new Div
         {
             Class = "octo-bots-topbar",
+            Style = OnHeaderPointerDown is not null ? "cursor: move; user-select: none;" : null,
             Attributes = { ["data-slot"] = "cloud-desktop-header" },
+            OnPointerDown = OnHeaderPointerDown,
+            OnPointerMove = OnHeaderPointerMove,
+            OnPointerUp = OnHeaderPointerUp,
+            OnPointerCancel = OnHeaderPointerUp,
+            OnDoubleTap = OnHeaderDoubleClick is not null ? _ => OnHeaderDoubleClick.Invoke() : null,
             Children = { left, right },
         };
     }
@@ -258,6 +283,9 @@ public sealed class AwCloudDesktopPaneView : Component
                 InputMode = RemoteDesktopInputMode.Direct,
                 AutoResizeRemote = true,
                 OnServerClipboard = HandleServerClipboard,
+                OnServerClipboardImage = HandleServerClipboardImage,
+                ReadLocalClipboardTextAsync = ReadLocalClipboardTextAsync,
+                ReadLocalClipboardImagePngAsync = ReadLocalClipboardImagePngAsync,
             };
             _surface = surface;
 
@@ -384,8 +412,18 @@ public sealed class AwCloudDesktopPaneView : Component
         }
     }
 
-    private RemoteHostClient? ResolveEffectiveClient() =>
-        Client ?? CloudBotTargetResolver.ResolveClient(Target.HostDeviceId, ClientResolver);
+    private RemoteHostClient? ResolveEffectiveClient()
+    {
+        // Always prefer a live client from the runtime/bridge resolver over a potentially stale Client prop
+        // captured before a remote host reconnect.
+        var resolved = CloudBotTargetResolver.ResolveClient(Target.HostDeviceId, ClientResolver);
+        if (resolved is not null && !resolved.Completion.IsCompleted)
+        {
+            return resolved;
+        }
+
+        return Client is { } propClient && !propClient.Completion.IsCompleted ? propClient : null;
+    }
 
     private void HandleConnectOrWakeClick()
     {
@@ -562,14 +600,16 @@ public sealed class AwCloudDesktopPaneView : Component
         if (_unmounted || !Target.IsCloud || string.IsNullOrWhiteSpace(Target.HostDeviceId)) return;
         if (!string.Equals(hostId, Target.HostDeviceId, StringComparison.Ordinal)) return;
         var client = ResolveEffectiveClient();
-        if (client is not null && _session is null && !_isConnecting)
+        var needsReconnect = _session is null || _sessionHostClient?.Completion.IsCompleted == true;
+        if (client is not null && needsReconnect && !_isConnecting)
         {
             _isWaking = false;
+            _lastFailedHostClient = null;
             _ = ConnectAsync(client);
         }
     }
 
-    private async Task ConnectAsync(RemoteHostClient client)
+    private async Task ConnectAsync(RemoteHostClient client, bool allowReconnectRetry = true)
     {
         if (_isConnecting || _unmounted) return;
         _isConnecting = true;
@@ -578,14 +618,42 @@ public sealed class AwCloudDesktopPaneView : Component
 
         await DisconnectAsync().ConfigureAwait(false);
 
+        var activeClient = client;
         try
         {
-            var session = await RemoteDesktopSession.AttachAsync(
-                client,
-                width: 1280,
-                height: 800,
-                launchChrome: true,
-                cancellationToken: _lifecycleCts.Token).ConfigureAwait(false);
+            if (activeClient.Completion.IsCompleted && allowReconnectRetry)
+            {
+                activeClient = await ReconnectCloudClientAsync().ConfigureAwait(false) ?? activeClient;
+            }
+
+            RemoteDesktopSession session;
+            try
+            {
+                session = await RemoteDesktopSession.AttachAsync(
+                    activeClient,
+                    width: 1280,
+                    height: 800,
+                    launchChrome: true,
+                    cancellationToken: _lifecycleCts.Token).ConfigureAwait(false);
+            }
+            catch (IOException) when (allowReconnectRetry && activeClient.Completion.IsCompleted && !_unmounted)
+            {
+                // The underlying cloud tunnel closed mid-attach (e.g. half-open socket or relay reconnect):
+                // establish a fresh host connection once before surfacing a disconnect error.
+                var refreshed = await ReconnectCloudClientAsync().ConfigureAwait(false);
+                if (refreshed is null || ReferenceEquals(refreshed, activeClient))
+                {
+                    throw;
+                }
+
+                activeClient = refreshed;
+                session = await RemoteDesktopSession.AttachAsync(
+                    activeClient,
+                    width: 1280,
+                    height: 800,
+                    launchChrome: true,
+                    cancellationToken: _lifecycleCts.Token).ConfigureAwait(false);
+            }
 
             if (_unmounted)
             {
@@ -596,11 +664,20 @@ public sealed class AwCloudDesktopPaneView : Component
             session.Rfb.DesktopResized += OnRemoteResized;
             session.Rfb.Disconnected += OnRemoteDisconnected;
             _session = session;
+            _sessionHostClient = activeClient;
+            _lastFailedHostClient = null;
             _remoteWidth = session.Framebuffer.Width;
             _remoteHeight = session.Framebuffer.Height;
+
+            // Handle the race where the read loop already exited before Disconnected was subscribed.
+            if (session.Rfb.IsDisconnected)
+            {
+                OnRemoteDisconnected(session.Rfb.DisconnectReason);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _lastFailedHostClient = activeClient;
             _errorMessage = ex.Message;
         }
         finally
@@ -610,9 +687,44 @@ public sealed class AwCloudDesktopPaneView : Component
         }
     }
 
+    private async Task<RemoteHostClient?> ReconnectCloudClientAsync()
+    {
+        if (_unmounted || string.IsNullOrWhiteSpace(Target.HostDeviceId))
+        {
+            return null;
+        }
+
+        var existing = ResolveEffectiveClient();
+        if (existing is not null && !existing.Completion.IsCompleted)
+        {
+            return existing;
+        }
+
+        if (!AwAppHost.IsInitialized)
+        {
+            return null;
+        }
+
+        var runtime = _subscribedClientRuntime ?? AwAppHost.TryGetExisting<RemoteClientRuntime>();
+        if (runtime is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await runtime.ConnectCloudAsync(Target.HostDeviceId, _lifecycleCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
     private async Task DisconnectAsync()
     {
         var prev = Interlocked.Exchange(ref _session, null);
+        _sessionHostClient = null;
         _surface = null;
         if (prev is not null)
         {
@@ -658,13 +770,23 @@ public sealed class AwCloudDesktopPaneView : Component
 
     private async Task PushLocalClipboardAsync()
     {
-        if (_surface is null || Root?.Input.Clipboard is not { } clipboard) return;
+        if (_surface is null) return;
         try
         {
-            var text = await clipboard.GetTextAsync().ConfigureAwait(false);
+            var text = await ReadLocalClipboardTextAsync().ConfigureAwait(false);
             if (!string.IsNullOrEmpty(text))
             {
                 _surface.SendClipboard(text, andPaste: false);
+                return;
+            }
+
+            if (_session?.Rfb.SupportsRichClipboard == true)
+            {
+                var png = await ReadLocalClipboardImagePngAsync().ConfigureAwait(false);
+                if (png is { Length: > 0 })
+                {
+                    _surface.SendClipboardImage(png, andPaste: false);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
@@ -672,10 +794,81 @@ public sealed class AwCloudDesktopPaneView : Component
         }
     }
 
+    private async Task<string?> ReadLocalClipboardTextAsync()
+    {
+        if (Root?.Input.Clipboard is { } rootClipboard)
+        {
+            return await rootClipboard.GetTextAsync().ConfigureAwait(false);
+        }
+
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            return await platform.Clipboard.GetTextAsync().ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private async Task<byte[]?> ReadLocalClipboardImagePngAsync()
+    {
+        try
+        {
+            var bitmap = Root?.Input.Clipboard is { } rootClipboard
+                ? await rootClipboard.GetImageAsync().ConfigureAwait(false)
+                : (AwAppHost.IsInitialized
+                    && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform
+                        ? await platform.Clipboard.GetImageAsync().ConfigureAwait(false)
+                        : null);
+            if (bitmap is null) return null;
+            using (bitmap)
+            {
+                return PngCodec.Encode(bitmap);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private void HandleServerClipboard(string text)
     {
-        if (string.IsNullOrEmpty(text) || Root?.Input.Clipboard is not { } clipboard) return;
-        _ = clipboard.SetTextAsync(text);
+        if (string.IsNullOrEmpty(text)) return;
+        if (Root?.Input.Clipboard is { } rootClipboard)
+        {
+            _ = rootClipboard.SetTextAsync(text);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void HandleServerClipboardImage(byte[] pngBytes)
+    {
+        if (pngBytes is not { Length: > 0 }) return;
+        try
+        {
+            using var bitmap = PngCodec.Decode(pngBytes);
+            if (Root?.Input.Clipboard is { } rootClipboard)
+            {
+                _ = rootClipboard.SetImageAsync(bitmap);
+                return;
+            }
+
+            if (AwAppHost.IsInitialized
+                && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+            {
+                _ = platform.Clipboard.SetImageAsync(bitmap);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException or NotSupportedException)
+        {
+        }
     }
 
     private void OnRemoteResized(int w, int h)
