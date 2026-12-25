@@ -186,7 +186,8 @@ public sealed record AwBotChannelEntry(
     string PermissionMode,
     bool IsConnected,
     bool IsRemoteHost,
-    string StatusText);
+    string StatusText,
+    string? BotId = null);
 
 /// <summary>Multi-bot group room summary.</summary>
 public sealed record AwBotGroupEntry(

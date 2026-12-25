@@ -2024,16 +2024,12 @@
         {
             if (Runtime?.BotBridge is { } bridge)
             {
-                if (SelectedBot is { } bot)
-                {
-                    var botChannelIds = new HashSet<string>(bot.Channels.Select(static c => c.Id), StringComparer.Ordinal);
-                    return [.. bridge.Channels.Where(c => botChannelIds.Contains(c.Id))];
-                }
-
-                return bridge.Channels;
+                return SelectedBot is { } bot ? bridge.GetChannelsForBot(bot) : [];
             }
 
-            return LocalBotChannels;
+            return SelectedBot is { } localBot
+                ? [.. LocalBotChannels.Where(c => string.IsNullOrEmpty(c.BotId) || string.Equals(c.BotId, localBot.Id, StringComparison.Ordinal))]
+                : [];
         }
     }
 
@@ -6696,36 +6692,39 @@
     {
         if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
         {
-            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
+            if (!AwBotUiHelpers.IsRemote(bot))
             {
-                if (channels.Any(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)))
+                var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
                 {
-                    return false;
-                }
+                    if (channels.Any(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)))
+                    {
+                        return false;
+                    }
 
-                channels.Add(new Octopus.Core.Bots.Channels.BotChannelBinding
-                {
-                    Id = entry.Id,
-                    ProviderId = entry.Platform,
-                    DisplayName = entry.DisplayName,
-                    Enabled = entry.IsConnected,
-                    Permission = Octopus.Core.Bots.Channels.ChannelPermissions.Normalize(entry.PermissionMode),
-                    Access = new Octopus.Core.Bots.Channels.ChannelAccess
+                    channels.Add(new Octopus.Core.Bots.Channels.BotChannelBinding
                     {
-                        GroupPolicy = Octopus.Core.Bots.Channels.ChannelGroupPolicies.Normalize(entry.GroupPolicy),
-                    },
-                    Delivery = new Octopus.Core.Bots.Channels.ChannelDelivery
-                    {
-                        StreamMode = Octopus.Core.Bots.Channels.ChannelStreamModes.Normalize(entry.DeliveryMode),
-                    },
+                        Id = entry.Id,
+                        ProviderId = entry.Platform,
+                        DisplayName = entry.DisplayName,
+                        Enabled = entry.IsConnected,
+                        Permission = Octopus.Core.Bots.Channels.ChannelPermissions.Normalize(entry.PermissionMode),
+                        Access = new Octopus.Core.Bots.Channels.ChannelAccess
+                        {
+                            GroupPolicy = Octopus.Core.Bots.Channels.ChannelGroupPolicies.Normalize(entry.GroupPolicy),
+                        },
+                        Delivery = new Octopus.Core.Bots.Channels.ChannelDelivery
+                        {
+                            StreamMode = Octopus.Core.Bots.Channels.ChannelStreamModes.Normalize(entry.DeliveryMode),
+                        },
+                    });
+                    return true;
                 });
-                return true;
-            });
 
-            if (changed)
-            {
-                bridge.BotStore.Flush();
-                bridge.PassiveSync();
+                if (changed)
+                {
+                    bridge.BotStore.Flush();
+                    bridge.PassiveSync();
+                }
             }
         }
         else

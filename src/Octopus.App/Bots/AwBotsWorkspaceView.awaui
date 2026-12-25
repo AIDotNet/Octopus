@@ -225,7 +225,12 @@
 
     private IReadOnlyList<BotDefinition> EffectiveBots => Bridge is not null ? Bridge.Bots : _bots;
     private IReadOnlyList<AwBotGroupEntry> EffectiveGroups => Bridge is not null ? Bridge.Groups : _groups;
-    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels => Bridge is not null ? Bridge.Channels : _channels;
+    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels =>
+        Bridge is not null
+            ? (SelectedBot is { } bot ? Bridge.GetChannelsForBot(bot) : [])
+            : (SelectedBot is { } localBot
+                ? [.. _channels.Where(c => string.IsNullOrEmpty(c.BotId) || string.Equals(c.BotId, localBot.Id, StringComparison.Ordinal))]
+                : []);
     private string EffectiveSelectedBotId => !string.IsNullOrEmpty(SelectedBotId) ? SelectedBotId : Bridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? "";
     private string EffectiveSelectedGroupId => !string.IsNullOrEmpty(SelectedGroupId) ? SelectedGroupId : Bridge?.SelectedGroupId ?? EffectiveGroups.FirstOrDefault()?.Id ?? "";
     private string EffectiveSelectedChatId => !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? SelectedBot?.ActiveChatId ?? "";

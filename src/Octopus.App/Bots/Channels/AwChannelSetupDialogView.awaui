@@ -1007,7 +1007,8 @@
             PermissionMode,
             IsConnected: true,
             IsRemoteHost: IsRemoteHost,
-            AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline));
+            AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline),
+            BotId: EffectiveBotId);
         OnChannelCreated?.Invoke(entry);
         Step = 4;
     }

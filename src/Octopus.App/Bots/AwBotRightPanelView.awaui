@@ -1308,7 +1308,7 @@
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public BotDefinition? Bot { get; set; }
-    public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
+    public IReadOnlyList<AwBotChannelEntry>? Channels { get; set; }
     public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
     public string? SelectedChatId { get; set; }
     public AwDeviceEntry? ActiveDevice { get; set; }
@@ -1421,8 +1421,30 @@
 
     private BotDefinition? EffectiveBot => Bot ?? Bridge?.SelectedBot;
 
-    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels =>
-        Channels.Count > 0 ? Channels : Bridge?.Channels ?? [];
+    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels
+    {
+        get
+        {
+            var bot = EffectiveBot;
+            if (bot is null)
+            {
+                return [];
+            }
+
+            // Explicit Channels (even when empty) must never fall back to another Bot's channels (#516).
+            if (Channels is { } explicitChannels)
+            {
+                return
+                [
+                    .. explicitChannels.Where(c =>
+                        string.IsNullOrEmpty(c.BotId)
+                        || string.Equals(c.BotId, bot.Id, StringComparison.Ordinal)),
+                ];
+            }
+
+            return Bridge is { } bridge ? bridge.GetChannelsForBot(bot) : [];
+        }
+    }
 
     private string EffectiveSelectedChatId =>
         !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? EffectiveBot?.ActiveChatId ?? "";

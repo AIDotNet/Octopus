@@ -126,7 +126,7 @@
 @code {
     public AwBotRuntimeBridge? Bridge { get; set; }
     public BotDefinition? Bot { get; set; }
-    public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
+    public IReadOnlyList<AwBotChannelEntry>? Channels { get; set; }
     public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
     public string? SelectedChatId { get; set; }
     public Action? OnAddWorkItem { get; set; }

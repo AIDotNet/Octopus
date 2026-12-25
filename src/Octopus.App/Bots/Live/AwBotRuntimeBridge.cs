@@ -2971,8 +2971,15 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         return normalizedHostId;
     }
 
-    private BotDefinition? FindRemoteBotLocked(string botId)
+    private BotDefinition? FindRemoteBotLocked(string botId, string? normalizedHostId = null)
     {
+        if (!string.IsNullOrWhiteSpace(normalizedHostId))
+        {
+            return _remoteBotsByHost.TryGetValue(normalizedHostId, out var hostBots)
+                ? hostBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+                : null;
+        }
+
         foreach (var hostBots in _remoteBotsByHost.Values)
         {
             foreach (var bot in hostBots)
@@ -3374,7 +3381,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             }
 
             var liveGroups = ProjectGroups();
-            var liveChannels = liveBots.SelectMany(ProjectChannels).ToList();
+            var liveChannels = resolvedBot is not null ? ProjectChannels(resolvedBot) : [];
             var liveSyncStates = _remoteHostSyncStates.Values.ToList();
             var calendar = BuildCalendarSnapshotForBots(liveBots);
 
@@ -3429,6 +3436,49 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         return result;
     }
 
+    /// <summary>Returns the projected channels bound to <paramref name="botId"/>, or an empty list if none exist.</summary>
+    public IReadOnlyList<AwBotChannelEntry> GetChannelsForBot(string? botId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(botId))
+        {
+            return [];
+        }
+
+        BotDefinition? bot;
+        lock (_gate)
+        {
+            bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+                ?? FindRemoteBotLocked(botId);
+        }
+
+        return bot is null ? [] : ProjectChannels(bot);
+    }
+
+    /// <summary>Returns the projected channels bound to <paramref name="bot"/>, scoped by its host and bot id.</summary>
+    public IReadOnlyList<AwBotChannelEntry> GetChannelsForBot(BotDefinition? bot)
+    {
+        if (_disposed || bot is null)
+        {
+            return [];
+        }
+
+        BotDefinition resolved;
+        lock (_gate)
+        {
+            if (AwBotUiHelpers.IsRemote(bot))
+            {
+                var hostId = NormalizeRemoteHostId(bot.HostDeviceKey);
+                resolved = FindRemoteBotLocked(bot.Id, hostId) ?? bot;
+            }
+            else
+            {
+                resolved = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, bot.Id, StringComparison.Ordinal)) ?? bot;
+            }
+        }
+
+        return ProjectChannels(resolved);
+    }
+
     private List<AwBotChannelEntry> ProjectChannels(BotDefinition bot)
     {
         if (bot.Channels.Count == 0)
@@ -3452,7 +3502,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var botName = bot?.Name ?? "Bot";
         var statusText = ch.Enabled ? "Enabled" : "Disabled";
         var isConnected = ch.Enabled;
-        if (ChannelRuntime is { } runtime)
+        if (!isRemoteHost && ChannelRuntime is { } runtime)
         {
             var live = runtime.GetStatus(ch.Id);
             if (!string.IsNullOrWhiteSpace(live.State)
@@ -3473,7 +3523,8 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             PermissionMode: ch.Permission,
             IsConnected: isConnected,
             IsRemoteHost: isRemoteHost,
-            StatusText: statusText);
+            StatusText: statusText,
+            BotId: bot?.Id);
     }
 
     private string GetAuthorizedRootsFilePath(BotDefinition bot) =>
