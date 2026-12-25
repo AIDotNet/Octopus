@@ -32,6 +32,7 @@ public sealed class AwWebPreviewTabView : Component
     protected override void OnMount()
     {
         State.Controller.AutoFreezeOnOverlay = true;
+        State.SyncControllerFailureIfNeeded();
         SubscribeState(State);
     }
 
@@ -44,6 +45,7 @@ public sealed class AwWebPreviewTabView : Component
     protected override Node Build()
     {
         State.Controller.AutoFreezeOnOverlay = true;
+        State.SyncControllerFailureIfNeeded();
         SubscribeState(State);
 
         var root = new Div
@@ -348,6 +350,9 @@ public sealed class AwWebPreviewTabView : Component
 
         if (State.HasLoadError)
         {
+            var title = State.IsInitializationError
+                ? AppLangResources.Get(AppLangResourceKind.WebPreviewUnavailableTitle)
+                : AppLangResources.Get(AppLangResourceKind.WebPreviewLoadFailedTitle);
             return new Div
             {
                 Attributes = { ["data-slot"] = "web-preview-load-error" },
@@ -357,7 +362,7 @@ public sealed class AwWebPreviewTabView : Component
                     new Alert
                     {
                         Tone = AlertTone.Warning,
-                        Title = AppLangResources.Get(AppLangResourceKind.WebPreviewLoadFailedTitle),
+                        Title = title,
                         Description = State.LoadErrorMessage,
                     },
                     new ArcButton
@@ -365,6 +370,7 @@ public sealed class AwWebPreviewTabView : Component
                         Variant = ButtonVariant.Primary,
                         Size = ControlSize.Small,
                         OnClick = _ => State.Reload(),
+                        Rest = new AttributeDictionary { ["data-action"] = "web-preview-retry" },
                         Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.WebPreviewRetry)) },
                     },
                 },
@@ -413,35 +419,11 @@ public sealed class AwWebPreviewTabView : Component
             Style = width is null ? "flex: 1; width: 100%; height: 100%;" : string.Empty,
             AriaLabel = State.PageTitle ?? State.LocalFileName ?? State.CurrentUrl ?? "Web Preview",
             OnTitleChanged = title => State.PageTitle = title,
-            OnNavigationStarting = args =>
-            {
-                var decision = AwPreviewUrlPolicy.Evaluate(args.Uri.AbsoluteUri);
-                if (decision.Kind == AwPreviewUrlDecisionKind.Deny)
-                {
-                    args.Cancel = true;
-                    State.PolicyErrorMessage = decision.Reason;
-                    return;
-                }
-
-                if (State.ShouldHandOffExternalNavigation(args.Uri))
-                {
-                    args.Cancel = true;
-                    _ = State.OpenExternalUriAsync(args.Uri);
-                    return;
-                }
-
-                State.IsLoading = true;
-            },
-            OnNavigationCompleted = args =>
-            {
-                State.IsLoading = false;
-                State.CanGoBack = State.Controller.CanGoBack;
-                State.CanGoForward = State.Controller.CanGoForward;
-                if (!args.IsSuccess && !string.IsNullOrWhiteSpace(args.ErrorMessage))
-                {
-                    State.LoadErrorMessage = args.ErrorMessage;
-                }
-            },
+            OnStateChanged = args => State.HandleStateChanged(args),
+            OnInitializationFailed = args => State.HandleInitializationFailed(args),
+            OnProcessTerminated = args => State.HandleProcessTerminated(args),
+            OnNavigationStarting = args => State.HandleNavigationStarting(args),
+            OnNavigationCompleted = args => State.HandleNavigationCompleted(args),
         };
         _webView = webView;
 

@@ -2881,6 +2881,12 @@
     <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
     <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source><target state="translated">已恢复的预览标签页 — 点击加载以连接。</target></segment></unit>
     <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source><target state="translated">加载预览</target></segment></unit>
+    <unit id="WebPreviewInitFailedDetail"><segment><source>WebView initialization failed ({0}): {1}</source><target state="translated">内置浏览器初始化失败（{0}）：{1}</target></segment></unit>
+    <unit id="WebPreviewNavigationErrorWithCode"><segment><source>Navigation failed ({0}, code {1}).</source><target state="translated">页面加载失败（{0}，错误码 {1}）。</target></segment></unit>
+    <unit id="WebPreviewNavigationHttpError"><segment><source>HTTP error {0} while loading page.</source><target state="translated">页面返回 HTTP 错误 {0}。</target></segment></unit>
+    <unit id="WebPreviewProcessTerminated"><segment><source>The preview renderer process terminated unexpectedly ({0}).</source><target state="translated">预览渲染进程意外终止（{0}）。</target></segment></unit>
+    <unit id="WebPreviewLocalFileNotFound"><segment><source>Local HTML file not found: {0}</source><target state="translated">找不到本地 HTML 文件：{0}</target></segment></unit>
+    <unit id="WebPreviewLocalServerFailed"><segment><source>Failed to start local preview server for {0}: {1}</source><target state="translated">无法为 {0} 启动本地预览服务：{1}</target></segment></unit>
     <unit id="ExplorerUploadFilesMenu"><segment><source>Upload files…</source><target state="translated">上传文件…</target></segment></unit>
     <unit id="ExplorerUploadFoldersMenu"><segment><source>Upload folders…</source><target state="translated">上传文件夹…</target></segment></unit>
     <unit id="ExplorerUploadFilesTitle"><segment><source>Select files to upload</source><target state="translated">选择要上传的文件</target></segment></unit>

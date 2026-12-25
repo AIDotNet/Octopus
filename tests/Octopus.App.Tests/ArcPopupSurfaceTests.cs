@@ -4,6 +4,7 @@ using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Render;
 using AwAUI.UI;
+using AwAUI.WebView;
 using Octopus.App.Common;
 using Octopus.App.Shell;
 using Xunit;
@@ -141,6 +142,70 @@ public sealed class ArcPopupSurfaceTests
         host.SetOpen(false, null);
         mounted.Root.RunFrame();
         Assert.Null(FindBySlot(mounted.Root.RootElement, "test-arc-popup"));
+    }
+
+    [Fact]
+    public void AwArcPopupSurface_UsePortal_MountsInOverlayRoot_RunsExitAnimation_AndTriggersWebViewAutoFreeze()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var backend = new HeadlessWebViewBackend();
+        using var controller = new WebViewController { AutoFreezeOnOverlay = true };
+        var host = new PortaledPopupOverWebViewHarness
+        {
+            ClockOverride = clock,
+            MotionLevelOverride = static () => ArcMotionLevel.Full,
+            Backend = backend,
+            Controller = controller,
+        };
+
+        using var mounted = session.MountNode(host, new Size(600, 420));
+        mounted.Root.Clock = clock;
+        mounted.Root.RunFrame();
+        session.PumpFrames(2);
+
+        Assert.Empty(mounted.Root.Overlay.Layers);
+        Assert.False(controller.IsAutoFrozenByOverlay);
+
+        // Open portaled popup intersecting the WebView -> mounts in OverlayRoot and triggers AutoFreezeOnOverlay.
+        host.SetOpen(true, "Portaled menu");
+        mounted.Root.RunFrame();
+        // Advance past arc-menu-in t=0 (opacity: 0) so overlay intersection sees the visible popup surface.
+        clock.Advance(TimeSpan.FromMilliseconds(40));
+        mounted.Root.RunFrame();
+        session.PumpFrames(2);
+
+        var popup = FindBySlot(mounted.Root.RootElement, "test-portal-popup");
+        Assert.NotNull(popup);
+        Assert.NotNull(mounted.Root.Overlay.LayerOf(popup));
+        Assert.NotEmpty(mounted.Root.Overlay.Layers);
+        Assert.Equal("open", popup!.GetAttribute("data-state"));
+        Assert.True(controller.IsAutoFrozenByOverlay);
+
+        // Close -> stays mounted in OverlayRoot while 130ms arc-menu-out runs, then unmounts cleanly and unfreezes WebView.
+        clock.Advance(TimeSpan.FromMilliseconds(120));
+        mounted.Root.RunFrame();
+
+        host.SetOpen(false, null);
+        mounted.Root.RunFrame();
+
+        var closingPopup = FindBySlot(mounted.Root.RootElement, "test-portal-popup");
+        Assert.NotNull(closingPopup);
+        Assert.NotNull(mounted.Root.Overlay.LayerOf(closingPopup));
+        Assert.Equal("closed", closingPopup!.GetAttribute("data-state"));
+
+        clock.Advance(TimeSpan.FromMilliseconds(60));
+        mounted.Root.RunFrame();
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "test-portal-popup"));
+
+        clock.Advance(TimeSpan.FromMilliseconds(140));
+        mounted.Root.RunFrame();
+        mounted.Root.RunFrame();
+        session.PumpFrames(2);
+
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "test-portal-popup"));
+        Assert.Empty(mounted.Root.Overlay.Layers);
+        Assert.False(controller.IsAutoFrozenByOverlay);
     }
 
     [Fact]
@@ -344,6 +409,63 @@ public sealed class ArcPopupSurfaceTests
                         Origin = Origin,
                         Slot = "test-arc-popup",
                         Style = "position: absolute; top: 40px; left: 20px; width: 180px; height: 60px;",
+                        ClockOverride = ClockOverride,
+                        MotionLevelOverride = MotionLevelOverride,
+                        Children = children,
+                    },
+                ],
+            };
+        }
+    }
+
+    private sealed class PortaledPopupOverWebViewHarness : Component
+    {
+        private bool _open;
+        private string? _payload;
+
+        public UIClock? ClockOverride { get; set; }
+        public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+        public WebViewBackend? Backend { get; set; }
+        public WebViewController? Controller { get; set; }
+
+        public void SetOpen(bool open, string? payload)
+        {
+            _open = open;
+            _payload = payload;
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            var children = new NodeList();
+            if (_open && _payload is not null)
+            {
+                children.Add(new Text(_payload));
+            }
+
+            return new Div
+            {
+                Style = "position: relative; width: 600px; height: 420px;",
+                Children =
+                [
+                    new WebView
+                    {
+                        AutoFreezeOnOverlay = true,
+                        Controller = Controller,
+                        Backend = Backend,
+                        Source = new Uri("https://octoterm.si/"),
+                        Style = "width: 600px; height: 420px;",
+                    },
+                    new AwArcPopupSurface
+                    {
+                        Key = "harness-portal-popup",
+                        Present = _open,
+                        UsePortal = true,
+                        PortalZOrder = 48,
+                        Side = "bottom",
+                        Origin = "top left",
+                        Slot = "test-portal-popup",
+                        Style = "position: absolute; top: 40px; left: 20px; width: 220px; height: 120px; background-color: #222222;",
                         ClockOverride = ClockOverride,
                         MotionLevelOverride = MotionLevelOverride,
                         Children = children,

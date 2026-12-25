@@ -1,6 +1,8 @@
+using System.Net.Sockets;
 using AwAUI.WebView;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Composition;
+using Octopus.App.Localization;
 using Octopus.App.Platform;
 
 namespace Octopus.App.Preview;
@@ -25,7 +27,12 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
     public const float MobileViewportWidth = 390f;
     public const float MobileViewportHeight = 844f;
 
+    // COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED on Windows WebView2.
+    private const int WebView2OperationCanceledCode = 14;
+
     private AwLocalHtmlPreviewServer? _localServer;
+    private Uri? _lastCancelledNavigationUri;
+    private bool _stopRequested;
     private bool _disposed;
 
     public AwWebPreviewTabState(
@@ -41,7 +48,10 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
         Backend = backend;
         Clipboard = clipboard;
         Launcher = launcher;
-        Controller = new WebViewController
+        Controller = new WebViewController(new WebViewCreationOptions
+        {
+            EnableDevTools = true,
+        })
         {
             AutoFreezeOnOverlay = true,
         };
@@ -49,24 +59,23 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
 
         if (!string.IsNullOrWhiteSpace(localFilePath))
         {
-            var fullPath = Path.GetFullPath(localFilePath);
-            SetLocalFileMetadata(fullPath);
-            var fallbackUri = new Uri(fullPath);
-            AddressText = fallbackUri.AbsoluteUri;
-            CurrentUri = TryStartLocalPreviewServer(fullPath) ?? fallbackUri;
+            OpenLocalHtmlTarget(localFilePath, navigateController: false);
         }
         else if (!string.IsNullOrWhiteSpace(initialUrl))
         {
-            AddressText = initialUrl;
             var decision = AwPreviewUrlPolicy.Evaluate(initialUrl);
             if (decision.Kind == AwPreviewUrlDecisionKind.AllowHttp && decision.NormalizedUri is not null)
             {
+                AddressText = initialUrl;
                 CurrentUri = decision.NormalizedUri;
             }
             else if (decision.Kind == AwPreviewUrlDecisionKind.AllowLocalFile && decision.LocalFilePath is not null)
             {
-                SetLocalFileMetadata(decision.LocalFilePath);
-                CurrentUri = TryStartLocalPreviewServer(decision.LocalFilePath) ?? decision.NormalizedUri;
+                OpenLocalHtmlTarget(decision.LocalFilePath, navigateController: false);
+            }
+            else
+            {
+                AddressText = initialUrl;
             }
         }
     }
@@ -119,6 +128,9 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
     public partial string? LoadErrorMessage { get; set; }
 
     [ObservableProperty]
+    public partial bool IsInitializationError { get; private set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowWebViewSurface))]
     public partial bool IsDeferredRestore { get; set; }
 
@@ -158,9 +170,9 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
 
     public bool HasLoadError => !string.IsNullOrWhiteSpace(LoadErrorMessage);
 
-    public bool IsBlankState => !IsLocalHtmlFile && CurrentUri is null && !HasPolicyError && !HasLoadError;
+    public bool IsBlankState => CurrentUri is null && !HasLoadError;
 
-    public bool ShowWebViewSurface => !IsBlankState && !IsDeferredRestore && !HasLoadError;
+    public bool ShowWebViewSurface => CurrentUri is not null && !IsDeferredRestore && !HasLoadError;
 
     public bool CanOpenExternal => CurrentUri is not null || (IsLocalHtmlFile && File.Exists(LocalFilePath));
 
@@ -186,20 +198,15 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
                 LocalFilePath = null;
                 PolicyErrorMessage = null;
                 LoadErrorMessage = null;
+                IsInitializationError = false;
                 CurrentUri = httpUri;
                 AddressText = httpUri.AbsoluteUri;
                 Controller.Navigate(httpUri);
                 return true;
 
-            case AwPreviewUrlDecisionKind.AllowLocalFile when decision.LocalFilePath is { } filePath && decision.NormalizedUri is { } fileUri:
+            case AwPreviewUrlDecisionKind.AllowLocalFile when decision.LocalFilePath is { } filePath:
                 PolicyErrorMessage = null;
-                LoadErrorMessage = null;
-                SetLocalFileMetadata(filePath);
-                AddressText = fileUri.AbsoluteUri;
-                var targetUri = TryStartLocalPreviewServer(filePath) ?? fileUri;
-                CurrentUri = targetUri;
-                Controller.Navigate(targetUri);
-                return true;
+                return OpenLocalHtmlTarget(filePath, navigateController: true);
 
             default:
                 PolicyErrorMessage = decision.Reason ?? "Blocked URL.";
@@ -226,15 +233,222 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
 
     public void Reload()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         LoadErrorMessage = null;
-        Controller.Reload();
+        IsInitializationError = false;
+        PolicyErrorMessage = null;
+        IsDeferredRestore = false;
+
+        if (IsLocalHtmlFile && LocalFilePath is { } localPath)
+        {
+            if (!IsServingViaLoopback || !File.Exists(localPath))
+            {
+                OpenLocalHtmlTarget(localPath, navigateController: true);
+                return;
+            }
+        }
+
+        if (Controller.State == WebViewState.Ready)
+        {
+            Controller.Reload();
+        }
+        else if (CurrentUri is { } uri)
+        {
+            Controller.Navigate(uri);
+        }
+        else if (!string.IsNullOrWhiteSpace(AddressText))
+        {
+            NavigateToInput(AddressText);
+        }
     }
 
     public void StopLoading()
     {
+        _stopRequested = true;
         Controller.Stop();
         IsLoading = false;
     }
+
+    public void SyncControllerFailureIfNeeded()
+    {
+        if (Controller.State == WebViewState.Failed && !HasLoadError)
+        {
+            IsLoading = false;
+            IsInitializationError = true;
+            LoadErrorMessage = FormatInitializationFailure(Controller.FailureReason, Controller.FailureMessage);
+        }
+    }
+
+    public void HandleStateChanged(WebViewStateChangedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (_disposed)
+        {
+            return;
+        }
+
+        switch (args.CurrentState)
+        {
+            case WebViewState.Attaching:
+            case WebViewState.Initializing:
+                if (CurrentUri is not null)
+                {
+                    IsLoading = true;
+                }
+
+                break;
+
+            case WebViewState.Ready:
+                CanGoBack = Controller.CanGoBack;
+                CanGoForward = Controller.CanGoForward;
+                break;
+
+            case WebViewState.Failed:
+                IsLoading = false;
+                if (!HasLoadError)
+                {
+                    IsInitializationError = true;
+                    LoadErrorMessage = FormatInitializationFailure(Controller.FailureReason, Controller.FailureMessage);
+                }
+
+                break;
+
+            case WebViewState.Disposed:
+                IsLoading = false;
+                break;
+        }
+    }
+
+    public void HandleInitializationFailed(WebViewInitializationFailedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (_disposed)
+        {
+            return;
+        }
+
+        IsLoading = false;
+        IsInitializationError = true;
+        LoadErrorMessage = FormatInitializationFailure(args.Reason, args.Message);
+    }
+
+    public void HandleProcessTerminated(WebProcessTerminatedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (_disposed)
+        {
+            return;
+        }
+
+        IsLoading = false;
+        LoadErrorMessage = AppLangResources.Format(AppLangResourceKind.WebPreviewProcessTerminated, args.Kind.ToString());
+    }
+
+    public void HandleNavigationStarting(WebNavigationStartingEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (_disposed)
+        {
+            return;
+        }
+
+        var decision = AwPreviewUrlPolicy.Evaluate(args.Uri.AbsoluteUri);
+        if (decision.Kind == AwPreviewUrlDecisionKind.Deny)
+        {
+            args.Cancel = true;
+            _lastCancelledNavigationUri = args.Uri;
+            PolicyErrorMessage = decision.Reason;
+            return;
+        }
+
+        if (ShouldHandOffExternalNavigation(args.Uri))
+        {
+            args.Cancel = true;
+            _lastCancelledNavigationUri = args.Uri;
+            _ = OpenExternalUriAsync(args.Uri);
+            return;
+        }
+
+        _lastCancelledNavigationUri = null;
+        _stopRequested = false;
+        IsLoading = true;
+    }
+
+    public void HandleNavigationCompleted(WebNavigationCompletedEventArgs args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        if (_disposed)
+        {
+            return;
+        }
+
+        IsLoading = false;
+        CanGoBack = Controller.CanGoBack;
+        CanGoForward = Controller.CanGoForward;
+
+        if (args.IsSuccess)
+        {
+            _lastCancelledNavigationUri = null;
+            _stopRequested = false;
+            LoadErrorMessage = null;
+            IsInitializationError = false;
+
+            if (_localServer is not null && _localServer.TryResolveLocalPath(args.Uri, out var resolvedLocalPath))
+            {
+                if (!UriEquals(args.Uri, _localServer.EntryUri))
+                {
+                    SetLocalFileMetadata(resolvedLocalPath);
+                    AddressText = resolvedLocalPath;
+                }
+
+                CurrentUri = args.Uri;
+            }
+            else if (!IsServingViaLoopback && args.Uri.Scheme is "http" or "https")
+            {
+                CurrentUri = args.Uri;
+                AddressText = args.Uri.AbsoluteUri;
+            }
+
+            return;
+        }
+
+        if (IsSuppressedCancellation(args))
+        {
+            _lastCancelledNavigationUri = null;
+            _stopRequested = false;
+            return;
+        }
+
+        LoadErrorMessage = FormatNavigationFailure(args);
+    }
+
+    public static string FormatWebErrorStatusName(int platformErrorCode) => platformErrorCode switch
+    {
+        0 => "Unknown",
+        1 => "CertificateCommonNameIsIncorrect",
+        2 => "CertificateExpired",
+        3 => "ClientCertificateContainsErrors",
+        4 => "CertificateRevoked",
+        5 => "CertificateIsInvalid",
+        6 => "ServerUnreachable",
+        7 => "Timeout",
+        8 => "InvalidServerResponse",
+        9 => "ConnectionAborted",
+        10 => "ConnectionReset",
+        11 => "Disconnected",
+        12 => "CannotConnect",
+        13 => "HostNameNotResolved",
+        14 => "OperationCanceled",
+        15 => "RedirectFailed",
+        16 => "UnexpectedError",
+        17 => "AuthenticationRequired",
+        18 => "ProxyAuthenticationRequired",
+        _ => "Error",
+    };
 
     /// <summary>
     /// Returns true when the preview is currently showing a localhost/loopback page and an in-page navigation
@@ -369,33 +583,138 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
         LocalFilePath = Path.GetFullPath(localFilePath);
     }
 
-    private Uri? TryStartLocalPreviewServer(string filePath)
+    private bool OpenLocalHtmlTarget(string filePath, bool navigateController)
+    {
+        var fullPath = Path.GetFullPath(filePath);
+        SetLocalFileMetadata(fullPath);
+        AddressText = fullPath;
+
+        var serverUri = TryStartLocalPreviewServer(fullPath, out var errorMessage);
+        if (serverUri is null)
+        {
+            CurrentUri = null;
+            IsInitializationError = false;
+            LoadErrorMessage = errorMessage;
+            return false;
+        }
+
+        IsInitializationError = false;
+        LoadErrorMessage = null;
+        CurrentUri = serverUri;
+        if (navigateController)
+        {
+            Controller.Navigate(serverUri);
+        }
+
+        return true;
+    }
+
+    private Uri? TryStartLocalPreviewServer(string filePath, out string? errorMessage)
     {
         DisposeLocalServer();
+        errorMessage = null;
+
         if (!File.Exists(filePath))
         {
+            errorMessage = AppLangResources.Format(AppLangResourceKind.WebPreviewLocalFileNotFound, filePath);
             return null;
         }
 
-        var root = !string.IsNullOrWhiteSpace(ProjectRoot) && Directory.Exists(ProjectRoot)
-            ? ProjectRoot
-            : Path.GetDirectoryName(filePath);
-        if (string.IsNullOrWhiteSpace(root))
+        var fileInfo = new FileInfo(filePath);
+        var resolvedFile = fileInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? fileInfo.FullName;
+        var fileDirectory = Path.GetDirectoryName(Path.GetFullPath(resolvedFile))
+            ?? Path.GetDirectoryName(filePath);
+
+        // Prefer serving from ProjectRoot so workspace-relative assets resolve, then fall back to the
+        // file's own directory when the HTML file lives outside ProjectRoot (or links outside it).
+        var candidateRoots = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(ProjectRoot) && Directory.Exists(ProjectRoot))
         {
-            return null;
+            candidateRoots.Add(ProjectRoot);
         }
 
-        try
+        if (!string.IsNullOrWhiteSpace(fileDirectory)
+            && Directory.Exists(fileDirectory)
+            && !candidateRoots.Contains(fileDirectory, StringComparer.OrdinalIgnoreCase))
         {
-            _localServer = new AwLocalHtmlPreviewServer(root, filePath, enableAutoReload: true);
-            _localServer.ReloadRequested += OnLocalServerReloadRequested;
-            return _localServer.EntryUri;
+            candidateRoots.Add(fileDirectory);
         }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
+
+        Exception? lastError = null;
+        foreach (var root in candidateRoots)
         {
-            return null;
+            try
+            {
+                _localServer = new AwLocalHtmlPreviewServer(root, filePath, enableAutoReload: true);
+                _localServer.ReloadRequested += OnLocalServerReloadRequested;
+                return _localServer.EntryUri;
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException or DirectoryNotFoundException or SocketException or ArgumentException)
+            {
+                lastError = e;
+                DisposeLocalServer();
+            }
         }
+
+        var detail = lastError?.Message ?? "Unable to determine preview root directory.";
+        errorMessage = AppLangResources.Format(AppLangResourceKind.WebPreviewLocalServerFailed, Path.GetFileName(filePath), detail);
+        return null;
     }
+
+    private bool IsSuppressedCancellation(WebNavigationCompletedEventArgs args)
+    {
+        if (args.PlatformErrorCode != WebView2OperationCanceledCode)
+        {
+            return false;
+        }
+
+        if (_stopRequested)
+        {
+            return true;
+        }
+
+        if (_lastCancelledNavigationUri is not null && UriEquals(_lastCancelledNavigationUri, args.Uri))
+        {
+            return true;
+        }
+
+        // A superseded in-flight navigation (e.g., user typed a new URL) should not fail the active page.
+        return CurrentUri is not null && !UriEquals(CurrentUri, args.Uri);
+    }
+
+    private static string FormatInitializationFailure(WebViewFailureReason reason, string? message)
+    {
+        var detail = string.IsNullOrWhiteSpace(message) ? reason.ToString() : message.Trim();
+        return AppLangResources.Format(AppLangResourceKind.WebPreviewInitFailedDetail, reason.ToString(), detail);
+    }
+
+    private static string FormatNavigationFailure(WebNavigationCompletedEventArgs args)
+    {
+        if (!string.IsNullOrWhiteSpace(args.ErrorMessage))
+        {
+            return args.ErrorMessage.Trim();
+        }
+
+        if (args.HttpStatusCode is >= 400)
+        {
+            return AppLangResources.Format(AppLangResourceKind.WebPreviewNavigationHttpError, args.HttpStatusCode.Value);
+        }
+
+        if (args.PlatformErrorCode is { } code)
+        {
+            return AppLangResources.Format(
+                AppLangResourceKind.WebPreviewNavigationErrorWithCode,
+                FormatWebErrorStatusName(code),
+                code);
+        }
+
+        return AppLangResources.Get(AppLangResourceKind.WebPreviewLoadFailedHint);
+    }
+
+    private static bool UriEquals(Uri? a, Uri? b) =>
+        a is not null
+        && b is not null
+        && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);
 
     private void OnLocalServerReloadRequested(object? sender, EventArgs e)
     {

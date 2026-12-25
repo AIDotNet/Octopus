@@ -214,6 +214,12 @@ public static class OctopusThemeStyles
             flex-shrink: 0;
         }
 
+        .octopus-arc-popup {
+            color: var(--arc-foreground);
+            font-family: var(--arc-font-body);
+            font-size: var(--arc-type-base);
+        }
+
         .octopus-arc-popup[data-side="bottom"] {
             --arc-popup-x: 0px;
             --arc-popup-y: -5px;

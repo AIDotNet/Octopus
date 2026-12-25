@@ -2880,6 +2880,12 @@
     <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source></segment></unit>
     <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source></segment></unit>
     <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source></segment></unit>
+    <unit id="WebPreviewInitFailedDetail"><segment><source>WebView initialization failed ({0}): {1}</source></segment></unit>
+    <unit id="WebPreviewNavigationErrorWithCode"><segment><source>Navigation failed ({0}, code {1}).</source></segment></unit>
+    <unit id="WebPreviewNavigationHttpError"><segment><source>HTTP error {0} while loading page.</source></segment></unit>
+    <unit id="WebPreviewProcessTerminated"><segment><source>The preview renderer process terminated unexpectedly ({0}).</source></segment></unit>
+    <unit id="WebPreviewLocalFileNotFound"><segment><source>Local HTML file not found: {0}</source></segment></unit>
+    <unit id="WebPreviewLocalServerFailed"><segment><source>Failed to start local preview server for {0}: {1}</source></segment></unit>
     <unit id="ExplorerUploadFilesMenu"><segment><source>Upload files…</source></segment></unit>
     <unit id="ExplorerUploadFoldersMenu"><segment><source>Upload folders…</source></segment></unit>
     <unit id="ExplorerUploadFilesTitle"><segment><source>Select files to upload</source></segment></unit>

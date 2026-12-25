@@ -62,7 +62,9 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
         var rootInfo = new DirectoryInfo(fullRoot);
         var resolvedRoot = rootInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? rootInfo.FullName;
         _canonicalRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(resolvedRoot));
-        _canonicalRootPrefix = _canonicalRoot + Path.DirectorySeparatorChar;
+        _canonicalRootPrefix = _canonicalRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? _canonicalRoot
+            : _canonicalRoot + Path.DirectorySeparatorChar;
         _pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         RootDirectory = _canonicalRoot;
@@ -77,7 +79,9 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
         {
             var resolvedEntry = ResolveContainedFile(Path.GetFullPath(entryFilePath))
                 ?? throw new UnauthorizedAccessException($"Entry HTML file escapes preview root: {entryFilePath}");
-            var relative = Path.GetRelativePath(_canonicalRoot, resolvedEntry).Replace(Path.DirectorySeparatorChar, '/');
+            var relative = Path.GetRelativePath(_canonicalRoot, resolvedEntry)
+                .Replace(Path.DirectorySeparatorChar, '/')
+                .Replace(Path.AltDirectorySeparatorChar, '/');
             var escapedPath = string.Join('/', relative.Split('/').Select(Uri.EscapeDataString));
             EntryUri = new Uri(BaseUri, escapedPath);
         }
@@ -131,6 +135,54 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
         return !string.IsNullOrEmpty(ext) && MimeTypes.TryGetValue(ext, out var mime)
             ? mime
             : "application/octet-stream";
+    }
+
+    public bool TryResolveLocalPath(Uri? uri, out string localPath)
+    {
+        localPath = string.Empty;
+        if (uri is null || !uri.IsAbsoluteUri)
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, BaseUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(uri.Host, BaseUri.Host, StringComparison.OrdinalIgnoreCase)
+            || uri.Port != BaseUri.Port)
+        {
+            return false;
+        }
+
+        var expectedPrefix = "/" + Token + "/";
+        var rawPath = uri.AbsolutePath;
+        if (!rawPath.StartsWith(expectedPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var relativeEncoded = rawPath[expectedPrefix.Length..];
+        var relativeDecoded = Uri.UnescapeDataString(relativeEncoded);
+        if (relativeDecoded.Contains('\0') || relativeDecoded.Contains('\\') || ContainsTraversal(relativeDecoded))
+        {
+            return false;
+        }
+
+        var segments = relativeDecoded.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var candidate = segments.Length == 0
+            ? Path.Combine(_canonicalRoot, "index.html")
+            : Path.Combine([_canonicalRoot, .. segments]);
+        if (Directory.Exists(candidate))
+        {
+            candidate = Path.Combine(candidate, "index.html");
+        }
+
+        var safeFile = ResolveContainedFile(candidate);
+        if (safeFile is null)
+        {
+            return false;
+        }
+
+        localPath = safeFile;
+        return true;
     }
 
     private void OnWatcherEvent(object sender, FileSystemEventArgs e)
@@ -264,6 +316,18 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
             catch (Exception e) when (e is IOException or SocketException or UriFormatException or OperationCanceledException)
             {
             }
+            finally
+            {
+                // Half-close send side so clients (notably Winsock/WebView2 on Windows) receive a clean FIN
+                // instead of an abortive TCP RST when the socket closes.
+                try
+                {
+                    client.Client.Shutdown(SocketShutdown.Send);
+                }
+                catch (Exception e) when (e is SocketException or ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 
@@ -300,7 +364,9 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
 
     private static async Task<string?> ReadRequestLineAsync(NetworkStream stream, CancellationToken ct)
     {
-        var buffer = new byte[1024];
+        // Drain the full HTTP header block up to the blank-line terminator so unread request headers
+        // never remain in the kernel receive buffer and trigger a TCP RST on socket close on Windows.
+        var buffer = new byte[2048];
         using var ms = new MemoryStream();
         while (ms.Length < MaxRequestHeaderBytes)
         {
@@ -312,17 +378,28 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
 
             ms.Write(buffer, 0, read);
             var span = ms.GetBuffer().AsSpan(0, (int)ms.Length);
-            var crlf = span.IndexOf("\r\n"u8);
-            if (crlf >= 0)
+            if (span.IndexOf("\r\n\r\n"u8) >= 0 || span.IndexOf("\n\n"u8) >= 0)
             {
-                return Encoding.ASCII.GetString(span[..crlf]);
+                break;
             }
+        }
 
-            var lf = span.IndexOf((byte)'\n');
-            if (lf >= 0)
-            {
-                return Encoding.ASCII.GetString(span[..lf]).TrimEnd('\r');
-            }
+        if (ms.Length == 0)
+        {
+            return null;
+        }
+
+        var all = ms.GetBuffer().AsSpan(0, (int)ms.Length);
+        var crlf = all.IndexOf("\r\n"u8);
+        if (crlf >= 0)
+        {
+            return Encoding.UTF8.GetString(all[..crlf]);
+        }
+
+        var lf = all.IndexOf((byte)'\n');
+        if (lf >= 0)
+        {
+            return Encoding.UTF8.GetString(all[..lf]).TrimEnd('\r');
         }
 
         return null;

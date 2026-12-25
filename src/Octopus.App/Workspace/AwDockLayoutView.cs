@@ -518,14 +518,23 @@ public sealed class AwDockLayoutView : Component
 
         if (!string.IsNullOrEmpty(_openMenuGroupId) || !string.IsNullOrEmpty(_openTabListGroupId))
         {
-            container.Children.Add(new Div
+            container.Children.Add(new Portal
             {
-                Style = "position: absolute; inset: 0; z-index: 38; background-color: transparent;",
-                OnPointerDown = _ =>
-                {
-                    CloseAllPopovers();
-                    Bump();
-                },
+                Key = "dock-popover-scrim-portal",
+                ZOrder = 40,
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "position: absolute; inset: 0; z-index: 40; background-color: transparent;",
+                        Attributes = { ["data-slot"] = "dock-popover-scrim" },
+                        OnPointerDown = _ =>
+                        {
+                            CloseAllPopovers();
+                            Bump();
+                        },
+                    },
+                ],
             });
         }
 
@@ -1408,8 +1417,9 @@ public sealed class AwDockLayoutView : Component
     private bool CanCreateAdditionalSplitGroup() =>
         Workspace is not null && SplitScreenPolicy.CanCreateSplitGroup(Workspace.AllGroups().Count());
 
-    private string ResolvePopoverRightOffset(DockGroup group, Ref<Element> triggerRef, double popoverWidth, bool isTopRight)
+    private string ResolvePopoverViewportStyle(DockGroup group, Ref<Element> triggerRef, double popoverWidth, bool isTopRight)
     {
+        var viewportWidth = Root?.ViewportSize.Width ?? 0.0;
         if (_groupStripRefs.TryGetValue(group.Id, out var stripRef)
             && stripRef.Current is { } stripEl
             && triggerRef.Current is { } triggerEl)
@@ -1418,13 +1428,34 @@ public sealed class AwDockLayoutView : Component
             var triggerRect = triggerEl.GetBoundingRect();
             if (stripRect.Width > 0.0 && triggerRect.Width > 0.0)
             {
-                var maxRight = Math.Max(6.0, stripRect.Width - popoverWidth - 6.0);
-                var rightPx = Math.Clamp(stripRect.Right - triggerRect.Right, 6.0, maxRight);
-                return FormattableString.Invariant($"{rightPx:0.##}px");
+                var top = stripRect.Bottom + 2.0;
+                var desiredLeft = triggerRect.Right - popoverWidth;
+                double minLeft;
+                double maxLeft;
+                if (stripRect.Width >= popoverWidth + 12.0)
+                {
+                    minLeft = Math.Max(6.0, stripRect.Left + 6.0);
+                    maxLeft = viewportWidth > 0.0
+                        ? Math.Max(minLeft, Math.Min(stripRect.Right - popoverWidth - 6.0, viewportWidth - popoverWidth - 6.0))
+                        : Math.Max(minLeft, stripRect.Right - popoverWidth - 6.0);
+                }
+                else
+                {
+                    minLeft = 6.0;
+                    maxLeft = viewportWidth > 0.0
+                        ? Math.Max(6.0, viewportWidth - popoverWidth - 6.0)
+                        : Math.Max(6.0, stripRect.Right - popoverWidth - 6.0);
+                }
+
+                var left = Math.Clamp(desiredLeft, minLeft, maxLeft);
+                return FormattableString.Invariant(
+                    $"position: absolute; top: {top:0.##}px; left: {left:0.##}px; width: {popoverWidth:0}px; z-index: 42;");
             }
         }
 
-        return isTopRight ? "42px" : "8px";
+        var rightOffset = isTopRight ? "42px" : "8px";
+        return FormattableString.Invariant(
+            $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;");
     }
 
     private Node BuildGroupTabsPopover(DockGroup group, GroupTabStripState stripState, bool isTopRight, bool isOpen)
@@ -1435,6 +1466,8 @@ public sealed class AwDockLayoutView : Component
             {
                 Key = $"dock-tabs-popover-{group.Id}",
                 Present = false,
+                UsePortal = true,
+                PortalZOrder = 42,
                 Class = "octopus-floating-menu octopus-dock-tabs-popover",
                 Side = "bottom",
                 Origin = "top right",
@@ -1444,7 +1477,7 @@ public sealed class AwDockLayoutView : Component
         }
 
         const double popoverWidth = 276.0;
-        var rightOffset = ResolvePopoverRightOffset(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
+        var popoverStyle = ResolvePopoverViewportStyle(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
         var activePane = group.ActivePane;
         var query = _tabListFilter.Trim();
 
@@ -1668,11 +1701,12 @@ public sealed class AwDockLayoutView : Component
         {
             Key = $"dock-tabs-popover-{group.Id}",
             Present = true,
+            UsePortal = true,
+            PortalZOrder = 42,
             Class = "octopus-floating-menu octopus-dock-tabs-popover",
             Side = "bottom",
             Origin = "top right",
-            Style = FormattableString.Invariant(
-                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;"),
+            Style = popoverStyle,
             Slot = "dock-group-tabs-popover",
             StopPointerDown = true,
             Attributes = new AttributeDictionary
@@ -1713,6 +1747,8 @@ public sealed class AwDockLayoutView : Component
             {
                 Key = $"dock-overflow-menu-{group.Id}",
                 Present = false,
+                UsePortal = true,
+                PortalZOrder = 42,
                 Class = "octopus-floating-menu",
                 Side = "bottom",
                 Origin = "top right",
@@ -1721,7 +1757,7 @@ public sealed class AwDockLayoutView : Component
             };
         }
 
-        var rightOffset = ResolvePopoverRightOffset(group, stripState.MenuTriggerRef, 176.0, isTopRight);
+        var popoverStyle = ResolvePopoverViewportStyle(group, stripState.MenuTriggerRef, 176.0, isTopRight);
         var hasMultiple = group.Panes.Count > 1;
         var hasAny = group.Panes.Count > 0;
         var canSplitMore = hasAny && CanCreateAdditionalSplitGroup();
@@ -1759,10 +1795,12 @@ public sealed class AwDockLayoutView : Component
         {
             Key = $"dock-overflow-menu-{group.Id}",
             Present = true,
+            UsePortal = true,
+            PortalZOrder = 42,
             Class = "octopus-floating-menu",
             Side = "bottom",
             Origin = "top right",
-            Style = $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: 176px; z-index: 42;",
+            Style = popoverStyle,
             Slot = "dock-group-overflow-menu",
             StopPointerDown = true,
             Children = items,

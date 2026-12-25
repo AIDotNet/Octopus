@@ -765,10 +765,14 @@
 
             @if (IsDeviceSwitcherOpen)
             {
-                <div @key="@("workbench-device-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
+                <Portal @key="@("workbench-device-scrim-portal")" ZOrder="47">
+                    <div @key="@("workbench-device-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
+                </Portal>
             }
             <AwArcPopupSurface @key="@("workbench-device-popover")"
                                Present="@IsDeviceSwitcherOpen"
+                               UsePortal="true"
+                               PortalZOrder="48"
                                Side="@(IsInsetLayout ? "top" : "bottom")"
                                Origin="@(IsInsetLayout ? "bottom left" : "top left")"
                                Style="@DevicePopoverStyle"
@@ -792,10 +796,14 @@
 
             @if (IsLauncherPopoverOpen)
             {
-                <div @key="@("workbench-launcher-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseLauncherPopover())"></div>
+                <Portal @key="@("workbench-launcher-scrim-portal")" ZOrder="47">
+                    <div @key="@("workbench-launcher-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseLauncherPopover())"></div>
+                </Portal>
             }
             <AwArcPopupSurface @key="@("workbench-launcher-popover")"
                                Present="@IsLauncherPopoverOpen"
+                               UsePortal="true"
+                               PortalZOrder="48"
                                Side="@LauncherPopoverSide"
                                Origin="@LauncherPopoverOrigin"
                                Style="@LauncherPopoverStyle"
@@ -841,10 +849,14 @@
 
             @if (Runtime is { IsRunConfigsOpen: true } rcRuntime)
             {
-                <div @key="@("workbench-run-configs-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => rcRuntime.CloseRunConfigs())"></div>
+                <Portal @key="@("workbench-run-configs-scrim-portal")" ZOrder="47">
+                    <div @key="@("workbench-run-configs-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => rcRuntime.CloseRunConfigs())"></div>
+                </Portal>
             }
             <AwArcPopupSurface @key="@("workbench-run-configs-popover")"
                                Present="@(Runtime is { IsRunConfigsOpen: true })"
+                               UsePortal="true"
+                               PortalZOrder="48"
                                Class="octopus-floating-menu"
                                Side="bottom"
                                Origin="top right"
@@ -859,28 +871,34 @@
 
             @if (Runtime is { IsAgentLaunchPanelOpen: true } launchRuntime)
             {
-                <div @key="@("workbench-agent-launch-modal")" class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
-                    <AwAgentLaunchPanel SelectedAgentId="@launchRuntime.LauncherAgentId"
-                                        SelectedAgentName="@ResolveAgentName(launchRuntime.LauncherAgentId)"
-                                        IsSandboxActive="@IsCurrentProjectSandboxActive"
-                                        AgentCatalog="@Runtime?.AgentCatalog"
-                                        AccountStore="@Runtime?.AccountStore"
-                                        ProviderStore="@ResolveProviderStore()"
-                                        SettingsStore="@Runtime?.Settings"
-                                        ProjectService="@Runtime?.ProjectService"
-                                        OnOpenProviderSettings="HandleLauncherOpenProviderSettings"
-                                        OnOpenMcpSettings="HandleLauncherOpenMcpSettings"
-                                        OnPinPreset="HandlePinLaunchPreset"
-                                        OnLaunchSpecRequested="HandleAgentLaunchSpecRequested" />
-                </div>
+                <Portal @key="@("workbench-agent-launch-modal-portal")" ZOrder="50">
+                    <div @key="@("workbench-agent-launch-modal")" class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
+                        <AwAgentLaunchPanel SelectedAgentId="@launchRuntime.LauncherAgentId"
+                                            SelectedAgentName="@ResolveAgentName(launchRuntime.LauncherAgentId)"
+                                            IsSandboxActive="@IsCurrentProjectSandboxActive"
+                                            AgentCatalog="@Runtime?.AgentCatalog"
+                                            AccountStore="@Runtime?.AccountStore"
+                                            ProviderStore="@ResolveProviderStore()"
+                                            SettingsStore="@Runtime?.Settings"
+                                            ProjectService="@Runtime?.ProjectService"
+                                            OnOpenProviderSettings="HandleLauncherOpenProviderSettings"
+                                            OnOpenMcpSettings="HandleLauncherOpenMcpSettings"
+                                            OnPinPreset="HandlePinLaunchPreset"
+                                            OnLaunchSpecRequested="HandleAgentLaunchSpecRequested" />
+                    </div>
+                </Portal>
             }
 
             @if (IsAccountMenuOpen)
             {
-                <div @key="@("workbench-account-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
+                <Portal @key="@("workbench-account-scrim-portal")" ZOrder="47">
+                    <div @key="@("workbench-account-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
+                </Portal>
             }
             <AwArcPopupSurface @key="@("workbench-account-popover")"
                                Present="@IsAccountMenuOpen"
+                               UsePortal="true"
+                               PortalZOrder="48"
                                Side="bottom"
                                Origin="top left"
                                Style="position: absolute; top: 44px; left: 12px; z-index: 48;"
@@ -907,15 +925,17 @@
 
             @if (Runtime is { IsQrPairingOpen: true } qrRuntime)
             {
-                <div @key="@("workbench-qr-pairing-modal")" class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
-                    <div class="octo-account-qr-modal-shell" @onpointerdown="@(e => e.StopPropagation())">
-                        <AwAccountQrPairingView Bridge="@qrRuntime.DevicePairing"
-                                                RemoteHost="@qrRuntime.RemoteHost"
-                                                OnCopyLink="HandleCopyText"
-                                                OnCopyPassword="HandleCopyText"
-                                                OnClose="qrRuntime.CloseQrPairing" />
+                <Portal @key="@("workbench-qr-pairing-modal-portal")" ZOrder="50">
+                    <div @key="@("workbench-qr-pairing-modal")" class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
+                        <div class="octo-account-qr-modal-shell" @onpointerdown="@(e => e.StopPropagation())">
+                            <AwAccountQrPairingView Bridge="@qrRuntime.DevicePairing"
+                                                    RemoteHost="@qrRuntime.RemoteHost"
+                                                    OnCopyLink="HandleCopyText"
+                                                    OnCopyPassword="HandleCopyText"
+                                                    OnClose="qrRuntime.CloseQrPairing" />
+                        </div>
                     </div>
-                </div>
+                </Portal>
             }
 
             @if (Runtime is { IsUpdateCardOpen: true } updateRuntime)
@@ -1151,12 +1171,16 @@
 
     @if (HasActivePluginPopover && _activePluginPopoverSurface is not null)
     {
-        <div style="position: absolute; inset: 0; z-index: 47;"
-             data-slot="plugin-indicator-popover-backdrop"
-             @onpointerdown="@(_ => ClosePluginPopover())"></div>
+        <Portal @key="@("workbench-plugin-popover-scrim-portal")" ZOrder="47">
+            <div style="position: absolute; inset: 0; z-index: 47;"
+                 data-slot="plugin-indicator-popover-backdrop"
+                 @onpointerdown="@(_ => ClosePluginPopover())"></div>
+        </Portal>
     }
     <AwArcPopupSurface @key="@("workbench-plugin-popover")"
                        Present="@(HasActivePluginPopover && _activePluginPopoverSurface is not null)"
+                       UsePortal="true"
+                       PortalZOrder="48"
                        Class="octopus-plugin-popover"
                        Side="@(_activePluginPopoverFromStatusBar ? "top" : "bottom")"
                        Origin="@(_activePluginPopoverFromStatusBar ? "bottom right" : "top right")"
@@ -1764,7 +1788,8 @@
             if (IsInsetLayout)
             {
                 var insetLeft = (ShowActivityBar ? (EffectiveThemeService?.Metrics.ProjectRailWidth ?? 46.0) : 0.0) + 10.0;
-                return FormattableString.Invariant($"position: absolute; bottom: 60px; left: {insetLeft:0.##}px; z-index: 48;");
+                var bottom = ShowStatusBar ? 84.0 : 60.0;
+                return FormattableString.Invariant($"position: absolute; bottom: {bottom:0.##}px; left: {insetLeft:0.##}px; z-index: 48;");
             }
 
             return FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
