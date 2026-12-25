@@ -64,6 +64,13 @@ public static class AcpPermissionCoordinator
         options.FirstOrDefault(o => o.Kind == "allow_once")?.OptionId
         ?? options.FirstOrDefault(o => o.Kind == "allow_always")?.OptionId;
 
+    /// <summary>True when <paramref name="optionId"/> corresponds to a reject option (<c>reject_once</c> or <c>reject_always</c>).</summary>
+    public static bool IsRejectOption(IReadOnlyList<AcpPermissionOption> options, string? optionId) =>
+        !string.IsNullOrEmpty(optionId)
+        && options.Any(o =>
+            string.Equals(o.OptionId, optionId, StringComparison.Ordinal)
+            && o.Kind is "reject_once" or "reject_always");
+
     private static string? FindAllowOptionId(IReadOnlyList<AcpPermissionOption> options) =>
         SelectAllowOptionId(options);
 

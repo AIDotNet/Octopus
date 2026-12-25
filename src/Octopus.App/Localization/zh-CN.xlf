@@ -3091,7 +3091,7 @@
     <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source><target state="translated">自动批准文件修改，执行命令前询问。</target></segment></unit>
     <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source><target state="translated">只读分析与规划，不修改文件或执行命令。</target></segment></unit>
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
-    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>No interactive approval prompts; operations requiring approval are automatically declined.</source><target state="translated">不弹出交互式审批确认；需要审批的普通操作将自动拒绝。</target></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
     <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source><target state="translated">该视频文件为空。</target></segment></unit>
     <unit id="VideoLoopOn"><segment><source>Loop playback: on</source><target state="translated">循环播放：开启</target></segment></unit>

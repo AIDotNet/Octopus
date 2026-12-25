@@ -4216,4 +4216,199 @@ public class AcpRuntimeAndPermissionTests
         Assert.Equal(2, replayResets);
     }
 
+    [Fact]
+    public async Task Permission_refusal_diagnostics_distinguish_dontAsk_user_deny_and_no_channel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var activeMode = PermissionModes.DontAsk;
+        var nextHandlerResult = (string?)"reject_once";
+        var diagnostics = new List<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                GetActivePermissionMode = () => activeMode,
+                OnPermissionRequest = (_, _) => Task.FromResult(nextHandlerResult),
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Add(d.Message);
+        };
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentInfo"] = new JsonObject { ["name"] = "mock", ["version"] = "1.0" },
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "sess-diag" },
+            });
+
+            using var promptDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var promptId = promptDoc.RootElement.GetProperty("id").GetInt32();
+
+            async Task SendPermAsync(string id, string tool)
+            {
+                await SendAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = id,
+                    ["method"] = "session/request_permission",
+                    ["params"] = new JsonObject
+                    {
+                        ["sessionId"] = "sess-diag",
+                        ["toolCall"] = new JsonObject { ["toolCallId"] = "tc-" + id, ["name"] = tool, ["kind"] = "execute" },
+                        ["options"] = new JsonArray
+                        {
+                            new JsonObject { ["optionId"] = "allow_once", ["name"] = "Allow", ["kind"] = "allow_once" },
+                            new JsonObject { ["optionId"] = "reject_once", ["name"] = "Deny", ["kind"] = "reject_once" },
+                        },
+                    },
+                });
+                _ = await reader.ReadLineAsync(ct);
+            }
+
+            // 1. dontAsk policy auto-deny
+            activeMode = PermissionModes.DontAsk;
+            await SendPermAsync("d1", "shell_dontask");
+
+            // 2. User explicit deny
+            activeMode = PermissionModes.Default;
+            nextHandlerResult = "reject_once";
+            await SendPermAsync("d2", "shell_user_deny");
+
+            // 3. Cancelled without selection
+            nextHandlerResult = null;
+            await SendPermAsync("d3", "shell_cancelled");
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptId,
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            });
+        }, ct);
+
+        await runtime.StartSessionAsync("/tmp/workspace", cancellationToken: ct);
+        await runtime.PromptAsync("go", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Contains(diagnostics, d => d.Contains("Permission auto-denied by policy 'dontAsk'", StringComparison.Ordinal) && d.Contains("shell_dontask", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => d.Contains("explicitly denied by user", StringComparison.Ordinal) && d.Contains("shell_user_deny", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => d.Contains("cancelled without a user selection", StringComparison.Ordinal) && d.Contains("shell_cancelled", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Permission_refusal_diagnostic_reports_no_interactive_channel_when_handler_is_absent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var diagnostics = new List<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                GetActivePermissionMode = () => PermissionModes.Default,
+                OnPermissionRequest = null,
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Add(d.Message);
+        };
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentInfo"] = new JsonObject { ["name"] = "mock", ["version"] = "1.0" },
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "sess-no-ui" },
+            });
+
+            using var promptDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var promptId = promptDoc.RootElement.GetProperty("id").GetInt32();
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = "p-no-ui",
+                ["method"] = "session/request_permission",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-no-ui",
+                    ["toolCall"] = new JsonObject { ["toolCallId"] = "tc-no-ui", ["name"] = "shell_no_channel", ["kind"] = "execute" },
+                    ["options"] = new JsonArray
+                    {
+                        new JsonObject { ["optionId"] = "allow_once", ["name"] = "Allow", ["kind"] = "allow_once" },
+                        new JsonObject { ["optionId"] = "reject_once", ["name"] = "Deny", ["kind"] = "reject_once" },
+                    },
+                },
+            });
+            using var replyDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            Assert.Equal("cancelled", replyDoc.RootElement.GetProperty("result").GetProperty("outcome").GetProperty("outcome").GetString());
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptId,
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            });
+        }, ct);
+
+        await runtime.StartSessionAsync("/tmp/workspace", cancellationToken: ct);
+        await runtime.PromptAsync("go", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Contains(diagnostics, d =>
+            d.Contains("no interactive approval channel", StringComparison.Ordinal)
+            && d.Contains("shell_no_channel", StringComparison.Ordinal));
+    }
+
 }

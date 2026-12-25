@@ -329,9 +329,12 @@ public class AcpV2RegressionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await prompt);
 
         Assert.True(harness.Runtime.IsAwaitingIdle);
+        var waitForIdle = harness.Runtime.WaitForIdleAsync(ct);
+        Assert.False(waitForIdle.IsCompleted);
 
         await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}""");
-        await WaitUntilAsync(() => !harness.Runtime.IsAwaitingIdle, ct);
+        await waitForIdle.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(harness.Runtime.IsAwaitingIdle);
     }
 
     [Fact]

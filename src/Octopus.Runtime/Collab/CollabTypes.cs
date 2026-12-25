@@ -532,6 +532,9 @@ public interface ICollabSessionBridge
     /// <summary>True while a turn is actively running on this bridge (when <see cref="TracksActiveTurn"/> is true).</summary>
     bool HasActiveTurn => false;
 
+    /// <summary>True while the agent has not confirmed the end of its last turn and would refuse an immediate prompt.</summary>
+    bool IsAwaitingIdle => false;
+
     /// <summary>
     /// Identity of the currently active collaboration turn when <see cref="HasActiveTurn"/> is true,
     /// or null when idle or running an ordinary user turn.

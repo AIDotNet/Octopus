@@ -459,7 +459,7 @@ public sealed class AcpPermissionRequest
     public List<AcpPermissionOption> Options { get; set; } = [];
     public string? WarningMessage { get; set; }
     public string? ActionDetail { get; set; }
-    internal bool RequireManualApproval { get; init; }
+    public bool RequireManualApproval { get; init; }
     /// <summary>True when this request represents an interactive Plan approval gate (e.g. Claude Code <c>ExitPlanMode</c>).</summary>
     public bool IsPlanApproval { get; set; }
     /// <summary>Structured plan markdown to display inside the Plan Approval gate card.</summary>

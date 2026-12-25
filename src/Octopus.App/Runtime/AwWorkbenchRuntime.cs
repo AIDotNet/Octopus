@@ -8180,6 +8180,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             HasMultiAgentHistory = item.AgentSegments is { Count: > 1 },
             SessionMcpServerNames = item.Launch?.McpServers,
             McpServerResolver = (agentId, cwd) => ResolveSessionMcpServers(agentId, cwd, project, item),
+            CollabMcpProvider = () => AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<CollabMcpServer>() : null,
             BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
             ExtraMcpServersProvider = isBotProject
                 ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
@@ -8697,10 +8698,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (!string.IsNullOrWhiteSpace(callerItemId))
             {
                 var forwarder = Octopus.App.Services.ItemLaunchService.ResolveForwarderPath();
-                if (collabServer.BuildAcpServerConfig(callerItemId, forwarder) is { } collabCfg
-                    && seen.Add(collabCfg.Name))
+                if (collabServer.BuildAcpServerConfig(callerItemId, forwarder) is { } collabCfg)
                 {
-                    results.Add(collabCfg);
+                    // Built-in octopus-collab always takes precedence so a user-configured server cannot shadow it.
+                    if (seen.Add(collabCfg.Name))
+                    {
+                        results.Add(collabCfg);
+                    }
+                    else
+                    {
+                        var existingIdx = results.FindIndex(c => string.Equals(c.Name, collabCfg.Name, StringComparison.OrdinalIgnoreCase));
+                        if (existingIdx >= 0)
+                        {
+                            results[existingIdx] = collabCfg;
+                        }
+                    }
                 }
             }
         }

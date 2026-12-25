@@ -1916,12 +1916,48 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         return tools;
     }
 
-    private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
+    private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.Ordinal)
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["inputSchema"] = inputSchema,
+        "schedule_list",
+        "calendar_list",
+        "work_item_list",
+        "work_item_metrics",
+        "channel_list_conversations",
+        "bot_list",
+        "bot_read_chat",
+        "bot_discover_remote",
+        "bot_delegation_status",
     };
+
+    private static readonly HashSet<string> DestructiveToolNames = new(StringComparer.Ordinal)
+    {
+        "schedule_delete",
+        "work_item_delete",
+    };
+
+    private static JsonObject Tool(string name, string description, JsonObject inputSchema)
+    {
+        var isReadOnly = ReadOnlyToolNames.Contains(name);
+        var isDestructive = !isReadOnly && DestructiveToolNames.Contains(name);
+        var annotations = new JsonObject
+        {
+            ["readOnlyHint"] = isReadOnly,
+            ["destructiveHint"] = isDestructive,
+            ["openWorldHint"] = false,
+        };
+        if (isReadOnly)
+        {
+            annotations["idempotentHint"] = true;
+        }
+
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["description"] = description,
+            ["inputSchema"] = inputSchema,
+            ["annotations"] = annotations,
+        };
+    }
 
     public void Dispose()
     {

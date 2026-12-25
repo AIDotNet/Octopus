@@ -178,6 +178,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly object _queueGate = new();
     private readonly object _replayGate = new();
+    private readonly object _headlessUiGate = new();
     private readonly List<AcpRuntimeEvent> _replayBuffer = [];
     private readonly Dictionary<(string StepId, string Path), (int Added, int Removed)> _impactedDiffStats = new();
     private readonly Dictionary<string, ImpactedFileDetail> _impactedFileDetails = new(StringComparer.Ordinal);
@@ -1690,14 +1691,23 @@ public sealed class AwAgentTurnBridge : IDisposable
             || string.Equals(request.ToolCall.Name, "ExitPlanMode", StringComparison.OrdinalIgnoreCase)
             || string.Equals(request.ToolCall.WorkflowAction, "exit_plan", StringComparison.OrdinalIgnoreCase);
 
-        var requireManualApproval = isPlan || !string.IsNullOrWhiteSpace(request.WarningMessage);
+        var toolLabel = !string.IsNullOrWhiteSpace(request.ToolCall.Name)
+            ? request.ToolCall.Name
+            : (!string.IsNullOrWhiteSpace(request.ToolCall.Title) ? request.ToolCall.Title : request.ToolCall.ToolCallId);
+
+        var requireManualApproval = isPlan || request.RequireManualApproval || !string.IsNullOrWhiteSpace(request.WarningMessage);
         var middlewareWarning = request.WarningMessage;
         if (!isPlan && EvaluateToolMiddlewareBeforeAsync is { } evaluateBefore)
         {
             var verdict = await evaluateBefore(request.ToolCall, cancellationToken).ConfigureAwait(false);
             if (verdict.IsDeny)
             {
-                return SelectRejectOptionId(request.Options);
+                var rejectId = SelectRejectOptionId(request.Options);
+                var pluginName = verdict.PluginName ?? "Plugin";
+                var detail = string.IsNullOrWhiteSpace(verdict.Reason) ? string.Empty : $" ({verdict.Reason})";
+                RunOnUiSync(() => _state.AppendDiagnosticLine(
+                    $"Permission explicitly denied by plugin '{pluginName}' for '{toolLabel}'{detail}."));
+                return rejectId;
             }
 
             if (verdict.IsAsk)
@@ -1716,9 +1726,10 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         if (!requireManualApproval)
         {
-            if (AutoApproveToolCall?.Invoke(request.ToolCall) == true)
+            if (AutoApproveToolCall?.Invoke(request.ToolCall) == true
+                && SelectAllowOptionId(request.Options) is { Length: > 0 } autoAllowOption)
             {
-                return SelectAllowOptionId(request.Options);
+                return autoAllowOption;
             }
 
             var normalizedMode = NormalizePermissionMode(_state.Composer.SelectedPermissionId);
@@ -1729,6 +1740,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                 requireManualApproval: false);
             if (!string.IsNullOrEmpty(autoOption))
             {
+                if (string.Equals(normalizedMode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+                    && AcpPermissionCoordinator.IsRejectOption(request.Options, autoOption))
+                {
+                    RunOnUiSync(() => _state.AppendDiagnosticLine(
+                        $"Permission auto-denied by policy 'dontAsk' for '{toolLabel}' (selected '{autoOption}')."));
+                }
+
                 return autoOption;
             }
         }
@@ -1780,6 +1798,11 @@ public sealed class AwAgentTurnBridge : IDisposable
                 var resolution = picked is not null && !string.IsNullOrWhiteSpace(picked.Name)
                     ? picked.Name
                     : AppLangResources.Get(AppLangResourceKind.AgentGuiToolDone);
+                if (AcpPermissionCoordinator.IsRejectOption(request.Options, optionId))
+                {
+                    _state.AppendDiagnosticLine(
+                        $"Permission explicitly denied by user for '{toolLabel}' (selected '{optionId}').");
+                }
                 CompleteApprovalCard(c, resolution);
                 _pendingApprovals.TryRemove(cardId, out _);
                 NotifyPostApprovalActivityOnUi();
@@ -1820,6 +1843,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         card.OnReject = c =>
         {
             var rejectId = SelectRejectOptionId(request.Options);
+            _state.AppendDiagnosticLine(
+                $"Permission explicitly denied by user for '{toolLabel}'.");
             CompleteApprovalCard(c, AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel));
             _pendingApprovals.TryRemove(cardId, out _);
             NotifyPostApprovalActivityOnUi();
@@ -1851,7 +1876,14 @@ public sealed class AwAgentTurnBridge : IDisposable
             };
         }
 
-        return await RunApprovalCardAsync(card, tcs, fallbackOnCancelOrTimeout: null, cancellationToken).ConfigureAwait(false);
+        var chosen = await RunApprovalCardAsync(card, tcs, fallbackOnCancelOrTimeout: null, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(chosen))
+        {
+            RunOnUiSync(() => _state.AppendDiagnosticLine(
+                $"Permission request for '{toolLabel}' cancelled without a user selection."));
+        }
+
+        return chosen;
     }
 
     /// <summary>Handles an ACP structured user question request.</summary>
@@ -2645,17 +2677,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
-    private void DispatchDrain()
-    {
-        if (_dispatcher is null)
-        {
-            DrainEventQueueOnUi();
-        }
-        else
-        {
-            _dispatcher.Post(DrainEventQueueOnUi);
-        }
-    }
+    private void DispatchDrain() => PostOnUi(DrainEventQueueOnUi);
 
     private void DrainEventQueueOnUi()
     {
@@ -4493,7 +4515,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (modeOpt is { Options.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
-                    && modeOpt.Options.All(m => permValues.Contains(m.Value));
+                    && modeOpt.Options.Any(m => permValues.Contains(m.Value))
+                    && modeOpt.Options.All(m => permValues.Contains(m.Value)
+                        || m.Value.StartsWith("permission-profile:", StringComparison.OrdinalIgnoreCase));
                 var allModesAreEffort = effortValues is { Count: > 0 }
                     && modeOpt.Options.All(m => IsEffortDuplicate(m.Value, m.Name));
 
@@ -5141,7 +5165,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             return string.IsNullOrWhiteSpace(opt?.CurrentValue) ? null : opt.CurrentValue;
         }
 
-        return _lastSessionModes?.CurrentModeId;
+        if (!string.IsNullOrWhiteSpace(_lastSessionModes?.CurrentModeId))
+        {
+            return _lastSessionModes.CurrentModeId;
+        }
+
+        var modeOpt = _lastConfigOptions.FirstOrDefault(static c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrWhiteSpace(modeOpt?.CurrentValue) ? null : modeOpt.CurrentValue;
     }
 
     private void ApplyReportedPermissionOnUi(
@@ -5823,7 +5855,17 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void RunOnUiSync(Action action)
     {
-        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
+        if (_dispatcher is null || _dispatcher.IsShutDown)
+        {
+            lock (_headlessUiGate)
+            {
+                action();
+            }
+
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
         {
             action();
             return;
@@ -5834,7 +5876,17 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void PostOnUi(Action action)
     {
-        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
+        if (_dispatcher is null || _dispatcher.IsShutDown)
+        {
+            lock (_headlessUiGate)
+            {
+                action();
+            }
+
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
         {
             action();
             return;

@@ -277,6 +277,20 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Completes once the last ACP v2 turn has returned to idle on the server (or immediately when already idle or ACP v1).
+    /// </summary>
+    public Task WaitForIdleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_initialized?.UsesV2WireFormat != true) return Task.CompletedTask;
+        Task? settled;
+        lock (_terminalTrackingGate)
+        {
+            settled = _previousPromptServerSettled;
+        }
+        return settled is { IsCompleted: false } ? settled.WaitAsync(cancellationToken) : Task.CompletedTask;
+    }
     public Exception? ClosedError => _peer.ClosedError;
     internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
     public AcpInitializeResult? Initialized => _initialized;
@@ -1926,8 +1940,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             // First-party tools (the host's own MCP servers) never depend on the active permission mode: they are
             // the client's own IPC, and gating them behind interactive or remote-reviewed approval would break
             // unattended collaboration. Manual-approval requirements and plan gates still win.
+            var toolLabel = !string.IsNullOrWhiteSpace(req.ToolCall.Name)
+                ? req.ToolCall.Name
+                : (!string.IsNullOrWhiteSpace(req.ToolCall.Title) ? req.ToolCall.Title : req.ToolCall.ToolCallId);
             if (!req.IsPlanApproval
                 && !req.RequireManualApproval
+                && string.IsNullOrWhiteSpace(req.WarningMessage)
                 && dialectHandled?.RequireManualApproval != true
                 && _options.AutoApproveToolCall?.Invoke(req.ToolCall) == true
                 && AcpPermissionCoordinator.SelectAllowOptionId(req.Options) is { } firstPartyAllow)
@@ -1940,16 +1958,33 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 requireManualApproval: req.RequireManualApproval || dialectHandled?.RequireManualApproval == true || req.IsPlanApproval);
             if (auto is not null)
             {
+                if (string.Equals(mode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+                    && AcpPermissionCoordinator.IsRejectOption(req.Options, auto))
+                {
+                    Emit(new AcpDiagnosticEvent(
+                        $"Permission auto-denied by policy 'dontAsk' for '{toolLabel}' (selected '{auto}')."));
+                }
                 return AcpPermissionCoordinator.BuildSelectedReply(auto);
             }
             if (_options.OnPermissionRequest is null)
             {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' cancelled: no interactive approval channel is attached."));
                 return AcpPermissionCoordinator.BuildCancelledReply();
             }
             var chosen = await _options.OnPermissionRequest(req, context.CancellationToken).ConfigureAwait(false);
-            return string.IsNullOrEmpty(chosen)
-                ? AcpPermissionCoordinator.BuildCancelledReply()
-                : AcpPermissionCoordinator.BuildSelectedReply(chosen);
+            if (string.IsNullOrEmpty(chosen))
+            {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' cancelled without a user selection."));
+                return AcpPermissionCoordinator.BuildCancelledReply();
+            }
+            if (AcpPermissionCoordinator.IsRejectOption(req.Options, chosen))
+            {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' explicitly denied by user (selected '{chosen}')."));
+            }
+            return AcpPermissionCoordinator.BuildSelectedReply(chosen);
         }
 
         // 4. Client-hosted filesystem callbacks (fs/read_text_file, fs/write_text_file) when explicitly enabled.

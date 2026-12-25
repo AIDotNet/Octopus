@@ -1144,7 +1144,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
             var workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
             DisposeSessionMcpLeases();
-            var (mcpServers, pluginEnv) = await BuildMcpServersAsync(agentSettings, _definition.Id, workingDirectory, ct).ConfigureAwait(false);
+            var (mcpServers, pluginEnv, hasActiveCollabMcp, hasActiveBotMcp) = await BuildMcpServersAsync(agentSettings, _definition.Id, workingDirectory, ct).ConfigureAwait(false);
 
             IReadOnlyDictionary<string, string>? mergedLaunchEnv = _item.Launch?.Env;
             if (pluginEnv is { Count: > 0 })
@@ -1186,6 +1186,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 {
                     lock (_gate) { return _permissionMode; }
                 },
+                AutoApproveToolCall = CollabMcpToolMatcher.CreatePredicate(hasActiveCollabMcp, hasActiveBotMcp),
                 OnPermissionRequest = HandlePermissionRequestAsync,
                 OnQuestionRequest = HandleQuestionRequestAsync,
                 OnFormElicitationRequest = HandleFormElicitationRequestAsync,
@@ -2521,7 +2522,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
         if (Blank(modeOpt?.CurrentValue) is { } modeValue
             && permValues is { Count: > 0 }
-            && (modeOpt!.Options.Count > 0 ? modeOpt.Options.All(o => permValues.Contains(o.Value)) : permValues.Contains(modeValue)))
+            && (modeOpt!.Options.Count > 0
+                ? modeOpt.Options.Any(o => permValues.Contains(o.Value))
+                    && modeOpt.Options.All(o => permValues.Contains(o.Value)
+                        || o.Value.StartsWith("permission-profile:", StringComparison.OrdinalIgnoreCase))
+                : permValues.Contains(modeValue)
+                    || modeValue.StartsWith("permission-profile:", StringComparison.OrdinalIgnoreCase)))
         {
             return modeValue;
         }
@@ -3259,7 +3265,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         return list;
     }
 
-    private async Task<(List<AcpMcpServerConfig> Servers, IReadOnlyDictionary<string, string>? PluginEnv)> BuildMcpServersAsync(
+    private async Task<(List<AcpMcpServerConfig> Servers, IReadOnlyDictionary<string, string>? PluginEnv, bool HasActiveCollabMcp, bool HasActiveBotMcp)> BuildMcpServersAsync(
         AgentSettings agentSettings,
         string agentId,
         string projectPath,
@@ -3267,6 +3273,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     {
         var list = new List<AcpMcpServerConfig>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hasActiveCollabMcp = false;
+        var hasActiveBotMcp = false;
         var effectiveMcpServers = _teamConfig is not null
             ? _teamConfig.ResolveEffectiveMcpServers(_project, projectPath)
             : agentSettings.McpServers;
@@ -3310,7 +3318,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     if (issued is { } botLease)
                     {
                         lock (_gate) { _sessionMcpLeases.Add(botLease.Lease); }
-                        if (seen.Add(botLease.Config.Name)) list.Add(botLease.Config);
+                        AddOrReplaceMcpServer(list, seen, botLease.Config);
+                        hasActiveBotMcp = true;
                     }
                 }
                 catch (Exception)
@@ -3327,7 +3336,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             if (_collabMcp.TryBuildAcpServerConfigLease(_item.Id, forwarder) is { } collabLease)
             {
                 lock (_gate) { _sessionMcpLeases.Add(collabLease.Lease); }
-                if (seen.Add(collabLease.Config.Name)) list.Add(collabLease.Config);
+                AddOrReplaceMcpServer(list, seen, collabLease.Config);
+                hasActiveCollabMcp = true;
             }
         }
 
@@ -3366,7 +3376,30 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
         }
 
-        return (list, pluginEnv);
+        return (list, pluginEnv, hasActiveCollabMcp, hasActiveBotMcp);
+    }
+
+    private static void AddOrReplaceMcpServer(
+        List<AcpMcpServerConfig> list,
+        HashSet<string> seen,
+        AcpMcpServerConfig config)
+    {
+        if (seen.Add(config.Name))
+        {
+            list.Add(config);
+            return;
+        }
+
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i].Name, config.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                list[i] = config;
+                return;
+            }
+        }
+
+        list.Add(config);
     }
 
     private string NextEntryIdLocked() => $"e{++_entrySeq}";

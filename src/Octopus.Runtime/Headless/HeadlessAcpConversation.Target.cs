@@ -183,6 +183,17 @@ public sealed partial class HeadlessAcpConversation
             permissionOverride: Blank(permissionOverride));
     }
 
+    public bool IsAwaitingIdle
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _session is { IsAwaitingIdle: true };
+            }
+        }
+    }
+
     public void CancelActiveTurn() => _ = CancelTurnAsync();
 
     public Task<bool> DeliverCollabPromptAsync(

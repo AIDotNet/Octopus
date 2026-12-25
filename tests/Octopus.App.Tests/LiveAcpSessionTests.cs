@@ -1977,11 +1977,54 @@ public sealed class LiveAcpSessionTests
 
     internal sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
+        private readonly object _idleGate = new();
+        private bool _isAwaitingIdle;
+        private TaskCompletionSource? _idleWaiter;
+
         public event Action<AcpRuntimeEvent>? EventReceived;
 
         public bool IsConnected { get; private set; }
 
-        public bool IsAwaitingIdle { get; set; }
+        public bool IsAwaitingIdle
+        {
+            get
+            {
+                lock (_idleGate)
+                {
+                    return _isAwaitingIdle;
+                }
+            }
+            set
+            {
+                TaskCompletionSource? toRelease = null;
+                lock (_idleGate)
+                {
+                    _isAwaitingIdle = value;
+                    if (value)
+                    {
+                        _idleWaiter ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+                    else
+                    {
+                        toRelease = _idleWaiter;
+                        _idleWaiter = null;
+                    }
+                }
+
+                toRelease?.TrySetResult();
+            }
+        }
+
+        public Task WaitForIdleAsync(CancellationToken cancellationToken = default)
+        {
+            Task? waitTask;
+            lock (_idleGate)
+            {
+                waitTask = _isAwaitingIdle ? _idleWaiter?.Task : null;
+            }
+
+            return waitTask is { IsCompleted: false } ? waitTask.WaitAsync(cancellationToken) : Task.CompletedTask;
+        }
 
         public bool IsDisposed { get; private set; }
 

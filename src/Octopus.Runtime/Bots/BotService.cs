@@ -536,6 +536,7 @@ public sealed class BotService : IBotService
             if (backing.ActiveItemId == replacedHomeId) backing.ActiveItemId = updated.HomeChatId;
         }
         SyncBackingItemModels(updated);
+        SyncBackingItemPermissions(updated);
         SyncBackingItemWorkingDirectories(updated);
         Home.SyncManagedFiles(updated);
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updated));
@@ -2813,6 +2814,47 @@ public sealed class BotService : IBotService
             return bot.BackendRef.Trim();
         }
         return null;
+    }
+
+    private void SyncBackingItemPermissions(BotDefinition bot)
+    {
+        if (_backingProjects.TryGetValue(bot.Id, out var backing))
+        {
+            foreach (var item in backing.Items)
+            {
+                if (item.Kind != ProjectItemKind.Agent) continue;
+                SyncItemPermission(bot, item);
+            }
+        }
+        foreach (var chat in bot.Chats)
+        {
+            if (_groupMemberItems.TryGetValue(chat.Id, out var groupItem))
+            {
+                SyncItemPermission(bot, groupItem, chat);
+            }
+        }
+    }
+
+    private static void SyncItemPermission(BotDefinition bot, ProjectItem item, BotChat? knownChat = null)
+    {
+        var chat = knownChat ?? bot.Chats.FirstOrDefault(c => c.Id == item.Id);
+        if (chat is null || !string.IsNullOrWhiteSpace(chat.Permission))
+        {
+            return;
+        }
+
+        var effectivePermission = string.Equals(bot.PermissionMode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+            ? PermissionModes.DontAsk
+            : BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
+        if (effectivePermission is not null)
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Permission = effectivePermission;
+        }
+        else
+        {
+            item.Launch?.Permission = null;
+        }
     }
 
     private void SyncBackingItemModels(BotDefinition bot)

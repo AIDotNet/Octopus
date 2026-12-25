@@ -273,7 +273,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         // Reserve the thread before delivering so a reply_thread called during the peer's turn
         // knows both participants and marks the initiator as a recipient.
         var reservation = ReserveThread(threadId, taskId: null, callerItemId, targetId);
-        var queued = bridge.IsBusy;
+        var queued = bridge.IsBusy || bridge.IsAwaitingIdle;
         var delivered = false;
         try
         {
@@ -1136,12 +1136,40 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         };
     }
 
+    private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.Ordinal)
+    {
+        "list_peers",
+        "read_session",
+        "workspace_status",
+        "await_events",
+        "orchestrator_capabilities",
+        "check_fleet_asset",
+    };
+
+    private static readonly HashSet<string> DestructiveToolNames = new(StringComparer.Ordinal)
+    {
+        "remove_workspace",
+    };
+
     private static JsonArray BuildToolSchemas()
     {
         static JsonObject Tool(string name, string desc, JsonObject props, params string[] required)
         {
             var req = new JsonArray();
             for (var i = 0; i < required.Length; i++) req.Add((JsonNode)required[i]);
+            var isReadOnly = ReadOnlyToolNames.Contains(name);
+            var isDestructive = !isReadOnly && DestructiveToolNames.Contains(name);
+            var annotations = new JsonObject
+            {
+                ["readOnlyHint"] = isReadOnly,
+                ["destructiveHint"] = isDestructive,
+                ["openWorldHint"] = false,
+            };
+            if (isReadOnly)
+            {
+                annotations["idempotentHint"] = true;
+            }
+
             return new JsonObject
             {
                 ["name"] = name,
@@ -1152,6 +1180,9 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                     ["properties"] = props,
                     ["required"] = req,
                 },
+                // Declare MCP 2025-03-26 tool annotations so clients with strict approval policies (such as Codex
+                // under approval_policy=never) know local read-only IPC tools like list_peers are safe (#475).
+                ["annotations"] = annotations,
             };
         }
 

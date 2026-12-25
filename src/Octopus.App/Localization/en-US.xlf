@@ -3090,7 +3090,7 @@
     <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source></segment></unit>
     <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source></segment></unit>
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source></segment></unit>
-    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>No interactive approval prompts; operations requiring approval are automatically declined.</source></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source></segment></unit>
     <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source></segment></unit>
     <unit id="VideoLoopOn"><segment><source>Loop playback: on</source></segment></unit>

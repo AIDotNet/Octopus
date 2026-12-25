@@ -38,6 +38,9 @@ public interface IAwAgentTransport : IAsyncDisposable
     /// <summary>True while the agent has not confirmed the end of its last turn and would refuse a prompt sent now.</summary>
     bool IsAwaitingIdle => false;
 
+    /// <summary>Waits until <see cref="IsAwaitingIdle"/> clears (or returns immediately when already idle).</summary>
+    Task WaitForIdleAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     string? SessionId { get; }
 
     int ProtocolVersion { get; }
@@ -198,6 +201,9 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
     public bool IsConnected => _session?.IsConnected ?? false;
 
     public bool IsAwaitingIdle => _session?.IsAwaitingIdle ?? false;
+
+    public Task WaitForIdleAsync(CancellationToken cancellationToken = default) =>
+        _session?.WaitForIdleAsync(cancellationToken) ?? Task.CompletedTask;
 
     public string? SessionId => _session?.SessionId;
 
