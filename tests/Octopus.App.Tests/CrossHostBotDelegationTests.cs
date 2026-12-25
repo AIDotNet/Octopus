@@ -1,13 +1,20 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Common;
+using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
+using Octopus.Platform;
+using Octopus.Remote.Client;
+using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Security;
+using Octopus.Remote.Transport;
 using Octopus.Storage;
 using Xunit;
 
@@ -108,6 +115,155 @@ public sealed class CrossHostBotDelegationTests
         Assert.Contains("did not answer", items["desk-silent"].Reason);
         Assert.Equal(RemoteBotDiscoveryStatus.HostNotConnected, items["cloud-asleep"].Status);
         Assert.DoesNotContain("cloud-asleep", transport.Dialed);
+    }
+
+    [Fact]
+    public async Task BotDiscoverRemote_Mcp_ConnectsOnDemandToRealPairedHost_AndDistinguishesNotConnectedFromOffline()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        var identityProvider = new RemoteIdentityProvider(session.Paths, new FileSecretStore(session.Paths));
+        var localIdentity = await identityProvider.GetAsync();
+        using var clientRuntime = new RemoteClientRuntime(identityProvider, session.Settings);
+
+        using var onlineKey = DeviceIdentity.Create();
+        using var offlineKey = DeviceIdentity.Create();
+        using var disconnectedKey = DeviceIdentity.Create();
+        using var cloudKey = DeviceIdentity.Create();
+
+        var hello = new HelloMessage
+        {
+            Protocol = RemoteProtocol.Version,
+            MinProtocol = RemoteProtocol.Version,
+            MaxProtocol = RemoteProtocol.LatestVersion,
+            AppVersion = "2.0.1-test",
+            Capabilities =
+            [
+                RemoteMethods.CapabilityWorkspace,
+                RemoteMethods.CapabilityAcpGui,
+                RemoteMethods.CapabilityBots,
+            ],
+        };
+
+        var onlinePeers = new PairedPeerStore(null);
+        onlinePeers.Add(localIdentity.PublicKey, new DeviceDescription("Host-A", DeviceKind.Desktop), []);
+        var onlineHostService = new RemoteHostService(
+            onlineKey,
+            () => new DeviceDescription("Host-B", DeviceKind.Desktop),
+            onlinePeers,
+            new DiscoveryHostWorkspace(
+                "Host-B",
+                [
+                    new BotMessage { Id = "bot-b-auth", Name = "Builder B", AgentId = "claude" },
+                    new BotMessage { Id = "bot-b-unauth", Name = "Ops B", AgentId = "claude" },
+                ]),
+            hello);
+
+        var disconnectedPeers = new PairedPeerStore(null);
+        disconnectedPeers.Add(localIdentity.PublicKey, new DeviceDescription("Host-A", DeviceKind.Desktop), []);
+        var disconnectedHostService = new RemoteHostService(
+            disconnectedKey,
+            () => new DeviceDescription("Host-Disconnected", DeviceKind.Desktop),
+            disconnectedPeers,
+            new DiscoveryHostWorkspace(
+                "Host-Disconnected",
+                [new BotMessage { Id = "bot-disc", Name = "Disconnected Bot", AgentId = "claude" }]),
+            hello);
+
+        var onlinePeer = clientRuntime.Hosts.Add(onlineKey.PublicKey, new DeviceDescription("Host-B", DeviceKind.Desktop), ["ws://192.0.2.50:47600/"]);
+        var offlinePeer = clientRuntime.Hosts.Add(offlineKey.PublicKey, new DeviceDescription("Host-Offline", DeviceKind.Desktop), ["ws://192.0.2.51:47600/"]);
+        var disconnectedPeer = clientRuntime.Hosts.Add(disconnectedKey.PublicKey, new DeviceDescription("Host-Disconnected", DeviceKind.Desktop), ["ws://192.0.2.52:47600/"]);
+        var cloudPeer = clientRuntime.Hosts.Add(cloudKey.PublicKey, new DeviceDescription("Host-Cloud", DeviceKind.Desktop), ["ws://192.0.2.53:47600/"], PairedVia.Account);
+
+        await clientRuntime.DisconnectAsync(disconnectedPeer.Id);
+
+        var dialedHosts = new ConcurrentQueue<string>();
+        var serveTasks = new ConcurrentBag<Task>();
+        clientRuntime.Dial = (address, _) =>
+        {
+            dialedHosts.Enqueue(address.Host);
+            switch (address.Host)
+            {
+                case "192.0.2.50":
+                {
+                    var (clientTransport, hostTransport) = InMemoryTransport.CreatePair();
+                    serveTasks.Add(onlineHostService.ServeAsync(hostTransport, cancellationToken: ct));
+                    return Task.FromResult<IMessageTransport>(clientTransport);
+                }
+                case "192.0.2.52":
+                {
+                    var (clientTransport, hostTransport) = InMemoryTransport.CreatePair();
+                    serveTasks.Add(disconnectedHostService.ServeAsync(hostTransport, cancellationToken: ct));
+                    return Task.FromResult<IMessageTransport>(clientTransport);
+                }
+                default:
+                    return Task.FromException<IMessageTransport>(new IOException("Host is offline."));
+            }
+        };
+
+        try
+        {
+            // Host-B starts disconnected locally (exact #489 repro condition).
+            Assert.Equal(RemoteHostState.Disconnected, clientRuntime.StateOf(onlinePeer.Id));
+
+            using var delegationService = new CrossHostBotDelegationService(clientRuntime, session.Paths);
+            var catalog = new AgentCatalog(session.Paths);
+            var scanner = new StubAgentScanner();
+            var pathComparer = new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+            using var botStore = new JsonBotStore(session.Paths);
+            var home = new BotHomeManager(new BotRootOptions(session.Paths.Home));
+            var botService = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home);
+            using var scheduler = new BotScheduler(botService, static () => null);
+            using var mcp = new BotScheduleMcpServer(
+                botService,
+                scheduler,
+                crossHostDelegation: () => delegationService);
+
+            var callerBot = botService.CreateBot(new NewBotRequest("Coordinator", "claude", "#4F46E5", "blank", ""));
+            var callerChat = callerBot.Chats[0];
+            delegationService.GrantAuthorization("local", callerBot.Id, onlinePeer.Id, "bot-b-auth", BotDelegationScope.ReadOnly);
+
+            var discoverResponse = await mcp.CallOnUiWithCancellationAsync(callerChat.Id, "bot_discover_remote", new JsonObject(), ct);
+            Assert.False(discoverResponse["isError"]?.GetValue<bool>() ?? false);
+            var payload = JsonNode.Parse(discoverResponse["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
+            var items = payload["items"]!.AsArray().Select(static n => n!.AsObject()).ToList();
+
+            // Online paired desktop host was connected on demand and reports its Bots with grant status.
+            Assert.Equal(RemoteHostState.Connected, clientRuntime.StateOf(onlinePeer.Id));
+            var authBot = Assert.Single(items, i => i["host_id"]!.GetValue<string>() == onlinePeer.Id && i["bot_id"]?.GetValue<string>() == "bot-b-auth");
+            Assert.Equal("authorized", authBot["status"]!.GetValue<string>());
+            var unauthBot = Assert.Single(items, i => i["host_id"]!.GetValue<string>() == onlinePeer.Id && i["bot_id"]?.GetValue<string>() == "bot-b-unauth");
+            Assert.Equal("unauthorized", unauthBot["status"]!.GetValue<string>());
+
+            // Actually offline desktop host reports host_offline.
+            var offlineItem = Assert.Single(items, i => i["host_id"]!.GetValue<string>() == offlinePeer.Id);
+            Assert.Equal("host_offline", offlineItem["status"]!.GetValue<string>());
+
+            // Manually disconnected desktop host and sleeping cloud host report host_not_connected without dialing.
+            var discItem = Assert.Single(items, i => i["host_id"]!.GetValue<string>() == disconnectedPeer.Id);
+            Assert.Equal("host_not_connected", discItem["status"]!.GetValue<string>());
+            var cloudItem = Assert.Single(items, i => i["host_id"]!.GetValue<string>() == cloudPeer.Id);
+            Assert.Equal("host_not_connected", cloudItem["status"]!.GetValue<string>());
+            Assert.DoesNotContain("192.0.2.52", dialedHosts);
+            Assert.DoesNotContain("192.0.2.53", dialedHosts);
+
+            // Once the manually disconnected host is reconnected explicitly, discovery returns its Bot.
+            await clientRuntime.ConnectAsync(disconnectedPeer.Id).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            var rediscoverResponse = await mcp.CallOnUiWithCancellationAsync(callerChat.Id, "bot_discover_remote", new JsonObject(), ct);
+            var rediscoverItems = JsonNode.Parse(rediscoverResponse["content"]![0]!["text"]!.GetValue<string>())!["items"]!.AsArray()
+                .Select(static n => n!.AsObject()).ToList();
+            var discBot = Assert.Single(rediscoverItems, i => i["host_id"]!.GetValue<string>() == disconnectedPeer.Id && i["bot_id"]?.GetValue<string>() == "bot-disc");
+            Assert.Equal("unauthorized", discBot["status"]!.GetValue<string>());
+        }
+        finally
+        {
+            await clientRuntime.DisconnectAllAsync();
+            await onlineHostService.DisposeAsync();
+            await disconnectedHostService.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -772,5 +928,38 @@ public sealed class CrossHostBotDelegationTests
         public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
 
         public AgentInstallation? Find(string agentId) => null;
+    }
+
+    private sealed class DiscoveryHostWorkspace(string name, IReadOnlyList<BotMessage> bots) : IHostWorkspace
+    {
+        public HostInfoMessage Info { get; } = new() { Name = name };
+
+        public event Action? Changed { add { } remove { } }
+        public event Action<ItemMessage>? ItemChanged { add { } remove { } }
+
+        public Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult(bots);
+        public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => Task.FromResult<IReadOnlyList<AgentMessage>>(
+            [new AgentMessage { Id = "claude", Name = "Claude", SupportsAcp = true, IsDefault = true, DefaultSurface = ItemSurfaces.Gui }]);
+        public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => Task.FromResult<IReadOnlyList<ProjectMessage>>([]);
+        public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId) => Task.FromResult<IReadOnlyList<ItemMessage>>([]);
+        public Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request) => throw new NotSupportedException();
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) => throw new NotSupportedException();
+        public Task RemoveItemAsync(string itemId) => throw new NotSupportedException();
+        public Task RenameItemAsync(string itemId, string? title) => throw new NotSupportedException();
+        public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) => throw new NotSupportedException();
+        public Task RestartAsync(string itemId) => throw new NotSupportedException();
+        public Task<string> ResolveAsync(string path) => throw new NotSupportedException();
+        public Task<IReadOnlyList<FileEntryMessage>> ListAsync(string directory) => throw new NotSupportedException();
+        public Task<bool> ExistsAsync(string path) => throw new NotSupportedException();
+        public Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length) => throw new NotSupportedException();
+        public Task WriteAsync(string path, string upload, byte[] data, bool last) => throw new NotSupportedException();
+        public Task CreateFileAsync(string path) => throw new NotSupportedException();
+        public Task CreateDirectoryAsync(string path) => throw new NotSupportedException();
+        public Task RenameAsync(string path, string newPath) => throw new NotSupportedException();
+        public Task DeleteAsync(string path, bool isDirectory) => throw new NotSupportedException();
+        public Task<IDisposable> WatchAsync(string folder, Action changed) => throw new NotSupportedException();
+        public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request) => throw new NotSupportedException();
+        public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => throw new NotSupportedException();
+        public Task<string> GitAsync(string method, string arguments) => throw new NotSupportedException();
     }
 }

@@ -177,6 +177,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private AwTeamSyncBridge? _teamSyncBridge;
     private FileSystemWatcher? _projectFileWatcher;
     private Timer? _projectWatchDebounceTimer;
+    private readonly Lock _remoteBotHostsGate = new();
+    private readonly HashSet<string> _connectedRemoteBotHostIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _syncedPairedRemoteBotHostIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _relayKeepFreshCts;
     private CancellationTokenSource? _projectSwitchCts;
     private AwBotDockController? _activeBotDock;
@@ -15414,20 +15417,66 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (clientRuntime is not null)
         {
+            var pairedPeerIds = new HashSet<string>(StringComparer.Ordinal);
+            var cloudMachineDeviceId = _cloudAutoStartService?.Machine?.DeviceId;
             foreach (var peer in clientRuntime.Hosts.Peers)
             {
-                if (string.IsNullOrWhiteSpace(peer.Id)
-                    || clientRuntime.StateOf(peer.Id) != RemoteHostState.Connected)
+                if (string.IsNullOrWhiteSpace(peer.Id))
                 {
                     continue;
                 }
 
+                pairedPeerIds.Add(peer.Id);
+                var isPeerConnected = clientRuntime.StateOf(peer.Id) == RemoteHostState.Connected;
+                bool newlyConnected;
+                lock (_remoteBotHostsGate)
+                {
+                    if (!isPeerConnected)
+                    {
+                        _connectedRemoteBotHostIds.Remove(peer.Id);
+                        continue;
+                    }
+
+                    newlyConnected = _connectedRemoteBotHostIds.Add(peer.Id);
+                    _syncedPairedRemoteBotHostIds.Add(peer.Id);
+                }
+
                 var isCloud = clientRuntime.IsCloudHost(peer.Id)
                     || _cloudAutoStartService?.IsCloudHost(peer.Id) == true;
-                if ((forceRefresh || !_botBridge.HasSyncedOrSyncingRemoteHost(peer.Id))
+                if ((forceRefresh || newlyConnected || !_botBridge.HasSyncedOrSyncingRemoteHost(peer.Id))
                     && seenHostIds.Add(peer.Id))
                 {
                     targets.Add((peer.Id, ResolveRemoteHostDisplayName(peer.Id), isCloud));
+                }
+            }
+
+            List<string>? removedPairedHostIds = null;
+            lock (_remoteBotHostsGate)
+            {
+                foreach (var trackedHostId in _syncedPairedRemoteBotHostIds)
+                {
+                    if (!pairedPeerIds.Contains(trackedHostId)
+                        && !string.Equals(trackedHostId, cloudMachineDeviceId, StringComparison.Ordinal))
+                    {
+                        (removedPairedHostIds ??= []).Add(trackedHostId);
+                    }
+                }
+
+                if (removedPairedHostIds is not null)
+                {
+                    foreach (var removedHostId in removedPairedHostIds)
+                    {
+                        _syncedPairedRemoteBotHostIds.Remove(removedHostId);
+                        _connectedRemoteBotHostIds.Remove(removedHostId);
+                    }
+                }
+            }
+
+            if (removedPairedHostIds is not null)
+            {
+                foreach (var removedHostId in removedPairedHostIds)
+                {
+                    _botBridge.RemoveRemoteHost(removedHostId);
                 }
             }
         }
@@ -17484,13 +17533,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
         _ = Task.Run(static () => _ = AwMarkdownServicesFactory.Shared);
 
+        var client = _remoteHost?.ClientRuntime
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+        if (client is not null)
+        {
+            var monitor = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<SystemConnectivityMonitor>() : null;
+            _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
+        }
+
         if (AwAppHost.IsInitialized)
         {
-            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client)
-            {
-                var monitor = AwAppHost.TryGetExisting<SystemConnectivityMonitor>();
-                _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
-            }
 
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)
             {

@@ -276,152 +276,169 @@ public sealed class CrossHostBotDelegationService : IDisposable
             .DistinctBy(static h => h.HostId, StringComparer.Ordinal)
             .ToDictionary(static h => h.HostId, h => ConnectForDiscoveryAsync(h.HostId, ct), StringComparer.Ordinal);
 
-        foreach (var host in hosts)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (!connections.TryGetValue(host.HostId, out var connecting))
+            foreach (var host in hosts)
             {
-                results.Add(new RemoteBotDiscoveryItem(
-                    host.HostId,
-                    host.HostName,
-                    host.IsCloud,
-                    BotId: null,
-                    BotName: null,
-                    AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.HostNotConnected,
-                    Reason: "This computer is not connected to the host, which may still be online. Connect to it in Octopus, then discover again."));
-                continue;
-            }
-
-            ICrossHostBotPeer? peer;
-            try
-            {
-                peer = await connecting.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                results.Add(new RemoteBotDiscoveryItem(
-                    host.HostId,
-                    host.HostName,
-                    host.IsCloud,
-                    BotId: null,
-                    BotName: null,
-                    AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.HostOffline,
-                    Reason: $"Unable to reach host: {ex.Message}"));
-                continue;
-            }
-
-            if (peer is null)
-            {
-                results.Add(new RemoteBotDiscoveryItem(
-                    host.HostId,
-                    host.HostName,
-                    host.IsCloud,
-                    BotId: null,
-                    BotName: null,
-                    AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.HostOffline,
-                    Reason: "Host is unreachable."));
-                continue;
-            }
-
-            if (!peer.SupportsExecution)
-            {
-                results.Add(new RemoteBotDiscoveryItem(
-                    host.HostId,
-                    host.HostName,
-                    host.IsCloud,
-                    BotId: null,
-                    BotName: null,
-                    AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.Unsupported,
-                    Reason: "Host does not advertise Bots and ACP GUI support."));
-                continue;
-            }
-
-            IReadOnlyList<BotMessage> bots;
-            IReadOnlyList<AgentMessage> agents;
-            try
-            {
-                using var listCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                listCts.CancelAfter(_connectTimeout);
-                var botsTask = peer.ListBotsAsync(listCts.Token);
-                var agentsTask = peer.ListAgentsAsync(listCts.Token);
-                await Task.WhenAll(botsTask, agentsTask).ConfigureAwait(false);
-                bots = botsTask.Result;
-                agents = agentsTask.Result;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                results.Add(new RemoteBotDiscoveryItem(
-                    host.HostId,
-                    host.HostName,
-                    host.IsCloud,
-                    BotId: null,
-                    BotName: null,
-                    AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.HostOffline,
-                    Reason: $"Failed to query remote Bots: {ex.Message}"));
-                continue;
-            }
-
-            foreach (var bot in bots)
-            {
-                var agentSupported = agents.Count == 0
-                    || agents.Any(a => string.Equals(a.Id, bot.AgentId, StringComparison.Ordinal)
-                        && a.SupportsAcp
-                        && string.Equals(a.DefaultSurface, ItemSurfaces.Gui, StringComparison.Ordinal));
-                if (!agentSupported)
+                ct.ThrowIfCancellationRequested();
+                if (!connections.TryGetValue(host.HostId, out var connecting))
                 {
                     results.Add(new RemoteBotDiscoveryItem(
                         host.HostId,
                         host.HostName,
                         host.IsCloud,
-                        bot.Id,
-                        bot.Name,
-                        bot.AgentId,
-                        RemoteBotDiscoveryStatus.Unsupported,
-                        "Target Bot agent does not support ACP GUI execution."));
+                        BotId: null,
+                        BotName: null,
+                        AgentId: null,
+                        Status: RemoteBotDiscoveryStatus.HostNotConnected,
+                        Reason: "This computer is not connected to the host, which may still be online. Connect to it in Octopus, then discover again."));
                     continue;
                 }
 
-                var grant = _store.FindMatchingGrant(
-                    LocalHostAlias,
-                    sourceBotId,
-                    host.HostId,
-                    bot.Id,
-                    BotDelegationScope.ReadOnly,
-                    now,
-                    _transport.LocalDeviceId);
+                ICrossHostBotPeer? peer;
+                try
+                {
+                    peer = await connecting.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    results.Add(new RemoteBotDiscoveryItem(
+                        host.HostId,
+                        host.HostName,
+                        host.IsCloud,
+                        BotId: null,
+                        BotName: null,
+                        AgentId: null,
+                        Status: RemoteBotDiscoveryStatus.HostOffline,
+                        Reason: $"Unable to reach host: {ex.Message}"));
+                    continue;
+                }
 
-                results.Add(grant is not null
-                    ? new RemoteBotDiscoveryItem(
+                if (peer is null)
+                {
+                    results.Add(new RemoteBotDiscoveryItem(
                         host.HostId,
                         host.HostName,
                         host.IsCloud,
-                        bot.Id,
-                        bot.Name,
-                        bot.AgentId,
-                        RemoteBotDiscoveryStatus.Authorized,
-                        $"Authorized ({grant.AllowedScope}).")
-                    : new RemoteBotDiscoveryItem(
+                        BotId: null,
+                        BotName: null,
+                        AgentId: null,
+                        Status: RemoteBotDiscoveryStatus.HostOffline,
+                        Reason: "Host is unreachable."));
+                    continue;
+                }
+
+                if (!peer.SupportsExecution)
+                {
+                    results.Add(new RemoteBotDiscoveryItem(
                         host.HostId,
                         host.HostName,
                         host.IsCloud,
+                        BotId: null,
+                        BotName: null,
+                        AgentId: null,
+                        Status: RemoteBotDiscoveryStatus.Unsupported,
+                        Reason: "Host does not advertise Bots and ACP GUI support."));
+                    continue;
+                }
+
+                IReadOnlyList<BotMessage> bots;
+                IReadOnlyList<AgentMessage> agents;
+                try
+                {
+                    using var listCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    listCts.CancelAfter(_connectTimeout);
+                    var botsTask = peer.ListBotsAsync(listCts.Token);
+                    var agentsTask = peer.ListAgentsAsync(listCts.Token);
+                    await Task.WhenAll(botsTask, agentsTask).ConfigureAwait(false);
+                    bots = botsTask.Result;
+                    agents = agentsTask.Result;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    results.Add(new RemoteBotDiscoveryItem(
+                        host.HostId,
+                        host.HostName,
+                        host.IsCloud,
+                        BotId: null,
+                        BotName: null,
+                        AgentId: null,
+                        Status: RemoteBotDiscoveryStatus.HostOffline,
+                        Reason: $"Failed to query remote Bots: {ex.Message}"));
+                    continue;
+                }
+
+                foreach (var bot in bots)
+                {
+                    var agentSupported = agents.Count == 0
+                        || agents.Any(a => string.Equals(a.Id, bot.AgentId, StringComparison.Ordinal)
+                            && a.SupportsAcp
+                            && string.Equals(a.DefaultSurface, ItemSurfaces.Gui, StringComparison.Ordinal));
+                    if (!agentSupported)
+                    {
+                        results.Add(new RemoteBotDiscoveryItem(
+                            host.HostId,
+                            host.HostName,
+                            host.IsCloud,
+                            bot.Id,
+                            bot.Name,
+                            bot.AgentId,
+                            RemoteBotDiscoveryStatus.Unsupported,
+                            "Target Bot agent does not support ACP GUI execution."));
+                        continue;
+                    }
+
+                    var grant = _store.FindMatchingGrant(
+                        LocalHostAlias,
+                        sourceBotId,
+                        host.HostId,
                         bot.Id,
-                        bot.Name,
-                        bot.AgentId,
-                        RemoteBotDiscoveryStatus.Unauthorized,
-                        "No active owner delegation grant."));
+                        BotDelegationScope.ReadOnly,
+                        now,
+                        _transport.LocalDeviceId);
+
+                    results.Add(grant is not null
+                        ? new RemoteBotDiscoveryItem(
+                            host.HostId,
+                            host.HostName,
+                            host.IsCloud,
+                            bot.Id,
+                            bot.Name,
+                            bot.AgentId,
+                            RemoteBotDiscoveryStatus.Authorized,
+                            $"Authorized ({grant.AllowedScope}).")
+                        : new RemoteBotDiscoveryItem(
+                            host.HostId,
+                            host.HostName,
+                            host.IsCloud,
+                            bot.Id,
+                            bot.Name,
+                            bot.AgentId,
+                            RemoteBotDiscoveryStatus.Unauthorized,
+                            "No active owner delegation grant."));
+                }
+            }
+        }
+        finally
+        {
+            foreach (var pending in connections.Values)
+            {
+                if (pending.IsFaulted)
+                {
+                    _ = pending.Exception;
+                }
+                else if (!pending.IsCompleted)
+                {
+                    _ = pending.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                }
             }
         }
 

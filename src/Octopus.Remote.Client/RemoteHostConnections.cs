@@ -1126,7 +1126,7 @@ public partial class RemoteHostConnections : IDisposable
             link.Agents = [];
             if (!link.IsEphemeralTeam)
             {
-                link.Wanted |= _followPairedHosts;
+                link.Wanted |= _followPairedHosts && ShouldFollow(hostId);
                 _heldOff.Remove(hostId);
             }
             link.ThroughRelay = throughRelay;
