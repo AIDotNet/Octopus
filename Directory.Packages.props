@@ -1,13 +1,13 @@
 <Project>
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AwAUIVersion>0.3.16</AwAUIVersion>
-        <AwAUIArcVersion>0.3.6</AwAUIArcVersion>
+        <AwAUIVersion>0.3.20</AwAUIVersion>
+        <AwAUIArcVersion>0.3.9</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
-        <PackageVersion Include="Jaunt" Version="1.0.6" />
+        <PackageVersion Include="Jaunt" Version="1.0.8" />
         <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageVersion Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.10" />
         <!-- Pure managed QR code decoding used by Octopus.Remote.Tests to verify generated pairing QR codes. -->
@@ -27,7 +27,7 @@
         <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
         <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261218001" />
         <!-- Native WebView2Loader.dll only (IncludeAssets="native") for AOT-safe Windows WebView2 preview. -->
-        <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+        <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
         <!-- AwAUI UI stack. -->
         <PackageVersion Include="AwAUI" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Foundation" Version="$(AwAUIVersion)" />
@@ -101,7 +101,8 @@
         <PackageVersion Include="AwAUI.Arc.Mobile" Version="$(AwAUIArcVersion)" />
         <PackageVersion Include="AwAUI.Arc.Video" Version="$(AwAUIArcVersion)" />
         <PackageVersion Include="AwAUI.Arc.QrCode" Version="$(AwAUIArcVersion)" />
-        <!-- Roslyn source generator dependencies for UI-agnostic .xlf localization. -->
+        <!-- Roslyn source generator dependencies for UI-agnostic .xlf localization. No newer than
+             the compiler of the pinned SDK, or it refuses to load the generator (CS9057). -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     </ItemGroup>
 </Project>
