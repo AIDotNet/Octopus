@@ -111,6 +111,25 @@ public sealed class ParityRegressionTests
     }
 
     [Fact]
+    public void Activating_a_minimized_main_window_does_not_undo_the_minimize_483()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            var window = ctx.Lifetime.MainWindow!;
+            var events = (IWindowLifecycleEvents)ctx.MainHost;
+            events.OnActivated(false);
+            window.WindowState = WindowState.Minimized;
+
+            events.OnActivated(true);
+
+            Assert.Equal(WindowState.Minimized, window.WindowState);
+        });
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
     public void Custom_agent_locations_reject_project_symlinks_and_directory_escape_and_render_settings_paths_344()
     {
         using var session = AwTestApp.Fresh();
