@@ -1058,7 +1058,7 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
-    public async Task Zones_can_be_created_moved_resized_collapsed_configured_and_batch_operated()
+    public void Zones_can_be_created_moved_resized_collapsed_configured_and_batch_operated()
     {
         using var page = new Page();
 
@@ -1122,21 +1122,29 @@ public sealed class FleetWorkbenchTests
         // Batch actions: reconnect offline, toggle allow agents, batch dispatch, broadcast SSH command.
         page.State.SetDeviceZone(FakeFleetHost.Nas, zone.Id);
         page.State.SetDeviceZone(FakeFleetHost.Server, zone.Id);
-        await page.State.ReconnectZoneAsync(zone.Id);
+        var reconnectTask = page.State.ReconnectZoneAsync(zone.Id);
+        Assert.True(page.WaitFor(() => reconnectTask.IsCompletedSuccessfully));
         Assert.Contains($"connect {FakeFleetHost.Nas}", page.Host.Calls);
 
         page.State.SetZoneDevicesAllowed(zone.Id, false);
         Assert.Contains($"allowed {FakeFleetHost.Mini} False", page.Host.Calls);
 
-        var sent = await page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Audit", inPlace: false);
-        Assert.Equal(1, sent);
+        var dispatchedBefore = page.Host.Dispatched.Count;
+        var dispatchTask = page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Audit", inPlace: false);
+        Assert.True(page.WaitFor(() => dispatchTask.IsCompletedSuccessfully));
+        Assert.Equal(dispatchedBefore + 1, page.Host.Dispatched.Count);
 
-        var sshCount = await page.State.BroadcastCommandToZoneAsync(zone.Id, "uptime");
-        Assert.Equal(1, sshCount);
+        var sshTask = page.State.BroadcastCommandToZoneAsync(zone.Id, "uptime");
+        page.Host.Command.SetResult(new FleetCommandResult(0, "up 5 days", null));
+        Assert.True(page.WaitFor(() => sshTask.IsCompletedSuccessfully));
+        Assert.Equal("up 5 days", page.State.CommandOn(FakeFleetHost.Server)?.Result?.Output);
 
         // Paused zone blocks dispatch.
         page.State.UpdateZone(zone.Id, z => z.DispatchPaused = true);
-        Assert.Equal(0, await page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Blocked", inPlace: false));
+        var dispatchedBeforePause = page.Host.Dispatched.Count;
+        var blockedTask = page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Blocked", inPlace: false);
+        Assert.True(page.WaitFor(() => blockedTask.IsCompletedSuccessfully));
+        Assert.Equal(dispatchedBeforePause, page.Host.Dispatched.Count);
 
         // Deleting a zone releases members without losing them; restoring defaults brings built-ins back.
         page.State.DeleteZone(zone.Id);
