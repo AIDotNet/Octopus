@@ -2134,6 +2134,28 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var sessionService = AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentSessionService>() : null;
+        if (controller.State.LocalPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(controller.State.WorkingDirectory);
+            AwMarkdownImages.AllowDirectory(controller.State.ProjectDirectory);
+            if (_projects.FindProjectOf(itemId) is { } historyProject)
+            {
+                AwMarkdownImages.AllowDirectory(historyProject.Path);
+            }
+
+            AwSessionHistoryEntry? selectedEntry = null;
+            RunOnUi(() =>
+            {
+                selectedEntry = controller.State.SessionHistoryEntries
+                    .FirstOrDefault(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal));
+            });
+            if (selectedEntry is not null)
+            {
+                AwMarkdownImages.AllowDirectory(selectedEntry.Cwd);
+                AwMarkdownImages.AllowDirectory(selectedEntry.ProjectPath);
+            }
+        }
+
         var loaded = await controller.LoadHistorySessionAsync(sessionId, sessionService, cancellationToken).ConfigureAwait(false);
         if (loaded)
         {
@@ -8027,6 +8049,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
             ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
             : string.Empty;
+        var localPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost);
+        if (localPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(project.Path);
+            AwMarkdownImages.AllowDirectory(workingDir);
+        }
+
         var state = new AwAgentGuiTabState
         {
             AgentId = definition?.Id ?? requestedAgentId,
@@ -8034,7 +8063,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             AcpProtocolBadgeText = definition?.SupportsAcp == true ? "ACP" : "CLI",
             SourceLabel = definition?.OriginName ?? (definition?.IsCustom == true ? "Custom" : "Built-in"),
             WorkingDirectory = workingDir,
-            LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
+            ProjectDirectory = project.Path,
+            LocalPathActionsEnabled = localPathActionsEnabled,
             StreamRevealEffect = _themeService.StreamRevealEffect,
             StreamRevealUnit = _themeService.StreamRevealUnit,
             HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),
@@ -8450,6 +8480,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
             ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
             : string.Empty;
+        var localPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost);
+        if (localPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(project.Path);
+            AwMarkdownImages.AllowDirectory(workingDir);
+        }
+
         var state = new AwAgentGuiTabState
         {
             AgentId = definition?.Id ?? conversation.AgentId,
@@ -8457,7 +8494,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             AcpProtocolBadgeText = definition?.SupportsAcp != false ? "ACP" : "CLI",
             SourceLabel = definition?.OriginName ?? (definition?.IsCustom == true ? "Custom" : "Built-in"),
             WorkingDirectory = workingDir,
-            LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
+            ProjectDirectory = project.Path,
+            LocalPathActionsEnabled = localPathActionsEnabled,
             StreamRevealEffect = _themeService.StreamRevealEffect,
             StreamRevealUnit = _themeService.StreamRevealUnit,
             HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),

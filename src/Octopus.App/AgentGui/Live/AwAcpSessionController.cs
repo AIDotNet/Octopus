@@ -1046,6 +1046,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         BeginHistoryLoading();
         try
         {
+            EnsureLocalMarkdownImageRoots();
             Bridge.ResetTimeline();
             PendingHandoffContext = null;
             _taskMemory = null;
@@ -1096,6 +1097,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return 0;
         }
 
+        EnsureLocalMarkdownImageRoots();
         var added = Bridge.HydrateSavedTimeline(document, replaceExisting);
         if (added > 0)
         {
@@ -1198,12 +1200,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return 0;
             }
 
+            EnsureLocalMarkdownImageRoots();
             return Bridge.HydrateSessionTurns(turns, replaceExisting);
         }
         finally
         {
             EndHistoryLoading();
         }
+    }
+
+    private void EnsureLocalMarkdownImageRoots()
+    {
+        if (!State.LocalPathActionsEnabled)
+        {
+            return;
+        }
+
+        AwMarkdownImages.AllowDirectory(State.ProjectDirectory);
+        AwMarkdownImages.AllowDirectory(State.WorkingDirectory);
     }
 
     private async Task<AcpSessionStartResult> StartAndTrackAsync(

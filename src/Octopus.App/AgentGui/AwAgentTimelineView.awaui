@@ -889,6 +889,7 @@
                 or nameof(AwAgentGuiTabState.StreamRevealEffect)
                 or nameof(AwAgentGuiTabState.StreamRevealUnit)
                 or nameof(AwAgentGuiTabState.WorkingDirectory)
+                or nameof(AwAgentGuiTabState.ProjectDirectory)
                 or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)
                 or nameof(AwAgentGuiTabState.PendingSelectionQuote)
                 or nameof(AwAgentGuiTabState.HasPendingSelectionQuote)
@@ -916,6 +917,7 @@
         if (e.PropertyName is nameof(AwAgentGuiTabState.StreamRevealEffect)
             or nameof(AwAgentGuiTabState.StreamRevealUnit)
             or nameof(AwAgentGuiTabState.WorkingDirectory)
+            or nameof(AwAgentGuiTabState.ProjectDirectory)
             or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)
             or nameof(AwAgentGuiTabState.PendingSelectionQuote)
             or nameof(AwAgentGuiTabState.HasPendingSelectionQuote)
@@ -1418,8 +1420,22 @@
             return false;
         }
 
-        var insideMarkdown = false;
+        // StreamMark's built-in context menu (Copy / Copy as Markdown / Select All / Find) mounts in a root
+        // aw-portal overlay owned by MarkdownView; map portal targets back to that MarkdownView's inline root (#518).
+        var effectiveTarget = target;
         for (var el = target; el is not null; el = el.Parent)
+        {
+            if (string.Equals(el.Tag, global::AwAUI.UI.OverlayRoot.LayerTag, StringComparison.Ordinal)
+                && el.Owner is StreamMark.AwAUI.MarkdownView portalMarkdown
+                && portalMarkdown.GetRootElements() is { Count: > 0 } portalRoots)
+            {
+                effectiveTarget = portalRoots[0];
+                break;
+            }
+        }
+
+        var insideMarkdown = false;
+        for (var el = effectiveTarget; el is not null; el = el.Parent)
         {
             var slot = el.GetAttribute("data-slot");
             if (slot is "timeline-markdown-body" or "timeline-collab-body" or "approval-plan-markdown")

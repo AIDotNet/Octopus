@@ -198,6 +198,101 @@ public sealed class TimelineTextSelectionTests
         Assert.Null(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
     }
 
+    [Fact]
+    public void Clicking_copy_and_copy_as_markdown_in_markdown_context_menu_copies_selection_to_clipboard()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex" };
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "a1",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "codex",
+            MarkdownText = "Hello **world** from Codex timeline.",
+        });
+        using var mounted = session.MountNode(
+            new AwAgentTimelineView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared },
+            new Size(760, 420));
+        session.PumpFrames(8);
+
+        var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
+        var mdRect = mdHost.GetBoundingRect();
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(260f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 10);
+        session.PumpFrames(4);
+
+        Assert.True(state.HasPendingSelectionQuote);
+        var selectedPlain = state.PendingSelectionQuote;
+        Assert.False(string.IsNullOrWhiteSpace(selectedPlain));
+        Assert.Contains("world", selectedPlain, StringComparison.Ordinal);
+
+        // Right-click inside the Markdown message to open StreamMark's context menu ("Copy", "Copy as Markdown").
+        var menuTriggerPoint = new Point(mdRect.X + 40, mdRect.Y + 8);
+        RightClickAt(mounted, menuTriggerPoint, baseMs: 120);
+        session.PumpFrames(4);
+
+        var copyBtn = FindButtonByText(mounted.Root.RootElement, "Copy");
+        Assert.NotNull(copyBtn);
+        var copyRect = copyBtn.GetBoundingRect();
+        ClickAt(mounted, new Point(copyRect.X + (copyRect.Width / 2), copyRect.Y + (copyRect.Height / 2)), baseMs: 200);
+        session.PumpFrames(4);
+
+        Assert.Equal(selectedPlain, ReadClipboardText(mounted));
+
+        // Open the context menu again and click "Copy as Markdown" -> clipboard receives raw Markdown formatting.
+        RightClickAt(mounted, menuTriggerPoint, baseMs: 320);
+        session.PumpFrames(4);
+
+        var copyMarkdownBtn = FindButtonByText(mounted.Root.RootElement, "Copy as Markdown");
+        Assert.NotNull(copyMarkdownBtn);
+        var copyMdRect = copyMarkdownBtn.GetBoundingRect();
+        ClickAt(mounted, new Point(copyMdRect.X + (copyMdRect.Width / 2), copyMdRect.Y + (copyMdRect.Height / 2)), baseMs: 400);
+        session.PumpFrames(4);
+
+        var copiedMarkdown = ReadClipboardText(mounted);
+        Assert.Contains("**world**", copiedMarkdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Clicking_copy_in_standalone_timeline_row_markdown_context_menu_preserves_selection()
+    {
+        using var session = AwTestApp.Fresh();
+        var item = new AwTimelineMessageItem
+        {
+            Id = "a-standalone",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "codex",
+            MarkdownText = "Standalone **Codex** reply text.",
+        };
+        using var mounted = session.MountNode(
+            new AwAgentTimelineMessageRow { Item = item, Services = AwMarkdownServicesFactory.Shared },
+            new Size(760, 220));
+        session.PumpFrames(8);
+
+        var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
+        var mdRect = mdHost.GetBoundingRect();
+        DragBetween(
+            mounted,
+            new Point(mdRect.X + 4, mdRect.Y + 8),
+            new Point(mdRect.X + Math.Min(260f, mdRect.Width - 4), mdRect.Y + 8),
+            baseMs: 10);
+        session.PumpFrames(4);
+
+        RightClickAt(mounted, new Point(mdRect.X + 40, mdRect.Y + 8), baseMs: 120);
+        session.PumpFrames(4);
+
+        var copyBtn = FindButtonByText(mounted.Root.RootElement, "Copy");
+        Assert.NotNull(copyBtn);
+        var copyRect = copyBtn.GetBoundingRect();
+        ClickAt(mounted, new Point(copyRect.X + (copyRect.Width / 2), copyRect.Y + (copyRect.Height / 2)), baseMs: 200);
+        session.PumpFrames(4);
+
+        Assert.Contains("Codex", ReadClipboardText(mounted), StringComparison.Ordinal);
+    }
+
     private static void DragAcross(AwMountedNodeHandle mounted, Element element, int baseMs = 10)
     {
         var rect = element.GetBoundingRect();
@@ -216,6 +311,58 @@ public sealed class TimelineTextSelectionTests
     {
         Send(mounted, RawPointerEventType.Down, point, PointerButtons.Left, PointerButtons.Left, baseMs);
         Send(mounted, RawPointerEventType.Up, point, PointerButtons.Left, PointerButtons.None, baseMs + 20);
+    }
+
+    private static void RightClickAt(AwMountedNodeHandle mounted, Point point, int baseMs)
+    {
+        Send(mounted, RawPointerEventType.Down, point, PointerButtons.Right, PointerButtons.Right, baseMs);
+        Send(mounted, RawPointerEventType.Up, point, PointerButtons.Right, PointerButtons.None, baseMs + 20);
+    }
+
+    private static string ReadClipboardText(AwMountedNodeHandle mounted)
+    {
+        var task = mounted.Root.Input.Clipboard!.GetTextAsync();
+        Assert.True(task.IsCompleted, "Expected headless clipboard read to complete synchronously");
+        return task.GetAwaiter().GetResult() ?? string.Empty;
+    }
+
+    private static Element? FindButtonByText(Element element, string label)
+    {
+        if (string.Equals(element.Tag, "button", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(CollectText(element).Trim(), label, StringComparison.Ordinal))
+        {
+            return element;
+        }
+
+        foreach (var child in element.Children)
+        {
+            if (FindButtonByText(child, label) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static string CollectText(Element element)
+    {
+        if (element is TextElement textElement)
+        {
+            return textElement.Content ?? string.Empty;
+        }
+
+        if (element is TextNodeElement textNode)
+        {
+            return textNode.Text;
+        }
+
+        if (element.Children.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Concat(element.Children.Select(CollectText));
     }
 
     private static void Send(AwMountedNodeHandle mounted, RawPointerEventType type, Point position, PointerButtons changed, PointerButtons held, int ms)

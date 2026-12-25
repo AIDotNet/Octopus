@@ -1337,16 +1337,34 @@
     private string? _cachedMenuHoveredLinkUrl;
     private string? _cachedMenuSelectedText;
 
+    private string EffectiveWorkingDirectory =>
+        HostState is not null ? HostState.WorkingDirectory : WorkingDirectory;
+
+    private bool EffectiveLocalPathActionsEnabled =>
+        HostState is not null ? HostState.LocalPathActionsEnabled : LocalPathActionsEnabled;
+
     private MarkdownServices EffectiveServices
     {
         get
         {
             var services = Services ?? AwMarkdownServicesFactory.SharedTimeline;
-            return LocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
+            return EffectiveLocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
         }
     }
 
-    private string? MarkdownImageBase => LocalPathActionsEnabled ? AwMarkdownImages.AllowDirectory(WorkingDirectory) : null;
+    private string? MarkdownImageBase
+    {
+        get
+        {
+            if (!EffectiveLocalPathActionsEnabled)
+            {
+                return null;
+            }
+
+            var projectBase = AwMarkdownImages.AllowDirectory(HostState?.ProjectDirectory);
+            return AwMarkdownImages.AllowDirectory(EffectiveWorkingDirectory) ?? projectBase;
+        }
+    }
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
 
@@ -1668,11 +1686,31 @@
         }
     }
 
-    private static bool IsInsideMarkdown(global::AwA.Arc.Markdown? markdown, global::AwAUI.UI.Element? target) =>
-        target is not null
-        && markdown?.View is { } view
-        && view.GetRootElements() is { Count: > 0 } roots
-        && roots[0].IsInclusiveAncestorOf(target);
+    private static bool IsInsideMarkdown(global::AwA.Arc.Markdown? markdown, global::AwAUI.UI.Element? target)
+    {
+        if (target is null || markdown?.View is not { } view)
+        {
+            return false;
+        }
+
+        if (view.GetRootElements() is { Count: > 0 } roots && roots[0].IsInclusiveAncestorOf(target))
+        {
+            return true;
+        }
+
+        // StreamMark's MarkdownContextMenu (Copy / Copy as Markdown / Select All / Find) mounts in a root
+        // aw-portal overlay owned by this MarkdownView rather than inside its inline root element (#518).
+        for (var el = target; el is not null; el = el.Parent)
+        {
+            if (string.Equals(el.Tag, global::AwAUI.UI.OverlayRoot.LayerTag, StringComparison.Ordinal)
+                && ReferenceEquals(el.Owner, view))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The markdown view focuses itself on press, and the framework scrolls a newly focused element into view. A reply
@@ -2276,6 +2314,7 @@
         _subscribedHostState = HostState;
         if (_subscribedHostState is not null)
         {
+            _subscribedHostState.PropertyChanged += HandleHostStatePropertyChanged;
             _subscribedHostState.HostVisibilityChanged += HandleHostVisibilityChanged;
             _subscribedHostState.SelectionClearRequested += HandleClearSelectionRequested;
         }
@@ -2288,9 +2327,28 @@
             return;
         }
 
+        _subscribedHostState.PropertyChanged -= HandleHostStatePropertyChanged;
         _subscribedHostState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedHostState.SelectionClearRequested -= HandleClearSelectionRequested;
         _subscribedHostState = null;
+    }
+
+    private void HandleHostStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(AwAgentGuiTabState.WorkingDirectory)
+            or nameof(AwAgentGuiTabState.ProjectDirectory)
+            or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)))
+        {
+            return;
+        }
+
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
     }
 
     private void HandleHostVisibilityChanged(object? sender, bool visible)

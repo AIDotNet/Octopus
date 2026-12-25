@@ -1,5 +1,6 @@
 using AwAUI;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Common;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.AwAUI.Images;
@@ -15,14 +16,31 @@ public sealed class MarkdownImageTests : IDisposable
 
     // Below the test binaries, not the temp folder: temp is always allowed and would hide a missing registration.
     private readonly string _project = Path.Combine(AppContext.BaseDirectory, "markdown-images-" + Guid.NewGuid().ToString("N"));
+    private readonly string _worktree = Path.Combine(AppContext.BaseDirectory, "markdown-images-wt-" + Guid.NewGuid().ToString("N"));
 
     public MarkdownImageTests()
     {
         Directory.CreateDirectory(Path.Combine(_project, "design"));
         File.WriteAllBytes(Path.Combine(_project, "design", "key art.png"), Convert.FromBase64String(Png));
+
+        Directory.CreateDirectory(Path.Combine(_project, "docs", "设计"));
+        File.WriteAllBytes(Path.Combine(_project, "docs", "设计", "screen.png"), Convert.FromBase64String(Png));
+
+        Directory.CreateDirectory(_worktree);
     }
 
-    public void Dispose() => Directory.Delete(_project, recursive: true);
+    public void Dispose()
+    {
+        if (Directory.Exists(_project))
+        {
+            Directory.Delete(_project, recursive: true);
+        }
+
+        if (Directory.Exists(_worktree))
+        {
+            Directory.Delete(_worktree, recursive: true);
+        }
+    }
 
     [Fact]
     public async Task Relative_picture_in_an_agent_answer_loads_from_the_working_directory()
@@ -58,25 +76,254 @@ public sealed class MarkdownImageTests : IDisposable
         Assert.Equal(ImageLoadStatus.Blocked, result.Status);
     }
 
-    /// <summary>Shows one answer in a timeline and returns how its view would fetch the picture.</summary>
-    private (ImagePipeline Images, string Url) ShowAnswer(AwTestSession session, bool localSession)
+    [Fact]
+    public async Task Cjk_local_project_png_loads_across_absolute_relative_and_file_uri_formats()
     {
-        var assistant = new AwTimelineMessageItem { Id = "a1", Kind = AwTimelineItemKind.Assistant, AgentId = "codex" };
-        assistant.MarkdownText = "![key art](<./design/key art.png>)";
+        using var session = AwTestApp.Fresh();
+        var fullPngPath = Path.Combine(_project, "docs", "设计", "screen.png");
+        var forwardSlashPath = fullPngPath.Replace('\\', '/');
+        var fileUriEncoded = new Uri(fullPngPath).AbsoluteUri;
+        var fileUriRawCjk = Uri.UnescapeDataString(fileUriEncoded);
+        var relativeRawCjk = "docs/设计/screen.png";
+        var relativeEncodedCjk = "docs/%E8%AE%BE%E8%AE%A1/screen.png";
+        var percentEncodedAbsUri = fileUriEncoded.Replace("%E8%AE%BE%E8%AE%A1", "%25E8%25AE%25BE%25E8%25AE%25A1", StringComparison.Ordinal);
+
+        var markdownBody = $"""
+            ![工作台布局-绝对]({forwardSlashPath})
+            ![工作台布局-相对]({relativeRawCjk})
+            ![工作台布局-URI]({fileUriRawCjk})
+            """;
+
+        var (images, baseUri) = ShowAnswerMarkdown(session, markdownBody, workingDirectory: _project, projectDirectory: _project);
+        var ct = TestContext.Current.CancellationToken;
+
+        string[] candidates =
+        [
+            forwardSlashPath,
+            relativeRawCjk,
+            relativeEncodedCjk,
+            fileUriRawCjk,
+            fileUriEncoded,
+            percentEncodedAbsUri,
+        ];
+
+        foreach (var raw in candidates)
+        {
+            var resolved = MarkdownServices.ResolveImageUrl(raw, baseUri);
+            using var result = await images.LoadAsync(resolved, 64, ct);
+            Assert.Equal(ImageLoadStatus.Loaded, result.Status);
+        }
+    }
+
+    [Fact]
+    public async Task Streaming_completion_and_detach_load_cjk_local_images_without_blocking()
+    {
+        using var session = AwTestApp.Fresh();
+        var fullPngPath = Path.Combine(_project, "docs", "设计", "screen.png");
+        var forwardSlashPath = fullPngPath.Replace('\\', '/');
+        var fileUriRawCjk = Uri.UnescapeDataString(new Uri(fullPngPath).AbsoluteUri);
+
+        using var stream = AwMarkdownServicesFactory.CreateStream(AwMarkdownServicesFactory.Shared, smooth: false);
+        var assistant = new AwTimelineMessageItem
+        {
+            Id = "a-stream-504",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "codex",
+            MarkdownStream = stream,
+            IsStreaming = true,
+        };
         var state = new AwAgentGuiTabState
         {
             AgentId = "codex",
             AgentName = "Codex",
             WorkingDirectory = _project,
+            ProjectDirectory = _project,
+            LocalPathActionsEnabled = true,
+        };
+        state.Messages.Add(assistant);
+
+        using var mounted = session.MountNode(
+            new AwAgentTimelineView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared },
+            new Size(760, 420));
+
+        var chunk1 = $"![工作台布局](docs/设计/";
+        var chunk2 = $"screen.png)\n\n![绝对]({forwardSlashPath})\n\n![URI]({fileUriRawCjk})";
+        stream.Push(chunk1);
+        assistant.MarkdownText = chunk1;
+        session.PumpFrames(2);
+
+        stream.Push(chunk2);
+        stream.Complete();
+        assistant.MarkdownText = chunk1 + chunk2;
+        assistant.IsStreaming = false;
+        session.PumpFrames(4);
+
+        var liveMarkdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
+        var liveServices = Assert.IsType<MarkdownServices>(liveMarkdown.Services);
+        var liveBase = liveMarkdown.ImageBaseUri;
+
+        // Simulate stream pruning detaching MarkdownStream so the row switches to static MarkdownText.
+        assistant.SetActiveMarkdownStream(null);
+        session.PumpFrames(4);
+
+        var staticMarkdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
+        var staticServices = Assert.IsType<MarkdownServices>(staticMarkdown.Services);
+        var staticBase = staticMarkdown.ImageBaseUri;
+
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var raw in new[] { "docs/设计/screen.png", forwardSlashPath, fileUriRawCjk })
+        {
+            using var liveResult = await liveServices.Images.LoadAsync(MarkdownServices.ResolveImageUrl(raw, liveBase), 64, ct);
+            Assert.Equal(ImageLoadStatus.Loaded, liveResult.Status);
+
+            using var staticResult = await staticServices.Images.LoadAsync(MarkdownServices.ResolveImageUrl(raw, staticBase), 64, ct);
+            Assert.Equal(ImageLoadStatus.Loaded, staticResult.Status);
+        }
+    }
+
+    [Fact]
+    public async Task Reloaded_saved_history_session_allows_project_and_worktree_cjk_images()
+    {
+        using var session = AwTestApp.Fresh();
+        var fullPngPath = Path.Combine(_project, "docs", "设计", "screen.png");
+        var forwardSlashPath = fullPngPath.Replace('\\', '/');
+        var fileUriEncoded = new Uri(fullPngPath).AbsoluteUri;
+        var fileUriRawCjk = Uri.UnescapeDataString(fileUriEncoded);
+
+        // Tab runs in a worktree whose WorkingDirectory differs from ProjectDirectory; history references
+        // images in the main project folder (absolute path and file:/// URI) and relative path when falling back.
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = _worktree,
+            ProjectDirectory = _project,
+            LocalPathActionsEnabled = true,
+        };
+        await using var controller = new AwAcpSessionController(state, new UnusedTransportFactory());
+
+        var saved = new AwSavedTimelineDocument
+        {
+            ItemId = "item-504",
+            SavedAt = DateTimeOffset.UtcNow,
+            Entries =
+            [
+                new AwSavedTimelineEntry
+                {
+                    Kind = "assistant",
+                    AgentId = "codex",
+                    AgentName = "Codex",
+                    Text = $"""
+                        ![工作台布局-绝对]({forwardSlashPath})
+                        ![工作台布局-URI]({fileUriRawCjk})
+                        ![工作台布局-编码URI]({fileUriEncoded})
+                        """,
+                },
+            ],
+        };
+
+        var added = controller.HydrateSavedTimeline(saved, replaceExisting: true);
+        Assert.Equal(1, added);
+
+        using var mounted = session.MountNode(
+            new AwAgentTimelineView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared },
+            new Size(760, 420));
+        session.PumpFrames(4);
+
+        var markdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
+        var services = Assert.IsType<MarkdownServices>(markdown.Services);
+        var baseUri = markdown.ImageBaseUri;
+
+        // Also verify when WorkingDirectory is empty on history reload, ProjectDirectory acts as relative base.
+        state.WorkingDirectory = string.Empty;
+        session.PumpFrames(4);
+
+        var fallbackMarkdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
+        var fallbackBaseUri = fallbackMarkdown.ImageBaseUri;
+
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var raw in new[] { forwardSlashPath, fileUriRawCjk, fileUriEncoded })
+        {
+            using var result = await services.Images.LoadAsync(MarkdownServices.ResolveImageUrl(raw, baseUri), 64, ct);
+            Assert.Equal(ImageLoadStatus.Loaded, result.Status);
+        }
+
+        var fallbackResolved = MarkdownServices.ResolveImageUrl("docs/设计/screen.png", fallbackBaseUri);
+        using var fallbackResult = await services.Images.LoadAsync(fallbackResolved, 64, ct);
+        Assert.Equal(ImageLoadStatus.Loaded, fallbackResult.Status);
+    }
+
+    [Theory]
+    [InlineData(@"D:\Demo\docs\设计\screen.png", @"D:\Demo", true)]
+    [InlineData("D:/Demo/docs/设计/screen.png", "D:/Demo/", true)]
+    [InlineData(@"d:\demo\docs\设计\screen.png", @"D:\Demo", true)]
+    [InlineData(@"\\?\D:\Demo\docs\设计\screen.png", @"D:\Demo", true)]
+    [InlineData(@"D:\Demo\docs\设计\screen.png", @"\\?\D:\Demo", true)]
+    [InlineData(@"D:\docs\设计\screen.png", @"D:\", true)]
+    [InlineData("D:/docs/设计/screen.png", "D:/", true)]
+    [InlineData(@"D:\Demo2\docs\设计\screen.png", @"D:\Demo", false)]
+    [InlineData(@"C:\Demo\docs\设计\screen.png", @"D:\Demo", false)]
+    [InlineData(@"\\server\share\docs\screen.png", @"D:\Demo", false)]
+    public void Windows_path_containment_handles_drives_slashes_case_drive_roots_and_extended_prefixes(
+        string candidate,
+        string root,
+        bool expected)
+    {
+        var actual = AwMarkdownImages.IsPathWithinRoot(candidate, root, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void AllowDirectory_normalizes_whitespace_and_file_uris_and_rejects_relative_or_remote_paths()
+    {
+        var trimmed = AwMarkdownImages.AllowDirectory($"  {_project}{Path.DirectorySeparatorChar}  ");
+        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_project)), trimmed);
+
+        var fromFileUri = AwMarkdownImages.AllowDirectory(new Uri(_project).AbsoluteUri);
+        Assert.Equal(trimmed, fromFileUri);
+
+        Assert.Null(AwMarkdownImages.AllowDirectory("docs/设计"));
+        Assert.Null(AwMarkdownImages.AllowDirectory("file://remote-host/share/docs"));
+        Assert.Null(AwMarkdownImages.AllowDirectory("   "));
+    }
+
+    /// <summary>Shows one answer in a timeline and returns how its view would fetch the picture.</summary>
+    private (ImagePipeline Images, string Url) ShowAnswer(AwTestSession session, bool localSession)
+    {
+        var (images, baseUri) = ShowAnswerMarkdown(
+            session,
+            "![key art](<./design/key art.png>)",
+            workingDirectory: _project,
+            projectDirectory: string.Empty,
+            localSession: localSession);
+        return (images, MarkdownServices.ResolveImageUrl("./design/key art.png", baseUri));
+    }
+
+    private static (ImagePipeline Images, string? BaseUri) ShowAnswerMarkdown(
+        AwTestSession session,
+        string markdownText,
+        string workingDirectory,
+        string projectDirectory,
+        bool localSession = true)
+    {
+        var assistant = new AwTimelineMessageItem { Id = "a1", Kind = AwTimelineItemKind.Assistant, AgentId = "codex" };
+        assistant.MarkdownText = markdownText;
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = workingDirectory,
+            ProjectDirectory = projectDirectory,
             LocalPathActionsEnabled = localSession,
         };
         state.Messages.Add(assistant);
-        var mounted = session.MountNode(new AwAgentTimelineView { State = state }, new Size(760, 420));
+        using var mounted = session.MountNode(new AwAgentTimelineView { State = state }, new Size(760, 420));
         session.PumpFrames(2);
 
         var markdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
         var services = Assert.IsType<MarkdownServices>(markdown.Services);
-        return (services.Images, MarkdownServices.ResolveImageUrl("./design/key art.png", markdown.ImageBaseUri));
+        return (services.Images, markdown.ImageBaseUri);
     }
 
     private static IEnumerable<AwAUI.UI.Component> Components(AwAUI.UI.Element element)
@@ -93,5 +340,10 @@ public sealed class MarkdownImageTests : IDisposable
                 yield return component;
             }
         }
+    }
+
+    private sealed class UnusedTransportFactory : IAwAgentTransportFactory
+    {
+        public IAwAgentTransport Create(string agentId) => throw new NotSupportedException();
     }
 }
