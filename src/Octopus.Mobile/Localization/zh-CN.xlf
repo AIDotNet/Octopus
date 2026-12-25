@@ -205,6 +205,8 @@
     <unit id="ConversationWaiting"><segment><source>Waiting for you</source><target state="translated">等你确认</target></segment></unit>
     <unit id="ConversationFailed"><segment><source>Failed</source><target state="translated">出错了</target></segment></unit>
     <unit id="ConversationEarlier"><segment><source>Earlier messages are on the computer.</source><target state="translated">更早的消息在电脑上。</target></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">加载更早的消息</target></segment></unit>
+    <unit id="ConversationBusyOnComputer"><segment><source>In use on the computer. Opens when it is done.</source><target state="translated">电脑正在使用，结束后自动载入</target></segment></unit>
     <unit id="ConversationEmpty"><segment><source>No messages yet. Send one to start.</source><target state="translated">还没有消息，发一条开始吧。</target></segment></unit>
     <unit id="ConversationThought"><segment><source>Thought</source><target state="translated">思考过程</target></segment></unit>
     <unit id="ConversationPlan"><segment><source>Plan {0}/{1}</source><target state="translated">计划 {0}/{1}</target></segment></unit>

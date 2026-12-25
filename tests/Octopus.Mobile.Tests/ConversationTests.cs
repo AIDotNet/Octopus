@@ -133,7 +133,7 @@ public class ConversationTests
                     Id = "a1", Kind = AcpEntryKinds.Assistant, Text = "updated", Thought = "thinking", IsStreaming = false, Duration = "4s",
                     Tools = [new() { Id = "t1", Title = "edit", Kind = "edit", Status = "completed", Diff = ["+line"] }],
                 },
-                new() { Id = "u2", Kind = AcpEntryKinds.User, Text = "next", AfterId = "missing-id" },
+                new() { Id = "u2", Kind = AcpEntryKinds.User, Text = "next", AfterId = "a1" },
             ],
         });
 

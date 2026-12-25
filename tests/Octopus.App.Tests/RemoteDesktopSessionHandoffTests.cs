@@ -291,6 +291,62 @@ public sealed class RemoteDesktopSessionHandoffTests
     }
 
     [Fact]
+    public async Task A_device_left_behind_by_a_desktop_takeover_is_told_and_attaches_again_after_the_next_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline) { DefaultSessionId = "codex-thread-watch" };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            var bot = AwAppHost.Get<AwBotRuntimeBridge>().CreateBot(new NewBotRequest("Codex Watch", "codex", "#16A34A", "blank", "Watch", Surface: "gui"));
+            var chat = bot.Chats.First(static c => c.Kind == BotChatKind.Home);
+            var project = AwAppHost.Get<IBotService>().GetBackingProject(bot);
+            Assert.NotNull(runtime.TabRegistry.GetOrCreate(project, project.Items.First(i => i.Id == chat.Id)));
+            var controller = runtime.FindAgentSession(chat.Id)!;
+            WaitUntil(() => controller.IsConnected, ct);
+
+            var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
+            var manager = AwAppHost.Get<HeadlessAcpManager>();
+            var seen = new ConcurrentQueue<AcpUpdateMessage>();
+            using var watching = await workspace.AttachConversationAsync(chat.Id, seen.Enqueue);
+            WaitUntil(() => manager.Find(chat.Id) is { IsConnected: true, IsBusyForHandoff: false }, ct);
+
+            // The desktop takes the session back: the device hears it, and is not told to take it away again at once.
+            Assert.NotNull(await controller.ResumeFromIdleAsync(ct));
+            Assert.Contains(seen, static update => update.StatusDetail == HeadlessAcpConversation.HandedOffDetail);
+            Assert.DoesNotContain(seen, static update => update.Resync);
+
+            // A turn on the desktop ends: now there is something new to read.
+            await controller.SendPromptAsync("Desktop turn", cancellationToken: ct);
+            WaitUntil(() => seen.Any(static update => update.Resync), ct);
+            WaitUntil(() => !controller.IsBusyForHandoff(), ct);
+
+            // Sending from the device makes a new conversation: whoever still shows the old one follows as well.
+            var before = seen.Count(static update => update.Resync);
+            await workspace.PromptAsync(new AcpPromptMessage { ItemId = chat.Id, Text = "Device turn" });
+            Assert.Equal(before + 1, seen.Count(static update => update.Resync));
+
+            // Attached again, nothing is left behind.
+            watching.Dispose();
+            using var again = await workspace.AttachConversationAsync(chat.Id, seen.Enqueue);
+            before = seen.Count(static update => update.Resync);
+            await workspace.PromptAsync(new AcpPromptMessage { ItemId = chat.Id, Text = "Another" });
+            Assert.Equal(before, seen.Count(static update => update.Resync));
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
     public async Task Remote_attach_releases_idle_desktop_session_matching_acp_session_id_across_different_item_ids()
     {
         var ct = TestContext.Current.CancellationToken;

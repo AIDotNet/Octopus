@@ -205,6 +205,8 @@
     <unit id="ConversationWaiting"><segment><source>Waiting for you</source></segment></unit>
     <unit id="ConversationFailed"><segment><source>Failed</source></segment></unit>
     <unit id="ConversationEarlier"><segment><source>Earlier messages are on the computer.</source></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source></segment></unit>
+    <unit id="ConversationBusyOnComputer"><segment><source>In use on the computer. Opens when it is done.</source></segment></unit>
     <unit id="ConversationEmpty"><segment><source>No messages yet. Send one to start.</source></segment></unit>
     <unit id="ConversationThought"><segment><source>Thought</source></segment></unit>
     <unit id="ConversationPlan"><segment><source>Plan {0}/{1}</source></segment></unit>

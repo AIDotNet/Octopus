@@ -73,6 +73,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private RemoteConversation? _conversation;
     private UiTimer? _statusPhraseTimer;
     private string? _openError;
+    // The computer is using the conversation: the page waits and opens it by itself.
+    private string? _busyText;
+    private UiTimer? _busyRetryTimer;
     private bool _isOpening;
     private bool _disposed;
     private int _visibleTailLimit = InitialVisibleEntries;
@@ -324,7 +327,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// hides the way to reconnect (#316).</summary>
     public bool ShowComposerReconnect => (IsError || HasError) && !ShowComposerStop;
     public bool ShowSpinner => IsConnecting || IsWorking;
-    public string? StatusDetail => _conversation?.StatusDetail;
+    public string? StatusDetail => _conversation is { } open ? open.StatusDetail : _busyText;
     public bool HasStatusPill => State != ConversationState.Ready || !string.IsNullOrEmpty(StatusDetail);
 
     public string StatusText => State switch
@@ -341,7 +344,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool HasEarlier => _conversation?.HasEarlier == true;
     public int HiddenEarlierCount => Math.Max(0, Entries.Count - DisplayedEntries.Count);
     public bool HasHiddenEarlier => HiddenEarlierCount > 0;
-    public bool ShowEarlierServerNotice => HasEarlier && !HasHiddenEarlier;
+    public bool ShowEarlierServerNotice => HasEarlier && !HasHiddenEarlier && _conversation?.SupportsHistory != true;
+    /// <summary>Everything the phone has is shown and the computer has more.</summary>
+    public bool ShowLoadEarlier => HasEarlier && !HasHiddenEarlier && _conversation?.SupportsHistory == true;
     public string LoadEarlierVisibleText => HasHiddenEarlier
         ? MobileLangResources.Format(MobileLangResourceKind.ConversationLoadEarlierVisible, HiddenEarlierCount)
         : "";
@@ -531,6 +536,24 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         LoadingEarlierVisible?.Invoke();
         _visibleTailLimit += LoadMoreBatchSize;
         SyncDisplayedEntries();
+    }
+
+    [RelayCommand]
+    private async Task LoadEarlierAsync()
+    {
+        if (_conversation is not { } conversation || !ShowLoadEarlier) return;
+        LoadingEarlierVisible?.Invoke();
+        try
+        {
+            await conversation.LoadEarlierAsync(_lifetime.Token);
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     [RelayCommand]
@@ -1407,6 +1430,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         Voice.PropertyChanged -= OnVoicePropertyChanged;
         Voice.Dispose();
         StopStatusPhraseTimer();
+        StopBusyRetry();
         _lifetime.Cancel();
         _lifetime.Dispose();
         PendingAttachments.CollectionChanged -= OnPendingAttachmentsChanged;
@@ -1432,10 +1456,20 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             }
             AttachConversation(opened);
         }
+        catch (ConversationBusyException e)
+        {
+            if (!_disposed)
+            {
+                _busyText = e.Message;
+                NotifyState();
+                StartBusyRetry();
+            }
+        }
         catch (IOException e)
         {
             if (!_disposed)
             {
+                StopBusyRetry();
                 _openError = e.Message;
                 Actions.ShowNotice(e.Message);
                 NotifyState();
@@ -1450,9 +1484,29 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private void StartBusyRetry()
+    {
+        if (_busyRetryTimer is not null || !UiDispatcher.IsAttached || MobileHost.IsBackgrounded) return;
+        _busyRetryTimer = new UiTimer(ConversationBusyException.RetryDelay, () => OpenAsync().SafeFireAndForget("CONV"));
+        _busyRetryTimer.Start();
+    }
+
+    private void StopBusyRetry()
+    {
+        _busyText = null;
+        PauseBusyRetry();
+    }
+
+    private void PauseBusyRetry()
+    {
+        _busyRetryTimer?.Dispose();
+        _busyRetryTimer = null;
+    }
+
     private void AttachConversation(RemoteConversation conversation)
     {
         DetachConversation();
+        StopBusyRetry();
         _conversation = conversation;
         _openError = null;
         _visibleTailLimit = InitialVisibleEntries;
@@ -1539,6 +1593,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HiddenEarlierCount));
         OnPropertyChanged(nameof(HasHiddenEarlier));
         OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(ShowLoadEarlier));
         OnPropertyChanged(nameof(LoadEarlierVisibleText));
     }
 
@@ -1835,6 +1890,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasEarlier));
         OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(ShowLoadEarlier));
         OnPropertyChanged(nameof(LoadingHeadline));
         OnPropertyChanged(nameof(ShowInitialLoading));
         OnPropertyChanged(nameof(IsEmpty));
@@ -1864,11 +1920,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnAppBackgrounded() => UiDispatcher.Post(() =>
     {
         StopStatusPhraseTimer();
+        PauseBusyRetry();
         // A call came in or the app was left mid-sentence: nothing half-heard goes anywhere.
         Voice.Abort();
     });
 
-    private void OnAppForegrounded() => UiDispatcher.Post(EnsureStatusPhraseTimer);
+    private void OnAppForegrounded() => UiDispatcher.Post(() =>
+    {
+        EnsureStatusPhraseTimer();
+        if (!_disposed && _conversation is null && _busyText is not null) OpenAsync().SafeFireAndForget("CONV");
+    });
 
     private void OnPreferencesChanged()
     {

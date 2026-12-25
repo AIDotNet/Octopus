@@ -188,6 +188,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
+        _activity?.Changed += OnDesktopActivityChanged;
         _conversations.SwitchableAgentsProvider = BuildSwitchableAgentsForConversation;
         _scanner.Changed += OnScannerChanged;
         _bots?.Changed += OnBotsChanged;
@@ -1189,7 +1190,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         {
             await conversation.ReconnectAsync().ConfigureAwait(false);
         }
-        var attachment = conversation.Attach(update =>
+        var attachment = Watch(conversation, update =>
         {
             _readablePaths.RecordFromUpdate(update, workingDirectory, ResolveRealPath);
             updated(update);
@@ -1207,6 +1208,11 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             {
                 workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
             }
+        }
+        // A device still shows the conversation the desktop app took over: a new, empty one would tell it there is no more.
+        if (_conversations.Find(request.ItemId) is null && LeftBehind(request.ItemId).Count > 0)
+        {
+            throw new RemoteException(RemoteMethods.Conflict, "This session continued in the desktop app. Reload the conversation to read earlier messages.");
         }
         var conversation = GetOrCreateConversation(request.ItemId);
         var history = conversation.ReadHistory(request);
@@ -1257,6 +1263,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         var context = BuildMentionContext(prompt);
         var conversation = GetOrCreateConversation(prompt.ItemId);
         await conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(context) ? null : prompt.Text + context).ConfigureAwait(false);
+        ResyncLeftBehind(prompt.ItemId);
     }
 
     private async Task EnsureDesktopSessionReleasedForHeadlessAsync(
@@ -1955,6 +1962,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _channels?.StatusChanged -= OnChannelStatusChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
         _subagents?.Changed -= OnSubagentsChanged;
+        _activity?.Changed -= OnDesktopActivityChanged;
 
         foreach (var uploadId in _uploads.Keys)
         {

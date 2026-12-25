@@ -518,8 +518,15 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
                 ?? throw new RemoteException(RemoteMethods.NotFound, "No such item.");
             if (item.Surface != ItemSurfaces.Gui) throw new RemoteException(RemoteMethods.NotAllowed, "Not a GUI conversation.");
         }
+        if (UsedByDesktop) throw new RemoteException(RemoteMethods.Conflict, "This session is currently active in the host desktop app.");
         return Task.FromResult<IAcpAttachment>(ConversationOf(itemId).Attach(updated, reconnect));
     }
+
+    /// <summary>The desktop app runs a turn in the conversations: nobody else may attach.</summary>
+    public volatile bool UsedByDesktop;
+
+    public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) =>
+        Task.FromResult(ConversationOf(request.ItemId).ReadHistory(request));
 
     public List<AcpMentionTargetMessage> MentionTargets { get; } = [];
 
@@ -960,7 +967,8 @@ internal sealed class FakeConversation(string itemId)
                 State = _state,
                 StatusDetail = _statusDetail,
                 ErrorText = _errorText,
-                Entries = [.. _entries],
+                Entries = [.. _entries.TakeLast(AcpLimits.SnapshotEntries)],
+                HasEarlier = _entries.Count > AcpLimits.SnapshotEntries,
                 Composer = BuildComposer(),
             };
             return new Attachment(this, updated, snapshot);
@@ -1046,6 +1054,26 @@ internal sealed class FakeConversation(string itemId)
             Upserts = updatedCard is null ? [] : [updatedCard],
         };
         foreach (var l in listeners) l(update);
+    }
+
+    /// <summary>Replaces the timeline, as the computer has it now; nobody is told.</summary>
+    public void SetEntries(IEnumerable<AcpEntryMessage> entries)
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _entries.AddRange(entries);
+        }
+    }
+
+    public AcpHistoryMessage ReadHistory(AcpHistoryRequestMessage request)
+    {
+        lock (_gate)
+        {
+            var end = _entries.FindIndex(entry => entry.Id == request.BeforeId);
+            var older = end < 0 ? [] : _entries.GetRange(0, end);
+            return new AcpHistoryMessage { ItemId = itemId, Entries = [.. older.TakeLast(request.Limit)], HasEarlier = older.Count > request.Limit };
+        }
     }
 
     public void SetCommands(params AcpSlashCommandMessage[] commands)

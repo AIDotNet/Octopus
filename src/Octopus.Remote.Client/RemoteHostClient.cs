@@ -838,6 +838,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, bool reconnect, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider, Reconnect = reconnect }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
 
+    /// <summary>True when the host answers <see cref="ReadConversationHistoryAsync"/>.</summary>
+    public bool SupportsAcpHistory => HostHello.Capabilities.Contains(RemoteMethods.CapabilityAcpHistory);
+
     /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,
         CancellationToken cancellationToken = default) =>

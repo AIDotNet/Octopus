@@ -733,7 +733,7 @@ internal sealed class HostConnection : IAsyncDisposable
             return AttachConversationAsync(request.ItemId, effectiveTunnel, request.Reconnect);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
-            (request, _) => _workspace.ReadConversationHistoryAsync(request));
+            (request, _) => ReadConversationHistoryAsync(request));
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
         {
             StopConversation(request.ItemId);
@@ -1070,6 +1070,32 @@ internal sealed class HostConnection : IAsyncDisposable
         return snapshot;
     }
 
+    // A conversation too large for one frame could not be opened at all: it shows fewer entries instead.
+    private static void FitSnapshot(RemoteConnection connection, AcpSnapshotMessage snapshot)
+    {
+        var all = snapshot.Entries;
+        snapshot.Entries = AcpEntryFitter.Fit(all, entries =>
+        {
+            snapshot.Entries = entries;
+            return AcpEntryFitter.FitsInFrame(connection, snapshot, RemoteJsonContext.Default.AcpSnapshotMessage);
+        });
+        if (snapshot.Entries.Count < all.Count) snapshot.HasEarlier = true;
+    }
+
+    private async Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request)
+    {
+        var page = await _workspace.ReadConversationHistoryAsync(request).ConfigureAwait(false);
+        var all = page.Entries;
+        page.Entries = AcpEntryFitter.Fit(all, entries =>
+        {
+            page.Entries = entries;
+            return AcpEntryFitter.FitsInFrame(_connection, page, RemoteJsonContext.Default.AcpHistoryMessage);
+        });
+        // What was left out is the older part, so the next page starts there.
+        if (page.Entries.Count < all.Count) page.HasEarlier = true;
+        return page;
+    }
+
     private void StopConversation(string itemId)
     {
         ConversationSubscriber? subscriber;
@@ -1122,6 +1148,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 disposed = _disposed;
             }
             var snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2, owner.ShowsAcpSubagents);
+            FitSnapshot(owner._connection, snapshot);
             if (disposed) attachment.Dispose();
             else _ = Task.Run(SendLoopAsync);
             return snapshot;
@@ -1157,22 +1184,36 @@ internal sealed class HostConnection : IAsyncDisposable
                     lock (_gate)
                     {
                         if (_disposed) break;
-                        sequence = ++_sequence;
+                        // A skipped number is a gap, and a gap makes the device attach again.
+                        _sequence += update.Resync ? 2 : 1;
+                        sequence = _sequence;
                     }
                     var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2, showsSubagents);
-                    try
-                    {
-                        await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
-                    }
-                    catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge)
-                    {
-                        // One update too large for the link is dropped; the ones after it still go.
-                    }
+                    await SendAsync(numbered).ConfigureAwait(false);
                 }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
             {
                 // The connection ended; its completion releases everything.
+            }
+        }
+
+        private async Task SendAsync(AcpUpdateMessage update)
+        {
+            var entries = update.Upserts;
+            for (var level = 0; ; level++)
+            {
+                try
+                {
+                    await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, update, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
+                    return;
+                }
+                catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge)
+                {
+                    // Too large even at its shortest: this one is dropped; the ones after it still go.
+                    if (entries.Count == 0 || level == AcpEntryFitter.TrimLevels) return;
+                    update.Upserts = AcpEntryFitter.Trim(entries, level);
+                }
             }
         }
 

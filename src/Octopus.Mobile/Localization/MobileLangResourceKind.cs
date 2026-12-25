@@ -216,6 +216,8 @@ public enum MobileLangResourceKind
     ConversationWaiting,
     ConversationFailed,
     ConversationEarlier,
+    ConversationLoadEarlier,
+    ConversationBusyOnComputer,
     ConversationEmpty,
     ConversationThought,
     ConversationPlan,

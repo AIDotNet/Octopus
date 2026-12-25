@@ -76,6 +76,10 @@
                     {
                         <text data-name="EarlierNotice" class="t muted" style="align-self: center; font-size: var(--arc-type-xs); text-align: center;">@L(MobileLangResourceKind.ConversationEarlier)</text>
                     }
+                    @if (Vm.ShowLoadEarlier)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.ConversationLoadEarlier)" Variant="MVariant.Tinted" Name="LoadEarlierButton" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierCommand)" Disabled="@Off(Vm.LoadEarlierCommand)" />
+                    }
                     @if (Vm.HasHiddenEarlier)
                     {
                         <MButton Text="@Vm.LoadEarlierVisibleText" Variant="MVariant.Tinted" Name="LoadEarlierVisibleButton" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierVisibleCommand)" Disabled="@Off(Vm.LoadEarlierVisibleCommand)" />

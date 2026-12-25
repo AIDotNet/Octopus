@@ -72,6 +72,7 @@ internal sealed partial class RemoteWorkspace
             {
                 // The page left, or the connection was replaced while the answer was on its way: that one counts.
                 if (conversation.IsDisposed || !ReferenceEquals(conversation.Client, client)) return ConversationUpdateResult.Ignored;
+                conversation.WaitsForComputer = false;
                 var applied = conversation.Timeline.ApplySnapshot(snapshot);
                 if (conversation.State == ConversationState.Error) ScheduleAutoReconnect(conversation);
                 else conversation.AutoReconnectAttempts = 0;
@@ -82,6 +83,10 @@ internal sealed partial class RemoteWorkspace
         catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
         {
             throw new IOException("The conversation did not answer in time.", e);
+        }
+        catch (RemoteException e) when (e.Code == RemoteMethods.Conflict)
+        {
+            throw new ConversationBusyException(MobileLangResources.Get(MobileLangResourceKind.ConversationBusyOnComputer), e);
         }
         catch (RemoteException e)
         {
@@ -160,11 +165,16 @@ internal sealed partial class RemoteWorkspace
         {
             await AttachAsync(conversation, client, reconnect: reconnect).ConfigureAwait(false);
         }
+        catch (ConversationBusyException e)
+        {
+            Ui(() => WaitForComputer(conversation, e.Message));
+        }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
             Ui(() =>
             {
                 if (conversation.IsDisposed) return;
+                conversation.WaitsForComputer = false;
                 conversation.State = ConversationState.Error;
                 conversation.ErrorText = e.Message;
                 ScheduleAutoReconnect(conversation);
@@ -184,8 +194,35 @@ internal sealed partial class RemoteWorkspace
         }
     }
 
+    // Not a failure: what is shown stays, and the conversation is asked for until the computer's turn ends.
+    private void WaitForComputer(HostConversation conversation, string text)
+    {
+        if (conversation.IsDisposed) return;
+        conversation.WaitsForComputer = true;
+        conversation.State = ConversationState.Connecting;
+        conversation.StatusDetail = text;
+        conversation.ErrorText = null;
+        if (conversation.BusyRetryScheduled) return;
+        conversation.BusyRetryScheduled = true;
+        _ = DelayThenAskAgainAsync(conversation);
+    }
+
+    private async Task DelayThenAskAgainAsync(HostConversation conversation)
+    {
+        await Task.Delay(ConversationBusyException.RetryDelay).ConfigureAwait(false);
+        Ui(() =>
+        {
+            conversation.BusyRetryScheduled = false;
+            // In the background nobody waits; coming back attaches again (ReattachOpenConversationsIfNeeded).
+            if (_disposed || _isBackgrounded || conversation.PausedInBackground) return;
+            if (conversation.IsDisposed || !conversation.WaitsForComputer) return;
+            ReattachSoon(conversation, reconnect: true);
+        });
+    }
+
     private static void ShowConnecting(HostConversation conversation)
     {
+        conversation.WaitsForComputer = false;
         conversation.Timeline.Reset();
         conversation.State = ConversationState.Connecting;
         conversation.StatusDetail = null;
@@ -368,6 +405,9 @@ internal sealed partial class RemoteWorkspace
         public bool PausedInBackground;
         public bool AutoReconnectScheduled;
         public int AutoReconnectAttempts;
+        /// <summary>The computer is using the conversation: it is asked for again until it is free.</summary>
+        public bool WaitsForComputer;
+        public bool BusyRetryScheduled;
         public bool IsDisposed { get; private set; }
 
         private RemoteHost Host => Session.Project.Host;
@@ -417,6 +457,22 @@ internal sealed partial class RemoteWorkspace
 
         public override Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.ManageQueueAsync(Session.Id, action, promptId, cancellationToken));
+
+        public override bool SupportsHistory => Client?.SupportsAcpHistory == true;
+
+        public override async Task LoadEarlierAsync(CancellationToken cancellationToken = default)
+        {
+            if (!SupportsHistory || !HasEarlier || Entries.Count == 0) return;
+            var beforeId = Entries[0].Id;
+            Timeline.ExpectEarlier();
+            AcpHistoryMessage? page = null;
+            await workspace.WithClientAsync(Host, async client =>
+                page = await client.ReadConversationHistoryAsync(Session.Id, beforeId, cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+            await UiAsync(() =>
+            {
+                if (!IsDisposed) Timeline.PrependEarlier(beforeId, page!);
+            }).ConfigureAwait(false);
+        }
 
         public override Task ReloadAsync(CancellationToken cancellationToken = default)
         {
