@@ -2328,6 +2328,198 @@ public sealed class ShellWorkspaceTests
     }
 
     [Fact]
+    public void DockLayoutView_tab_drag_animates_sibling_slide_ghost_lift_split_mode_and_flip_settle()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var motionLevel = ArcMotionLevel.Full;
+
+        var paneA = new DockPane("a", "Alpha Tab", new Div { Children = [new Text("Alpha")] }) { CanMove = true };
+        var paneB = new DockPane("b", "Beta Tab", new Div { Children = [new Text("Beta")] }) { CanMove = true };
+        var paneC = new DockPane("c", "Gamma Tab", new Div { Children = [new Text("Gamma")] }) { CanMove = true };
+        var group = new DockGroup(DockGroupKind.Document, paneA, paneB, paneC);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(group),
+        };
+        workspace.ActivatePane(paneA);
+
+        var dockView = new AwDockLayoutView
+        {
+            Workspace = workspace,
+            ClockOverride = clock,
+            MotionLevelOverride = () => motionLevel,
+        };
+        using var mounted = session.MountNode(dockView, new Size(800, 500));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var tabA = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "a"));
+        var tabB = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "b"));
+        var bodyEl = Assert.IsType<Element>(FindByAttr(root, "data-slot", "octopus-dock-body"));
+
+        var rectA = tabA.GetBoundingRect();
+        var rectB = tabB.GetBoundingRect();
+        var bodyRect = bodyEl.GetBoundingRect();
+        var startPt = new Point((float)(rectA.X + (rectA.Width * 0.5)), (float)(rectA.Y + (rectA.Height * 0.5)));
+        var overBRight = new Point((float)(rectB.Right - 4.0), (float)(rectB.Y + (rectB.Height * 0.5)));
+
+        // Drag tab A over tab B's right half -> ghost lifts with spring scale and tab B smoothly slides left.
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 11,
+            startPt,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var moveToB = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 11,
+            overBRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        mounted.Window.SendPointer(in down);
+        mounted.Window.SendPointer(in moveToB);
+        session.PumpFrames(2);
+
+        Assert.True(dockView.IsDraggingTab);
+        var ghost = Assert.IsType<Element>(FindByAttr(root, "data-slot", "dock-drag-ghost"));
+        Assert.Equal("reorder", ghost.GetAttribute("data-drag-mode"));
+
+        // Mid-flight spring check: ghost scale lifts above 1.0 and sibling tab B slides left toward slot 0.
+        for (var i = 0; i < 6; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+        }
+
+        session.PumpFrames(1);
+        Assert.InRange(dockView.DragGhostScale, 1.005, 1.045);
+        var midOffsetB = dockView.GetTabDragOffsetX("b");
+        Assert.True(midOffsetB < -10.0, $"Expected sibling tab B to slide left mid-spring, got {midOffsetB}.");
+
+        // Settle spring while hovering B -> B lands near -(rectA.Width + gap).
+        for (var i = 0; i < 40; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+        }
+
+        session.PumpFrames(1);
+        var settledOffsetB = dockView.GetTabDragOffsetX("b");
+        Assert.InRange(settledOffsetB, -(rectA.Width + 10.0), -(rectA.Width - 2.0));
+
+        // Move down into body right edge -> ghost enters split mode and displaced sibling B springs back toward 0.
+        var overBodyRight = new Point((float)(bodyRect.Right - 20.0), (float)(bodyRect.Y + (bodyRect.Height * 0.5)));
+        var moveBody = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 11,
+            overBodyRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(40));
+        mounted.Window.SendPointer(in moveBody);
+        session.PumpFrames(2);
+
+        ghost = Assert.IsType<Element>(FindByAttr(root, "data-slot", "dock-drag-ghost"));
+        Assert.Equal("split", ghost.GetAttribute("data-drag-mode"));
+
+        for (var i = 0; i < 40; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+        }
+
+        session.PumpFrames(1);
+        Assert.InRange(dockView.GetTabDragOffsetX("b"), -1.0, 1.0);
+
+        // Return to tab B's right half and drop -> commits immediately and plays FLIP settle spring.
+        var moveBackToB = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 11,
+            overBRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(60));
+        var upOnB = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 11,
+            overBRight,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(70));
+        mounted.Window.SendPointer(in moveBackToB);
+        session.PumpFrames(1);
+        mounted.Window.SendPointer(in upOnB);
+        session.PumpFrames(2);
+
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Equal(["b", "a", "c"], group.Panes.Select(static p => p.Id).ToArray());
+        Assert.True(dockView.IsSettlingTabDrop);
+
+        for (var i = 0; i < 45; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+        }
+
+        session.PumpFrames(1);
+        Assert.False(dockView.IsSettlingTabDrop);
+
+        // Under ArcMotionLevel.Off, drops snap immediately without starting settle animations.
+        motionLevel = ArcMotionLevel.Off;
+        var tabBAfter = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "b"));
+        var tabCAfter = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "c"));
+        var rBAfter = tabBAfter.GetBoundingRect();
+        var rCAfter = tabCAfter.GetBoundingRect();
+        var startB = new Point((float)(rBAfter.X + (rBAfter.Width * 0.5)), (float)(rBAfter.Y + (rBAfter.Height * 0.5)));
+        var overCRight = new Point((float)(rCAfter.Right - 4.0), (float)(rCAfter.Y + (rCAfter.Height * 0.5)));
+
+        var downOff = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 12,
+            startB,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(100));
+        var moveOff = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 12,
+            overCRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(110));
+        var upOff = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 12,
+            overCRight,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(120));
+        mounted.Window.SendPointer(in downOff);
+        mounted.Window.SendPointer(in moveOff);
+        session.PumpFrames(1);
+        mounted.Window.SendPointer(in upOff);
+        session.PumpFrames(2);
+
+        Assert.Equal(["a", "c", "b"], group.Panes.Select(static p => p.Id).ToArray());
+        Assert.False(dockView.IsSettlingTabDrop);
+    }
+
+    [Fact]
     public void Shell_isolates_bot_docks_per_bot_id_when_switching_bots()
     {
         using var session = AwTestApp.Fresh();
