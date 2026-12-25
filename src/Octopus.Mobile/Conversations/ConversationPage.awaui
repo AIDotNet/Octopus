@@ -92,7 +92,7 @@
                     {
                         <text data-name="EmptyNotice" class="t muted" style="align-self: center; text-align: center; margin: 32px 0;">@L(MobileLangResourceKind.ConversationEmpty)</text>
                     }
-                    <div data-name="Timeline" class="v" style="gap: 14px;">
+                    <div data-name="Timeline" @ref="_timeline" class="v" style="gap: 14px;">
                         @foreach (var entry in Watch(Vm.DisplayedEntries))
                         {
                             <ConversationEntryView @key="entry" Vm="@entry" Owner="@Vm" />

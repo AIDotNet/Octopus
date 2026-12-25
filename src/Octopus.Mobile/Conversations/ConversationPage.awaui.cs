@@ -25,6 +25,7 @@ public partial class ConversationPage
     internal const double CenterDeadZoneHalfWidth = 44;
 
     private readonly Ref<Element> _timelineScroll = new();
+    private readonly Ref<Element> _timeline = new();
     private readonly Ref<Element> _dock = new();
     private readonly Ref<Element> _prompt = new();
     private readonly Ref<Element> _expandedPrompt = new();
@@ -37,6 +38,9 @@ public partial class ConversationPage
     private Point _holdOrigin;
     private long? _holdPointer;
     private Ref<Element>? _suggestionEditor;
+    private Element? _anchorEntry;
+    private double _anchorEntryTop;
+    private int _anchorEntryCount;
 
     private bool _isOptionSheetOpen;
     private string _optionSheetTitle = "";
@@ -49,7 +53,7 @@ public partial class ConversationPage
     {
         _hold = new HoldArea(OnTimelineHeld, TimeSpan.FromMilliseconds(650), ignoreControls: true, edgeGuard: 16);
         _pin.Changed += Refresh;
-        _pin.Scrolled += _hold.Scrolled;
+        _pin.Scrolled += OnTimelineScrolled;
     }
 
     private sealed record SheetRow(string Label, bool IsChecked, Action Run);
@@ -85,7 +89,7 @@ public partial class ConversationPage
         Vm.ComposerFocusRequested += OnComposerFocusRequested;
         Vm.TimelineChanged += Refresh;
         Vm.ScrollToBottomRequested += ScrollToBottomOnEntry;
-        Vm.LoadingEarlierVisible += _pin.Release;
+        Vm.LoadingEarlierVisible += OnLoadingEarlierVisible;
         ScrollToBottomOnEntry();
     }
 
@@ -96,7 +100,8 @@ public partial class ConversationPage
         Vm.ComposerFocusRequested -= OnComposerFocusRequested;
         Vm.TimelineChanged -= Refresh;
         Vm.ScrollToBottomRequested -= ScrollToBottomOnEntry;
-        Vm.LoadingEarlierVisible -= _pin.Release;
+        Vm.LoadingEarlierVisible -= OnLoadingEarlierVisible;
+        _anchorEntry = null;
     }
 
     protected override void OnMount()
@@ -110,6 +115,7 @@ public partial class ConversationPage
     {
         _root?.LayoutCompleted -= OnLayoutCompleted;
         _root = null;
+        _anchorEntry = null;
         _pin.Detach();
         _hold.Attach(null);
         base.OnUnmount();
@@ -129,7 +135,34 @@ public partial class ConversationPage
         _hold.OnPointerDownCapture(e);
     }
 
-    internal void ScrollToBottomOnEntry() => _pin.ToEnd();
+    internal void ScrollToBottomOnEntry()
+    {
+        _anchorEntry = null;
+        _pin.ToEnd();
+    }
+
+    private void OnTimelineScrolled()
+    {
+        _hold.Scrolled();
+        if (_anchorEntry is not null && Vm.DisplayedEntries.Count == _anchorEntryCount) _anchorEntry = null;
+    }
+
+    private void OnLoadingEarlierVisible()
+    {
+        _pin.Release();
+        CaptureEarlierAnchor();
+    }
+
+    private void CaptureEarlierAnchor()
+    {
+        _anchorEntry = null;
+        if (_timelineScroll.Current is not { } scroller || _timeline.Current is not { Children.Count: > 0 } timeline) return;
+        var viewportTop = scroller.BoundingRect.Top;
+        var candidate = timeline.Children.FirstOrDefault(child => child.BoundingRect.Bottom > viewportTop) ?? timeline.Children[0];
+        _anchorEntry = candidate;
+        _anchorEntryTop = candidate.BoundingRect.Top - viewportTop;
+        _anchorEntryCount = Vm.DisplayedEntries.Count;
+    }
 
     /// <summary>The height of what covers the lower edge from outside (the dock of Bot Home).</summary>
     internal void SetExternalBottomInset(double inset)
@@ -149,6 +182,16 @@ public partial class ConversationPage
 
     private void OnLayoutCompleted(UIRoot root)
     {
+        if (_anchorEntry is { } anchor && Vm.DisplayedEntries.Count > _anchorEntryCount)
+        {
+            _anchorEntry = null;
+            if (anchor.IsAttached && _timelineScroll.Current is { } scroller)
+            {
+                var shift = (anchor.BoundingRect.Top - scroller.BoundingRect.Top) - _anchorEntryTop;
+                if (shift > 0.5) _pin.AdjustOffset(shift);
+            }
+        }
+
         var dockHeight = _dock.Current?.BoundingRect.Height ?? 0;
         var clearance = (dockHeight > 0
             ? Math.Max(MinBottomClearance, Math.Ceiling(dockHeight) + DockMargin + DockWhitespace)
