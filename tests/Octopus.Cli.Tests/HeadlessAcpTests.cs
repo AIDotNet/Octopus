@@ -10,6 +10,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Activity;
 using Octopus.App.Collab;
 using Octopus.Cli.Runtime;
 using Octopus.Core.Agents;
@@ -878,6 +879,122 @@ public sealed class HeadlessAcpTests
         Assert.Equal(prompt, userTurn.Text);
     }
 
+    [Fact]
+    public async Task Turn_lifecycle_broadcasts_telemetry_live_on_completion_and_on_reattach()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var signal = new SemaphoreSlim(0);
+        var updates = new ConcurrentQueue<AcpUpdateMessage>();
+        var item = await CreateGuiItemAsync(fixture, prompt: null);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, u =>
+        {
+            updates.Enqueue(u);
+            signal.Release();
+        });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { IsConnected: true }, signal);
+        var session = fixture.SessionFactory.LastSession!;
+
+        session.NextPromptHandler = async (_, _, ct) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", new string('a', 120), null));
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tool-1", Title = "Read", Status = "in_progress" }));
+            await Task.Delay(30, ct);
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tool-1", Status = "completed" }) { IsToolCallUpdate = true });
+            session.Emit(new AcpUsageEvent(new AcpContextUsage { Used = 50_000, Size = 200_000, CostAmount = 0.25, CostCurrency = "USD" }));
+            return new AcpPromptResult
+            {
+                StopReason = "end_turn",
+                Usage = new AcpUsage
+                {
+                    InputTokens = 1_000,
+                    CachedReadTokens = 3_000,
+                    OutputTokens = 250,
+                    ThoughtTokens = 50,
+                    TotalTokens = 4_300,
+                },
+            };
+        };
+
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "measure telemetry" });
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { IsStreaming: false, TurnCount: 1, TotalTokens: 4_300 }),
+            signal);
+
+        Assert.Contains(updates, static u => u.Telemetry is { IsStreaming: true });
+        var completed = updates.Last(static u => u.Telemetry is { IsStreaming: false, TurnCount: 1 }).Telemetry!;
+        Assert.Equal(1, completed.TurnCount);
+        Assert.True(completed.CurrentTps is > 0);
+        Assert.False(completed.IsTpsEstimated);
+        Assert.Equal(1_000, completed.InputTokens);
+        Assert.Equal(250, completed.OutputTokens);
+        Assert.Equal(3_000, completed.CachedTokens);
+        Assert.Equal(50, completed.ThoughtTokens);
+        Assert.Equal(4_300, completed.TotalTokens);
+        Assert.NotNull(completed.CacheHitRate);
+        Assert.InRange(completed.CacheHitRate!.Value, 0.74, 0.76);
+        Assert.Equal(50_000, completed.ContextUsed);
+        Assert.Equal(200_000, completed.ContextSize);
+        Assert.Equal(0.25m, completed.CostAmount);
+        Assert.Equal("USD", completed.CostCurrency);
+
+        // Re-attaching receives the full accumulated telemetry snapshot immediately.
+        using var reattached = await fixture.Workspace.AttachConversationAsync(item.Id, _ => { });
+        var snap = reattached.Snapshot.Telemetry;
+        Assert.NotNull(snap);
+        Assert.False(snap.IsStreaming);
+        Assert.Equal(1, snap.TurnCount);
+        Assert.Equal(4_300, snap.TotalTokens);
+        Assert.Equal(50_000, snap.ContextUsed);
+        Assert.Equal(200_000, snap.ContextSize);
+        Assert.Equal(0.25m, snap.CostAmount);
+
+        // Reset clears host telemetry and broadcasts a clean snapshot.
+        await fixture.Conversations.Find(item.Id)!.ResetConversationAsync();
+        await WaitUntilAsync(
+            () => updates.LastOrDefault(static u => u.Telemetry is not null)?.Telemetry is { TurnCount: 0, TotalTokens: 0, IsStreaming: false },
+            signal);
+    }
+
+    [Fact]
+    public async Task Cumulative_usage_and_compaction_broadcast_telemetry_and_replays_do_not_start_streaming()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var signal = new SemaphoreSlim(0);
+        var updates = new ConcurrentQueue<AcpUpdateMessage>();
+        var item = await CreateGuiItemAsync(fixture, prompt: null);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, u =>
+        {
+            updates.Enqueue(u);
+            signal.Release();
+        });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { IsConnected: true }, signal);
+        var session = fixture.SessionFactory.LastSession!;
+
+        // Replayed text outside an active turn must not mark the session as streaming.
+        session.Emit(new AcpTextDeltaEvent("assistant", "replayed text", null) { IsReplay = true });
+        Assert.False(fixture.Telemetry.Get(item.Id)?.IsStreaming);
+
+        // Cumulative usage event (e.g. Cognition/Devin turn_stats) updates and broadcasts totals.
+        session.Emit(new AcpCumulativeUsageEvent(new AcpUsage
+        {
+            InputTokens = 2_000,
+            CachedReadTokens = 8_000,
+            OutputTokens = 400,
+            ThoughtTokens = 100,
+            TotalTokens = 10_500,
+        }));
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { TotalTokens: 10_500, InputTokens: 2_000, CachedTokens: 8_000 }),
+            signal);
+
+        // Context usage followed by compaction broadcasts the post-compaction token count.
+        session.Emit(new AcpUsageEvent(new AcpContextUsage { Used = 150_000, Size = 200_000, CostAmount = 0.4, CostCurrency = "USD" }));
+        session.Emit(new AcpCompactionEvent(new AcpCompactionUpdate { Status = "completed", PostTokens = 24_000 }));
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { ContextUsed: 24_000, ContextSize: 200_000 }),
+            signal);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, SemaphoreSlim signal)
     {
         using var cts = new CancellationTokenSource(TestTimeout);
@@ -903,6 +1020,8 @@ public sealed class HeadlessAcpTests
         public Project Project { get; }
         public FakeAcpSessionFactory SessionFactory { get; }
         public HeadlessHostWorkspace Workspace { get; }
+        public HeadlessAcpManager Conversations => _services.GetRequiredService<HeadlessAcpManager>();
+        public ISessionTelemetryService Telemetry => _services.GetRequiredService<ISessionTelemetryService>();
         public ISettingsStore Settings => _services.GetRequiredService<ISettingsStore>();
 
         private TestFixture(ServiceProvider services, string tempDir, Project project, FakeAcpSessionFactory sessionFactory, HeadlessHostWorkspace workspace)
@@ -982,6 +1101,7 @@ public sealed class HeadlessAcpTests
             ])));
             services.Replace(ServiceDescriptor.Singleton<IAcpSessionFactory>(sessionFactory));
             services.Replace(ServiceDescriptor.Singleton<IAgentBackendResolver>(new FakeBackendResolver()));
+            services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
             services.AddSingleton<HeadlessAcpManager>();
             services.AddSingleton<HeadlessHostWorkspace>();
 

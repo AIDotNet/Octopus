@@ -388,6 +388,115 @@ public sealed partial class RemoteProjectItemLifecycleTests
     }
 
     [Fact]
+    public void Remote_telemetry_updates_turn_status_composer_card_plugin_bar_and_survives_reattach()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+
+        harness.HostWorkspace.SnapshotTelemetry = new AcpTelemetryMessage
+        {
+            CurrentTps = 55.0,
+            AverageTps = 48.0,
+            CacheHitRate = 0.75,
+            SessionCacheHitRate = 0.7,
+            InputTokens = 2_000,
+            CachedTokens = 6_000,
+            OutputTokens = 400,
+            TotalTokens = 8_400,
+            TurnCount = 2,
+            ContextUsed = 60_000,
+            ContextSize = 200_000,
+            CostAmount = 0.15m,
+            CostCurrency = "USD",
+            LastTurnDurationSeconds = 4.2,
+        };
+
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.NotNull(opened);
+        var view = Assert.IsType<AwRemoteAgentGuiTabView>(opened.Content);
+        var composer = view.State.Session.Composer;
+        var telemetry = harness.Runtime.PluginHost!.TelemetryService;
+
+        // Initial attach snapshot populates composer telemetry card, session counters, and plugin telemetry service.
+        WaitUntil(() => telemetry.Active?.TotalTokens == 8_400 && composer.HasDetailedTelemetry, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("55 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("48 tok/s", composer.TelemetryAverageTpsText);
+        Assert.Equal("75%", composer.TelemetryCacheHitText);
+        Assert.Equal("70%", composer.TelemetrySessionCacheHitText);
+        Assert.Equal("2000 tok", composer.TelemetryInputTokensText);
+        Assert.Equal("400 tok", composer.TelemetryOutputTokensText);
+        Assert.Equal("60k / 200k", composer.ContextUsageText);
+        Assert.Equal("USD 0.15", composer.TelemetrySessionCostText);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiTelemetryStatusTurns, 2), composer.TelemetryStatusText);
+        Assert.Equal("gemini-neon-high", telemetry.Active?.ModelId);
+        Assert.Equal(2, view.State.Session.SessionTurnCount);
+        Assert.False(composer.IsTurnActive);
+
+        // Live streaming turn switches composer into active turn with estimated TPS and clears turn-count badge.
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            State = AcpStates.Working,
+            Telemetry = new AcpTelemetryMessage
+            {
+                IsStreaming = true,
+                CurrentTps = 62.4,
+                IsTpsEstimated = true,
+                TurnCount = 2,
+                TotalTokens = 8_400,
+            },
+        });
+        WaitUntil(() => composer.IsTurnActive && telemetry.Active?.IsStreaming == true, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("~62.4 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal(string.Empty, composer.TelemetryStatusText);
+
+        // Completing the turn updates live telemetry, clears IsTurnActive, and restores turn status badge.
+        var afterTurn = new AcpTelemetryMessage
+        {
+            IsStreaming = false,
+            CurrentTps = 71.5,
+            AverageTps = 56.0,
+            CacheHitRate = 0.85,
+            SessionCacheHitRate = 0.78,
+            InputTokens = 3_000,
+            CachedTokens = 11_000,
+            OutputTokens = 700,
+            TotalTokens = 14_700,
+            TurnCount = 3,
+            ContextUsed = 80_000,
+            ContextSize = 200_000,
+            CostAmount = 0.28m,
+            CostCurrency = "USD",
+            LastTurnDurationSeconds = 5.1,
+        };
+        harness.HostWorkspace.SnapshotTelemetry = afterTurn;
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            State = AcpStates.Ready,
+            Telemetry = afterTurn,
+        });
+        WaitUntil(() => !composer.IsTurnActive && telemetry.Active?.TurnCount == 3, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("71.5 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("85%", composer.TelemetryCacheHitText);
+        Assert.Equal("80k / 200k", composer.ContextUsageText);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiTelemetryStatusTurns, 3), composer.TelemetryStatusText);
+        Assert.Equal(14_700, telemetry.Active!.TotalTokens);
+
+        // Re-attaching (Reload) preserves full telemetry from the host snapshot.
+        view.OnReload!.Invoke();
+        WaitUntil(() => view.State.LifecycleState == AwRemoteLifecycleState.Connected && telemetry.Active?.TurnCount == 3, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("71.5 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("80k / 200k", composer.ContextUsageText);
+        Assert.Equal(14_700, telemetry.Active!.TotalTokens);
+    }
+
+    [Fact]
     public void Closing_and_renaming_remote_tab_forwards_mutations_to_host()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -860,6 +969,8 @@ public sealed partial class RemoteProjectItemLifecycleTests
 
         public List<AcpEntryMessage> SnapshotEntries { get; set; } = [];
 
+        public AcpTelemetryMessage? SnapshotTelemetry { get; set; }
+
         public void PushAcpUpdate(AcpUpdateMessage update)
         {
             if (_acpListeners.TryGetValue(update.ItemId, out var listener))
@@ -968,6 +1079,7 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 AgentName = item?.Title ?? "Antigravity CLI",
                 State = AcpStates.Ready,
                 Entries = SnapshotEntries,
+                Telemetry = SnapshotTelemetry,
                 Composer = new AcpComposerMessage
                 {
                     Models =

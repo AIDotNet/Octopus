@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Globalization;
 using System.Text;
 using Octopus.Agents;
 using Octopus.App.Activity;
@@ -2599,10 +2598,6 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         ApplyRemoteQueuedPrompts(sessionEntry, snapshot.QueuedPrompts);
         ApplyRemoteTasks(session, snapshot.Tasks);
-        if (snapshot.Telemetry is not null)
-        {
-            ApplyRemoteTelemetry(sessionEntry, snapshot.Telemetry);
-        }
 
         if (agentChanged || session.Composer.EnginePicker.Engines.Count == 0)
         {
@@ -2612,6 +2607,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         if (snapshot.Composer is not null)
         {
             ApplyRemoteComposer(sessionEntry, snapshot.Composer);
+        }
+
+        if (snapshot.Telemetry is not null)
+        {
+            ApplyRemoteTelemetry(sessionEntry, snapshot.Telemetry);
         }
 
         var isConnecting = string.Equals(snapshot.State, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
@@ -2682,11 +2682,6 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             ApplyRemoteTasks(session, update.Tasks);
         }
 
-        if (update.Telemetry is not null)
-        {
-            ApplyRemoteTelemetry(sessionEntry, update.Telemetry);
-        }
-
         if (agentChanged)
         {
             PopulateRemoteHostCatalogInPicker(sessionEntry);
@@ -2695,6 +2690,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         if (update.Composer is not null)
         {
             ApplyRemoteComposer(sessionEntry, update.Composer);
+        }
+
+        if (update.Telemetry is not null)
+        {
+            ApplyRemoteTelemetry(sessionEntry, update.Telemetry);
         }
 
         if (update.State is not null
@@ -3026,16 +3026,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     private void ApplyRemoteTelemetry(RemoteAgentSessionEntry sessionEntry, AcpTelemetryMessage telemetry)
     {
         var session = sessionEntry.State.Session;
-        if (telemetry.ContextSize is > 0 && telemetry.ContextUsed is >= 0)
-        {
-            var percent = Math.Clamp((double)telemetry.ContextUsed.Value / telemetry.ContextSize.Value * 100.0, 0.0, 100.0);
-            session.Composer.ContextUsagePercent = percent;
-            session.Composer.ContextUsageText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
-        }
-
-        AwRemoteTelemetry.Apply(session.Composer, telemetry);
+        AwRemoteTelemetry.Apply(session, telemetry);
         _telemetry?.ReportSnapshot(AwRemoteTelemetry.ToSnapshot(sessionEntry.ItemId, session, telemetry));
     }
 
@@ -3069,9 +3060,15 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         var session = remoteState.Session;
         if (acpState is not null)
         {
-            var isBusy = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
-            session.IsBusy = isBusy;
+            var isConnecting = string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
+            var isWorking = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase);
+            var isWaiting = string.Equals(acpState, AcpStates.Waiting, StringComparison.OrdinalIgnoreCase);
+            session.IsBusy = isConnecting || isWorking;
+            session.Composer.IsTurnActive = isWorking || isWaiting;
+            if (!isWorking && !isWaiting)
+            {
+                session.Composer.IsCancelling = false;
+            }
 
             if (_activityService is not null)
             {

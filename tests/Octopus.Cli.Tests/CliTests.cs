@@ -40,6 +40,22 @@ public sealed class CliTests
     }
 
     [Fact]
+    public async Task CliContext_registers_session_telemetry_service_for_headless_daemon()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-cli-telemetry-").FullName;
+        try
+        {
+            var opts = new CliGlobalOptions(Json: false, Quiet: false, DataDirectory: dir, ServerUrl: null, CommandArgs: []);
+            await using var ctx = CliContext.Build(opts);
+            Assert.NotNull(ctx.SessionTelemetry);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void Lock_guard_enforces_exclusivity_and_records_daemon_role()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-cli-lock-").FullName;

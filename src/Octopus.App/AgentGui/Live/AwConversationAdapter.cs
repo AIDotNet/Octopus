@@ -1293,36 +1293,8 @@ public class AwConversationAdapter : IDisposable
         picker.NotifySlashCommandsChanged();
     }
 
-    private void ApplyTelemetry(AcpTelemetryMessage telemetry)
-    {
-        if (telemetry.ContextSize is > 0 && telemetry.ContextUsed is >= 0)
-        {
-            var percent = Math.Clamp((double)telemetry.ContextUsed.Value / telemetry.ContextSize.Value * 100.0, 0.0, 100.0);
-            State.ContextUsedTokens = telemetry.ContextUsed.Value;
-            State.ContextWindowTokens = telemetry.ContextSize.Value;
-            State.ContextUsagePercent = percent;
-            State.ContextUsageLabel = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
-        }
-
-        State.SessionInputTokens = telemetry.InputTokens;
-        State.SessionOutputTokens = telemetry.OutputTokens;
-        State.SessionCacheReadTokens = telemetry.CachedTokens;
-        State.SessionTotalTokens = telemetry.TotalTokens;
-        State.SessionTurnCount = telemetry.TurnCount;
-        State.SessionToolCallCount = telemetry.ToolCalls;
-        if (telemetry.CostAmount is > 0)
-        {
-            State.SessionCostAmount = (double)telemetry.CostAmount.Value;
-            if (!string.IsNullOrWhiteSpace(telemetry.CostCurrency))
-            {
-                State.SessionCostCurrency = telemetry.CostCurrency;
-            }
-        }
-
-        AwRemoteTelemetry.Apply(State.Composer, telemetry);
-    }
+    private void ApplyTelemetry(AcpTelemetryMessage telemetry) =>
+        AwRemoteTelemetry.Apply(State, telemetry);
 
     private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

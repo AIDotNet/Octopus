@@ -243,6 +243,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private const int MaxRetainedEntries = 500;
     private const int MaxImageAttachmentBytes = 10 * 1024 * 1024;
     private const long TurnStreamingIntervalMs = 80;
+    private const long TelemetryStreamIntervalMs = 250;
 
     private readonly Project _project;
     private readonly ProjectItem _item;
@@ -282,6 +283,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private long _sessionGeneration;
     private CollabLaunchEvidence? _launchedEvidence;
     private long _lastTurnStreamTickMs;
+    private long _lastTelemetryStreamTickMs;
     private int _entrySeq;
     private int _blockSeq;
     private int _queueSeq;
@@ -988,6 +990,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         List<string> removedIds;
         AcpComposerMessage clearedComposer;
         bool hasSubscribers;
+        string? selectedModel;
 
         lock (_gate)
         {
@@ -999,6 +1002,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _activePrompt = null;
             _isTurnActive = false;
             _manualStopRequested = true;
+            _lastTelemetryStreamTickMs = 0;
 
             removedIds = [.. _entries.Select(static e => e.Id)];
             _entries.Clear();
@@ -1026,9 +1030,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _statusDetail = $"Starting {_definition.Name}...";
             _composer = BuildComposerLocked();
             clearedComposer = CloneComposer(_composer);
+            selectedModel = _selectedModelId ?? _composer.Model;
             hasSubscribers = _subscribers.Count > 0;
         }
 
+        _telemetry?.Remove(_item.Id);
+        _telemetry?.RegisterSession(_item.Id, _definition.Id, _definition.Name, selectedModel);
         ForgetSubagents();
         foreach (var p in permissions)
         {
@@ -1050,6 +1057,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         try { oldTurnCts?.Cancel(); } catch { }
         await DisposeDetachedSessionAsync(detached).ConfigureAwait(false);
 
+        AcpTelemetryMessage? resetTelemetry;
+        lock (_gate)
+        {
+            resetTelemetry = BuildTelemetryLocked();
+        }
+
         Broadcast(new AcpUpdateMessage
         {
             ItemId = _item.Id,
@@ -1061,6 +1074,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             QueuedCount = 0,
             QueuedPrompts = [],
             Tasks = [],
+            Telemetry = resetTelemetry,
         });
         ActivityChanged?.Invoke();
 
@@ -1494,7 +1508,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _activePrompt = prompt;
             _activeTurnWatch = Stopwatch.StartNew();
             _lastTurnStreamTickMs = 0;
-            selectedModel = _selectedModelId;
+            _lastTelemetryStreamTickMs = 0;
+            selectedModel = _selectedModelId ?? _composer.Model;
             if (!string.IsNullOrWhiteSpace(prompt.PermissionOverride))
             {
                 previousPermission = _permissionMode;
@@ -1556,8 +1571,15 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
 
         BeginSubagentTurn();
-        if (startUpdate is not null) Broadcast(startUpdate);
         _telemetry?.RecordTurnStart(_item.Id, _definition.Id, _definition.Name, selectedModel);
+        if (startUpdate is not null)
+        {
+            lock (_gate)
+            {
+                startUpdate.Telemetry = BuildTelemetryLocked();
+            }
+            Broadcast(startUpdate);
+        }
         TurnStarted?.Invoke(_item.Id, prompt.OperationId);
         ActivityChanged?.Invoke();
 
@@ -1648,23 +1670,29 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             nextState = _state;
         }
 
-        if (finishedSnapshot is not null)
-        {
-            Broadcast(new AcpUpdateMessage
-            {
-                ItemId = _item.Id,
-                Upserts = [finishedSnapshot],
-                State = nextState,
-                ErrorText = nextState == AcpStates.Error ? (_errorText ?? "") : null,
-            });
-        }
-        if (wasCancelled)
+        if (wasCancelled || (errorText is not null && turnUsage is null))
         {
             _telemetry?.RecordTurnCancelled(_item.Id);
         }
         else
         {
             _telemetry?.RecordTurnComplete(_item.Id, _definition.Id, _definition.Name, selectedModel, turnUsage, elapsedSeconds);
+        }
+        if (finishedSnapshot is not null)
+        {
+            AcpTelemetryMessage? finishedTelemetry;
+            lock (_gate)
+            {
+                finishedTelemetry = BuildTelemetryLocked();
+            }
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                Upserts = [finishedSnapshot],
+                State = nextState,
+                ErrorText = nextState == AcpStates.Error ? (_errorText ?? "") : null,
+                Telemetry = finishedTelemetry,
+            });
         }
         TurnFinished?.Invoke(_item.Id, prompt.OperationId, finalMarkdown, wasCancelled, errorText);
         ActivityChanged?.Invoke();
@@ -1801,10 +1829,21 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             case AcpCompactionEvent compactionEvt:
                 if (string.Equals(compactionEvt.Update.Status, "completed", StringComparison.OrdinalIgnoreCase))
                 {
+                    var postTokens = compactionEvt.Update.PostTokens ?? 0;
+                    long contextSize;
                     lock (_gate)
                     {
-                        _contextUsed = compactionEvt.Update.PostTokens ?? 0;
+                        _contextUsed = postTokens;
+                        contextSize = _contextSize;
                     }
+                    var existing = _telemetry?.Get(_item.Id);
+                    _telemetry?.RecordContextUsage(
+                        _item.Id,
+                        postTokens,
+                        contextSize > 0 ? contextSize : existing?.ContextSize ?? 0,
+                        existing?.CostAmount,
+                        existing?.CostCurrency);
+                    BroadcastTelemetry();
                 }
                 break;
 
@@ -1958,9 +1997,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         string? streamPreview = null;
         string? activeOpId = null;
         var hasTurnStreamingListener = !isReasoning && TurnStreaming is not null;
+        var recordTelemetry = false;
+        var includeTelemetry = false;
 
         lock (_gate)
         {
+            recordTelemetry = _isTurnActive && !evt.IsReplay;
             var entry = EnsureAssistantEntryLocked(out var createdEntry);
 
             if (isReasoning)
@@ -2041,11 +2083,34 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                         LegacyFallbackUpserts = [entrySnapshot],
                     };
                 }
+
+                if (recordTelemetry && _telemetry is not null)
+                {
+                    var nowTick = Environment.TickCount64;
+                    if (_lastTelemetryStreamTickMs == 0 || nowTick - _lastTelemetryStreamTickMs >= TelemetryStreamIntervalMs)
+                    {
+                        _lastTelemetryStreamTickMs = nowTick;
+                        includeTelemetry = true;
+                    }
+                }
             }
         }
 
-        _telemetry?.RecordStreamChunk(_item.Id, evt.Text, isReasoning);
-        if (update is not null) Broadcast(update);
+        if (recordTelemetry)
+        {
+            _telemetry?.RecordStreamChunk(_item.Id, evt.Text, isReasoning);
+        }
+        if (update is not null)
+        {
+            if (includeTelemetry)
+            {
+                lock (_gate)
+                {
+                    update.Telemetry = BuildTelemetryLocked();
+                }
+            }
+            Broadcast(update);
+        }
         if (streamPreview is not null)
         {
             TurnStreaming?.Invoke(_item.Id, activeOpId, streamPreview);
@@ -2098,9 +2163,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         string? activityOpId = null;
         string? activityKind = null;
         string? activityLabel = null;
+        var recordToolState = false;
 
         lock (_gate)
         {
+            recordToolState = _isTurnActive
+                && !evt.IsReplay
+                && !(toolUpdate.Status is null && (evt.IsToolCallUpdate || evt.IsTerminalOutput));
             var entry = EnsureAssistantEntryLocked(out _);
             entry.Tools ??= [];
             entry.Blocks ??= [];
@@ -2196,6 +2265,14 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 snapshot = CloneEntry(entry);
             }
+        }
+
+        if (recordToolState)
+        {
+            _telemetry?.RecordToolCallState(
+                _item.Id,
+                toolUpdate.ToolCallId,
+                isRunning: toolUpdate.Status is not ("completed" or "failed" or "cancelled" or "error"));
         }
 
         if (snapshot is not null)
