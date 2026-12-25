@@ -10,6 +10,7 @@ using Octopus.App.Appearance.Overlays;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Platform;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Terminals;
@@ -397,6 +398,7 @@ public sealed class DetachedSessionWindowHost : Component
             Decorations = decorations,
             Topmost = model.IsPinned || model.IsMiniCapsule,
             StartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            Icon = AwAppIconLoader.LoadWindowIcon(),
         });
 
         var resolvedThemeService = themeService
@@ -441,6 +443,7 @@ public sealed class DetachedSessionWindowHost : Component
         else
         {
             ArcTheme.Attach(Root);
+            AwThemeService.ApplyGlobalScrollbarStyle(Root);
         }
     }
 

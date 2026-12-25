@@ -876,7 +876,7 @@
     <unit id="SettingsRemoteAddressesHint"><segment><source>Type one of these on the other device.</source></segment></unit>
     <unit id="SettingsRemoteNotListening"><segment><source>Not listening</source></segment></unit>
     <unit id="SettingsRemoteListenFailed"><segment><source>Could not listen on port {0}: {1}</source></segment></unit>
-    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window quits Octopus, and other devices can then no longer connect. To keep it running, turn on "Keep in the tray when the window is closed" in General.</source></segment></unit>
+    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window may quit Octopus, and other devices can then no longer connect. To keep it running, enable the tray icon and set "When closing the window" to "Minimize to tray" in General.</source></segment></unit>
     <unit id="SettingsRemotePairing"><segment><source>Pair a new device</source></segment></unit>
     <unit id="SettingsRemotePairingHint"><segment><source>For five minutes, a device may ask to be paired. Compare the number it shows with the one here before you allow it.</source></segment></unit>
     <unit id="SettingsRemotePairingStart"><segment><source>Start pairing</source></segment></unit>

@@ -1,5 +1,7 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
 using Octopus.App.Appearance;
 using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
@@ -233,5 +235,81 @@ public sealed class ThemeSystemTests
         var darkReduced = theme.BuildCurrentCssVariables()["--octopus-theme-input-background"];
         Assert.True(Color.TryParse(darkReduced, out var darkColor));
         Assert.True(darkColor.R < 0.35f, $"Expected dark input background under reduceTransparency, got {darkReduced}");
+    }
+
+    [Fact]
+    public void Global_scrollbar_uses_overlay_mode_and_theme_aware_translucent_colors()
+    {
+        using var session = AwTestApp.Fresh();
+        var scrollRef = new Ref<Element>();
+        var node = new Div
+        {
+            Ref = scrollRef,
+            Style = "width: 240px; height: 120px; overflow-y: auto;",
+            Children =
+            {
+                new Div { Style = "height: 600px;" },
+            },
+        };
+
+        using var mounted = session.MountNode(node, new Size(400, 300));
+        var pipeline = Assert.IsType<RenderPipeline>(mounted.Root.Pipeline);
+
+        // Simulate Windows/Linux classic default before attaching the theme service.
+        pipeline.ScrollbarStyle = ScrollbarStyle.Classic;
+        session.ThemeService.Attach(mounted.Root);
+        Assert.Equal(ScrollbarStyle.Overlay, pipeline.ScrollbarStyle);
+
+        // Dark mode: inherited scrollbar-color resolves to translucent light thumb + transparent track.
+        session.ThemeService.SetTheme("dark");
+        session.PumpFrames(2);
+        var darkStyle = scrollRef.Current!.ComputedStyle!;
+        Assert.False(darkStyle.ScrollbarColor.IsAuto);
+        var darkThumb = darkStyle.ResolveColor(darkStyle.ScrollbarColor.Thumb);
+        var darkTrack = darkStyle.ResolveColor(darkStyle.ScrollbarColor.Track);
+        Assert.True(darkThumb.R > 0.8f && darkThumb.G > 0.8f && darkThumb.B > 0.8f, $"Expected light thumb in dark mode, got {darkThumb}");
+        Assert.InRange(darkThumb.A, 0.15f, 0.4f);
+        Assert.Equal(0f, darkTrack.A, 0.01f);
+
+        // Light mode: inherited scrollbar-color resolves to translucent dark thumb + transparent track.
+        session.ThemeService.SetTheme("light");
+        session.PumpFrames(2);
+        var lightStyle = scrollRef.Current!.ComputedStyle!;
+        Assert.False(lightStyle.ScrollbarColor.IsAuto);
+        var lightThumb = lightStyle.ResolveColor(lightStyle.ScrollbarColor.Thumb);
+        var lightTrack = lightStyle.ResolveColor(lightStyle.ScrollbarColor.Track);
+        Assert.True(lightThumb.R < 0.25f && lightThumb.G < 0.25f && lightThumb.B < 0.25f, $"Expected dark thumb in light mode, got {lightThumb}");
+        Assert.InRange(lightThumb.A, 0.15f, 0.4f);
+        Assert.Equal(0f, lightTrack.A, 0.01f);
+
+        // Plugin workbench keys override the scrollbar tokens when provided.
+        var customPlugin = new ComposedTheme(
+            ThemeAppearance.Dark,
+            Accent: null,
+            Corners: 0.5,
+            Density: ThemeDensity.Compact,
+            FontScale: 1.0,
+            Colors: new Dictionary<string, string>(),
+            Controls: new Dictionary<string, IReadOnlyDictionary<string, string>>(),
+            Terminal: null,
+            Syntax: new Dictionary<string, string>(),
+            App: new Dictionary<string, string>(),
+            UiFont: null,
+            MonoFont: null,
+            Problems: [],
+            ExplicitCorners: null,
+            Workbench: new Dictionary<string, string>
+            {
+                ["scrollbarSlider.background"] = "#38BDF866",
+                ["scrollbar.background"] = "#10182040",
+            },
+            Chrome: null);
+
+        session.ThemeService.SetPluginComposedThemes(null, customPlugin);
+        session.ThemeService.SetTheme("dark");
+        session.PumpFrames(2);
+        var pluginVars = session.ThemeService.BuildCurrentCssVariables();
+        Assert.Equal("#38BDF866", pluginVars["--octopus-theme-scrollbar-thumb"]);
+        Assert.Equal("#10182040", pluginVars["--octopus-theme-scrollbar-track"]);
     }
 }

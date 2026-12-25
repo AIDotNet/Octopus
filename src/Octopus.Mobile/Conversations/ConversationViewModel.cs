@@ -35,6 +35,13 @@ public sealed record ComposerModelRowViewModel(
     public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
 }
 
+/// <summary>One selectable agent tab inside the unified mobile composer settings sheet.</summary>
+public sealed record ComposerAgentTabViewModel(
+    string Id,
+    string Name,
+    bool IsRunning,
+    bool IsSelected);
+
 /// <summary>One uploaded image or file staged in the mobile composer before sending.</summary>
 public sealed record ConversationAttachmentItem(string Name, string RemotePath, bool IsImage)
 {
@@ -220,16 +227,35 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Selected index for the collaboration/permission mode <c>arcm:Segmented</c>.</summary>
     [ObservableProperty] public partial int SelectedModeIndex { get; set; } = -1;
 
+    /// <summary>Agent currently previewed inside the composer settings sheet (defaults to the active agent).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPreviewingOtherAgent), nameof(PreviewingAgentName), nameof(SwitchToPreviewAgentLabel), nameof(ShowEffortAndModeInSheet), nameof(HasViewingModels), nameof(ShowModelSearch))]
+    public partial string? ViewingAgentId { get; set; }
+
+    /// <summary>True while an in-session agent switch request is in flight.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SwitchToPreviewAgentLabel))]
+    public partial bool IsSwitchingAgent { get; private set; }
+
     private IReadOnlyList<string> _effortStepLabels = [];
 
+    private readonly BatchObservableCollection<ComposerAgentTabViewModel> _switchableAgentTabs = [];
     private readonly BatchObservableCollection<ComposerModelRowViewModel> _filteredModelItems = [];
+
+    /// <summary>Selectable agents displayed at the top of the unified composer settings sheet.</summary>
+    public ObservableCollection<ComposerAgentTabViewModel> SwitchableAgentTabs => _switchableAgentTabs;
 
     /// <summary>Filtered models displayed inside the unified composer settings sheet.</summary>
     public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems => _filteredModelItems;
 
     partial void OnIsComposerSettingsOpenChanged(bool value)
     {
-        if (value) RebuildFilteredModels();
+        if (value)
+        {
+            ViewingAgentId = EffectiveAgentId;
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
     }
 
     partial void OnModelSearchQueryChanged(string value)
@@ -362,9 +388,48 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedDetails;
     public string QueuedText => HasQueued ? string.Format(Text(MobileLangResourceKind.ConversationQueued), QueuedCount) : "";
-    public bool ShowComposerTopRow => Composer.HasChoices;
-    public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, Session.AgentId);
-    public string CompactModelLabel => FormatCompactModelName(Composer.HasModels ? Composer.ModelLabel : (Composer.HasModes ? Composer.ModeLabel : Composer.EffortLabel));
+    public string? EffectiveAgentId => !string.IsNullOrWhiteSpace(_conversation?.AgentId) ? _conversation.AgentId : Session.AgentId;
+    public string EffectiveAgentName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_conversation?.AgentName)) return _conversation.AgentName;
+            if (!string.IsNullOrWhiteSpace(EffectiveAgentId))
+            {
+                var found = Session.Project.Host.Agents.FirstOrDefault(a => string.Equals(a.Id, EffectiveAgentId, StringComparison.OrdinalIgnoreCase));
+                if (found is not null) return found.Name;
+                return EffectiveAgentId!;
+            }
+            return "";
+        }
+    }
+    public bool CanSwitchAgent => _conversation?.SupportsAgentSwitch == true && ResolveAvailableSwitchableAgents().Count > 1;
+    public bool IsPreviewingOtherAgent =>
+        CanSwitchAgent
+        && !string.IsNullOrWhiteSpace(ViewingAgentId)
+        && !string.Equals(ViewingAgentId, EffectiveAgentId, StringComparison.OrdinalIgnoreCase);
+    public string PreviewingAgentName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ViewingAgentId)) return EffectiveAgentName;
+            var match = ResolveAvailableSwitchableAgents().FirstOrDefault(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase));
+            return match?.Name ?? ViewingAgentId!;
+        }
+    }
+    public string SwitchToPreviewAgentLabel => IsSwitchingAgent
+        ? MobileLangResources.Format(MobileLangResourceKind.ConversationSwitchingAgent, PreviewingAgentName)
+        : MobileLangResources.Format(MobileLangResourceKind.ConversationSwitchAgentAction, PreviewingAgentName);
+    public bool ShowEffortAndModeInSheet => !IsPreviewingOtherAgent;
+    public bool HasViewingModels => ResolveViewingModels().Count > 0;
+    public bool ShowComposerTopRow => Composer.HasChoices || CanSwitchAgent;
+    public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, EffectiveAgentId);
+    public string CompactModelLabel => FormatCompactModelName(
+        Composer.HasModels
+            ? Composer.ModelLabel
+            : (CanSwitchAgent && !string.IsNullOrWhiteSpace(EffectiveAgentName)
+                ? EffectiveAgentName
+                : (Composer.HasModes ? Composer.ModeLabel : Composer.EffortLabel)));
     public string CompactEffortLabel => Composer.HasEfforts ? Composer.EffortLabel : "";
     public bool HasCompactEffortLabel => Composer.HasModels && !string.IsNullOrEmpty(CompactEffortLabel);
     public bool HasActiveModeBadge => Composer.HasModes && Composer.Modes.Count > 1
@@ -377,7 +442,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(Composer.ModeLabel)
         ? Text(MobileLangResourceKind.ConversationMode)
         : $"{Text(MobileLangResourceKind.ConversationMode)}: {Composer.ModeLabel}";
-    public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
+    public bool ShowInlineModelTrigger => (Composer.HasChoices || CanSwitchAgent) && !Voice.IsVoiceMode;
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
     /// <summary>Native follow-up prompt suggestion offered by the host agent (e.g. Codex, Claude Code), when any.</summary>
@@ -397,7 +462,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string EffectiveComposerPlaceholder => ShowPromptSuggestion
         ? PromptSuggestion!
         : Text(MobileLangResourceKind.ConversationPlaceholder);
-    public bool ShowModelSearch => Composer.Models.Count > 5;
+    public bool ShowModelSearch => ResolveViewingModels().Count > 5;
     public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
     public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
     public string EffortSliderHint
@@ -1373,17 +1438,77 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OpenComposerSettings()
     {
         ModelSearchQuery = "";
+        ViewingAgentId = EffectiveAgentId;
         SyncComposerSheetState();
-        if (!IsComposerSettingsOpen) IsComposerSettingsOpen = true;
-        else RebuildFilteredModels();
+        if (!IsComposerSettingsOpen)
+        {
+            IsComposerSettingsOpen = true;
+        }
+        else
+        {
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectAgentTabAsync(ComposerAgentTabViewModel? tab)
+    {
+        if (tab is null || IsSwitchingAgent) return;
+        ViewingAgentId = tab.Id;
+        ModelSearchQuery = "";
+        RebuildAgentTabs();
+        RebuildFilteredModels();
+        OnPropertyChanged(nameof(HasViewingModels));
+        OnPropertyChanged(nameof(ShowModelSearch));
+        if (IsPreviewingOtherAgent && !HasViewingModels)
+        {
+            await SwitchAgentCoreAsync(tab.Id, targetModelId: null);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SwitchToViewingAgentAsync()
+    {
+        if (!IsPreviewingOtherAgent || IsSwitchingAgent || string.IsNullOrWhiteSpace(ViewingAgentId)) return;
+        await SwitchAgentCoreAsync(ViewingAgentId!, targetModelId: null);
     }
 
     [RelayCommand]
     private async Task SelectModelRowAsync(ComposerModelRowViewModel? row)
     {
-        if (row is null) return;
+        if (row is null || IsSwitchingAgent) return;
+        if (IsPreviewingOtherAgent && !string.IsNullOrWhiteSpace(ViewingAgentId))
+        {
+            await SwitchAgentCoreAsync(ViewingAgentId!, row.Id);
+            return;
+        }
         await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Model, row.Id));
         SyncComposerSheetState();
+    }
+
+    private async Task SwitchAgentCoreAsync(string targetAgentId, string? targetModelId)
+    {
+        if (_conversation is null || !_conversation.SupportsAgentSwitch || string.IsNullOrWhiteSpace(targetAgentId)) return;
+        IsSwitchingAgent = true;
+        try
+        {
+            await _conversation.SwitchAgentAsync(targetAgentId, targetModelId, carryContext: true, _lifetime.Token);
+            ViewingAgentId = targetAgentId;
+            IsComposerSettingsOpen = false;
+            SyncComposerSheetState();
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            IsSwitchingAgent = false;
+        }
     }
 
     [RelayCommand]
@@ -1556,6 +1681,11 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnConversationChanged(object? sender, PropertyChangedEventArgs e)
     {
         NotifyState();
+        if (e.PropertyName is nameof(RemoteConversation.AgentId) or nameof(RemoteConversation.AgentName))
+        {
+            if (!IsComposerSettingsOpen) ViewingAgentId = EffectiveAgentId;
+            SyncComposerSheetState();
+        }
         if (e.PropertyName is nameof(RemoteConversation.State) or nameof(RemoteConversation.ErrorText))
         {
             TimelineChanged?.Invoke();
@@ -1798,7 +1928,19 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             _syncingComposerSheet = false;
         }
 
-        if (IsComposerSettingsOpen) RebuildFilteredModels();
+        if (IsComposerSettingsOpen)
+        {
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
+        OnPropertyChanged(nameof(EffectiveAgentId));
+        OnPropertyChanged(nameof(EffectiveAgentName));
+        OnPropertyChanged(nameof(CanSwitchAgent));
+        OnPropertyChanged(nameof(IsPreviewingOtherAgent));
+        OnPropertyChanged(nameof(PreviewingAgentName));
+        OnPropertyChanged(nameof(SwitchToPreviewAgentLabel));
+        OnPropertyChanged(nameof(ShowEffortAndModeInSheet));
+        OnPropertyChanged(nameof(HasViewingModels));
         OnPropertyChanged(nameof(ShowComposerTopRow));
         OnPropertyChanged(nameof(SelectedModelIconKey));
         OnPropertyChanged(nameof(CompactModelLabel));
@@ -1816,12 +1958,110 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(EffortSliderHint));
     }
 
+    private IReadOnlyList<ConversationSwitchableAgent> ResolveAvailableSwitchableAgents()
+    {
+        if (_conversation?.SupportsAgentSwitch != true) return [];
+        var currentId = EffectiveAgentId;
+        if (Composer.SwitchableAgents.Count > 0)
+        {
+            List<ConversationSwitchableAgent> list = [.. Composer.SwitchableAgents];
+            if (!string.IsNullOrWhiteSpace(currentId)
+                && !list.Any(a => string.Equals(a.Id, currentId, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Insert(0, new ConversationSwitchableAgent(
+                    Id: currentId!,
+                    Name: string.IsNullOrWhiteSpace(EffectiveAgentName) ? currentId! : EffectiveAgentName,
+                    Subtitle: null,
+                    IsCurrent: true,
+                    Models: Composer.Models,
+                    Efforts: Composer.Efforts));
+            }
+            return list;
+        }
+
+        // Fallback to host's ACP-capable agent catalog when host supports acp.switchAgent without snapshot SwitchableAgents.
+        List<ConversationSwitchableAgent> fromHost = [];
+        foreach (var agent in Session.Project.Host.Agents)
+        {
+            if (!agent.SupportsAcp) continue;
+            var isCurrent = string.Equals(agent.Id, currentId, StringComparison.OrdinalIgnoreCase);
+            List<ConversationOption> models = [];
+            HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+            foreach (var modelId in agent.Models)
+            {
+                if (!string.IsNullOrWhiteSpace(modelId) && seen.Add(modelId))
+                {
+                    models.Add(new ConversationOption(modelId, modelId));
+                }
+            }
+            if (agent.Providers is not null)
+            {
+                foreach (var provider in agent.Providers)
+                {
+                    foreach (var providerModel in provider.Models)
+                    {
+                        if (!string.IsNullOrWhiteSpace(providerModel.Id) && seen.Add(providerModel.Id))
+                        {
+                            var label = string.IsNullOrWhiteSpace(providerModel.Label) ? providerModel.Id : providerModel.Label;
+                            models.Add(new ConversationOption(providerModel.Id, label, provider.Name));
+                        }
+                    }
+                }
+            }
+            fromHost.Add(new ConversationSwitchableAgent(
+                Id: agent.Id,
+                Name: agent.Name,
+                Subtitle: null,
+                IsCurrent: isCurrent,
+                Models: isCurrent && Composer.Models.Count > 0 ? Composer.Models : models,
+                Efforts: isCurrent && Composer.Efforts.Count > 0
+                    ? Composer.Efforts
+                    : [.. agent.Efforts.Select(static e => new ConversationOption(e, e))]));
+        }
+        return fromHost;
+    }
+
+    private IReadOnlyList<ConversationOption> ResolveViewingModels()
+    {
+        if (!IsPreviewingOtherAgent) return Composer.Models;
+        var match = ResolveAvailableSwitchableAgents()
+            .FirstOrDefault(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase));
+        return match?.Models ?? [];
+    }
+
+    private void RebuildAgentTabs()
+    {
+        var agents = ResolveAvailableSwitchableAgents();
+        if (agents.Count <= 1)
+        {
+            if (_switchableAgentTabs.Count > 0) _switchableAgentTabs.Clear();
+            return;
+        }
+
+        var runningId = EffectiveAgentId;
+        var selectedId = !string.IsNullOrWhiteSpace(ViewingAgentId)
+            && agents.Any(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase))
+            ? ViewingAgentId
+            : runningId;
+        List<ComposerAgentTabViewModel> tabs = [with(capacity: agents.Count)];
+        foreach (var agent in agents)
+        {
+            var isRunning = string.Equals(agent.Id, runningId, StringComparison.OrdinalIgnoreCase);
+            var isSelected = string.Equals(agent.Id, selectedId, StringComparison.OrdinalIgnoreCase);
+            tabs.Add(new ComposerAgentTabViewModel(agent.Id, agent.Name, isRunning, isSelected));
+        }
+        _switchableAgentTabs.ReplaceAll(tabs);
+    }
+
     private void RebuildFilteredModels()
     {
         var query = ModelSearchQuery.Trim();
-        var currentId = Composer.Model ?? Composer.Models.FirstOrDefault()?.Id;
-        List<ComposerModelRowViewModel> next = [with(capacity: Composer.Models.Count)];
-        foreach (var option in Composer.Models)
+        var models = ResolveViewingModels();
+        var previewingOther = IsPreviewingOtherAgent;
+        var modelAgentId = previewingOther ? ViewingAgentId : EffectiveAgentId;
+        var currentId = previewingOther ? null : (Composer.Model ?? Composer.Models.FirstOrDefault()?.Id);
+        List<ComposerModelRowViewModel> next = [with(capacity: models.Count)];
+        foreach (var option in models)
         {
             if (query.Length > 0
                 && !option.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -1830,13 +2070,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             {
                 continue;
             }
-            var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, Session.AgentId);
+            var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, modelAgentId);
             next.Add(new ComposerModelRowViewModel(
                 option.Id,
                 option.Label,
                 option.Detail,
                 iconKey,
-                string.Equals(option.Id, currentId, StringComparison.Ordinal)));
+                !previewingOther && string.Equals(option.Id, currentId, StringComparison.Ordinal)));
         }
         _filteredModelItems.ReplaceAll(next);
     }

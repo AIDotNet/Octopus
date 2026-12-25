@@ -1697,5 +1697,9 @@
     <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source></segment></unit>
     <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source></segment></unit>
     <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source></segment></unit>
+    <unit id="ConversationAgent"><segment><source>Agent</source></segment></unit>
+    <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source></segment></unit>
+    <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source></segment></unit>
+    <unit id="ConversationAgentRunningBadge"><segment><source>Current</source></segment></unit>
   </file>
 </xliff>

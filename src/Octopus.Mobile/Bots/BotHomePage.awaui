@@ -45,8 +45,8 @@
                                 {
                                     <OctopusLaunchLoader EmblemCenterY="68" ShowChatSkeleton="false" Name="SetupHeroOrbital" />
                                 }
-                                <div class="p octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 37px 0 0;">
-                                    <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                <div class="p fill octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 37px 0 0;">
+                                    <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 48px; height: 48px; object-fit: contain;" />
                                 </div>
                             </div>
                             <div class="v" style="align-self: center; gap: 6px;">
@@ -140,8 +140,8 @@
                             {
                                 <OctopusLaunchLoader EmblemCenterY="88" ShowChatSkeleton="true" Name="LaunchLoaderCanvas" />
                             }
-                            <div class="p octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 57px 0 0;">
-                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                            <div class="p fill octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 57px 0 0;">
+                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 48px; height: 48px; object-fit: contain;" />
                             </div>
                             <div class="v" style="justify-self: center; align-self: start; margin: 174px 24px 0; gap: 4px;">
                                 <text data-name="InitialLoadingTitle" class="t" style="align-self: center; font-size: 16px; font-weight: 700; text-align: center;">@L(MobileLangResourceKind.BotHomeLoadingTitle)</text>
@@ -152,8 +152,8 @@
                     @* Layer 0c: Clean fallback when Cloud is disabled and no paired hosts/bots exist yet *@
                     <div data-name="EmptyNoBotView" class="@(Vm.ShowEmptyNoBotCard ? "" : "hidden") p scroll-y">
                         <div class="v" style="align-self: center; max-width: 360px; margin: 96px 20px 36px; gap: 16px;">
-                            <div class="p octoLogoTile" style="align-self: center; width: 68px; height: 68px; border-radius: 20px;">
-                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                            <div class="p fill octoLogoTile" style="align-self: center; width: 68px; height: 68px; border-radius: 20px;">
+                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 54px; height: 54px; object-fit: contain;" />
                             </div>
                             <text class="t" style="align-self: center; font-size: var(--arc-type-xl); font-weight: 700; text-align: center;">@L(MobileLangResourceKind.BotHomeNoBotTitle)</text>
                             <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.BotHomeNoBotSubtitle)</text>
@@ -684,8 +684,8 @@
                                 <div class="p" style="align-self: center; width: 52px; height: 52px;">
                                     @if (Vm.ActiveBotUsesAppLogo)
                                     {
-                                        <div class="p botAvatarHalo octoLogoTile" style="justify-self: center; align-self: center;">
-                                            <img src="@MobileAssets.Logo" data-name="HeaderOctopusLogo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                        <div class="p fill botAvatarHalo octoLogoTile" style="justify-self: center; align-self: center;">
+                                            <img src="@MobileAssets.Logo" data-name="HeaderOctopusLogo" style="justify-self: center; align-self: center; width: 38px; height: 38px; object-fit: contain;" />
                                         </div>
                                     }
                                     @if (!Vm.ActiveBotUsesAppLogo)

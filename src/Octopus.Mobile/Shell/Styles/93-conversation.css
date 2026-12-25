@@ -497,6 +497,50 @@ span.voiceFaint {
     border-radius: 18px;
     padding: 12px 14px 10px;
 }
+.aw-stepped-slider {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    touch-action: none;
+}
+.aw-stepped-slider-surface {
+    display: block;
+    width: 100%;
+    height: 28px;
+    outline: none;
+    touch-action: none;
+}
+.aw-stepped-slider-labels {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 0 1px;
+}
+.agentSheetChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 7px 12px;
+    min-height: 36px;
+    align-items: center;
+}
+.agentSheetChip:active {
+    opacity: 0.78;
+}
+.agentSheetChip.selected {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+}
+.agentRunningDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--arc-success);
+}
 .effortActiveBadge {
     background: var(--arc-accent-subtle);
     border-radius: var(--arc-radius-pill);

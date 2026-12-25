@@ -42,6 +42,7 @@ public sealed class AwOnboardingBackdrop : Component
     private float _elapsed;
     private float _lastSimElapsed;
     private int _paintVersion;
+    private bool _startingCycle;
 
     public AwOnboardingBackdrop()
     {
@@ -155,7 +156,7 @@ public sealed class AwOnboardingBackdrop : Component
     }
 
     private bool NeedsAnimation() =>
-        IsMounted && IsWelcomeMode && !ReduceMotion && !AwThemeEffectsState.Current.IsReduceMotionEnabled;
+        IsMounted && IsWelcomeMode && !ReduceMotion && !AwThemeEffectsState.IsReduceMotionActive(Root);
 
     private void SyncMotion()
     {
@@ -173,12 +174,22 @@ public sealed class AwOnboardingBackdrop : Component
 
     private void StartNextCycle()
     {
-        if (!NeedsAnimation())
+        if (!NeedsAnimation() || _startingCycle)
         {
             return;
         }
 
-        ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 24f, 24f, StartNextCycle);
+        // MotionEngine.StartTween invokes onComplete synchronously when the host prefers reduced motion
+        // (or when a tween degenerates to zero delta), so guard against synchronous self-recursion.
+        _startingCycle = true;
+        try
+        {
+            ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 24f, 24f, StartNextCycle);
+        }
+        finally
+        {
+            _startingCycle = false;
+        }
     }
 
     private void ClearTrails()

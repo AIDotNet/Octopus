@@ -1756,4 +1756,9 @@ public enum MobileLangResourceKind
     ConversationPeerReplyFrom,
     ConversationPeerNotice,
     ConversationPeerOpenSession,
+    // Mid-session agent switching inside the composer sheet.
+    ConversationAgent,
+    ConversationSwitchAgentAction,
+    ConversationSwitchingAgent,
+    ConversationAgentRunningBadge,
 }

@@ -166,6 +166,12 @@
         <None Include="BuiltinPlugins/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <!-- Built-in plugin authoring Skill bundle for offline fallback & atomic overwrite installation. -->
         <None Include="BuiltinSkills/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <!-- Windows toast notification IconUri needs a standalone icon file beside Octopus.exe. -->
+        <None Include="Assets/Icon/octopus.ico"
+              Link="octopus.ico"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest"
+              Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
     </ItemGroup>
 
     <Target Name="CopySignalForwarder" AfterTargets="Build">

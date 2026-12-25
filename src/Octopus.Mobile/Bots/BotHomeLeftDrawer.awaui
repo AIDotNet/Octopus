@@ -68,8 +68,8 @@
                                     <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 32px; height: 32px;">
                                         @if (botHomeDrawerItem.UsesAppLogo)
                                         {
-                                            <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px;">
-                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                            <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px;">
+                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 22px; height: 22px; object-fit: contain;" />
                                             </div>
                                         }
                                         @if (!botHomeDrawerItem.UsesAppLogo)

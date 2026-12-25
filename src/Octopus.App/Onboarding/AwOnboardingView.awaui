@@ -1238,7 +1238,7 @@
 
     private bool IsDarkThemeActive => EffectiveThemeService?.IsDark ?? (ArcThemeManager.Current.Appearance == ArcAppearance.Dark);
 
-    private bool IsMotionReduced => ReduceMotion || AwThemeEffectsState.Current.IsReduceMotionEnabled;
+    private bool IsMotionReduced => ReduceMotion || AwThemeEffectsState.IsReduceMotionActive(Root);
 
     private MorphLoaderStatus AgentScanLoaderStatus => IsScanningAgents
         ? MorphLoaderStatus.Loading

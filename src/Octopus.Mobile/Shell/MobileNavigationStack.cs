@@ -1,6 +1,7 @@
 using AwA.Arc;
 using AwA.Arc.Gestures;
 using AwA.Arc.Motion;
+using AwAUI;
 using AwAUI.UI;
 using Octopus.Mobile.Diagnostics;
 using Component = AwAUI.UI.Component;
@@ -44,8 +45,12 @@ public sealed partial class MobileNavigationStack : Component
     private readonly Ref<Element> _host = new();
     private readonly Ref<Element> _dim = new();
     private readonly MotionValue _x = new();
-    private readonly PanGestureRecognizer _pan = new() { Axis = PanAxis.X, MaxDistance = (float)DragThreshold };
-    private Element? _panTarget;
+    private long? _swipePointer;
+    private Point _swipeStart;
+    private double _swipeLastX;
+    private long _swipeLastTime;
+    private double _swipeVelocity;
+    private bool _swipeActive;
     private Transition _transition;
     private Layer? _under;
     private Layer? _sliding;
@@ -57,13 +62,6 @@ public sealed partial class MobileNavigationStack : Component
     public MobileNavigationStack()
     {
         _x.OnUpdate = _ => Apply();
-        _pan.Started += e =>
-        {
-            if (CanStartSwipeAt(e.Position.X - e.Total.X - HostLeft)) BeginPeek();
-        };
-        _pan.Changed += e => MovePeek(e.Total.X);
-        _pan.Ended += e => EndPeek(e.Velocity.X);
-        _pan.Cancelled += _ => EndPeek(0.0);
     }
 
     /// <summary>Android and HarmonyOS have a back gesture of their own at both edges; the app must not have a second one.</summary>
@@ -197,8 +195,7 @@ public sealed partial class MobileNavigationStack : Component
     {
         Settle();
         _x.Stop();
-        _panTarget?.RemoveGestureRecognizer(_pan);
-        _panTarget = null;
+        ResetSwipeState();
         base.OnUnmount();
     }
 
@@ -207,7 +204,6 @@ public sealed partial class MobileNavigationStack : Component
         // A new object each time: without a dependency that changes, an effect runs after the first build only.
         UseEffect(() =>
         {
-            AttachGesture();
             StartPush();
             return null;
         }, new object());
@@ -222,7 +218,16 @@ public sealed partial class MobileNavigationStack : Component
             Ref = _dim,
             Class = _transition == Transition.None ? "nav-dim" : "nav-dim shown",
         });
-        return new Div { Class = "nav-stack", Ref = _host, Children = layers };
+        return new Div
+        {
+            Class = "nav-stack",
+            Ref = _host,
+            OnPointerDownCapture = OnHostPointerDown,
+            OnPointerMoveCapture = OnHostPointerMove,
+            OnPointerUpCapture = OnHostPointerUp,
+            OnPointerCancel = OnHostPointerCancel,
+            Children = layers,
+        };
     }
 
     private Div BuildLayer(Layer layer)
@@ -254,12 +259,69 @@ public sealed partial class MobileNavigationStack : Component
 
     private void ClearFocusedInput() => Root?.FocusManager.ClearFocus();
 
-    private void AttachGesture()
+    // Only touches starting in the left edge strip (when swipe-back is allowed) participate, so horizontal drags
+    // inside sliders, cards, and bottom sheets never have their pointer capture stolen by the navigation stack.
+    private void OnHostPointerDown(PointerEvent e)
     {
-        if (ReferenceEquals(_panTarget, _host.Current)) return;
-        _panTarget?.RemoveGestureRecognizer(_pan);
-        _panTarget = _host.Current;
-        _panTarget?.AddGestureRecognizer(_pan);
+        if (_swipePointer is not null || !e.IsPrimary) return;
+        if (!CanStartSwipeAt(e.Position.X - HostLeft)) return;
+        _swipePointer = e.PointerId;
+        _swipeStart = e.Position;
+        _swipeLastX = e.Position.X;
+        _swipeLastTime = Environment.TickCount64;
+        _swipeVelocity = 0;
+        _swipeActive = false;
+    }
+
+    private void OnHostPointerMove(PointerEvent e)
+    {
+        if (_swipePointer != e.PointerId) return;
+        var dx = e.Position.X - _swipeStart.X;
+        var dy = e.Position.Y - _swipeStart.Y;
+        if (!_swipeActive)
+        {
+            if ((dx * dx) + (dy * dy) <= DragThreshold * DragThreshold) return;
+            if (dx <= 0 || Math.Abs(dy) > Math.Abs(dx) || !CanStartSwipeAt(_swipeStart.X - HostLeft))
+            {
+                _swipePointer = null;
+                return;
+            }
+            _swipeActive = true;
+            _host.Current?.SetPointerCapture(e.PointerId);
+            BeginPeek();
+        }
+
+        var now = Environment.TickCount64;
+        if (now > _swipeLastTime) _swipeVelocity = (e.Position.X - _swipeLastX) * 1000.0 / (now - _swipeLastTime);
+        _swipeLastX = e.Position.X;
+        _swipeLastTime = now;
+        MovePeek(dx);
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void OnHostPointerUp(PointerEvent e) => FinishSwipe(e, cancelled: false);
+
+    private void OnHostPointerCancel(PointerEvent e) => FinishSwipe(e, cancelled: true);
+
+    private void FinishSwipe(PointerEvent e, bool cancelled)
+    {
+        if (_swipePointer != e.PointerId) return;
+        var wasActive = _swipeActive;
+        var velocity = cancelled ? 0.0 : _swipeVelocity;
+        ResetSwipeState();
+        if (!wasActive) return;
+        _host.Current?.ReleasePointerCapture(e.PointerId);
+        EndPeek(velocity);
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void ResetSwipeState()
+    {
+        _swipePointer = null;
+        _swipeActive = false;
+        _swipeVelocity = 0;
     }
 
     // The new page's first build and layout are the most expensive frame; the slide starts in the one after, or it

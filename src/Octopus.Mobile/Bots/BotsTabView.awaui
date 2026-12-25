@@ -59,8 +59,8 @@
                                 @* Single Bot: App Logo *@
                                 @if (botUnifiedListItem.UsesAppLogo)
                                 {
-                                    <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px;">
-                                        <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                    <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px;">
+                                        <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 34px; height: 34px; object-fit: contain;" />
                                     </div>
                                 }
                                 @* Single Bot: Colored Initial *@

@@ -61,6 +61,9 @@ public static class OctopusThemeStyles
             --octopus-traffic-yellow: #FEBC2E;
             --octopus-traffic-green: #28C840;
             --octopus-brand-accent-gradient: linear-gradient(135deg, #FF7A38 0%, #FF9F43 100%);
+            --octopus-scrollbar-thumb: #0F172A3D;
+            --octopus-scrollbar-track: transparent;
+            scrollbar-color: var(--octopus-theme-scrollbar-thumb, var(--octopus-scrollbar-thumb)) var(--octopus-theme-scrollbar-track, var(--octopus-scrollbar-track));
         }
 
         [data-arc-theme="dark"] {
@@ -111,6 +114,9 @@ public static class OctopusThemeStyles
             --octopus-traffic-yellow: #FEBC2E;
             --octopus-traffic-green: #28C840;
             --octopus-brand-accent-gradient: linear-gradient(135deg, #FF7A38 0%, #FF9F43 100%);
+            --octopus-scrollbar-thumb: #FFFFFF3D;
+            --octopus-scrollbar-track: transparent;
+            scrollbar-color: var(--octopus-theme-scrollbar-thumb, var(--octopus-scrollbar-thumb)) var(--octopus-theme-scrollbar-track, var(--octopus-scrollbar-track));
         }
 
         .octopus-shell {

@@ -10,8 +10,8 @@
         <AssemblyName>Octopus.Mobile.iOS</AssemblyName>
         <ApplicationId>com.aidotnet.octopus.mobile</ApplicationId>
         <ApplicationTitle>Octopus</ApplicationTitle>
-        <ApplicationVersion>13</ApplicationVersion>
-        <ApplicationDisplayVersion>1.0.6</ApplicationDisplayVersion>
+        <ApplicationVersion>21</ApplicationVersion>
+        <ApplicationDisplayVersion>2.0.0</ApplicationDisplayVersion>
         <AppleAppManifest>Info.plist</AppleAppManifest>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator'))">AppleSignIn.entitlements</CodesignEntitlements>
@@ -72,10 +72,16 @@
     </Target>
 
     <Target Name="EmbedIosLiveActivityAppex"
-            AfterTargets="_CopyAppExtensionsToBundle"
+            AfterTargets="_CopyAppExtensionsToBundle;_DetectSigningIdentity"
             BeforeTargets="_CodesignAppBundle"
             Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(AppBundleDir)' != '' And Exists('$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex')">
+        <PropertyGroup>
+            <IosLiveActivitySignScript>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'Octopus.Mobile.iOS', 'LiveActivity', 'sign-live-activity.sh'))</IosLiveActivitySignScript>
+            <IosLiveActivityCodesignKey Condition="'$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator')) And '$(_CodeSigningKey)' != ''">$(_CodeSigningKey)</IosLiveActivityCodesignKey>
+            <IosLiveActivityCodesignKey Condition="'$(IosLiveActivityCodesignKey)' == '' And '$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator'))">$(CodesignKey)</IosLiveActivityCodesignKey>
+        </PropertyGroup>
         <MakeDir Directories="$(AppBundleDir)/PlugIns" />
         <Exec Command="rm -rf &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot; &amp;&amp; cp -R &quot;$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex&quot; &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot;" />
+        <Exec Command="bash &quot;$(IosLiveActivitySignScript)&quot; &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot; &quot;$(ApplicationDisplayVersion)&quot; &quot;$(ApplicationVersion)&quot; &quot;$(IosLiveActivityCodesignKey)&quot; &quot;$(IosLiveActivityCodesignProvision)&quot;" />
     </Target>
 </Project>

@@ -2010,6 +2010,32 @@ public sealed record ConversationSlashCommand(string Name, string Description, s
     public string DisplayName => InsertToken;
 }
 
+/// <summary>One ACP-capable agent offered by the host for mid-session switching inside a conversation.</summary>
+public sealed record ConversationSwitchableAgent(
+    string Id,
+    string Name,
+    string? Subtitle,
+    bool IsCurrent,
+    IReadOnlyList<ConversationOption> Models,
+    IReadOnlyList<ConversationOption> Efforts)
+{
+    public bool Equals(ConversationSwitchableAgent? other) =>
+        other is not null
+        && string.Equals(Id, other.Id, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Name, other.Name, StringComparison.Ordinal)
+        && string.Equals(Subtitle, other.Subtitle, StringComparison.Ordinal)
+        && IsCurrent == other.IsCurrent
+        && Models.SequenceEqual(other.Models)
+        && Efforts.SequenceEqual(other.Efforts);
+
+    public override int GetHashCode() => HashCode.Combine(
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Id),
+        Name,
+        IsCurrent,
+        Models.Count,
+        Efforts.Count);
+}
+
 /// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
 public sealed partial class ConversationComposer : ObservableObject
 {
@@ -2037,13 +2063,17 @@ public sealed partial class ConversationComposer : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPromptSuggestion))]
     public partial string? PromptSuggestion { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSwitchableAgents), nameof(HasChoices))]
+    public partial IReadOnlyList<ConversationSwitchableAgent> SwitchableAgents { get; set; } = [];
 
     public bool HasModels => Models.Count > 0;
     public bool HasModes => Modes.Count > 0;
     public bool HasEfforts => Efforts.Count > 0;
     public bool HasCommands => Commands.Count > 0;
     public bool HasPromptSuggestion => !string.IsNullOrEmpty(PromptSuggestion);
-    public bool HasChoices => HasModels || HasModes || HasEfforts;
+    public bool HasSwitchableAgents => SwitchableAgents.Count > 1;
+    public bool HasChoices => HasModels || HasModes || HasEfforts || HasSwitchableAgents;
     public string ModelLabel => LabelOf(Models, Model);
     public string ModeLabel => LabelOf(Modes, Mode);
     public string EffortLabel => LabelOf(Efforts, Effort);

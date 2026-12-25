@@ -24,8 +24,8 @@
             <div class="p" style="align-self: center; width: 90px; height: 90px; margin: -24px 0 0;">
                 @if (Vm.UsesAppLogo)
                 {
-                    <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px;">
-                        <img src="@MobileAssets.Logo" data-name="SettingsOctopusLogo" style="justify-self: center; align-self: center; margin: 6px; object-fit: contain;" />
+                    <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px;">
+                        <img src="@MobileAssets.Logo" data-name="SettingsOctopusLogo" style="justify-self: center; align-self: center; width: 62px; height: 62px; object-fit: contain;" />
                     </div>
                 }
                 @if (!Vm.UsesAppLogo)
@@ -376,8 +376,8 @@
                                     <div class="p" style="align-self: center; width: 34px; height: 34px;">
                                         @if (Vm.UsesAppLogo)
                                         {
-                                            <div class="p" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 10px; background: #fff3e6;">
-                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; margin: 4px; object-fit: contain;" />
+                                            <div class="p fill" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 10px; background: #fff3e6;">
+                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 24px; height: 24px; object-fit: contain;" />
                                             </div>
                                         }
                                         @if (!Vm.UsesAppLogo)

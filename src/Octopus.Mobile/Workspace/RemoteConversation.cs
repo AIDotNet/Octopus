@@ -15,6 +15,7 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
     protected RemoteConversation(RemoteSession session)
     {
         Session = session;
+        AgentId = session.AgentId;
         Timeline = new ConversationTimeline(this);
     }
 
@@ -37,6 +38,8 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
     [ObservableProperty] public partial string? StatusDetail { get; internal set; }
     /// <summary>Why it failed, while <see cref="State"/> is <see cref="ConversationState.Error"/>.</summary>
     [ObservableProperty] public partial string? ErrorText { get; internal set; }
+    /// <summary>The active agent's catalog id (updated when the host switches agents mid-session).</summary>
+    [ObservableProperty] public partial string? AgentId { get; internal set; }
     /// <summary>The agent's name.</summary>
     [ObservableProperty] public partial string AgentName { get; internal set; } = "";
     /// <summary>Older entries were left out: they are on the computer.</summary>
@@ -78,6 +81,17 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
 
     /// <summary>Chooses another model, mode or effort.</summary>
     public abstract Task SetOptionAsync(ConversationOptionKind kind, string value, CancellationToken cancellationToken = default);
+
+    /// <summary>True when the host supports switching the active agent mid-session (<c>acp.switchAgent</c>).</summary>
+    public virtual bool SupportsAgentSwitch => false;
+
+    /// <summary>Switches the active agent inside this conversation, optionally starting with a specific model.</summary>
+    public virtual Task SwitchAgentAsync(
+        string targetAgentId,
+        string? targetModelId = null,
+        bool carryContext = true,
+        CancellationToken cancellationToken = default) =>
+        throw new IOException("Agent switching is not supported.");
 
     /// <summary>Manages queued follow-up prompts (send now, move up/down, remove, or clear).</summary>
     public virtual Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) => Task.CompletedTask;

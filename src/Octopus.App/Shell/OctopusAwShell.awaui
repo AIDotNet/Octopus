@@ -1650,7 +1650,7 @@
 
     public void SelectBot(string botId) => HandleSelectBot(botId);
 
-    private bool IsSettingsOpen => Runtime?.IsSettingsOpen ?? LocalSettingsOpen;
+    public bool IsSettingsOpen => Runtime?.IsSettingsOpen ?? LocalSettingsOpen;
 
     private bool IsSidebarCollapsed => EffectiveSidebarState.IsSidebarCollapsed;
 
@@ -3450,6 +3450,11 @@
             || Runtime?.PluginHost?.WorkbenchModule is not null
             || Runtime?.PlatformServices is not null)
         {
+            var isHeadless = IsHeadlessPlatform(Runtime?.PlatformServices.Platform)
+                || HostWindow?.GetType().Name.Contains("Headless", StringComparison.OrdinalIgnoreCase) == true;
+            var systemNotifications = !isHeadless && Octopus.App.Composition.AwAppHost.IsInitialized
+                ? Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Platform.ISystemNotificationService>()
+                : null;
             _attentionNotifier = new AwAgentAttentionNotifier(
                 toasts: toasts,
                 activity: activityService,
@@ -3457,6 +3462,7 @@
                 bots: Runtime?.BotBridge?.BotService,
                 settings: EffectiveSettings,
                 platformServices: Runtime?.PlatformServices,
+                systemNotifications: systemNotifications,
                 pluginWorkbenchApi: Runtime?.PluginHost?.WorkbenchModule,
                 resolvePluginHost: id => Runtime?.PluginHost?.Manager.Find(id),
                 isWindowFocused: () => (ChromeController.Window ?? HostWindow) is { IsActive: true, IsVisible: true },
@@ -3480,6 +3486,7 @@
             else
             {
                 ArcTheme.Attach(Root);
+                AwThemeService.ApplyGlobalScrollbarStyle(Root);
             }
         }
 
@@ -4258,17 +4265,45 @@
         PhysicalKey physicalKey,
         string? key,
         KeyModifiers modifiers,
-        bool? useMacConventions = null) =>
-        AwShellKeyboardDispatcher.Dispatch(
+        bool? useMacConventions = null)
+    {
+        var overrides = EffectiveSettings?.Current.ShortcutOverrides;
+        if (EffectiveDialogs.IsOpen)
+        {
+            var command = AwShellKeyboardDispatcher.ResolveCommand(
+                physicalKey,
+                key,
+                modifiers,
+                overrides,
+                useMacConventions);
+            if (command == AwShellShortcutCommand.Escape || IsEscapeKey(physicalKey, key))
+            {
+                EffectiveDialogs.Cancel();
+                BumpRender();
+                return true;
+            }
+
+            return false;
+        }
+
+        return AwShellKeyboardDispatcher.Dispatch(
             physicalKey,
             key,
             modifiers,
             CreateShortcutActions(),
-            EffectiveSettings?.Current.ShortcutOverrides,
+            overrides,
             useMacConventions);
+    }
 
     public bool TryDismissTopmostOverlay()
     {
+        if (EffectiveDialogs.IsOpen)
+        {
+            EffectiveDialogs.Cancel();
+            BumpRender();
+            return true;
+        }
+
         if (IsExternalImportOpen)
         {
             CloseExternalImport();
@@ -4344,25 +4379,45 @@
     private void HandlePreviewKeyDown(global::AwAUI.UI.KeyEvent e)
     {
         _promptScheduler?.NotifyUserInput();
-        if (_isUnmounted || e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
+        if (_isUnmounted || e.DefaultPrevented || e.IsPropagationStopped)
         {
             return;
         }
 
         var overrides = EffectiveSettings?.Current.ShortcutOverrides;
         var command = AwShellKeyboardDispatcher.ResolveCommand(e, overrides);
-        if (command == AwShellShortcutCommand.None)
+        if (EffectiveDialogs.IsOpen)
         {
-            if (!EffectiveDialogs.IsOpen)
+            if (command == AwShellShortcutCommand.Escape || IsEscapeKey(e))
             {
-                _ = Runtime?.PluginHost?.Keybindings.TryHandleKeyDown(e);
+                if (!IsInsideModalDialogHost(e.Target))
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    EffectiveDialogs.Cancel();
+                    BumpRender();
+                }
+
+                return;
+            }
+
+            if (command != AwShellShortcutCommand.None && !IsInsideModalDialogHost(e.Target))
+            {
+                e.PreventDefault();
+                e.StopPropagation();
             }
 
             return;
         }
 
-        if (EffectiveDialogs.IsOpen)
+        if (IsShortcutRecorderFocused(e.Target))
         {
+            return;
+        }
+
+        if (command == AwShellShortcutCommand.None)
+        {
+            _ = Runtime?.PluginHost?.Keybindings.TryHandleKeyDown(e);
             return;
         }
 
@@ -4393,16 +4448,60 @@
     private void HandleShellKeyDown(global::AwAUI.UI.KeyEvent e)
     {
         _promptScheduler?.NotifyUserInput();
-        if (e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
+        if (e.DefaultPrevented || e.IsPropagationStopped)
         {
             return;
         }
 
-        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), EffectiveSettings?.Current.ShortcutOverrides);
-        if (!e.DefaultPrevented && !EffectiveDialogs.IsOpen)
+        var overrides = EffectiveSettings?.Current.ShortcutOverrides;
+        if (EffectiveDialogs.IsOpen)
+        {
+            if (AwShellKeyboardDispatcher.ResolveCommand(e, overrides) == AwShellShortcutCommand.Escape
+                || IsEscapeKey(e))
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                EffectiveDialogs.Cancel();
+                BumpRender();
+            }
+
+            return;
+        }
+
+        if (IsShortcutRecorderFocused(e.Target))
+        {
+            return;
+        }
+
+        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), overrides);
+        if (!e.DefaultPrevented)
         {
             _ = Runtime?.PluginHost?.Keybindings.TryHandleKeyDown(e);
         }
+    }
+
+    private static bool IsEscapeKey(global::AwAUI.UI.KeyEvent e) =>
+        IsEscapeKey(e.PhysicalKey, e.Key);
+
+    private static bool IsEscapeKey(PhysicalKey physicalKey, string? key) =>
+        physicalKey == PhysicalKey.Escape || string.Equals(key, "Escape", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInsideModalDialogHost(global::AwAUI.UI.Element? target)
+    {
+        var current = target;
+        while (current is not null)
+        {
+            var slot = current.GetAttribute("data-slot");
+            if (string.Equals(slot, "modal-dialog-host", StringComparison.Ordinal)
+                || string.Equals(slot, "modal-dialog-card", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            current = current.Parent;
+        }
+
+        return false;
     }
 
     private static bool IsShortcutRecorderFocused(global::AwAUI.UI.Element? target)

@@ -9,6 +9,7 @@ using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Runtime;
 using Octopus.Storage;
 using Xunit;
@@ -313,6 +314,77 @@ public sealed class AgentAttentionNotifierTests
         fixture.Signal("prompt-submit", "{}");
         fixture.Signal("stop", """{"hook_event_name":"Stop","background_tasks":[]}""");
         Assert.Single(fixture.Toasts.Items);
+    }
+
+    [Fact]
+    public void Platform_system_notification_service_sends_and_activates_when_unfocused()
+    {
+        using var session = AwTestApp.Fresh();
+        HostDispatcher.Configure(null);
+
+        var projects = new ProjectService(new JsonProjectStore(session.Paths), new PathComparer(!OperatingSystem.IsLinux()), session.Settings);
+        var project = projects.AddProject(session.Paths.Root, "Demo");
+        var item = new ProjectItem
+        {
+            Id = "agent-sys-1",
+            Kind = ProjectItemKind.Agent,
+            Title = "Build Fix",
+            AgentId = "claude",
+            Surface = AgentSurface.Gui,
+        };
+        projects.AddItem(project, item, activate: true);
+
+        using var activity = new ItemActivityService(projects, new AgentCatalog(session.Paths));
+        using var toasts = new AwToastService();
+        var sysNotif = new RecordingSystemNotificationService();
+        var navigated = new List<(string ProjectId, string ItemId)>();
+        var broughtToFront = 0;
+
+        using var notifier = new AwAgentAttentionNotifier(
+            toasts: toasts,
+            activity: activity,
+            projects: projects,
+            settings: session.Settings,
+            platformServices: session.PlatformServices,
+            systemNotifications: sysNotif,
+            isWindowFocused: static () => false,
+            onNavigateToItem: (pid, iid) => navigated.Add((pid, iid)),
+            onBringWindowToFront: () => broughtToFront++,
+            dispatchUi: static action => action());
+        notifier.Start();
+
+        Assert.Equal(1, sysNotif.InitializeCount);
+
+        activity.ReportStatus(item.Id, ItemActivity.Working);
+        activity.ReportStatus(item.Id, ItemActivity.Waiting);
+        Assert.Single(sysNotif.Sent);
+        Assert.Equal("Demo", sysNotif.Sent[0].Title);
+        Assert.Equal($"item\n{project.Id}\n{item.Id}", sysNotif.Sent[0].ActionId);
+
+        activity.ReportStatus(item.Id, ItemActivity.Working);
+        activity.ReportStatus(item.Id, ItemActivity.Idle);
+        Assert.Equal(2, sysNotif.Sent.Count);
+
+        sysNotif.SimulateActivate(sysNotif.Sent[1].ActionId);
+        Assert.Single(navigated);
+        Assert.Equal((project.Id, item.Id), navigated[0]);
+        Assert.Equal(1, broughtToFront);
+    }
+
+    private sealed class RecordingSystemNotificationService : ISystemNotificationService
+    {
+        public int InitializeCount { get; private set; }
+
+        public List<(string Title, string Body, bool PlaySound, string? ActionId)> Sent { get; } = [];
+
+        public event EventHandler<string?>? Activated;
+
+        public void Initialize() => InitializeCount++;
+
+        public void Send(string title, string body, bool playSound = true, string? actionId = null) =>
+            Sent.Add((title, body, playSound, actionId));
+
+        public void SimulateActivate(string? actionId) => Activated?.Invoke(this, actionId);
     }
 
     private static StubAcpTransport PromptThatSpawnsTask() => new()

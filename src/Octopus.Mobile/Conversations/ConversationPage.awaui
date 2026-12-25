@@ -874,13 +874,41 @@
                 </div>
             </MSheet>
         }
-        @* Unified Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet *@
+        @* Unified Agent + Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet *@
         @if (Once(Vm.IsComposerSettingsOpen, "ComposerSettingsSheet"))
         {
             <MSheet Name="ComposerSettingsSheet" Open="@Vm.IsComposerSettingsOpen" OpenChanged="@(open => Vm.IsComposerSettingsOpen = open)" Title="@L(MobileLangResourceKind.ConversationModel)" MaxHeightFraction="0.82">
                 <div class="v" style="margin: 4px 16px 24px; gap: 14px;">
+                    @* Mid-session Agent switcher strip (when the host offers multiple ACP-capable agents) *@
+                    @if (Vm.CanSwitchAgent)
+                    {
+                        <div class="v" style="gap: 8px;">
+                            <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationAgent)</text>
+                            <div data-name="AgentSheetStrip" class="scroll-x">
+                                <div class="h" style="gap: 6px;">
+                                    @foreach (var agentTab in Watch(Vm.SwitchableAgentTabs))
+                                    {
+                                        <Tap @key="agentTab.Id" Name="@($"AgentTab_{agentTab.Id}")" Class="agentSheetChip @(agentTab.IsSelected ? "selected" : "") @(agentTab.IsRunning ? "running" : "")" OnClick="@Run(Vm.SelectAgentTabCommand, agentTab)" Disabled="@(Vm.IsSwitchingAgent || Off(Vm.SelectAgentTabCommand, agentTab))">
+                                            <div class="h" style="align-self: center; gap: 6px;">
+                                                <div class="mark" style="align-self: center;"><AgentIcon AgentId="@agentTab.Id" AgentName="@agentTab.Name" Size="15" /></div>
+                                                <text class="t" style="align-self: center; font-size: 13px; font-weight: @(agentTab.IsSelected ? "600" : "500");">@agentTab.Name</text>
+                                                @if (agentTab.IsRunning)
+                                                {
+                                                    <div class="p agentRunningDot" style="align-self: center;"></div>
+                                                }
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            </div>
+                            @if (Vm.IsPreviewingOtherAgent)
+                            {
+                                <MButton Text="@Vm.SwitchToPreviewAgentLabel" Variant="MVariant.Tinted" Name="SwitchAgentNowButton" OnClick="@Run(Vm.SwitchToViewingAgentCommand)" Disabled="@(Vm.IsSwitchingAgent || Off(Vm.SwitchToViewingAgentCommand))" />
+                            }
+                        </div>
+                    }
                     @* Shared desktop stepped pill Reasoning Effort slider (with Max afterburner) *@
-                    @if (composer.HasEfforts)
+                    @if (Vm.ShowEffortAndModeInSheet && composer.HasEfforts)
                     {
                         <div data-name="EffortSliderCard" class="p effortSliderCard">
                             <div class="v" style="gap: 10px;">
@@ -896,7 +924,7 @@
                         </div>
                     }
                     @* Collaboration / permission mode switcher (wrapping pill chips so all labels stay untruncated) *@
-                    @if (composer.HasModes)
+                    @if (Vm.ShowEffortAndModeInSheet && composer.HasModes)
                     {
                         <div class="v" style="gap: 6px;">
                             <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationMode)</text>
@@ -911,7 +939,7 @@
                         </div>
                     }
                     @* Searchable model picker list *@
-                    @if (composer.HasModels)
+                    @if (Vm.HasViewingModels)
                     {
                         <div class="v" style="gap: 8px;">
                             @if (Vm.ShowModelSearch)

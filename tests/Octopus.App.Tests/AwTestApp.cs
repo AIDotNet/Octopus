@@ -227,7 +227,7 @@ public sealed class AwTestSession : IDisposable
     }
 
     /// <summary>Mounts an arbitrary AwAUI <see cref="Node"/> on a <see cref="HeadlessWindow"/> with ArcTheme attached.</summary>
-    public AwMountedNodeHandle MountNode(Node node, Size? size = null)
+    public AwMountedNodeHandle MountNode(Node node, Size? size = null, Action<UIHost>? beforeMount = null)
     {
         ArgumentNullException.ThrowIfNull(node);
         var window = (HeadlessWindow)Platform.CreateWindow(new WindowOptions
@@ -238,6 +238,7 @@ public sealed class AwTestSession : IDisposable
         var host = new UIHost(window, Renderer, TextEngine, Platform.Dispatcher, Platform.HeadlessSettings);
         host.Root.UseArcFonts();
         ThemeService.Attach(host.Root);
+        beforeMount?.Invoke(host);
         host.Mount(node);
         window.Show();
         host.RequestFrame();

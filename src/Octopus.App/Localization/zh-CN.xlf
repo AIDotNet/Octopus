@@ -876,7 +876,7 @@
     <unit id="SettingsRemoteAddressesHint"><segment><source>Type one of these on the other device.</source><target state="translated">在另一台设备上输入其中一个。</target></segment></unit>
     <unit id="SettingsRemoteNotListening"><segment><source>Not listening</source><target state="translated">没有监听</target></segment></unit>
     <unit id="SettingsRemoteListenFailed"><segment><source>Could not listen on port {0}: {1}</source><target state="translated">无法监听端口 {0}：{1}</target></segment></unit>
-    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window quits Octopus, and other devices can then no longer connect. To keep it running, turn on "Keep in the tray when the window is closed" in General.</source><target state="translated">关闭窗口会退出 Octopus，其他设备就连不上了。要保持运行，在“通用”里打开“关闭窗口时保留在托盘”。</target></segment></unit>
+    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window may quit Octopus, and other devices can then no longer connect. To keep it running, enable the tray icon and set "When closing the window" to "Minimize to tray" in General.</source><target state="translated">关闭窗口可能会退出 Octopus，其他设备将无法连接。要保持后台运行，请在“通用”里开启“显示托盘图标”并将“关闭窗口时”设为“最小化到托盘”。</target></segment></unit>
     <unit id="SettingsRemotePairing"><segment><source>Pair a new device</source><target state="translated">配对新设备</target></segment></unit>
     <unit id="SettingsRemotePairingHint"><segment><source>For five minutes, a device may ask to be paired. Compare the number it shows with the one here before you allow it.</source><target state="translated">在五分钟内，设备可以请求配对。允许之前，核对它显示的数字和这里的是否相同。</target></segment></unit>
     <unit id="SettingsRemotePairingStart"><segment><source>Start pairing</source><target state="translated">开始配对</target></segment></unit>

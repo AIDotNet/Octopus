@@ -47,6 +47,8 @@ public sealed partial class DemoWorkspace
         private readonly List<AcpEntryMessage> _entries;
         private readonly AcpComposerMessage _composer;
         private readonly List<(string Id, string Text, List<string>? Attachments)> _queued = [];
+        private string _agentId;
+        private string _agentName;
         private long _sequence;
         private int _nextId = 1;
         private int _nextQueuedId = 1;
@@ -58,20 +60,12 @@ public sealed partial class DemoWorkspace
             _workspace = workspace;
             var bot = session.Project.Host.Bots.FirstOrDefault(b => ReferenceEquals(b.BackingProject, session.Project));
             var isClaude = string.Equals(session.AgentId, "claude", StringComparison.OrdinalIgnoreCase);
+            _agentId = isClaude ? "claude" : (string.IsNullOrWhiteSpace(session.AgentId) ? "codex" : session.AgentId!);
+            _agentName = isClaude ? "Claude Code" : "Codex";
             var defaultModel = !string.IsNullOrWhiteSpace(bot?.DefaultModelId)
                 ? bot.DefaultModelId!
                 : (isClaude ? Octopus.Remote.Relay.CloudDefaultBotConfigInfo.DefaultModel : "gpt-6");
-            List<AcpOptionMessage> models = isClaude
-                ? [
-                    new() { Id = "deepseek-v4.1-flash", Label = "deepseek-v4.1-flash" },
-                    new() { Id = "claude-sonnet-4-6", Label = "Claude Sonnet 4.6" },
-                    new() { Id = "claude-opus-4-6", Label = "Claude Opus 4.6" },
-                  ]
-                : [new() { Id = "gpt-6", Label = "GPT-6" }, new() { Id = "gpt-6-mini", Label = "GPT-6 mini" }];
-            if (!models.Any(m => string.Equals(m.Id, defaultModel, StringComparison.OrdinalIgnoreCase)))
-            {
-                models.Insert(0, new() { Id = defaultModel, Label = defaultModel });
-            }
+            var models = DemoModelsFor(_agentId, defaultModel);
             var defaultMode = bot is not null && session.Title != "接口文档整理" ? "full" : "ask";
             _composer = new AcpComposerMessage
             {
@@ -79,7 +73,7 @@ public sealed partial class DemoWorkspace
                 Model = defaultModel,
                 Modes = [new() { Id = "ask", Label = "询问权限" }, new() { Id = "auto-edit", Label = "自动编辑" }, new() { Id = "full", Label = "完全放开" }],
                 Mode = defaultMode,
-                Efforts = [new() { Id = "low", Label = "低" }, new() { Id = "medium", Label = "中" }, new() { Id = "high", Label = "高" }],
+                Efforts = DemoEffortsFor(_agentId),
                 Effort = "high",
                 Commands =
                 [
@@ -96,12 +90,56 @@ public sealed partial class DemoWorkspace
                 ItemId = session.Id,
                 Sequence = _sequence,
                 State = _state,
-                AgentName = "Codex",
+                AgentId = _agentId,
+                AgentName = _agentName,
                 Entries = [.. _entries],
                 HasEarlier = _entries.Count > 0,
                 Composer = _composer,
+                SwitchableAgents = BuildDemoSwitchableAgents(),
             });
             ShowActivity();
+        }
+
+        private static List<AcpOptionMessage> DemoModelsFor(string agentId, string? ensureModel = null)
+        {
+            List<AcpOptionMessage> models = string.Equals(agentId, "claude", StringComparison.OrdinalIgnoreCase)
+                ? [
+                    new() { Id = "deepseek-v4.1-flash", Label = "deepseek-v4.1-flash" },
+                    new() { Id = "claude-sonnet-4-6", Label = "Claude Sonnet 4.6" },
+                    new() { Id = "claude-opus-4-6", Label = "Claude Opus 4.6" },
+                  ]
+                : [
+                    new() { Id = "gpt-6", Label = "GPT-6" },
+                    new() { Id = "gpt-6-mini", Label = "GPT-6 mini" },
+                  ];
+            if (!string.IsNullOrWhiteSpace(ensureModel) && !models.Any(m => string.Equals(m.Id, ensureModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                models.Insert(0, new() { Id = ensureModel, Label = ensureModel });
+            }
+            return models;
+        }
+
+        private static List<AcpOptionMessage> DemoEffortsFor(string agentId) =>
+            string.Equals(agentId, "claude", StringComparison.OrdinalIgnoreCase)
+                ? [new() { Id = "low", Label = "低" }, new() { Id = "medium", Label = "中" }, new() { Id = "high", Label = "高" }, new() { Id = "max", Label = "最大" }]
+                : [new() { Id = "low", Label = "低" }, new() { Id = "medium", Label = "中" }, new() { Id = "high", Label = "高" }];
+
+        private List<AcpSwitchableAgentMessage> BuildDemoSwitchableAgents()
+        {
+            static AcpSwitchableAgentMessage Make(string id, string name, bool isCurrent) => new()
+            {
+                Id = id,
+                Name = name,
+                IsCurrent = isCurrent,
+                Models = [.. DemoModelsFor(id).Select(static m => new AcpSwitchableModelMessage { Id = m.Id, Label = m.Label })],
+                Efforts = [.. DemoEffortsFor(id).Select(static e => new AcpSwitchableEffortMessage { Id = e.Id, Label = e.Label })],
+            };
+
+            return
+            [
+                Make("claude", "Claude Code", string.Equals(_agentId, "claude", StringComparison.OrdinalIgnoreCase)),
+                Make("codex", "Codex", string.Equals(_agentId, "codex", StringComparison.OrdinalIgnoreCase)),
+            ];
         }
 
         /// <summary>The prompts sent, in order, for tests.</summary>
@@ -274,6 +312,50 @@ public sealed partial class DemoWorkspace
             {
                 _entries.Add(reply);
                 Send(new AcpUpdateMessage { Upserts = [reply], State = AcpStates.Ready });
+            });
+            return Task.CompletedTask;
+        }
+
+        public override bool SupportsAgentSwitch => true;
+
+        public override Task SwitchAgentAsync(
+            string targetAgentId,
+            string? targetModelId = null,
+            bool carryContext = true,
+            CancellationToken cancellationToken = default)
+        {
+            var prevName = _agentName;
+            var prevId = _agentId;
+            _agentId = targetAgentId.Trim();
+            _agentName = string.Equals(_agentId, "claude", StringComparison.OrdinalIgnoreCase)
+                ? "Claude Code"
+                : string.Equals(_agentId, "codex", StringComparison.OrdinalIgnoreCase)
+                    ? "Codex"
+                    : _agentId;
+            var models = DemoModelsFor(_agentId, targetModelId);
+            _composer.Models = models;
+            _composer.Model = !string.IsNullOrWhiteSpace(targetModelId) ? targetModelId : models.FirstOrDefault()?.Id;
+            _composer.Efforts = DemoEffortsFor(_agentId);
+            _composer.Effort = _composer.Efforts.LastOrDefault()?.Id;
+            var divider = new AcpEntryMessage
+            {
+                Id = "sw" + _nextId++,
+                Kind = AcpEntryKinds.AgentSwitch,
+                AgentSwitch = new AcpAgentSwitchMessage
+                {
+                    FromAgentId = prevId,
+                    FromAgentName = prevName,
+                    ToAgentId = _agentId,
+                    ToAgentName = _agentName,
+                    Status = "completed",
+                },
+            };
+            _entries.Add(divider);
+            Send(new AcpUpdateMessage
+            {
+                Upserts = [divider],
+                Composer = _composer,
+                SwitchableAgents = BuildDemoSwitchableAgents(),
             });
             return Task.CompletedTask;
         }
@@ -489,6 +571,26 @@ public sealed partial class DemoWorkspace
                 Commands = composer.Commands is null ? null : [.. composer.Commands],
                 PromptSuggestion = composer.PromptSuggestion,
             } : null,
+            SwitchableAgents = update.SwitchableAgents?.Select(static a => new AcpSwitchableAgentMessage
+            {
+                Id = a.Id,
+                Name = a.Name,
+                Subtitle = a.Subtitle,
+                IsCurrent = a.IsCurrent,
+                WasInSession = a.WasInSession,
+                Models = a.Models?.Select(static m => new AcpSwitchableModelMessage
+                {
+                    Id = m.Id,
+                    Label = m.Label,
+                    Note = m.Note,
+                    ProviderName = m.ProviderName,
+                }).ToList(),
+                Efforts = a.Efforts?.Select(static e => new AcpSwitchableEffortMessage
+                {
+                    Id = e.Id,
+                    Label = e.Label,
+                }).ToList(),
+            }).ToList(),
         };
 
         private static AcpEntryMessage Copy(AcpEntryMessage entry) => new()
@@ -532,6 +634,18 @@ public sealed partial class DemoWorkspace
                 Fields = question.Fields,
                 IsResolved = question.IsResolved,
                 ResolvedSummary = question.ResolvedSummary,
+            } : null,
+            AgentSwitch = entry.AgentSwitch is { } sw ? new AcpAgentSwitchMessage
+            {
+                FromAgentId = sw.FromAgentId,
+                FromAgentName = sw.FromAgentName,
+                ToAgentId = sw.ToAgentId,
+                ToAgentName = sw.ToAgentName,
+                Status = sw.Status,
+                TurnCount = sw.TurnCount,
+                ChangedFileCount = sw.ChangedFileCount,
+                IsDelta = sw.IsDelta,
+                ErrorMessage = sw.ErrorMessage,
             } : null,
         };
 

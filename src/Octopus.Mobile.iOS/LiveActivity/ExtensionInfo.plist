@@ -9,8 +9,8 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>OctopusLiveActivity</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleShortVersionString</key><string>1.0.6</string>
-  <key>CFBundleVersion</key><string>13</string>
+  <key>CFBundleShortVersionString</key><string>2.0.0</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>MinimumOSVersion</key><string>16.2</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>DTPlatformName</key><string>iphoneos</string>

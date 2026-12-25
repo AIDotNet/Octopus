@@ -52,6 +52,7 @@ public sealed class AwAgentOrbitShowcase : Component
     private float _elapsed;
     private float _auraOpacity = 0.85f;
     private bool _pointerInside;
+    private bool _startingCycle;
     private string _selectedId = "claude";
 
     public AwAgentOrbitShowcase()
@@ -137,7 +138,7 @@ public sealed class AwAgentOrbitShowcase : Component
     }
 
     private bool NeedsAnimation() =>
-        IsMounted && !_pointerInside && !ReduceMotion && !AwThemeEffectsState.Current.IsReduceMotionEnabled;
+        IsMounted && !_pointerInside && !ReduceMotion && !AwThemeEffectsState.IsReduceMotionActive(Root);
 
     private void SyncMotion()
     {
@@ -155,17 +156,27 @@ public sealed class AwAgentOrbitShowcase : Component
 
     private void StartNextCycle()
     {
-        if (!NeedsAnimation())
+        if (!NeedsAnimation() || _startingCycle)
         {
             return;
         }
 
-        ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 20f, 20f, StartNextCycle);
+        // MotionEngine.StartTween invokes onComplete synchronously when the host prefers reduced motion
+        // (or when a tween degenerates to zero delta), so guard against synchronous self-recursion.
+        _startingCycle = true;
+        try
+        {
+            ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 20f, 20f, StartNextCycle);
+        }
+        finally
+        {
+            _startingCycle = false;
+        }
     }
 
     protected override Node Build()
     {
-        var reduceMotion = ReduceMotion || AwThemeEffectsState.Current.IsReduceMotionEnabled;
+        var reduceMotion = ReduceMotion || AwThemeEffectsState.IsReduceMotionActive(Root);
         var elapsed = (double)_elapsed;
         var centerBobY = reduceMotion ? 0.0 : Math.Sin(elapsed * 1.4) * 4.0;
         _auraOpacity = reduceMotion ? 0.85f : (float)(0.78 + Math.Sin(elapsed * 1.1) * 0.18);

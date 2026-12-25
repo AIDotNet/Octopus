@@ -455,6 +455,26 @@ internal sealed partial class RemoteWorkspace
         public override Task SetOptionAsync(ConversationOptionKind kind, string value, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.SetConversationOptionAsync(Session.Id, ConversationTimeline.KindOf(kind), value, cancellationToken));
 
+        public override bool SupportsAgentSwitch => Client?.SupportsAcpSwitchAgent == true;
+
+        public override async Task SwitchAgentAsync(
+            string targetAgentId,
+            string? targetModelId = null,
+            bool carryContext = true,
+            CancellationToken cancellationToken = default)
+        {
+            if (!SupportsAgentSwitch) throw new IOException("Agent switching is not supported on this host.");
+            await workspace.WithClientAsync(Host, client => client.SwitchConversationAgentAsync(
+                Session.Id,
+                targetAgentId,
+                carryContext,
+                AcpSwitchAgentActions.Switch,
+                cancellationToken,
+                targetModelId: string.IsNullOrWhiteSpace(targetModelId) ? null : targetModelId)).ConfigureAwait(false);
+            // Reattach to pick up the switched agent's fresh snapshot (headless/cloud hosts close and relaunch on attach).
+            workspace.ReattachSoon(this, reconnect: true);
+        }
+
         public override Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.ManageQueueAsync(Session.Id, action, promptId, cancellationToken));
 

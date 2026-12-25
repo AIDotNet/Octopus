@@ -1697,5 +1697,9 @@
     <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source><target state="translated">协作回复，来自</target></segment></unit>
     <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source><target state="translated">协作更新</target></segment></unit>
     <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source><target state="translated">打开该会话</target></segment></unit>
+    <unit id="ConversationAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source><target state="translated">切换到 {0}</target></segment></unit>
+    <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source><target state="translated">正在切换到 {0}…</target></segment></unit>
+    <unit id="ConversationAgentRunningBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
   </file>
 </xliff>

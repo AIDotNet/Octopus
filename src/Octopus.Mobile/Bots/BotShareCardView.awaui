@@ -4,21 +4,21 @@
 }
 
 <div class="v" style="margin: 6px 18px 22px; gap: 18px;">
-    @* Showcase Poster Card (图14) *@
-    <div data-name="SharePosterCard" class="p" style="border-radius: 28px; padding: 28px 22px 26px; box-shadow: var(--bot-home-glass-shadow); @Css("background", Vm.ShareCardBackground)">
+    @* Showcase Poster Card (图14) — supports horizontal swipe to switch themes *@
+    <div data-name="SharePosterCard" @ref="_card" class="p" style="border-radius: 28px; padding: 28px 22px 26px; box-shadow: var(--bot-home-glass-shadow); touch-action: pan-y; transition: transform 0.22s var(--spring); @Css("background", Vm.ShareCardBackground)" @onpointerdown="OnCardPointerDown" @onpointermove="OnCardPointerMove" @onpointerup="OnCardPointerUp" @onpointercancel="OnCardPointerCancel">
         <div class="v" style="justify-self: center;">
             @* Portrait Frame *@
-            <div class="p" style="align-self: center; width: 168px; height: 168px; border-radius: 28px; background: #101218; border-color: #ffffff24; border-width: 1px; overflow: hidden;">
-                <div class="p">
+            <div class="p fill" style="align-self: center; width: 168px; height: 168px; border-radius: 28px; background: #101218; border-color: #ffffff24; border-width: 1px; overflow: hidden;">
+                <div class="p fill">
                     @if (Vm.UsesAppLogo)
                     {
-                        <div class="p" style="padding: 26px;">
-                            <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                        <div class="p fill" style="padding: 26px;">
+                            <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 116px; height: 116px; object-fit: contain;" />
                         </div>
                     }
                     @if (!Vm.UsesAppLogo)
                     {
-                        <div class="p" style="@Css("background", Vm.BotAvatarBrush)">
+                        <div class="p fill" style="@Css("background", Vm.BotAvatarBrush)">
                             <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 64px; font-weight: 700;">@Vm.BotInitial</text>
                         </div>
                     }

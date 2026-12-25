@@ -8,6 +8,7 @@ using Octopus.App.Plugins.Live;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
 using Octopus.Core.Settings;
+using Octopus.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Storage;
 
@@ -35,6 +36,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
     private readonly IBotService? _bots;
     private readonly ISettingsStore? _settings;
     private readonly AwPlatformServices? _platformServices;
+    private readonly ISystemNotificationService? _systemNotifications;
     private readonly AwPluginWorkbenchApiModule? _pluginWorkbenchApi;
     private readonly Func<string, PluginHost?>? _resolvePluginHost;
     private readonly Func<bool>? _isWindowFocused;
@@ -64,6 +66,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         IBotService? bots = null,
         ISettingsStore? settings = null,
         AwPlatformServices? platformServices = null,
+        ISystemNotificationService? systemNotifications = null,
         AwPluginWorkbenchApiModule? pluginWorkbenchApi = null,
         Func<string, PluginHost?>? resolvePluginHost = null,
         Func<bool>? isWindowFocused = null,
@@ -81,6 +84,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         _bots = bots;
         _settings = settings;
         _platformServices = platformServices;
+        _systemNotifications = systemNotifications is NoSystemNotificationService ? null : systemNotifications;
         _pluginWorkbenchApi = pluginWorkbenchApi;
         _resolvePluginHost = resolvePluginHost;
         _isWindowFocused = isWindowFocused;
@@ -125,7 +129,15 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _pluginWorkbenchApi.NotificationShown += OnPluginNotificationShown;
         }
 
-        _platformServices?.Notifications.Activated += OnSystemNotificationActivated;
+        if (_systemNotifications is not null)
+        {
+            _systemNotifications.Initialize();
+            _systemNotifications.Activated += OnPlatformSystemNotificationActivated;
+        }
+        else
+        {
+            _platformServices?.Notifications.Activated += OnSystemNotificationActivated;
+        }
     }
 
     public void Dispose()
@@ -174,7 +186,14 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _pluginWorkbenchApi.NotificationShown -= OnPluginNotificationShown;
         }
 
-        _platformServices?.Notifications.Activated -= OnSystemNotificationActivated;
+        if (_systemNotifications is not null)
+        {
+            _systemNotifications.Activated -= OnPlatformSystemNotificationActivated;
+        }
+        else
+        {
+            _platformServices?.Notifications.Activated -= OnSystemNotificationActivated;
+        }
     }
 
     private void SeedExistingBotState()
@@ -770,17 +789,33 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         string? actionId,
         string? notificationId)
     {
-        if (_platformServices?.Notifications is not { IsSupported: true } notifications)
-        {
-            return;
-        }
-
         if (!prefs.SystemNotificationsEnabled)
         {
             return;
         }
 
         if (prefs.OnlyWhenUnfocused && IsWindowFocused())
+        {
+            return;
+        }
+
+        if (_systemNotifications is not null)
+        {
+            try
+            {
+                _systemNotifications.Send(title, body, prefs.PlaySound, actionId);
+            }
+            catch (Exception e) when (e is InvalidOperationException
+                or NotSupportedException
+                or IOException
+                or UnauthorizedAccessException)
+            {
+            }
+
+            return;
+        }
+
+        if (_platformServices?.Notifications is not { IsSupported: true } notifications)
         {
             return;
         }
@@ -810,6 +845,16 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             or UnauthorizedAccessException)
         {
         }
+    }
+
+    private void OnPlatformSystemNotificationActivated(object? sender, string? payload)
+    {
+        if (IsDisposed())
+        {
+            return;
+        }
+
+        InvokeOnUi(() => HandleSystemNotificationActivated(payload));
     }
 
     private void OnSystemNotificationActivated(NotificationActivatedEventArgs args)

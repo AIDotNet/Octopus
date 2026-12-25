@@ -1028,6 +1028,8 @@
 
     public Func<Task<IReadOnlyList<StorageFile>>>? ReadClipboardFilesAsync { get; set; }
 
+    public Func<Task<string?>>? ReadClipboardTextAsync { get; set; }
+
     public Action? OnPickAttachment { get; set; }
 
     public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
@@ -1094,7 +1096,7 @@
     private string? _activePluginActionKey;
     private int _composerSlotsEpoch;
     private bool _plainPasteRequested;
-    private bool _handledAsyncPasteFromKeyDown;
+    private bool _handledPasteFromKeyDown;
     private bool _restoreFocusOnNextAttachmentAdd;
     private int _composerCaretIndex;
 
@@ -1380,6 +1382,7 @@
         OnNavigateHistory = null;
         ReadClipboardImageAsync = null;
         ReadClipboardFilesAsync = null;
+        ReadClipboardTextAsync = null;
         OnPickAttachment = null;
         OnPreviewImage = null;
         OnOpenFanOutDispatch = null;
@@ -1430,6 +1433,7 @@
         OnNavigateHistory = next.OnNavigateHistory;
         ReadClipboardImageAsync = next.ReadClipboardImageAsync;
         ReadClipboardFilesAsync = next.ReadClipboardFilesAsync;
+        ReadClipboardTextAsync = next.ReadClipboardTextAsync;
         OnPickAttachment = next.OnPickAttachment;
         OnPreviewImage = next.OnPreviewImage;
         OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
@@ -2079,56 +2083,18 @@
             return;
         }
 
-        if (_handledAsyncPasteFromKeyDown)
+        if (_handledPasteFromKeyDown)
         {
-            _handledAsyncPasteFromKeyDown = false;
+            _handledPasteFromKeyDown = false;
             return;
         }
 
-        if (!State.SupportsImageAttachments)
+        if (!State.IsInputEnabled || !State.SupportsImageAttachments)
         {
             return;
         }
 
-        var clipboard = Root?.Input.Clipboard;
-        var imgTask = ReadPastedImageAsync(clipboard);
-
-        if (imgTask is not null)
-        {
-            if (imgTask.IsCompletedSuccessfully)
-            {
-                if (imgTask.Result is { } image)
-                {
-                    e.PreventDefault();
-                    AttachPastedImage(image);
-                    return;
-                }
-            }
-            else
-            {
-                _ = HandleAsyncClipboardImagePasteAsync(imgTask);
-            }
-        }
-
-        var filesTask = ReadClipboardFilesAsync is not null
-            ? ReadClipboardFilesAsync()
-            : clipboard?.GetFilesAsync();
-
-        if (filesTask is not null)
-        {
-            if (filesTask.IsCompletedSuccessfully)
-            {
-                if (filesTask.Result is { Count: > 0 } syncFiles)
-                {
-                    e.PreventDefault();
-                    AttachStorageFiles(syncFiles);
-                }
-            }
-            else
-            {
-                _ = HandleAsyncClipboardFilesPasteAsync(filesTask);
-            }
-        }
+        TryStartRichClipboardPaste(e.PreventDefault);
     }
 
     private IReadOnlyList<global::AwAUI.UI.InputHighlightSpan>? BuildMentionHighlightSpans()
@@ -2588,55 +2554,52 @@
 
     private void TryHandleClipboardPaste(global::AwAUI.UI.KeyEvent e)
     {
-        _handledAsyncPasteFromKeyDown = false;
-        if (!State.SupportsImageAttachments)
+        _handledPasteFromKeyDown = false;
+        if (!State.IsInputEnabled || !State.SupportsImageAttachments)
         {
             return;
         }
 
+        var intercepted = TryStartRichClipboardPaste(() =>
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+        });
+
+        if (!intercepted && _composerInputRef.Current is global::AwAUI.UI.InputElement { IsFocused: true })
+        {
+            // KeyDown was not prevented, so AwAUI will dispatch OnPaste immediately for plain text.
+            // Skip re-checking clipboard images/files inside HandleComposerPaste for this same paste gesture.
+            _handledPasteFromKeyDown = true;
+        }
+    }
+
+    private bool TryStartRichClipboardPaste(Action preventDefault)
+    {
         var clipboard = Root?.Input.Clipboard;
         var imageTask = ReadPastedImageAsync(clipboard);
+        var filesTask = ReadPastedFilesAsync(clipboard);
 
-        if (imageTask is not null)
+        var imageReady = TryGetSyncResult(imageTask, out var syncImage);
+        var filesReady = TryGetSyncResult(filesTask, out var syncFiles);
+
+        if (imageReady && filesReady && syncImage is null && syncFiles is not { Count: > 0 })
         {
-            if (imageTask.IsCompletedSuccessfully)
-            {
-                if (imageTask.Result is { } image)
-                {
-                    e.PreventDefault();
-                    e.StopPropagation();
-                    AttachPastedImage(image);
-                    return;
-                }
-            }
-            else
-            {
-                _handledAsyncPasteFromKeyDown = true;
-                _ = HandleAsyncClipboardImagePasteAsync(imageTask);
-            }
+            return false;
         }
 
-        var filesTask = ReadClipboardFilesAsync is not null
-            ? ReadClipboardFilesAsync()
-            : clipboard?.GetFilesAsync();
+        var textTask = ReadPastedTextAsync(clipboard);
+        var textReady = TryGetSyncResult(textTask, out var syncText);
 
-        if (filesTask is not null)
+        preventDefault();
+        if (imageReady && filesReady && textReady)
         {
-            if (filesTask.IsCompletedSuccessfully)
-            {
-                if (filesTask.Result is { Count: > 0 } syncFiles)
-                {
-                    e.PreventDefault();
-                    e.StopPropagation();
-                    AttachStorageFiles(syncFiles);
-                }
-            }
-            else
-            {
-                _handledAsyncPasteFromKeyDown = true;
-                _ = HandleAsyncClipboardFilesPasteAsync(filesTask);
-            }
+            ApplyRichClipboardPaste(syncImage, syncFiles, syncText);
+            return true;
         }
+
+        _ = HandleAsyncClipboardPasteAsync(State, imageTask, filesTask, textTask);
+        return true;
     }
 
     private Task<AwPastedImage?>? ReadPastedImageAsync(Clipboard? clipboard)
@@ -2652,53 +2615,103 @@
             await read().ConfigureAwait(false) is { } bitmap ? new AwPastedImage(null, bitmap) : null;
     }
 
-    private async Task HandleAsyncClipboardImagePasteAsync(Task<AwPastedImage?> imageTask)
+    private Task<IReadOnlyList<StorageFile>>? ReadPastedFilesAsync(Clipboard? clipboard) =>
+        ReadClipboardFilesAsync is { } read ? read() : clipboard?.GetFilesAsync();
+
+    private Task<string?>? ReadPastedTextAsync(Clipboard? clipboard) =>
+        ReadClipboardTextAsync is { } read ? read() : clipboard?.GetTextAsync();
+
+    private static bool TryGetSyncResult<T>(Task<T>? task, out T? result)
     {
+        if (task is null)
+        {
+            result = default;
+            return true;
+        }
+
+        if (!task.IsCompleted)
+        {
+            result = default;
+            return false;
+        }
+
+        result = task.IsCompletedSuccessfully ? task.Result : default;
+        return true;
+    }
+
+    private static async Task<T?> AwaitClipboardPartAsync<T>(Task<T>? task)
+    {
+        if (task is null)
+        {
+            return default;
+        }
+
         try
         {
-            var image = await imageTask.ConfigureAwait(false);
-            if (image is null)
-            {
-                return;
-            }
-
-            RunOnUi(() =>
-            {
-                if (IsMounted)
-                {
-                    AttachPastedImage(image);
-                }
-                else
-                {
-                    image.Dispose();
-                }
-            });
+            return await task.ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
+            return default;
         }
     }
 
-    private async Task HandleAsyncClipboardFilesPasteAsync(Task<IReadOnlyList<StorageFile>> filesTask)
+    private async Task HandleAsyncClipboardPasteAsync(
+        AwComposerState targetState,
+        Task<AwPastedImage?>? imageTask,
+        Task<IReadOnlyList<StorageFile>>? filesTask,
+        Task<string?>? textTask)
     {
-        try
+        var image = await AwaitClipboardPartAsync(imageTask).ConfigureAwait(false);
+        var files = await AwaitClipboardPartAsync(filesTask).ConfigureAwait(false);
+        var text = await AwaitClipboardPartAsync(textTask).ConfigureAwait(false);
+
+        if (image is null && files is not { Count: > 0 } && string.IsNullOrEmpty(text))
         {
-            var files = await filesTask.ConfigureAwait(false);
-            if (files is not { Count: > 0 })
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (!IsMounted || !ReferenceEquals(State, targetState) || !State.IsInputEnabled)
             {
+                image?.Dispose();
                 return;
             }
 
-            RunOnUi(() =>
+            if (image is not null || files is { Count: > 0 })
             {
-                if (IsMounted)
-                {
-                    AttachStorageFiles(files);
-                }
-            });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+                ApplyRichClipboardPaste(image, files, text);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(text))
+            {
+                InsertPastedText(Clipboard.LimitLength(text));
+            }
+        });
+    }
+
+    private void ApplyRichClipboardPaste(AwPastedImage? image, IReadOnlyList<StorageFile>? files, string? rawText)
+    {
+        var filteredText = AwComposerClipboardPaste.FilterPastedText(rawText, files);
+        var hasFiles = files is { Count: > 0 };
+        if (hasFiles && (image is null || AwComposerClipboardPaste.ShouldPreferFiles(files, IsImageFilePath)))
         {
+            image?.Dispose();
+            var fileText = AwComposerClipboardPaste.StripObjectReplacementForFilesPaste(filteredText);
+            AttachStorageFiles(files!, restoreFocus: string.IsNullOrEmpty(fileText));
+            if (!string.IsNullOrEmpty(fileText))
+            {
+                InsertPastedText(fileText);
+            }
+
+            return;
+        }
+
+        if (image is not null)
+        {
+            AttachPastedImage(image, filteredText);
         }
     }
 
@@ -2751,7 +2764,7 @@
         Root?.RequestAfterLayout(ApplyFocus);
     }
 
-    private void AttachPastedImage(AwPastedImage image)
+    private void AttachPastedImage(AwPastedImage image, string? pastedText = null)
     {
         var (fullPath, saved) = AwPastedImages.Save(image);
         var label = AppLangResources.Format(
@@ -2763,7 +2776,7 @@
             FullPath: fullPath,
             IsImage: true);
         State.AddAttachment(chip);
-        InsertImageToken(label);
+        InsertImageToken(label, pastedText);
         Invalidate();
         RestoreComposerFocus(_composerCaretIndex);
         _ = RemoveUnsavedImageAsync(State, chip, saved);
@@ -2815,7 +2828,7 @@
         return max + 1;
     }
 
-    private void InsertImageToken(string label)
+    private void InsertImageToken(string label, string? pastedText = null)
     {
         if (string.IsNullOrWhiteSpace(label))
         {
@@ -2831,22 +2844,55 @@
         var selEnd = inputEl is { IsAttached: true }
             ? Math.Clamp(inputEl.SelectionEnd, selStart, text.Length)
             : selStart;
-        var lead = selStart > 0 && IsImageTokenWordChar(text[selStart - 1]) ? " " : string.Empty;
-        var trail = selEnd < text.Length && char.IsWhiteSpace(text[selEnd]) ? string.Empty : " ";
-        var insert = lead + token + trail;
+        var insertion = AwComposerClipboardPaste.BuildImageInsertion(text, selStart, selEnd, token, pastedText);
         if (inputEl is { IsAttached: true })
         {
-            inputEl.ReplaceRange(selStart, selEnd, insert, preserveHistory: true);
+            inputEl.ReplaceRange(selStart, selEnd, insertion.InsertedText, preserveHistory: true);
             State.InputText = inputEl.Value;
-            var nextCaret = Math.Clamp(selStart + lead.Length + token.Length + 1, 0, inputEl.Value.Length);
+            var nextCaret = Math.Clamp(insertion.CaretIndex, 0, inputEl.Value.Length);
             inputEl.SetSelectionRange(nextCaret, nextCaret);
             _composerCaretIndex = nextCaret;
         }
         else
         {
-            State.InputText = string.Concat(text.AsSpan(0, selStart), insert, text.AsSpan(selEnd));
-            _composerCaretIndex = Math.Clamp(selStart + lead.Length + token.Length + 1, 0, State.InputText.Length);
+            var nextText = string.Concat(text.AsSpan(0, selStart), insertion.InsertedText, text.AsSpan(selEnd));
+            _composerCaretIndex = Math.Clamp(insertion.CaretIndex, 0, nextText.Length);
+            HandleInputChanged(nextText);
         }
+    }
+
+    private void InsertPastedText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var inputEl = _composerInputRef.Current as global::AwAUI.UI.InputElement;
+        var currentText = inputEl is { IsAttached: true } ? inputEl.Value : (State.InputText ?? string.Empty);
+        var selStart = inputEl is { IsAttached: true }
+            ? Math.Clamp(inputEl.SelectionStart, 0, currentText.Length)
+            : Math.Clamp(_composerCaretIndex, 0, currentText.Length);
+        var selEnd = inputEl is { IsAttached: true }
+            ? Math.Clamp(inputEl.SelectionEnd, selStart, currentText.Length)
+            : selStart;
+        if (inputEl is { IsAttached: true })
+        {
+            inputEl.ReplaceRange(selStart, selEnd, text, preserveHistory: true);
+            State.InputText = inputEl.Value;
+            var nextCaret = Math.Clamp(inputEl.SelectionEnd, 0, inputEl.Value.Length);
+            inputEl.SetSelectionRange(nextCaret, nextCaret);
+            _composerCaretIndex = nextCaret;
+        }
+        else
+        {
+            var nextText = string.Concat(currentText.AsSpan(0, selStart), text, currentText.AsSpan(selEnd));
+            _composerCaretIndex = Math.Clamp(selStart + text.Length, 0, nextText.Length);
+            HandleInputChanged(nextText);
+        }
+
+        Invalidate();
+        RestoreComposerFocus(_composerCaretIndex);
     }
 
     private void RemoveImageToken(string label)
@@ -2920,9 +2966,9 @@
         return -1;
     }
 
-    private static bool IsImageTokenWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+    private static bool IsImageTokenWordChar(char c) => AwComposerClipboardPaste.IsImageTokenWordChar(c);
 
-    private void AttachStorageFiles(IReadOnlyList<StorageFile> files)
+    private void AttachStorageFiles(IReadOnlyList<StorageFile> files, bool restoreFocus = true)
     {
         var added = false;
         foreach (var file in files)
@@ -2953,7 +2999,10 @@
         if (added)
         {
             Invalidate();
-            RestoreComposerFocus(_composerCaretIndex);
+            if (restoreFocus)
+            {
+                RestoreComposerFocus(_composerCaretIndex);
+            }
         }
     }
 

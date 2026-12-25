@@ -4,6 +4,7 @@ using AwAUI;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Appearance.Overlays;
 using Octopus.App.Composition;
 using Octopus.App.Onboarding;
 using Octopus.App.Runtime;
@@ -243,6 +244,74 @@ public sealed class OnboardingParityTests
         session.PumpFrames(2);
         Assert.Equal("gemini", showcase.SelectedAgentId);
         Assert.Equal("gemini", FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase")!.GetAttribute("data-selected-agent"));
+    }
+
+    [Fact]
+    public void WelcomeStage_WithHostPrefersReducedMotion_DoesNotOverflowStack()
+    {
+        using var session = AwTestApp.Fresh();
+        AwThemeEffectsState.Current.Reset();
+        Assert.False(AwThemeEffectsState.Current.IsReduceMotionEnabled);
+
+        // Mirrors Windows with system animations disabled (SPI_GETCLIENTAREAANIMATION = 0):
+        // UIRoot/RenderPipeline reports PrefersReducedMotion=true while NoWindowGlass leaves
+        // AwThemeEffectsState.Current.IsReduceMotionEnabled=false.
+        var view = new AwOnboardingView
+        {
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            PlatformServices = session.PlatformServices,
+            ReduceMotion = false,
+        };
+
+        using var handle = session.MountNode(
+            view,
+            new Size(1280, 820),
+            beforeMount: static host => host.Pipeline.SetPrefersReducedMotion(true));
+        session.PumpFrames(4);
+
+        Assert.True(AwThemeEffectsState.IsReduceMotionActive(handle.Root));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-welcome-stage"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-backdrop-fluid"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase"));
+    }
+
+    [Fact]
+    public void WelcomeAnimations_ToggleHostPrefersReducedMotionMidFlight_DoesNotOverflowStack()
+    {
+        using var session = AwTestApp.Fresh();
+        AwThemeEffectsState.Current.Reset();
+
+        var backdrop = new AwOnboardingBackdrop { IsWelcomeMode = true, IsDarkTheme = true, ReduceMotion = false };
+        var showcase = new AwAgentOrbitShowcase { ReduceMotion = false };
+        var container = new Div { Children = { backdrop, showcase } };
+
+        using var handle = session.MountNode(container, new Size(800, 600));
+        session.PumpFrames(2);
+
+        // Flip OS reduced-motion while both looping tweens are active so MotionEngine completes them on tick.
+        handle.Host.Pipeline.SetPrefersReducedMotion(true);
+        session.PumpFrames(4);
+
+        Assert.True(AwThemeEffectsState.IsReduceMotionActive(handle.Root));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-backdrop-fluid"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase"));
+    }
+
+    [Fact]
+    public void DesktopApplication_PropagatesHostPrefersReducedMotion_WithoutNativeWindowGlass()
+    {
+        using var session = AwTestApp.Fresh();
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            ctx.Application.WindowGlassOverride = new NoWindowGlass();
+            ctx.MainHost.Pipeline.SetPrefersReducedMotion(true);
+            ctx.Application.ApplyWindowGlass();
+
+            Assert.True(ctx.Application.ThemeService!.WindowGlassRuntime.ReduceMotion);
+        });
+
+        Assert.Equal(0, exitCode);
     }
 
     [Fact]

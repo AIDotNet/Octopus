@@ -142,11 +142,25 @@ public sealed class AwThemeService : IDisposable
     /// <summary>Raised after the streaming reveal effect or unit changes.</summary>
     public event EventHandler? StreamRevealChanged;
 
+    /// <summary>
+    /// Switches the root render pipeline to modern floating overlay scrollbars so Windows, Linux, and macOS
+    /// share the same unobtrusive pill scrollbar without reserving permanent classic gutters.
+    /// </summary>
+    public static void ApplyGlobalScrollbarStyle(UIRoot root)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        if (root.Pipeline is RenderPipeline pipeline)
+        {
+            pipeline.ScrollbarStyle = ScrollbarStyle.Overlay;
+        }
+    }
+
     /// <summary>Attaches a <see cref="UIRoot"/> to receive all Arc + Octopus CSS variables and applies the current theme.</summary>
     public void Attach(UIRoot root)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArcThemeManager.Attach(root);
+        ApplyGlobalScrollbarStyle(root);
         ApplyCurrent();
     }
 

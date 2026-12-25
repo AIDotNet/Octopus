@@ -432,6 +432,7 @@
     private BackupRestoreResult? _lastRestoreResult;
     private Project? _teamExportProject;
     private TeamConfigExportPreview? _teamExportPreview;
+    private ISettingsStore? _subscribedSettings;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
@@ -511,6 +512,12 @@
     {
         _mounted = true;
         AwSettingsStyles.EnsureRegistered();
+        _subscribedSettings = EffectiveSettings;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed += OnExternalSettingsChanged;
+        }
+
         SyncFromStore();
         RefreshCacheUsage();
         AppLangResources.LanguageChanged += HandleGlobalLanguageChanged;
@@ -520,7 +527,24 @@
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= HandleGlobalLanguageChanged;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed -= OnExternalSettingsChanged;
+            _subscribedSettings = null;
+        }
     }
+
+    private void OnExternalSettingsChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted || EffectiveSettings is not { } store)
+            {
+                return;
+            }
+
+            TrayEnabled = store.Current.Tray.Enabled;
+            CloseAction = store.Current.Tray.EffectiveCloseAction();
+        });
 
     public void SetLanguage(string language) => OnLanguageSelected(language);
 

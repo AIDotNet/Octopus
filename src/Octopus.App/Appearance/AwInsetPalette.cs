@@ -103,5 +103,7 @@ internal static class AwInsetPalette
         ["--octopus-theme-tooltip-border"] = c.Border,
         ["--octopus-theme-settings-background"] = c.Card,
         ["--octopus-theme-settings-side-bar-background"] = c.Shell,
+        ["--octopus-theme-scrollbar-thumb"] = c.Foreground + "3D",
+        ["--octopus-theme-scrollbar-track"] = "transparent",
     };
 }

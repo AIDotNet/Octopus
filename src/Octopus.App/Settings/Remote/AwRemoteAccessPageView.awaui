@@ -52,6 +52,13 @@
         <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
     }
 
+    @if (ShowTrayHint)
+    {
+        <div data-slot="remote-tray-hint">
+            <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteTrayHint)" />
+        </div>
+    }
+
     <!-- Relay section matching 08-13-settings-remote.dark.png -->
     <div class="octo-col" style="gap: 6px;">
         <div class="octo-row-inline" style="gap: 5px;">
@@ -300,12 +307,18 @@
 
     private readonly List<AwPairedDeviceSummary> _pairedDevices = [];
     private readonly List<PairingRequest> _pendingRequests = [];
+    private ISettingsStore? _subscribedSettings;
     private AwRemoteHostBridge? _subscribedBridge;
     private RelayAccess? _subscribedRelay;
     private AwDevicePairingBridge? _subscribedPairingBridge;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    public bool ShowTrayHint =>
+        (LanEnabled || RelayHostEnabled)
+        && EffectiveSettings is { Current.Tray: var tray }
+        && (!tray.Enabled || !string.Equals(tray.EffectiveCloseAction(), TrayCloseActions.MinimizeToTray, StringComparison.Ordinal));
 
     private AwRemoteHostBridge? EffectiveBridge => AwSettingsServices.Resolve(RemoteHostBridge);
 
@@ -406,6 +419,12 @@
             RelayHostEnabled = r.RelayHostEnabled;
         }
 
+        _subscribedSettings = EffectiveSettings;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed += OnSettingsChanged;
+        }
+
         _subscribedBridge = EffectiveBridge;
         if (_subscribedBridge is not null)
         {
@@ -432,6 +451,12 @@
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed -= OnSettingsChanged;
+            _subscribedSettings = null;
+        }
+
         if (_subscribedBridge is not null)
         {
             _subscribedBridge.Changed -= OnBridgeChanged;
@@ -471,6 +496,23 @@
 
         Revision++;
     }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            if (EffectiveSettings is { Current.Remote: { } remote })
+            {
+                LanEnabled = remote.LanEnabled;
+                RelayHostEnabled = remote.RelayHostEnabled;
+            }
+
+            Revision++;
+        });
 
     private void OnBridgeChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>

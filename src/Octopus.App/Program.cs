@@ -73,6 +73,7 @@ internal static class Program
                 else
                 {
                     ArcTheme.Attach(host.Root);
+                    Appearance.AwThemeService.ApplyGlobalScrollbarStyle(host.Root);
                 }
 
 #if OCTOPUS_ENABLE_DEVTOOLS

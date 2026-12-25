@@ -16,7 +16,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, WindowsLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(_ => new WindowsTerminalEnvironment());
         services.AddSingleton<IFileOpener, WindowsFileOpener>();
-        services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
+        services.AddSingleton<ISystemNotificationService, WindowsSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<ISystemAppearance>(_ => new WindowsSystemAppearance());
         services.AddSingleton<IWindowGlass, NoWindowGlass>();

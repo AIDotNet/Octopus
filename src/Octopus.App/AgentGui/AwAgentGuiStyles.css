@@ -3921,6 +3921,7 @@
     width: 100%;
     height: 28px;
     outline: none;
+    touch-action: none;
 }
 
 .aw-stepped-slider-labels {

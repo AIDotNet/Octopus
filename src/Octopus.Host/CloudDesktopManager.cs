@@ -204,7 +204,9 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var vncReady = IsProcessAlive(_xvncProcess) && await IsPortOpenAsync(VncPort, cancellationToken).ConfigureAwait(false);
+            // Also reuse an already-listening Xvnc left healthy across an in-place octopus-host hot update.
+            var portOpen = await IsPortOpenAsync(VncPort, cancellationToken).ConfigureAwait(false);
+            var vncReady = portOpen && (_xvncProcess is null || IsProcessAlive(_xvncProcess));
             if (!vncReady)
             {
                 TerminateProcess(ref _chromeProcess);
@@ -243,7 +245,18 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
                 xvncPsi.ArgumentList.Add("-dpi");
                 xvncPsi.ArgumentList.Add("96");
 
-                _xvncProcess = Process.Start(xvncPsi);
+                try
+                {
+                    _xvncProcess = Process.Start(xvncPsi);
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    throw new RemoteException(
+                        RemoteProtocol.InternalError,
+                        ex.Message.Contains("Resource temporarily unavailable", StringComparison.OrdinalIgnoreCase)
+                            ? "Cloud container process/thread limit reached while starting the desktop (Xvnc). Close idle agents/terminals or restart the cloud machine and try again."
+                            : $"Failed to start Xvnc: {ex.Message}");
+                }
                 DrainQuietly(_xvncProcess);
 
                 var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(8);
@@ -316,10 +329,14 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         }
 
         var proc = Process.Start(psi);
-        DrainQuietly(proc);
         if (trackAsMain)
         {
+            DrainQuietly(proc);
             _chromeProcess = proc;
+        }
+        else
+        {
+            DrainQuietly(proc, disposeWhenDone: true);
         }
     }
 
@@ -436,7 +453,7 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         }
     }
 
-    private static void DrainQuietly(Process? proc)
+    private static void DrainQuietly(Process? proc, bool disposeWhenDone = false)
     {
         if (proc is null) return;
         _ = Task.Run(async () =>
@@ -446,9 +463,20 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
                 await Task.WhenAll(
                     proc.StandardOutput.ReadToEndAsync(),
                     proc.StandardError.ReadToEndAsync()).ConfigureAwait(false);
+                if (disposeWhenDone)
+                {
+                    await proc.WaitForExitAsync().ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
             {
+            }
+            finally
+            {
+                if (disposeWhenDone)
+                {
+                    proc.Dispose();
+                }
             }
         });
     }

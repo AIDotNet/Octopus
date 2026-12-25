@@ -108,12 +108,14 @@ public sealed class ConversationTimeline
         target.State = StateOf(snapshot.State);
         target.StatusDetail = StatusLine(snapshot.StatusDetail);
         target.ErrorText = NullIfEmpty(snapshot.ErrorText);
+        target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
         target.AgentName = snapshot.AgentName;
         target.HasEarlier = snapshot.HasEarlier;
         target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
         if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
         else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
         ApplyComposer(target.Composer, snapshot.Composer);
+        ApplySwitchableAgents(target, snapshot.SwitchableAgents);
         var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
         if (snapshot.Tasks is { } tasks)
@@ -220,6 +222,7 @@ public sealed class ConversationTimeline
             if (queued == 0 && target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
         }
         if (update.Composer is { } composer) ApplyComposer(target.Composer, composer);
+        if (update.SwitchableAgents is { } switchable) ApplySwitchableAgents(target, switchable);
         if (update.Tasks is { } tasks)
         {
             _hasExplicitTasks = true;
@@ -406,6 +409,71 @@ public sealed class ConversationTimeline
         {
             composer.PromptSuggestion = promptSuggestion;
         }
+    }
+
+    private static void ApplySwitchableAgents(RemoteConversation target, IReadOnlyList<AcpSwitchableAgentMessage>? incoming)
+    {
+        if (incoming is null)
+        {
+            if (target.Composer.SwitchableAgents.Count > 0) target.Composer.SwitchableAgents = [];
+            return;
+        }
+
+        List<ConversationSwitchableAgent> mapped = [with(capacity: incoming.Count)];
+        foreach (var raw in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(raw.Id)) continue;
+            var models = CollectSwitchableModels(raw);
+            var efforts = (raw.Efforts ?? [])
+                .Where(static e => !string.IsNullOrWhiteSpace(e.Id))
+                .Select(static e => new ConversationOption(e.Id, string.IsNullOrWhiteSpace(e.Label) ? e.Id : e.Label, null))
+                .ToList();
+            mapped.Add(new ConversationSwitchableAgent(
+                Id: raw.Id,
+                Name: string.IsNullOrWhiteSpace(raw.Name) ? raw.Id : raw.Name,
+                Subtitle: NullIfEmpty(raw.Subtitle),
+                IsCurrent: raw.IsCurrent,
+                Models: models,
+                Efforts: efforts));
+            if (raw.IsCurrent)
+            {
+                target.AgentId = raw.Id;
+                if (!string.IsNullOrWhiteSpace(raw.Name)) target.AgentName = raw.Name;
+            }
+        }
+
+        if (!target.Composer.SwitchableAgents.SequenceEqual(mapped))
+        {
+            target.Composer.SwitchableAgents = mapped;
+        }
+    }
+
+    private static List<ConversationOption> CollectSwitchableModels(AcpSwitchableAgentMessage agent)
+    {
+        List<ConversationOption> result = [];
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+
+        void AddRange(IReadOnlyList<AcpSwitchableModelMessage>? source)
+        {
+            if (source is null) return;
+            foreach (var m in source)
+            {
+                if (string.IsNullOrWhiteSpace(m.Id) || !seen.Add(m.Id)) continue;
+                var label = string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label;
+                var detail = NullIfEmpty(m.Note) ?? NullIfEmpty(m.ProviderName);
+                result.Add(new ConversationOption(m.Id, label, detail));
+            }
+        }
+
+        AddRange(agent.Models);
+        if (agent.Backends is not null)
+        {
+            foreach (var backend in agent.Backends)
+            {
+                AddRange(backend.Models);
+            }
+        }
+        return result;
     }
 
     private static void ApplyTasks(ObservableCollection<ConversationWorkflowTask> target, IReadOnlyList<AcpWorkflowTaskMessage> incoming)
