@@ -931,6 +931,21 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.DecideBotChannelPairingAsync(request, ct));
         _connection.Handle(RemoteMethods.BotChannelDetailGet, json.BotChannelRefMessage, json.BotChannelDetailMessage,
             (request, ct) => _workspace.GetBotChannelDetailAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationState, json.BotDelegationStateRequestMessage, json.BotDelegationStateMessage,
+            (request, ct) => _workspace.GetBotDelegationStateAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationDiscover, json.BotRefMessage, json.BotDelegationDiscoveryListMessage,
+            (request, ct) => _workspace.DiscoverBotDelegationTargetsAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationGrant, json.GrantBotDelegationMessage, json.BotDelegationGrantMessage,
+            (request, ct) => _workspace.GrantBotDelegationAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationUpdate, json.UpdateBotDelegationGrantMessage, json.BotDelegationGrantMessage,
+            (request, ct) => _workspace.UpdateBotDelegationGrantAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationRevoke, json.RevokeBotDelegationGrantMessage, json.Nothing, async (request, ct) =>
+        {
+            await _workspace.RevokeBotDelegationGrantAsync(request, ct).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.BotDelegationTaskCancel, json.CancelBotDelegationTaskMessage, json.CancelBotDelegationTaskResultMessage,
+            (request, ct) => _workspace.CancelBotDelegationTaskAsync(request, ct));
     }
 
     private void RegisterBotGroups(RemoteJsonContext json)

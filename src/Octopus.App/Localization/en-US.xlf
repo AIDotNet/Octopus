@@ -3513,6 +3513,15 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source></segment></unit>
+    <unit id="BotCrossHostThisDeviceTag"><segment><source>This device</source></segment></unit>
+    <unit id="BotCrossHostEnforcedOnHost"><segment><source>Outbound from {0} ({1}) · Enforced on {1}</source></segment></unit>
+    <unit id="BotCrossHostRemoteOffline"><segment><source>Host is offline. Reconnect to manage cross-host delegation for this Bot.</source></segment></unit>
+    <unit id="BotCrossHostRemoteUnsupported"><segment><source>Update Octopus on this remote host to manage its cross-host delegation.</source></segment></unit>
+    <unit id="BotCrossHostReversePendingHint"><segment><source>Not yet connected back from {0}. Enable remote access on this device to allow delegation.</source></segment></unit>
+    <unit id="BotCrossHostLoadFailed"><segment><source>Failed to load cross-host delegation state: {0}</source></segment></unit>
+    <unit id="BotCrossHostActionFailed"><segment><source>Failed to update cross-host delegation: {0}</source></segment></unit>
+    <unit id="BotRemoteDeleteOfflineError"><segment><source>The host is currently offline. Reconnect to delete this Bot.</source></segment></unit>
+    <unit id="BotRemoteDeleteUnsupportedError"><segment><source>This remote host version does not support deleting Bots remotely. Update the host and try again.</source></segment></unit>
     <unit id="AgentGuiRemoteNotConnected"><segment><source>Not connected to the remote device. The message was not sent.</source></segment></unit>
     <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source></segment></unit>
     <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source></segment></unit>

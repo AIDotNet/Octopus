@@ -4,6 +4,7 @@ using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.Storage;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
@@ -604,6 +605,233 @@ public sealed partial class HeadlessHostWorkspace
 
     private IBotChannelStore RequireChannelStore() =>
         _channelStore ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channel state is not available on this host.");
+
+    // ------------------------------------------------------------------ Cross-Host Bot Delegation RPC
+
+    public bool SupportsBotDelegation => _bots is not null && _crossHostDelegation is not null;
+
+    public Task<BotDelegationStateMessage> GetBotDelegationStateAsync(
+        BotDelegationStateRequestMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.BotId);
+        var taskLimit = Math.Clamp(request.TaskLimit <= 0 ? 10 : request.TaskLimit, 1, 100);
+        var auditLimit = Math.Clamp(request.AuditLimit <= 0 ? 12 : request.AuditLimit, 1, 200);
+
+        var grants = delegation.ListGrants(includeInactive: false)
+            .Where(g => string.Equals(g.SourceBotId, bot.Id, StringComparison.Ordinal)
+                || string.Equals(g.SourceBotId, "*", StringComparison.Ordinal))
+            .Select(ToBotDelegationGrantMessage)
+            .ToList();
+        var tasks = delegation.ListTasks(bot.Id, taskLimit)
+            .Select(ToBotDelegationTaskMessage)
+            .ToList();
+        var audit = delegation.ListAudit(limit: auditLimit)
+            .Where(a => string.Equals(a.SourceBotId, bot.Id, StringComparison.Ordinal)
+                || string.Equals(a.SourceBotId, "*", StringComparison.Ordinal))
+            .Select(ToBotDelegationAuditMessage)
+            .ToList();
+
+        return Task.FromResult(new BotDelegationStateMessage
+        {
+            HostDeviceId = delegation.LocalDeviceId ?? CrossHostBotDelegationService.LocalHostAlias,
+            HostName = _groupPeers?.Description.Name ?? ResolveDeviceName(),
+            Grants = grants,
+            Tasks = tasks,
+            Audit = audit,
+        });
+    }
+
+    public async Task<BotDelegationDiscoveryListMessage> DiscoverBotDelegationTargetsAsync(
+        BotRefMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.BotId);
+        var items = await delegation.DiscoverAsync(bot.Id, cancellationToken).ConfigureAwait(false);
+        return new BotDelegationDiscoveryListMessage
+        {
+            Items = [.. items.Select(ToBotDelegationDiscoveryItemMessage)],
+        };
+    }
+
+    public Task<BotDelegationGrantMessage> GrantBotDelegationAsync(
+        GrantBotDelegationMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.SourceBotId);
+        if (string.IsNullOrWhiteSpace(request.TargetHostId) || string.IsNullOrWhiteSpace(request.TargetBotId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "targetHostId and targetBotId are required.");
+        }
+
+        if (!CrossHostBotDelegationService.TryParseScope(request.AllowedScope, out var scope))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown cross-host delegation scope.");
+        }
+
+        var grant = delegation.GrantAuthorization(
+            CrossHostBotDelegationService.LocalHostAlias,
+            bot.Id,
+            request.TargetHostId.Trim(),
+            request.TargetBotId.Trim(),
+            scope,
+            expiresAt: request.ExpiresAt,
+            scopeDescription: request.ScopeDescription,
+            note: request.Note);
+        return Task.FromResult(ToBotDelegationGrantMessage(grant));
+    }
+
+    public Task<BotDelegationGrantMessage> UpdateBotDelegationGrantAsync(
+        UpdateBotDelegationGrantMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.GrantId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "grantId is required.");
+        }
+
+        if (!CrossHostBotDelegationService.TryParseScope(request.AllowedScope, out var scope))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown cross-host delegation scope.");
+        }
+
+        var updated = delegation.UpdateAuthorization(
+            request.GrantId.Trim(),
+            scope,
+            expiresAt: request.ExpiresAt,
+            updateExpiresAt: request.UpdateExpiresAt,
+            scopeDescription: request.ScopeDescription,
+            updateScopeDescription: request.UpdateScopeDescription,
+            note: request.Note,
+            updateNote: request.UpdateNote)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The delegation grant does not exist or is already revoked.");
+        return Task.FromResult(ToBotDelegationGrantMessage(updated));
+    }
+
+    public Task RevokeBotDelegationGrantAsync(
+        RevokeBotDelegationGrantMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.GrantId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "grantId is required.");
+        }
+
+        if (!delegation.RevokeAuthorization(request.GrantId.Trim(), request.Reason))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The delegation grant does not exist or is already revoked.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task<CancelBotDelegationTaskResultMessage> CancelBotDelegationTaskAsync(
+        CancelBotDelegationTaskMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.TaskId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "taskId is required.");
+        }
+
+        var canceled = await delegation.CancelTaskAsync(request.TaskId.Trim(), cancellationToken).ConfigureAwait(false);
+        return new CancelBotDelegationTaskResultMessage { Canceled = canceled };
+    }
+
+    private CrossHostBotDelegationService RequireDelegation() =>
+        _crossHostDelegation ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Cross-host Bot delegation management is not supported by this host.");
+
+    private static BotDelegationGrantMessage ToBotDelegationGrantMessage(BotDelegationGrant grant) => new()
+    {
+        Id = grant.Id,
+        SourceHostId = grant.SourceHostId,
+        SourceBotId = grant.SourceBotId,
+        TargetHostId = grant.TargetHostId,
+        TargetBotId = grant.TargetBotId,
+        AllowedScope = CrossHostBotDelegationService.FormatScopeName(grant.AllowedScope),
+        ScopeDescription = grant.ScopeDescription,
+        CreatedAt = grant.CreatedAt,
+        ExpiresAt = grant.ExpiresAt,
+        RevokedAt = grant.RevokedAt,
+        Note = grant.Note,
+    };
+
+    private static BotDelegationTaskMessage ToBotDelegationTaskMessage(BotDelegationTask task) => new()
+    {
+        TaskId = task.TaskId,
+        SourceHostId = task.SourceHostId,
+        SourceBotId = task.SourceBotId,
+        SourceBotName = task.SourceBotName,
+        SourceChatId = task.SourceChatId,
+        TargetHostId = task.TargetHostId,
+        TargetHostName = task.TargetHostName,
+        TargetBotId = task.TargetBotId,
+        TargetBotName = task.TargetBotName,
+        TargetChatId = task.TargetChatId,
+        Title = task.Title,
+        Scope = CrossHostBotDelegationService.FormatScopeName(task.Scope),
+        ScopeDescription = task.ScopeDescription,
+        Status = task.Status.ToString(),
+        CreatedAt = task.CreatedAt,
+        StartedAt = task.StartedAt,
+        CompletedAt = task.CompletedAt,
+        RedactedReport = task.RedactedReport,
+        Error = task.Error,
+        AutoReturnDelivered = task.AutoReturnDelivered,
+        AutoReturnPending = task.AutoReturnPending,
+        GrantId = task.GrantId,
+    };
+
+    private static BotDelegationAuditMessage ToBotDelegationAuditMessage(BotDelegationAuditEntry entry) => new()
+    {
+        Id = entry.Id,
+        Timestamp = entry.Timestamp,
+        Direction = entry.Direction.ToString(),
+        TaskId = entry.TaskId,
+        SourceHostId = entry.SourceHostId,
+        SourceBotId = entry.SourceBotId,
+        TargetHostId = entry.TargetHostId,
+        TargetBotId = entry.TargetBotId,
+        Scope = CrossHostBotDelegationService.FormatScopeName(entry.Scope),
+        Action = entry.Action.ToString(),
+        Detail = entry.Detail,
+    };
+
+    private static BotDelegationDiscoveryItemMessage ToBotDelegationDiscoveryItemMessage(RemoteBotDiscoveryItem item) => new()
+    {
+        HostId = item.HostId,
+        HostName = item.HostName,
+        IsCloud = item.IsCloud,
+        BotId = item.BotId,
+        BotName = item.BotName,
+        AgentId = item.AgentId,
+        Status = item.Status switch
+        {
+            RemoteBotDiscoveryStatus.Authorized => "authorized",
+            RemoteBotDiscoveryStatus.Unauthorized => "unauthorized",
+            RemoteBotDiscoveryStatus.HostOffline => "host_offline",
+            RemoteBotDiscoveryStatus.HostNotConnected => "host_not_connected",
+            RemoteBotDiscoveryStatus.Unsupported => "unsupported",
+            _ => "unsupported",
+        },
+        Reason = item.Reason,
+    };
 
     // ------------------------------------------------------------------ Bot Groups & Cross-Host Bot Groups
 

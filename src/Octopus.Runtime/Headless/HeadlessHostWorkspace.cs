@@ -9,6 +9,7 @@ using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Collab;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -79,6 +80,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly ISubagentService? _subagents;
     private readonly BotChannelRuntime? _channels;
     private readonly IBotChannelStore? _channelStore;
+    private readonly CrossHostBotDelegationService? _crossHostDelegation;
     private readonly UsageRegistry? _usage;
     private readonly IAgentAccountService? _accounts;
     private readonly IPluginCatalog? _pluginCatalog;
@@ -143,7 +145,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         ISubagentService? subagents = null,
         BotChannelRuntime? channels = null,
         IBotChannelStore? channelStore = null,
-        ICloudDesktopHostService? desktop = null)
+        ICloudDesktopHostService? desktop = null,
+        CrossHostBotDelegationService? crossHostDelegation = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -184,6 +187,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _taskProvider = taskProvider;
         _channels = channels;
         _channelStore = channelStore;
+        _crossHostDelegation = crossHostDelegation;
         _readablePaths = new HostReadablePaths([_uploadRoot]);
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;

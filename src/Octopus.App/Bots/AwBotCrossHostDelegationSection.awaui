@@ -3,199 +3,253 @@
 @using global::Octopus.App.Bots.Remote
 @using global::Octopus.App.Common
 @using global::Octopus.Core.Bots
+@using global::Octopus.Remote.Protocol
 @using global::Octopus.Runtime
 
-<div class="octo-col" style="gap: 6px;" data-slot="bot-setting-cross-host-delegation" data-lang="@LangVersion" data-rev="@Revision">
+<div class="octo-col" style="gap: 6px;" data-slot="bot-setting-cross-host-delegation" data-remote="@(IsRemoteBot ? "true" : "false")" data-lang="@LangVersion" data-rev="@Revision">
     <div class="octo-row-between" style="gap: 6px;">
         <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostSectionTitle)</text>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                         Size="ControlSize.Small"
-                        Disabled="@(Service is null || IsRefreshing)"
+                        Disabled="@(!CanRefresh || IsRefreshing)"
                         OnClick="@(_ => TriggerRefresh())">
             <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
             <text>@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRefresh)</text>
         </AwA.Arc.Button>
     </div>
 
-    <div class="octo-bot-group-box inset-seps">
-        @if (_discovered.Count == 0)
-        {
+    @if (Bot is { } currentBot && !string.IsNullOrWhiteSpace(_sourceHostName))
+    {
+        <text style="font-size: 11px; color: var(--arc-text-muted); line-height: 1.35;" data-slot="cross-host-enforcement-banner">
+            @AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostEnforcedOnHost, currentBot.Name, _sourceHostName)
+        </text>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="octo-bot-group-box" data-slot="cross-host-error">
             <div class="octo-bot-group-row">
-                <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostEmptyHosts)</text>
+                <text style="font-size: 12px; color: var(--arc-danger);">@_errorMessage</text>
             </div>
-        }
-        else
-        {
-            @for (var i = 0; i < _discovered.Count; i++)
+        </div>
+    }
+
+    @if (IsRemoteBot && (!_remoteConnected || !_remoteSupported))
+    {
+        <div class="octo-bot-group-box" data-slot="cross-host-remote-status">
+            <div class="octo-bot-group-row">
+                <text style="font-size: 12px; color: var(--arc-text-muted);">
+                    @(_remoteStatusMessage ?? AwBotUiHelpers.L(_remoteConnected ? AppLangResourceKind.BotCrossHostRemoteUnsupported : AppLangResourceKind.BotCrossHostRemoteOffline))
+                </text>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="octo-bot-group-box inset-seps">
+            @if (_discovered.Count == 0)
             {
-                var item = _discovered[i];
-                var rowKey = $"{item.HostId}:{item.BotId ?? "_host"}";
-                var activeGrant = FindActiveGrantFor(item);
-                if (i > 0)
+                <div class="octo-bot-group-row">
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostEmptyHosts)</text>
+                </div>
+            }
+            else
+            {
+                @for (var i = 0; i < _discovered.Count; i++)
                 {
-                    <div @key="@($"sep-{rowKey}")" class="octo-bot-group-sep" />
-                }
-                <div @key="@rowKey" class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="cross-host-bot-row">
-                    <div class="octo-row-between" style="gap: 6px;">
-                        <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
-                            <text style="font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                @(item.BotName ?? item.HostName)
+                    var item = _discovered[i];
+                    var rowKey = $"{item.HostId}:{item.BotId ?? "_host"}";
+                    var activeGrant = FindActiveGrantFor(item);
+                    var effectiveStatus = activeGrant is not null && item.Status == RemoteBotDiscoveryStatus.Unauthorized
+                        ? RemoteBotDiscoveryStatus.Authorized
+                        : item.Status;
+                    if (i > 0)
+                    {
+                        <div @key="@($"sep-{rowKey}")" class="octo-bot-group-sep" />
+                    }
+                    <div @key="@rowKey" class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="cross-host-bot-row" data-host-id="@item.HostId" data-bot-id="@(item.BotId ?? string.Empty)">
+                        <div class="octo-row-between" style="gap: 6px;">
+                            <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                <text style="font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @(item.BotName ?? item.HostName)
+                                </text>
+                                @if (item.IsLocalDevice)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostThisDeviceTag)</AwA.Arc.Badge>
+                                }
+                                else if (item.IsCloud)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostCloudTag)</AwA.Arc.Badge>
+                                }
+                            </div>
+                            <AwA.Arc.Badge Variant="@ResolveStatusBadgeVariant(effectiveStatus)">@ResolveStatusLabel(effectiveStatus)</AwA.Arc.Badge>
+                        </div>
+                        <div class="octo-row-between" style="gap: 6px;">
+                            <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                @FormatTargetRoute(item)
                             </text>
-                            @if (item.IsCloud)
+                            @if (item.BotId is not null && effectiveStatus is RemoteBotDiscoveryStatus.Authorized or RemoteBotDiscoveryStatus.Unauthorized)
                             {
-                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostCloudTag)</AwA.Arc.Badge>
+                                @if (activeGrant is not null)
+                                {
+                                    <div class="octo-row-inline" style="gap: 4px;">
+                                        <div style="min-width: 84px;">
+                                            <AwA.Arc.Select Value="@FormatScopeValue(activeGrant.AllowedScope)"
+                                                            ValueChanged="@(v => TriggerUpdateGrantScope(activeGrant.Id, v))"
+                                                            Options="@ScopeOptions"
+                                                            Size="ControlSize.Small" />
+                                        </div>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                        Size="ControlSize.Small"
+                                                        Disabled="@IsMutating"
+                                                        OnClick="@(_ => TriggerRevokeGrant(activeGrant.Id))">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRevoke)
+                                        </AwA.Arc.Button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <div class="octo-row-inline" style="gap: 4px;">
+                                        <div style="min-width: 84px;">
+                                            <AwA.Arc.Select Value="@PendingScope"
+                                                            ValueChanged="@(v => PendingScope = v)"
+                                                            Options="@ScopeOptions"
+                                                            Size="ControlSize.Small" />
+                                        </div>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                        Size="ControlSize.Small"
+                                                        Disabled="@IsMutating"
+                                                        OnClick="@(_ => TriggerGrantForItem(item))">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostGrant)
+                                        </AwA.Arc.Button>
+                                    </div>
+                                }
                             }
                         </div>
-                        <AwA.Arc.Badge Variant="@ResolveStatusBadgeVariant(item.Status)">@ResolveStatusLabel(item.Status)</AwA.Arc.Badge>
-                    </div>
-                    <div class="octo-row-between" style="gap: 6px;">
-                        <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                            @(item.BotId is null ? item.HostName : $"{item.HostName} · {item.AgentId ?? item.BotId}")
-                        </text>
-                        @if (item.BotId is not null && item.Status is RemoteBotDiscoveryStatus.Authorized or RemoteBotDiscoveryStatus.Unauthorized)
+                        @if (item.IsReversePending && !string.IsNullOrWhiteSpace(item.Reason))
                         {
-                            @if (activeGrant is not null)
-                            {
-                                <div class="octo-row-inline" style="gap: 4px;">
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@FormatScope(activeGrant.AllowedScope)</AwA.Arc.Badge>
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                    Size="ControlSize.Small"
-                                                    OnClick="@(_ => RevokeGrant(activeGrant.Id))">
-                                        @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRevoke)
-                                    </AwA.Arc.Button>
-                                </div>
-                            }
-                            else
-                            {
-                                <div class="octo-row-inline" style="gap: 4px;">
-                                    <div style="min-width: 84px;">
-                                        <AwA.Arc.Select Value="@PendingScope"
-                                                        ValueChanged="@(v => PendingScope = v)"
-                                                        Options="@ScopeOptions"
-                                                        Size="ControlSize.Small" />
-                                    </div>
-                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                                    Size="ControlSize.Small"
-                                                    OnClick="@(_ => GrantForItem(item))">
-                                        @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostGrant)
-                                    </AwA.Arc.Button>
-                                </div>
-                            }
+                            <text style="font-size: 11px; color: var(--arc-text-muted); line-height: 1.35;">@item.Reason</text>
                         }
                     </div>
+                }
+            }
+        </div>
+
+        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostActiveGrants)</text>
+        <div class="octo-bot-group-box inset-seps" data-slot="cross-host-grants">
+            @if (_grants.Count == 0)
+            {
+                <div class="octo-bot-group-row">
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoGrants)</text>
                 </div>
             }
-        }
-    </div>
-
-    <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostActiveGrants)</text>
-    <div class="octo-bot-group-box inset-seps" data-slot="cross-host-grants">
-        @if (_grants.Count == 0)
-        {
-            <div class="octo-bot-group-row">
-                <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoGrants)</text>
-            </div>
-        }
-        else
-        {
-            @for (var i = 0; i < _grants.Count; i++)
+            else
             {
-                var grant = _grants[i];
-                if (i > 0)
+                @for (var i = 0; i < _grants.Count; i++)
                 {
-                    <div @key="@($"gsep-{grant.Id}")" class="octo-bot-group-sep" />
-                }
-                <div @key="@grant.Id" class="octo-bot-group-row" style="gap: 6px;">
-                    <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                        @($"{grant.TargetHostId}/{grant.TargetBotId}")
-                    </text>
-                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@FormatScope(grant.AllowedScope)</AwA.Arc.Badge>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                    Size="ControlSize.Small"
-                                    OnClick="@(_ => RevokeGrant(grant.Id))">
-                        @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRevoke)
-                    </AwA.Arc.Button>
-                </div>
-            }
-        }
-    </div>
-
-    <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRecentTasks)</text>
-    <div class="octo-bot-group-box inset-seps" data-slot="cross-host-tasks">
-        @if (_tasks.Count == 0)
-        {
-            <div class="octo-bot-group-row">
-                <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoTasks)</text>
-            </div>
-        }
-        else
-        {
-            @for (var i = 0; i < _tasks.Count; i++)
-            {
-                var task = _tasks[i];
-                if (i > 0)
-                {
-                    <div @key="@($"tsep-{task.TaskId}")" class="octo-bot-group-sep" />
-                }
-                <div @key="@task.TaskId" class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 4px;">
-                    <div class="octo-row-between" style="gap: 6px;">
-                        <text style="font-size: 12px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                            @($"{task.TargetBotName} ({task.TargetHostName})")
+                    var grant = _grants[i];
+                    if (i > 0)
+                    {
+                        <div @key="@($"gsep-{grant.Id}")" class="octo-bot-group-sep" />
+                    }
+                    <div @key="@grant.Id" class="octo-bot-group-row" style="gap: 6px;" data-slot="cross-host-grant-row" data-grant-id="@grant.Id">
+                        <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            @FormatGrantRoute(grant)
                         </text>
-                        <div class="octo-row-inline" style="gap: 4px;">
-                            @if (task.AutoReturnDelivered)
-                            {
-                                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostAutoReturned)</AwA.Arc.Badge>
-                            }
-                            else if (task.AutoReturnPending)
-                            {
-                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostReturnPending)</AwA.Arc.Badge>
-                            }
-                            <AwA.Arc.Badge Variant="@ResolveTaskBadgeVariant(task.Status)">@task.Status.ToString()</AwA.Arc.Badge>
-                            @if (task.Status is BotDelegationTaskStatus.Queued or BotDelegationTaskStatus.Running)
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                Size="ControlSize.Small"
-                                                OnClick="@(_ => TriggerCancelTask(task.TaskId))">
-                                    @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostCancel)
-                                </AwA.Arc.Button>
-                            }
+                        <div style="min-width: 84px;">
+                            <AwA.Arc.Select Value="@FormatScopeValue(grant.AllowedScope)"
+                                            ValueChanged="@(v => TriggerUpdateGrantScope(grant.Id, v))"
+                                            Options="@ScopeOptions"
+                                            Size="ControlSize.Small" />
                         </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        Disabled="@IsMutating"
+                                        OnClick="@(_ => TriggerRevokeGrant(grant.Id))">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRevoke)
+                        </AwA.Arc.Button>
                     </div>
-                    <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        @($"{task.TaskId} · {FormatScope(task.Scope)}")
-                    </text>
-                </div>
-            }
-        }
-    </div>
-
-    <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostAuditLog)</text>
-    <div class="octo-bot-group-box inset-seps" data-slot="cross-host-audit">
-        @if (_audit.Count == 0)
-        {
-            <div class="octo-bot-group-row">
-                <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoAudit)</text>
-            </div>
-        }
-        else
-        {
-            @for (var i = 0; i < _audit.Count; i++)
-            {
-                var entry = _audit[i];
-                if (i > 0)
-                {
-                    <div @key="@($"asep-{entry.Id}")" class="octo-bot-group-sep" />
                 }
-                <div @key="@entry.Id" class="octo-bot-group-row" style="gap: 6px;">
-                    <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                        @($"{entry.Action} · {entry.TargetHostId}/{entry.TargetBotId}")
-                    </text>
-                    <text class="octo-settings-mono">@entry.Timestamp.ToLocalTime().ToString("MM-dd HH:mm")</text>
+            }
+        </div>
+
+        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRecentTasks)</text>
+        <div class="octo-bot-group-box inset-seps" data-slot="cross-host-tasks">
+            @if (_tasks.Count == 0)
+            {
+                <div class="octo-bot-group-row">
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoTasks)</text>
                 </div>
             }
-        }
-    </div>
+            else
+            {
+                @for (var i = 0; i < _tasks.Count; i++)
+                {
+                    var task = _tasks[i];
+                    if (i > 0)
+                    {
+                        <div @key="@($"tsep-{task.TaskId}")" class="octo-bot-group-sep" />
+                    }
+                    <div @key="@task.TaskId" class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 4px;">
+                        <div class="octo-row-between" style="gap: 6px;">
+                            <text style="font-size: 12px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                @($"{task.TargetBotName} ({task.TargetHostName})")
+                            </text>
+                            <div class="octo-row-inline" style="gap: 4px;">
+                                @if (task.AutoReturnDelivered)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostAutoReturned)</AwA.Arc.Badge>
+                                }
+                                else if (task.AutoReturnPending)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostReturnPending)</AwA.Arc.Badge>
+                                }
+                                <AwA.Arc.Badge Variant="@ResolveTaskBadgeVariant(task.Status)">@task.Status.ToString()</AwA.Arc.Badge>
+                                @if (task.Status is BotDelegationTaskStatus.Queued or BotDelegationTaskStatus.Running)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => TriggerCancelTask(task.TaskId))">
+                                        @AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostCancel)
+                                    </AwA.Arc.Button>
+                                }
+                            </div>
+                        </div>
+                        <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            @($"{task.TaskId} · {FormatScope(task.Scope)}")
+                        </text>
+                    </div>
+                }
+            }
+        </div>
+
+        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostAuditLog)</text>
+        <div class="octo-bot-group-box inset-seps" data-slot="cross-host-audit">
+            @if (_audit.Count == 0)
+            {
+                <div class="octo-bot-group-row">
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostNoAudit)</text>
+                </div>
+            }
+            else
+            {
+                @for (var i = 0; i < _audit.Count; i++)
+                {
+                    var entry = _audit[i];
+                    if (i > 0)
+                    {
+                        <div @key="@($"asep-{entry.Id}")" class="octo-bot-group-sep" />
+                    }
+                    <div @key="@entry.Id" class="octo-bot-group-row" style="gap: 6px;">
+                        <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            @($"{entry.Action} · {ResolveTargetLabel(entry.TargetHostId, entry.TargetBotId)}")
+                        </text>
+                        <text class="octo-settings-mono">@entry.Timestamp.ToLocalTime().ToString("MM-dd HH:mm")</text>
+                    </div>
+                }
+            }
+        </div>
+    }
 </div>
 
 @code {
@@ -210,18 +264,31 @@
     private bool _isRefreshing;
 
     [State]
+    private bool _isMutating;
+
+    [State]
     private int _langVersion;
 
     [State]
     private int _revision;
 
-    private readonly List<RemoteBotDiscoveryItem> _discovered = [];
+    private readonly List<AwBotCrossHostTargetItem> _discovered = [];
     private readonly List<BotDelegationGrant> _grants = [];
     private readonly List<BotDelegationTask> _tasks = [];
     private readonly List<BotDelegationAuditEntry> _audit = [];
     private CrossHostBotDelegationService? _subscribedService;
+    private string _sourceHostName = "";
+    private bool _remoteConnected = true;
+    private bool _remoteSupported = true;
+    private string? _remoteStatusMessage;
+    private string? _errorMessage;
+    private bool _unmounted;
 
-    private CrossHostBotDelegationService? Service => DelegationService ?? Bridge?.CrossHostDelegation;
+    private bool IsRemoteBot => Bot is { } bot && AwBotUiHelpers.IsRemote(bot);
+
+    private CrossHostBotDelegationService? LocalService => DelegationService ?? Bridge?.CrossHostDelegation;
+
+    private bool CanRefresh => Bot is not null && (IsRemoteBot ? Bridge is not null : (Bridge is not null || LocalService is not null));
 
     private IReadOnlyList<SelectOption> ScopeOptions =>
     [
@@ -231,16 +298,26 @@
 
     protected override void OnMount()
     {
+        _unmounted = false;
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        SubscribeService();
-        ReloadSnapshot();
-        _ = RefreshDiscoveryAsync();
+        if (!IsRemoteBot)
+        {
+            SubscribeLocalService();
+            ReloadLocalSnapshot();
+        }
+        else if (Bot is { } remoteBot)
+        {
+            _sourceHostName = Bridge?.ResolveHostDisplayName(remoteBot.HostDeviceKey) ?? AwBotUiHelpers.FormatHostLabel(remoteBot.HostDeviceKey);
+        }
+
+        _ = RefreshAllAsync();
     }
 
     protected override void OnUnmount()
     {
+        _unmounted = true;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedService is not null)
         {
@@ -249,9 +326,9 @@
         }
     }
 
-    private void SubscribeService()
+    private void SubscribeLocalService()
     {
-        var current = Service;
+        var current = LocalService;
         if (ReferenceEquals(_subscribedService, current))
         {
             return;
@@ -273,9 +350,19 @@
 
     private void OnServiceChanged(object? sender, EventArgs e)
     {
+        if (IsRemoteBot || _unmounted)
+        {
+            return;
+        }
+
         void Apply()
         {
-            ReloadSnapshot();
+            if (_unmounted)
+            {
+                return;
+            }
+
+            ReloadLocalSnapshot();
             Revision++;
         }
 
@@ -289,13 +376,14 @@
         }
     }
 
-    private void ReloadSnapshot()
+    private void ReloadLocalSnapshot()
     {
         _grants.Clear();
         _tasks.Clear();
         _audit.Clear();
-        var service = Service;
+        var service = LocalService;
         var botId = Bot?.Id;
+        _sourceHostName = Bridge?.ResolveHostDisplayName("local") ?? Environment.MachineName;
         if (service is null || string.IsNullOrWhiteSpace(botId))
         {
             return;
@@ -310,11 +398,10 @@
                 || string.Equals(a.SourceBotId, "*", StringComparison.Ordinal)));
     }
 
-    private async Task RefreshDiscoveryAsync()
+    private async Task RefreshAllAsync()
     {
-        var service = Service;
-        var botId = Bot?.Id;
-        if (service is null || string.IsNullOrWhiteSpace(botId))
+        var bot = Bot;
+        if (bot is null || string.IsNullOrWhiteSpace(bot.Id) || _unmounted)
         {
             return;
         }
@@ -322,26 +409,103 @@
         IsRefreshing = true;
         try
         {
-            var items = await service.DiscoverAsync(botId).ConfigureAwait(false);
-            await HostDispatcher.InvokeAsync(() =>
+            if (Bridge is { } bridge)
             {
-                _discovered.Clear();
-                _discovered.AddRange(items);
-                ReloadSnapshot();
-                Revision++;
-            }).ConfigureAwait(false);
+                var snapshot = await bridge.LoadCrossHostDelegationStateAsync(bot, DelegationService).ConfigureAwait(false);
+                IReadOnlyList<AwBotCrossHostTargetItem> discovered = [];
+                string? discoverError = null;
+                if (!snapshot.IsRemote || (snapshot.IsConnected && snapshot.IsSupported))
+                {
+                    try
+                    {
+                        discovered = await bridge.DiscoverCrossHostDelegationTargetsAsync(bot, snapshot.Grants, DelegationService)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        discoverError = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostLoadFailed, ex.Message);
+                    }
+                }
+
+                await HostDispatcher.InvokeAsync(() =>
+                {
+                    if (_unmounted)
+                    {
+                        return;
+                    }
+
+                    _sourceHostName = snapshot.SourceHostName;
+                    _remoteConnected = snapshot.IsConnected;
+                    _remoteSupported = snapshot.IsSupported;
+                    _remoteStatusMessage = snapshot.IsRemote && (!snapshot.IsConnected || !snapshot.IsSupported)
+                        ? snapshot.Error
+                        : null;
+                    _errorMessage = snapshot.IsRemote && (!snapshot.IsConnected || !snapshot.IsSupported)
+                        ? null
+                        : (snapshot.Error ?? discoverError);
+
+                    _grants.Clear();
+                    _grants.AddRange(snapshot.Grants);
+                    _tasks.Clear();
+                    _tasks.AddRange(snapshot.Tasks);
+                    _audit.Clear();
+                    _audit.AddRange(snapshot.Audit);
+                    _discovered.Clear();
+                    _discovered.AddRange(discovered);
+                    Revision++;
+                }).ConfigureAwait(false);
+            }
+            else if (!IsRemoteBot && LocalService is { } service)
+            {
+                var items = await service.DiscoverAsync(bot.Id).ConfigureAwait(false);
+                await HostDispatcher.InvokeAsync(() =>
+                {
+                    if (_unmounted)
+                    {
+                        return;
+                    }
+
+                    _discovered.Clear();
+                    _discovered.AddRange(items.Select(static i => new AwBotCrossHostTargetItem(
+                        HostId: i.HostId,
+                        HostName: i.HostName,
+                        IsCloud: i.IsCloud,
+                        IsLocalDevice: false,
+                        IsReversePending: false,
+                        BotId: i.BotId,
+                        BotName: i.BotName,
+                        AgentId: i.AgentId,
+                        Status: i.Status,
+                        Reason: i.Reason)));
+                    ReloadLocalSnapshot();
+                    Revision++;
+                }).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            System.Diagnostics.Trace.TraceWarning($"Cross-host bot discovery failed: {ex.Message}");
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    _errorMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostLoadFailed, ex.Message);
+                    Revision++;
+                }
+            }).ConfigureAwait(false);
         }
         finally
         {
-            await HostDispatcher.InvokeAsync(() => IsRefreshing = false).ConfigureAwait(false);
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    IsRefreshing = false;
+                }
+            }).ConfigureAwait(false);
         }
     }
 
-    private BotDelegationGrant? FindActiveGrantFor(RemoteBotDiscoveryItem item)
+    private BotDelegationGrant? FindActiveGrantFor(AwBotCrossHostTargetItem item)
     {
         if (item.BotId is null)
         {
@@ -354,11 +518,12 @@
                 || string.Equals(g.TargetBotId, "*", StringComparison.Ordinal)));
     }
 
-    private void GrantForItem(RemoteBotDiscoveryItem item)
+    private void TriggerGrantForItem(AwBotCrossHostTargetItem item) => _ = GrantForItemAsync(item);
+
+    private async Task GrantForItemAsync(AwBotCrossHostTargetItem item)
     {
-        var service = Service;
-        var botId = Bot?.Id;
-        if (service is null || string.IsNullOrWhiteSpace(botId) || item.BotId is null)
+        var bot = Bot;
+        if (bot is null || string.IsNullOrWhiteSpace(bot.Id) || item.BotId is null)
         {
             return;
         }
@@ -366,35 +531,243 @@
         var scope = CrossHostBotDelegationService.TryParseScope(PendingScope, out var parsed)
             ? parsed
             : BotDelegationScope.ReadOnly;
-        service.GrantAuthorization(
-            CrossHostBotDelegationService.LocalHostAlias,
-            botId,
-            item.HostId,
-            item.BotId,
-            scope,
-            note: $"Granted in Bot settings for {item.BotName ?? item.BotId}");
-        ReloadSnapshot();
-        _ = RefreshDiscoveryAsync();
+        var note = $"Granted in Bot settings for {item.BotName ?? item.BotId}";
+
+        IsMutating = true;
+        try
+        {
+            if (Bridge is { } bridge)
+            {
+                await bridge.GrantCrossHostDelegationAsync(bot, item.HostId, item.BotId, scope, note, DelegationService)
+                    .ConfigureAwait(false);
+            }
+            else if (!IsRemoteBot && LocalService is { } service)
+            {
+                service.GrantAuthorization(
+                    CrossHostBotDelegationService.LocalHostAlias,
+                    bot.Id,
+                    item.HostId,
+                    item.BotId,
+                    scope,
+                    note: note);
+            }
+
+            await RefreshAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    _errorMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostActionFailed, ex.Message);
+                    Revision++;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    IsMutating = false;
+                }
+            }).ConfigureAwait(false);
+        }
     }
 
-    private void RevokeGrant(string grantId)
+    private void TriggerUpdateGrantScope(string grantId, string rawScope) => _ = UpdateGrantScopeAsync(grantId, rawScope);
+
+    private async Task UpdateGrantScopeAsync(string grantId, string rawScope)
     {
-        Service?.RevokeAuthorization(grantId, "Revoked in Bot settings.");
-        ReloadSnapshot();
-        _ = RefreshDiscoveryAsync();
+        var bot = Bot;
+        if (bot is null
+            || string.IsNullOrWhiteSpace(grantId)
+            || !CrossHostBotDelegationService.TryParseScope(rawScope, out var nextScope))
+        {
+            return;
+        }
+
+        var existing = _grants.FirstOrDefault(g => string.Equals(g.Id, grantId, StringComparison.Ordinal));
+        if (existing is not null && existing.AllowedScope == nextScope)
+        {
+            return;
+        }
+
+        IsMutating = true;
+        try
+        {
+            if (Bridge is { } bridge)
+            {
+                await bridge.UpdateCrossHostDelegationGrantAsync(
+                    bot,
+                    grantId,
+                    nextScope,
+                    note: $"Updated scope to {CrossHostBotDelegationService.FormatScopeName(nextScope)} in Bot settings.",
+                    overrideLocalService: DelegationService).ConfigureAwait(false);
+            }
+            else if (!IsRemoteBot && LocalService is { } service)
+            {
+                service.UpdateAuthorization(
+                    grantId,
+                    nextScope,
+                    note: $"Updated scope to {CrossHostBotDelegationService.FormatScopeName(nextScope)} in Bot settings.",
+                    updateNote: true);
+            }
+
+            await RefreshAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    _errorMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostActionFailed, ex.Message);
+                    Revision++;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    IsMutating = false;
+                }
+            }).ConfigureAwait(false);
+        }
     }
 
-    private void TriggerRefresh() => _ = RefreshDiscoveryAsync();
+    private void TriggerRevokeGrant(string grantId) => _ = RevokeGrantAsync(grantId);
+
+    private async Task RevokeGrantAsync(string grantId)
+    {
+        var bot = Bot;
+        if (bot is null || string.IsNullOrWhiteSpace(grantId))
+        {
+            return;
+        }
+
+        IsMutating = true;
+        try
+        {
+            if (Bridge is { } bridge)
+            {
+                await bridge.RevokeCrossHostDelegationGrantAsync(bot, grantId, "Revoked in Bot settings.", DelegationService)
+                    .ConfigureAwait(false);
+            }
+            else if (!IsRemoteBot && LocalService is { } service)
+            {
+                service.RevokeAuthorization(grantId, "Revoked in Bot settings.");
+            }
+
+            await RefreshAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    _errorMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostActionFailed, ex.Message);
+                    Revision++;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    IsMutating = false;
+                }
+            }).ConfigureAwait(false);
+        }
+    }
+
+    private void TriggerRefresh() => _ = RefreshAllAsync();
 
     private void TriggerCancelTask(string taskId) => _ = CancelTaskAsync(taskId);
 
     private async Task CancelTaskAsync(string taskId)
     {
-        if (Service is { } service)
+        var bot = Bot;
+        if (bot is null || string.IsNullOrWhiteSpace(taskId))
         {
-            await service.CancelTaskAsync(taskId).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            if (Bridge is { } bridge)
+            {
+                await bridge.CancelCrossHostDelegationTaskAsync(bot, taskId, DelegationService).ConfigureAwait(false);
+            }
+            else if (!IsRemoteBot && LocalService is { } service)
+            {
+                await service.CancelTaskAsync(taskId).ConfigureAwait(false);
+            }
+
+            await RefreshAllAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                if (!_unmounted)
+                {
+                    _errorMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostActionFailed, ex.Message);
+                    Revision++;
+                }
+            }).ConfigureAwait(false);
         }
     }
+
+    private string FormatTargetRoute(AwBotCrossHostTargetItem item)
+    {
+        var sourceLabel = Bot is { } b
+            ? (string.IsNullOrWhiteSpace(_sourceHostName) ? b.Name : $"{b.Name} ({_sourceHostName})")
+            : _sourceHostName;
+        if (item.BotId is null)
+        {
+            return string.IsNullOrWhiteSpace(sourceLabel) ? item.HostName : $"{sourceLabel} → {item.HostName}";
+        }
+
+        var targetBotLabel = item.BotName ?? item.BotId;
+        var targetLabel = $"{targetBotLabel} ({item.HostName})";
+        return string.IsNullOrWhiteSpace(sourceLabel) ? targetLabel : $"{sourceLabel} → {targetLabel}";
+    }
+
+    private string FormatGrantRoute(BotDelegationGrant grant)
+    {
+        var sourceLabel = Bot is { } b
+            ? (string.IsNullOrWhiteSpace(_sourceHostName) ? b.Name : $"{b.Name} ({_sourceHostName})")
+            : grant.SourceBotId;
+        var targetLabel = ResolveTargetLabel(grant.TargetHostId, grant.TargetBotId);
+        return $"{sourceLabel} → {targetLabel}";
+    }
+
+    private string ResolveTargetLabel(string targetHostId, string targetBotId)
+    {
+        var matched = _discovered.FirstOrDefault(d =>
+            string.Equals(d.HostId, targetHostId, StringComparison.Ordinal)
+            && string.Equals(d.BotId, targetBotId, StringComparison.Ordinal));
+        if (matched is not null)
+        {
+            return $"{matched.BotName ?? matched.BotId} ({matched.HostName})";
+        }
+
+        var matchedHost = _discovered.FirstOrDefault(d => string.Equals(d.HostId, targetHostId, StringComparison.Ordinal));
+        var hostLabel = matchedHost?.HostName ?? targetHostId;
+        return $"{targetBotId} ({hostLabel})";
+    }
+
+    private static string FormatScopeValue(BotDelegationScope scope) =>
+        CrossHostBotDelegationService.FormatScopeName(scope);
 
     private static string ResolveStatusLabel(RemoteBotDiscoveryStatus status) => status switch
     {

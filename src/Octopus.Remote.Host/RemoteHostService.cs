@@ -429,6 +429,15 @@ public sealed class RemoteHostService : IAsyncDisposable
         {
             capabilities = [.. capabilities.Where(c => c != RemoteMethods.CapabilityCrossHostBotGroups)];
         }
+        var hasBotDelegationCap = capabilities.Contains(RemoteMethods.CapabilityBotDelegation, StringComparer.Ordinal);
+        if (_workspace.SupportsBotDelegation && !hasBotDelegationCap)
+        {
+            capabilities = [.. capabilities, RemoteMethods.CapabilityBotDelegation];
+        }
+        else if (!_workspace.SupportsBotDelegation && hasBotDelegationCap)
+        {
+            capabilities = [.. capabilities.Where(c => !string.Equals(c, RemoteMethods.CapabilityBotDelegation, StringComparison.Ordinal))];
+        }
         var helloWithInfo = _hello.HostInfo is not null && ReferenceEquals(capabilities, _hello.Capabilities) ? _hello : new HelloMessage
         {
             Protocol = _hello.Protocol,

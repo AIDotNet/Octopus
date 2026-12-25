@@ -166,6 +166,12 @@ public static class RemoteMethods
     public const string BotChannelRemove = "bot/channel/remove";
     public const string BotChannelPairingDecide = "bot/channel/pairing/decide";
     public const string BotChannelDetailGet = "bot/channel/detail";
+    public const string BotDelegationState = "bot/delegation/state";
+    public const string BotDelegationDiscover = "bot/delegation/discover";
+    public const string BotDelegationGrant = "bot/delegation/grant";
+    public const string BotDelegationUpdate = "bot/delegation/update";
+    public const string BotDelegationRevoke = "bot/delegation/revoke";
+    public const string BotDelegationTaskCancel = "bot/delegation/task/cancel";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
@@ -331,6 +337,8 @@ public static class RemoteMethods
     public const string CapabilityBotWorkItems = "bot.items";
     /// <summary>The host supports discovering, creating, configuring, pairing, and managing IM Bot channels (<c>bot/channel/*</c>).</summary>
     public const string CapabilityBotChannels = "bot.channels";
+    /// <summary>The host supports inspecting and managing outbound cross-host Bot delegation grants, discovery, tasks, and audit (<c>bot/delegation/*</c>).</summary>
+    public const string CapabilityBotDelegation = "bot.delegation";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";

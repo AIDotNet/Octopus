@@ -3514,6 +3514,15 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source><target state="translated">暂无有效授权（默认拒绝）。</target></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
+    <unit id="BotCrossHostThisDeviceTag"><segment><source>This device</source><target state="translated">本机</target></segment></unit>
+    <unit id="BotCrossHostEnforcedOnHost"><segment><source>Outbound from {0} ({1}) · Enforced on {1}</source><target state="translated">从 {0}（{1}）对外委派 · 由 {1} 执行授权校验</target></segment></unit>
+    <unit id="BotCrossHostRemoteOffline"><segment><source>Host is offline. Reconnect to manage cross-host delegation for this Bot.</source><target state="translated">主机当前离线，请重新连接后再管理该 Bot 的跨主机委派。</target></segment></unit>
+    <unit id="BotCrossHostRemoteUnsupported"><segment><source>Update Octopus on this remote host to manage its cross-host delegation.</source><target state="translated">当前远程主机版本暂不支持远程管理跨主机委派，请先升级主机。</target></segment></unit>
+    <unit id="BotCrossHostReversePendingHint"><segment><source>Not yet connected back from {0}. Enable remote access on this device to allow delegation.</source><target state="translated">尚未建立从 {0} 回到本机的连接。请在本机启用远程访问以允许委派执行。</target></segment></unit>
+    <unit id="BotCrossHostLoadFailed"><segment><source>Failed to load cross-host delegation state: {0}</source><target state="translated">加载跨主机委派配置失败：{0}</target></segment></unit>
+    <unit id="BotCrossHostActionFailed"><segment><source>Failed to update cross-host delegation: {0}</source><target state="translated">更新跨主机委派授权失败：{0}</target></segment></unit>
+    <unit id="BotRemoteDeleteOfflineError"><segment><source>The host is currently offline. Reconnect to delete this Bot.</source><target state="translated">主机当前离线，请重新连接后再删除此 Bot。</target></segment></unit>
+    <unit id="BotRemoteDeleteUnsupportedError"><segment><source>This remote host version does not support deleting Bots remotely. Update the host and try again.</source><target state="translated">当前远程主机版本暂不支持远程删除 Bot，请先升级主机后再试。</target></segment></unit>
     <unit id="AgentGuiRemoteNotConnected"><segment><source>Not connected to the remote device. The message was not sent.</source><target state="translated">未连接到远程设备，消息没有发送。</target></segment></unit>
     <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法接收附件。请先在那台设备上更新 Octopus。</target></segment></unit>
     <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法重新生成回复。请先在那台设备上更新 Octopus。</target></segment></unit>

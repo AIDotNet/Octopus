@@ -1,10 +1,38 @@
+using Octopus.App.Bots.Remote;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.App.Bots.Live;
+
+/// <summary>Snapshot of cross-host delegation state (grants, recent tasks, audit) for either a local or remote/Cloud Bot.</summary>
+public sealed record AwBotCrossHostStateSnapshot(
+    bool IsRemote,
+    bool IsConnected,
+    bool IsSupported,
+    string SourceHostId,
+    string SourceHostName,
+    IReadOnlyList<BotDelegationGrant> Grants,
+    IReadOnlyList<BotDelegationTask> Tasks,
+    IReadOnlyList<BotDelegationAuditEntry> Audit,
+    string? Error = null);
+
+/// <summary>One candidate target host/Bot row shown in the cross-host delegation section.</summary>
+public sealed record AwBotCrossHostTargetItem(
+    string HostId,
+    string HostName,
+    bool IsCloud,
+    bool IsLocalDevice,
+    bool IsReversePending,
+    string? BotId,
+    string? BotName,
+    string? AgentId,
+    RemoteBotDiscoveryStatus Status,
+    string? Reason = null);
 
 /// <summary>
 /// Edits of remote and cloud Bots. Their data lives on the host, so each edit is sent there and the Bots are read back;
@@ -40,7 +68,604 @@ public sealed partial class AwBotRuntimeBridge
 
     private static string HostOfflineMessage => AwBotUiHelpers.L(AppLangResourceKind.BotChannelsRemoteOfflineHint);
 
+    private static string DeleteOfflineMessage => AwBotUiHelpers.L(AppLangResourceKind.BotRemoteDeleteOfflineError);
+
+    private static string DeleteUnsupportedMessage => AwBotUiHelpers.L(AppLangResourceKind.BotRemoteDeleteUnsupportedError);
+
     private void ReportRemoteFailure(BotDefinition bot, string reason) => RemoteActionFailed?.Invoke(bot.Name, reason);
+
+    private bool TryStartRemoteBotDelete(string botId, out Task<bool>? pending, CancellationToken cancellationToken = default)
+    {
+        pending = null;
+        if (FindRemoteOnlyBot(botId) is not { } remote)
+        {
+            return false;
+        }
+
+        if (ResolveRemoteClient(remote.HostDeviceKey) is not { } client)
+        {
+            ReportRemoteFailure(remote, DeleteOfflineMessage);
+            return false;
+        }
+
+        if (!client.SupportsBots)
+        {
+            ReportRemoteFailure(remote, DeleteUnsupportedMessage);
+            return false;
+        }
+
+        pending = DeleteRemoteBotCoreAsync(remote, client, cancellationToken);
+        return true;
+    }
+
+    private async Task<bool> DeleteRemoteBotCoreAsync(
+        BotDefinition remote,
+        RemoteHostClient client,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await client.DeleteBotAsync(remote.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsRemoteFailure(ex))
+        {
+            var reason = ex is RemoteException { Code: RemoteProtocol.MethodNotFound }
+                ? DeleteUnsupportedMessage
+                : (string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message);
+            ReportRemoteFailure(remote, reason);
+            await ReloadHostBotsAsync(remote).ConfigureAwait(false);
+            return false;
+        }
+
+        RemoveCachedRemoteBot(remote);
+        await ReloadHostBotsAsync(remote).ConfigureAwait(false);
+        return true;
+    }
+
+    private void RemoveCachedRemoteBot(BotDefinition remote)
+    {
+        var hostId = NormalizeRemoteHostId(remote.HostDeviceKey);
+        var changed = false;
+        lock (_gate)
+        {
+            if (!_disposed && _remoteBotsByHost.TryGetValue(hostId, out var bots))
+            {
+                var removed = bots.RemoveAll(b => string.Equals(b.Id, remote.Id, StringComparison.Ordinal)) > 0;
+                if (removed)
+                {
+                    changed = true;
+                    _remoteShareLinks.Remove(remote.Id);
+                    if (_remoteHostSyncStates.TryGetValue(hostId, out var prev))
+                    {
+                        _remoteHostSyncStates[hostId] = prev with { BotCount = bots.Count };
+                    }
+
+                    if (string.Equals(_selectedRemoteBotId, remote.Id, StringComparison.Ordinal))
+                    {
+                        var next = bots.FirstOrDefault();
+                        _selectedRemoteBotId = next?.Id;
+                        _selectedRemoteChatId = next is not null ? ResolvePreferredChatId(next) : null;
+                    }
+                }
+            }
+        }
+
+        if (changed)
+        {
+            DispatchSync();
+        }
+    }
+
+    // ---------------------------------------------------------------- Cross-host delegation (local & remote hosts, #510)
+
+    public string ResolveHostDisplayName(string? hostDeviceKey)
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceKey)
+            || string.Equals(hostDeviceKey.Trim(), "local", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveLocalDeviceName();
+        }
+
+        var normalized = NormalizeRemoteHostId(hostDeviceKey);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return ResolveLocalDeviceName();
+        }
+
+        if (RemoteHostSyncStates.FirstOrDefault(s => string.Equals(s.HostId, normalized, StringComparison.Ordinal)) is
+            { HostName.Length: > 0 } synced)
+        {
+            return synced.HostName;
+        }
+
+        return ResolveFriendlyHostName(normalized, null);
+    }
+
+    public async Task<AwBotCrossHostStateSnapshot> LoadCrossHostDelegationStateAsync(
+        BotDefinition bot,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        var localIdentity = await ResolveLocalDeviceIdentityAsync(cancellationToken).ConfigureAwait(false);
+        var localName = localIdentity?.DeviceName ?? ResolveLocalDeviceName();
+
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation;
+            if (service is null)
+            {
+                return new AwBotCrossHostStateSnapshot(
+                    IsRemote: false,
+                    IsConnected: true,
+                    IsSupported: false,
+                    SourceHostId: localIdentity?.DeviceId ?? CrossHostBotDelegationService.LocalHostAlias,
+                    SourceHostName: localName,
+                    Grants: [],
+                    Tasks: [],
+                    Audit: []);
+            }
+
+            var grants = service.ListGrants(includeInactive: false)
+                .Where(g => string.Equals(g.SourceBotId, bot.Id, StringComparison.Ordinal)
+                    || string.Equals(g.SourceBotId, "*", StringComparison.Ordinal))
+                .ToList();
+            var tasks = service.ListTasks(bot.Id, limit: 10);
+            var audit = service.ListAudit(limit: 12)
+                .Where(a => string.Equals(a.SourceBotId, bot.Id, StringComparison.Ordinal)
+                    || string.Equals(a.SourceBotId, "*", StringComparison.Ordinal))
+                .ToList();
+
+            return new AwBotCrossHostStateSnapshot(
+                IsRemote: false,
+                IsConnected: true,
+                IsSupported: true,
+                SourceHostId: service.LocalDeviceId ?? localIdentity?.DeviceId ?? CrossHostBotDelegationService.LocalHostAlias,
+                SourceHostName: localName,
+                Grants: grants,
+                Tasks: tasks,
+                Audit: audit);
+        }
+
+        var hostId = NormalizeRemoteHostId(bot.HostDeviceKey);
+        var hostName = ResolveHostDisplayName(bot.HostDeviceKey);
+        var client = ResolveRemoteClient(bot.HostDeviceKey);
+        if (client is null)
+        {
+            return new AwBotCrossHostStateSnapshot(
+                IsRemote: true,
+                IsConnected: false,
+                IsSupported: false,
+                SourceHostId: hostId,
+                SourceHostName: hostName,
+                Grants: [],
+                Tasks: [],
+                Audit: [],
+                Error: AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteOffline));
+        }
+
+        if (!client.SupportsBotDelegation)
+        {
+            return new AwBotCrossHostStateSnapshot(
+                IsRemote: true,
+                IsConnected: true,
+                IsSupported: false,
+                SourceHostId: hostId,
+                SourceHostName: hostName,
+                Grants: [],
+                Tasks: [],
+                Audit: [],
+                Error: AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteUnsupported));
+        }
+
+        try
+        {
+            var remoteState = await client.GetBotDelegationStateAsync(bot.Id, taskLimit: 10, auditLimit: 12, cancellationToken)
+                .ConfigureAwait(false);
+            var resolvedHostId = string.IsNullOrWhiteSpace(remoteState.HostDeviceId) ? hostId : remoteState.HostDeviceId;
+            var resolvedHostName = string.IsNullOrWhiteSpace(remoteState.HostName) ? hostName : remoteState.HostName;
+            return new AwBotCrossHostStateSnapshot(
+                IsRemote: true,
+                IsConnected: true,
+                IsSupported: true,
+                SourceHostId: resolvedHostId,
+                SourceHostName: resolvedHostName,
+                Grants: [.. remoteState.Grants.Select(MapDelegationGrant)],
+                Tasks: [.. remoteState.Tasks.Select(MapDelegationTask)],
+                Audit: [.. remoteState.Audit.Select(MapDelegationAudit)]);
+        }
+        catch (Exception ex) when (IsRemoteFailure(ex))
+        {
+            var reason = ex is RemoteException { Code: RemoteProtocol.MethodNotFound }
+                ? AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteUnsupported)
+                : AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostLoadFailed, ex.Message);
+            return new AwBotCrossHostStateSnapshot(
+                IsRemote: true,
+                IsConnected: true,
+                IsSupported: ex is not RemoteException { Code: RemoteProtocol.MethodNotFound },
+                SourceHostId: hostId,
+                SourceHostName: hostName,
+                Grants: [],
+                Tasks: [],
+                Audit: [],
+                Error: reason);
+        }
+    }
+
+    public async Task<IReadOnlyList<AwBotCrossHostTargetItem>> DiscoverCrossHostDelegationTargetsAsync(
+        BotDefinition bot,
+        IReadOnlyList<BotDelegationGrant> activeGrants,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        ArgumentNullException.ThrowIfNull(activeGrants);
+
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation;
+            if (service is null)
+            {
+                return [];
+            }
+
+            var items = await service.DiscoverAsync(bot.Id, cancellationToken).ConfigureAwait(false);
+            return
+            [
+                .. items.Select(static i => new AwBotCrossHostTargetItem(
+                    HostId: i.HostId,
+                    HostName: i.HostName,
+                    IsCloud: i.IsCloud,
+                    IsLocalDevice: false,
+                    IsReversePending: false,
+                    BotId: i.BotId,
+                    BotName: i.BotName,
+                    AgentId: i.AgentId,
+                    Status: i.Status,
+                    Reason: i.Reason)),
+            ];
+        }
+
+        var client = ResolveRemoteClient(bot.HostDeviceKey);
+        if (client is null || !client.SupportsBotDelegation)
+        {
+            return [];
+        }
+
+        var sourceHostId = NormalizeRemoteHostId(bot.HostDeviceKey);
+        var sourceHostName = ResolveHostDisplayName(bot.HostDeviceKey);
+        var localIdentity = await ResolveLocalDeviceIdentityAsync(cancellationToken).ConfigureAwait(false);
+        var remoteItems = await client.DiscoverBotDelegationTargetsAsync(bot.Id, cancellationToken).ConfigureAwait(false);
+
+        var targets = new List<AwBotCrossHostTargetItem>(remoteItems.Count);
+        var hostsWithConcreteBots = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in remoteItems)
+        {
+            var isLocal = !string.IsNullOrWhiteSpace(localIdentity?.DeviceId)
+                && string.Equals(item.HostId, localIdentity.Value.DeviceId, StringComparison.Ordinal);
+            if (!string.IsNullOrWhiteSpace(item.BotId))
+            {
+                hostsWithConcreteBots.Add(item.HostId);
+            }
+
+            targets.Add(new AwBotCrossHostTargetItem(
+                HostId: item.HostId,
+                HostName: isLocal && !string.IsNullOrWhiteSpace(localIdentity?.DeviceName) ? localIdentity.Value.DeviceName : item.HostName,
+                IsCloud: item.IsCloud,
+                IsLocalDevice: isLocal,
+                IsReversePending: false,
+                BotId: item.BotId,
+                BotName: item.BotName,
+                AgentId: item.AgentId,
+                Status: ParseDiscoveryStatus(item.Status),
+                Reason: item.Reason));
+        }
+
+        // Always include the owner's local desktop Bots as selectable targets for a remote/Cloud Bot (#510),
+        // even before reverse access is connected from the remote host back to this desktop.
+        var localBots = _bots.Bots.Where(static b => !AwBotUiHelpers.IsRemote(b)).ToList();
+        if (localIdentity is { DeviceId.Length: > 0 } local && !hostsWithConcreteBots.Contains(local.DeviceId) && localBots.Count > 0)
+        {
+            targets.RemoveAll(t => string.Equals(t.HostId, local.DeviceId, StringComparison.Ordinal) && t.BotId is null);
+            var reverseHint = AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostReversePendingHint, sourceHostName);
+            var insertAt = 0;
+            foreach (var localBot in localBots)
+            {
+                var authorized = HasActiveGrantForTarget(activeGrants, local.DeviceId, localBot.Id);
+                targets.Insert(insertAt++, new AwBotCrossHostTargetItem(
+                    HostId: local.DeviceId,
+                    HostName: local.DeviceName,
+                    IsCloud: false,
+                    IsLocalDevice: true,
+                    IsReversePending: true,
+                    BotId: localBot.Id,
+                    BotName: localBot.Name,
+                    AgentId: localBot.AgentId,
+                    Status: authorized ? RemoteBotDiscoveryStatus.Authorized : RemoteBotDiscoveryStatus.Unauthorized,
+                    Reason: reverseHint));
+            }
+
+            hostsWithConcreteBots.Add(local.DeviceId);
+        }
+
+        // Also surface other paired hosts' cached Bots (excluding the source Bot's own host) when the remote host
+        // hasn't discovered concrete Bots for them yet, so the owner can pre-authorize cross-host rules cleanly.
+        List<(string HostId, string HostName, bool IsCloud, BotDefinition Bot)> otherHostBots = [];
+        lock (_gate)
+        {
+            foreach (var (otherHostId, hostBots) in _remoteBotsByHost)
+            {
+                if (string.Equals(otherHostId, sourceHostId, StringComparison.Ordinal)
+                    || hostsWithConcreteBots.Contains(otherHostId)
+                    || hostBots.Count == 0)
+                {
+                    continue;
+                }
+
+                var sync = _remoteHostSyncStates.TryGetValue(otherHostId, out var s) ? s : null;
+                var otherName = !string.IsNullOrWhiteSpace(sync?.HostName)
+                    ? sync.HostName
+                    : ResolveFriendlyHostName(otherHostId, null);
+                var otherIsCloud = sync?.IsCloud == true;
+                foreach (var otherBot in hostBots)
+                {
+                    otherHostBots.Add((otherHostId, otherName, otherIsCloud, otherBot));
+                }
+            }
+        }
+
+        if (otherHostBots.Count > 0)
+        {
+            var addedHosts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (otherHostId, otherName, otherIsCloud, otherBot) in otherHostBots)
+            {
+                if (addedHosts.Add(otherHostId))
+                {
+                    targets.RemoveAll(t => string.Equals(t.HostId, otherHostId, StringComparison.Ordinal) && t.BotId is null);
+                }
+
+                var authorized = HasActiveGrantForTarget(activeGrants, otherHostId, otherBot.Id);
+                targets.Add(new AwBotCrossHostTargetItem(
+                    HostId: otherHostId,
+                    HostName: otherName,
+                    IsCloud: otherIsCloud,
+                    IsLocalDevice: false,
+                    IsReversePending: true,
+                    BotId: otherBot.Id,
+                    BotName: otherBot.Name,
+                    AgentId: otherBot.AgentId,
+                    Status: authorized ? RemoteBotDiscoveryStatus.Authorized : RemoteBotDiscoveryStatus.Unauthorized,
+                    Reason: AwBotUiHelpers.Format(AppLangResourceKind.BotCrossHostReversePendingHint, sourceHostName)));
+            }
+        }
+
+        return targets;
+    }
+
+    public async Task<BotDelegationGrant> GrantCrossHostDelegationAsync(
+        BotDefinition bot,
+        string targetHostId,
+        string targetBotId,
+        BotDelegationScope scope,
+        string? note = null,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation
+                ?? throw new InvalidOperationException("Cross-host delegation service is unavailable.");
+            return service.GrantAuthorization(
+                CrossHostBotDelegationService.LocalHostAlias,
+                bot.Id,
+                targetHostId,
+                targetBotId,
+                scope,
+                note: note);
+        }
+
+        var client = ResolveRemoteClient(bot.HostDeviceKey)
+            ?? throw new InvalidOperationException(AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteOffline));
+        var created = await client.GrantBotDelegationAsync(
+            new GrantBotDelegationMessage
+            {
+                SourceBotId = bot.Id,
+                TargetHostId = targetHostId,
+                TargetBotId = targetBotId,
+                AllowedScope = CrossHostBotDelegationService.FormatScopeName(scope),
+                Note = note,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return MapDelegationGrant(created);
+    }
+
+    public async Task<BotDelegationGrant?> UpdateCrossHostDelegationGrantAsync(
+        BotDefinition bot,
+        string grantId,
+        BotDelegationScope scope,
+        string? note = null,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation
+                ?? throw new InvalidOperationException("Cross-host delegation service is unavailable.");
+            return service.UpdateAuthorization(grantId, scope, note: note, updateNote: note is not null);
+        }
+
+        var client = ResolveRemoteClient(bot.HostDeviceKey)
+            ?? throw new InvalidOperationException(AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteOffline));
+        var updated = await client.UpdateBotDelegationGrantAsync(
+            new UpdateBotDelegationGrantMessage
+            {
+                GrantId = grantId,
+                AllowedScope = CrossHostBotDelegationService.FormatScopeName(scope),
+                Note = note,
+                UpdateNote = note is not null,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return MapDelegationGrant(updated);
+    }
+
+    public async Task RevokeCrossHostDelegationGrantAsync(
+        BotDefinition bot,
+        string grantId,
+        string? reason = null,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation;
+            service?.RevokeAuthorization(grantId, reason);
+            return;
+        }
+
+        var client = ResolveRemoteClient(bot.HostDeviceKey)
+            ?? throw new InvalidOperationException(AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteOffline));
+        await client.RevokeBotDelegationGrantAsync(grantId, reason, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> CancelCrossHostDelegationTaskAsync(
+        BotDefinition bot,
+        string taskId,
+        CrossHostBotDelegationService? overrideLocalService = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            var service = overrideLocalService ?? CrossHostDelegation;
+            return service is not null && await service.CancelTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var client = ResolveRemoteClient(bot.HostDeviceKey)
+            ?? throw new InvalidOperationException(AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostRemoteOffline));
+        return await client.CancelBotDelegationTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private string ResolveLocalDeviceName()
+    {
+        var runtime = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null;
+        return !string.IsNullOrWhiteSpace(runtime?.LocalDeviceName)
+            ? runtime.LocalDeviceName
+            : Environment.MachineName;
+    }
+
+    private async Task<(string DeviceId, string DeviceName)?> ResolveLocalDeviceIdentityAsync(CancellationToken cancellationToken)
+    {
+        if (LocalDeviceIdentityResolver is { } custom)
+        {
+            return await custom(cancellationToken).ConfigureAwait(false);
+        }
+
+        var runtime = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null;
+        var name = !string.IsNullOrWhiteSpace(runtime?.LocalDeviceName)
+            ? runtime.LocalDeviceName
+            : Environment.MachineName;
+        var deviceId = runtime?.LocalDeviceId;
+        if (string.IsNullOrWhiteSpace(deviceId)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<RemoteIdentityProvider>() is { } identityProvider)
+        {
+            try
+            {
+                var identity = await identityProvider.GetAsync().ConfigureAwait(false);
+                deviceId = identity.Id;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(deviceId) ? null : (deviceId, name);
+    }
+
+    private static bool HasActiveGrantForTarget(IReadOnlyList<BotDelegationGrant> grants, string hostId, string botId) =>
+        grants.Any(g =>
+            string.Equals(g.TargetHostId, hostId, StringComparison.Ordinal)
+            && (string.Equals(g.TargetBotId, botId, StringComparison.Ordinal)
+                || string.Equals(g.TargetBotId, "*", StringComparison.Ordinal)));
+
+    private static BotDelegationGrant MapDelegationGrant(BotDelegationGrantMessage message) => new()
+    {
+        Id = message.Id,
+        SourceHostId = message.SourceHostId,
+        SourceBotId = message.SourceBotId,
+        TargetHostId = message.TargetHostId,
+        TargetBotId = message.TargetBotId,
+        AllowedScope = CrossHostBotDelegationService.TryParseScope(message.AllowedScope, out var scope)
+            ? scope
+            : BotDelegationScope.ReadOnly,
+        ScopeDescription = message.ScopeDescription,
+        CreatedAt = message.CreatedAt,
+        ExpiresAt = message.ExpiresAt,
+        RevokedAt = message.RevokedAt,
+        Note = message.Note,
+    };
+
+    private static BotDelegationTask MapDelegationTask(BotDelegationTaskMessage message) => new()
+    {
+        TaskId = message.TaskId,
+        SourceHostId = message.SourceHostId,
+        SourceBotId = message.SourceBotId,
+        SourceBotName = message.SourceBotName,
+        SourceChatId = message.SourceChatId,
+        TargetHostId = message.TargetHostId,
+        TargetHostName = message.TargetHostName,
+        TargetBotId = message.TargetBotId,
+        TargetBotName = message.TargetBotName,
+        TargetChatId = message.TargetChatId,
+        Title = message.Title,
+        Scope = CrossHostBotDelegationService.TryParseScope(message.Scope, out var scope)
+            ? scope
+            : BotDelegationScope.ReadOnly,
+        ScopeDescription = message.ScopeDescription,
+        Status = Enum.TryParse<BotDelegationTaskStatus>(message.Status, ignoreCase: true, out var status)
+            ? status
+            : BotDelegationTaskStatus.PendingAuthorization,
+        CreatedAt = message.CreatedAt,
+        StartedAt = message.StartedAt,
+        CompletedAt = message.CompletedAt,
+        RedactedReport = message.RedactedReport,
+        Error = message.Error,
+        AutoReturnDelivered = message.AutoReturnDelivered,
+        AutoReturnPending = message.AutoReturnPending,
+        GrantId = message.GrantId,
+    };
+
+    private static BotDelegationAuditEntry MapDelegationAudit(BotDelegationAuditMessage message) => new(
+        Id: message.Id,
+        Timestamp: message.Timestamp,
+        Direction: Enum.TryParse<BotDelegationDirection>(message.Direction, ignoreCase: true, out var direction)
+            ? direction
+            : BotDelegationDirection.Outbound,
+        TaskId: message.TaskId,
+        SourceHostId: message.SourceHostId,
+        SourceBotId: message.SourceBotId,
+        TargetHostId: message.TargetHostId,
+        TargetBotId: message.TargetBotId,
+        Scope: CrossHostBotDelegationService.TryParseScope(message.Scope, out var scope)
+            ? scope
+            : BotDelegationScope.ReadOnly,
+        Action: Enum.TryParse<BotDelegationAuditAction>(message.Action, ignoreCase: true, out var action)
+            ? action
+            : BotDelegationAuditAction.Requested,
+        Detail: message.Detail);
+
+    private static RemoteBotDiscoveryStatus ParseDiscoveryStatus(string? raw) =>
+        raw?.Trim().ToLowerInvariant() switch
+        {
+            "authorized" => RemoteBotDiscoveryStatus.Authorized,
+            "unauthorized" => RemoteBotDiscoveryStatus.Unauthorized,
+            "host_offline" or "hostoffline" => RemoteBotDiscoveryStatus.HostOffline,
+            "host_not_connected" or "hostnotconnected" => RemoteBotDiscoveryStatus.HostNotConnected,
+            _ => RemoteBotDiscoveryStatus.Unsupported,
+        };
 
     /// <summary>Starts an edit on the host without waiting for it; false when the host is not connected.</summary>
     private bool SendToHost(BotDefinition bot, Func<RemoteHostClient, Task> edit)

@@ -4,6 +4,7 @@
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Bots.Remote
 @using global::Octopus.Core.Bots
+@using global::Octopus.Runtime
 
 @{
     var bots = EffectiveBots;
@@ -523,6 +524,12 @@
     {
         if (Bridge is not null)
         {
+            if (Bridge.IsRemoteBot(botId))
+            {
+                _ = DeleteRemoteBotAsync(Bridge, botId);
+                return;
+            }
+
             Bridge.DeleteBot(botId);
             SelectedBotId = Bridge.SelectedBotId ?? "";
         }
@@ -533,6 +540,27 @@
         }
 
         Revision++;
+    }
+
+    private async Task DeleteRemoteBotAsync(AwBotRuntimeBridge bridge, string botId)
+    {
+        try
+        {
+            var deleted = await bridge.DeleteBotAsync(botId).ConfigureAwait(false);
+            if (!deleted)
+            {
+                return;
+            }
+
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                SelectedBotId = bridge.SelectedBotId ?? "";
+                Revision++;
+            }).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void OnBotCreated(BotDefinition bot)

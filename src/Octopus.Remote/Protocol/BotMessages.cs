@@ -487,3 +487,133 @@ public sealed class BotChannelDetailMessage
     public List<BotChannelAuditEntryMessage> AuditLog { get; set; } = [];
     public string Diagnostics { get; set; } = "";
 }
+
+// Cross-host Bot delegation management (bot/delegation/*).
+
+public sealed class BotDelegationStateRequestMessage
+{
+    public string BotId { get; set; } = "";
+    public int TaskLimit { get; set; } = 10;
+    public int AuditLimit { get; set; } = 12;
+}
+
+public sealed class BotDelegationGrantMessage
+{
+    public string Id { get; set; } = "";
+    public string SourceHostId { get; set; } = "local";
+    public string SourceBotId { get; set; } = "";
+    public string TargetHostId { get; set; } = "";
+    public string TargetBotId { get; set; } = "";
+    public string AllowedScope { get; set; } = "read_only";
+    public string? ScopeDescription { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public string? Note { get; set; }
+}
+
+public sealed class BotDelegationTaskMessage
+{
+    public string TaskId { get; set; } = "";
+    public string SourceHostId { get; set; } = "local";
+    public string SourceBotId { get; set; } = "";
+    public string SourceBotName { get; set; } = "";
+    public string SourceChatId { get; set; } = "";
+    public string TargetHostId { get; set; } = "";
+    public string TargetHostName { get; set; } = "";
+    public string TargetBotId { get; set; } = "";
+    public string TargetBotName { get; set; } = "";
+    public string? TargetChatId { get; set; }
+    public string? Title { get; set; }
+    public string Scope { get; set; } = "read_only";
+    public string? ScopeDescription { get; set; }
+    public string Status { get; set; } = "pending_authorization";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public string? RedactedReport { get; set; }
+    public string? Error { get; set; }
+    public bool AutoReturnDelivered { get; set; }
+    public bool AutoReturnPending { get; set; }
+    public string? GrantId { get; set; }
+}
+
+public sealed class BotDelegationAuditMessage
+{
+    public string Id { get; set; } = "";
+    public DateTimeOffset Timestamp { get; set; }
+    public string Direction { get; set; } = "outbound";
+    public string TaskId { get; set; } = "";
+    public string SourceHostId { get; set; } = "local";
+    public string SourceBotId { get; set; } = "";
+    public string TargetHostId { get; set; } = "";
+    public string TargetBotId { get; set; } = "";
+    public string Scope { get; set; } = "read_only";
+    public string Action { get; set; } = "";
+    public string? Detail { get; set; }
+}
+
+public sealed class BotDelegationStateMessage
+{
+    public string HostDeviceId { get; set; } = "";
+    public string HostName { get; set; } = "";
+    public List<BotDelegationGrantMessage> Grants { get; set; } = [];
+    public List<BotDelegationTaskMessage> Tasks { get; set; } = [];
+    public List<BotDelegationAuditMessage> Audit { get; set; } = [];
+}
+
+public sealed class BotDelegationDiscoveryItemMessage
+{
+    public string HostId { get; set; } = "";
+    public string HostName { get; set; } = "";
+    public bool IsCloud { get; set; }
+    public string? BotId { get; set; }
+    public string? BotName { get; set; }
+    public string? AgentId { get; set; }
+    public string Status { get; set; } = "unauthorized";
+    public string? Reason { get; set; }
+}
+
+public sealed class BotDelegationDiscoveryListMessage
+{
+    public List<BotDelegationDiscoveryItemMessage> Items { get; set; } = [];
+}
+
+public sealed class GrantBotDelegationMessage
+{
+    public string SourceBotId { get; set; } = "";
+    public string TargetHostId { get; set; } = "";
+    public string TargetBotId { get; set; } = "";
+    public string AllowedScope { get; set; } = "read_only";
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public string? ScopeDescription { get; set; }
+    public string? Note { get; set; }
+}
+
+public sealed class UpdateBotDelegationGrantMessage
+{
+    public string GrantId { get; set; } = "";
+    public string AllowedScope { get; set; } = "read_only";
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public bool UpdateExpiresAt { get; set; }
+    public string? ScopeDescription { get; set; }
+    public bool UpdateScopeDescription { get; set; }
+    public string? Note { get; set; }
+    public bool UpdateNote { get; set; }
+}
+
+public sealed class RevokeBotDelegationGrantMessage
+{
+    public string GrantId { get; set; } = "";
+    public string? Reason { get; set; }
+}
+
+public sealed class CancelBotDelegationTaskMessage
+{
+    public string TaskId { get; set; } = "";
+}
+
+public sealed class CancelBotDelegationTaskResultMessage
+{
+    public bool Canceled { get; set; }
+}

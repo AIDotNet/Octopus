@@ -523,7 +523,7 @@ public sealed partial class RemoteBotConversationParityTests
 
         public TabDriver Tab { get; private set; } = null!;
 
-        public static async Task<Fixture> CreateAsync(bool withRuntime = false, bool isOldHost = false)
+        public static async Task<Fixture> CreateAsync(bool withRuntime = false, bool isOldHost = false, bool advertiseBots = true)
         {
             var fixture = new Fixture();
             fixture._env.ConfigureHost(extraOverrides: services =>
@@ -534,7 +534,7 @@ public sealed partial class RemoteBotConversationParityTests
                 _ = AwAppHost.Get<AwWorkbenchRuntime>();
             }
 
-            string[] capabilities =
+            List<string> capabilities =
             [
                 RemoteMethods.CapabilityWorkspace,
                 RemoteMethods.CapabilityAcpGui,
@@ -546,9 +546,17 @@ public sealed partial class RemoteBotConversationParityTests
                 RemoteMethods.CapabilityBotWorkItems,
                 RemoteMethods.CapabilityBotChannels,
             ];
+            if (advertiseBots)
+            {
+                capabilities.Add(RemoteMethods.CapabilityBots);
+            }
+
             if (!isOldHost)
             {
-                capabilities = [.. capabilities, RemoteMethods.CapabilityAcpForkAt, RemoteMethods.CapabilityAcpStopSubagent];
+                capabilities.Add(RemoteMethods.CapabilityAcpForkAt);
+                capabilities.Add(RemoteMethods.CapabilityAcpStopSubagent);
+                capabilities.Add(RemoteMethods.CapabilityBotDelegation);
+                fixture.Host.EnableBotDelegation = true;
             }
 
             HelloMessage Hello() => new()

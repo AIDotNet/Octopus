@@ -5809,9 +5809,14 @@
     {
         if (Runtime?.BotBridge is { } bridge)
         {
+            if (bridge.IsRemoteBot(botId))
+            {
+                _ = HandleDeleteRemoteBotAsync(bridge, botId);
+                return;
+            }
+
             if (!bridge.DeleteBot(botId))
             {
-                // The bot is still there (its host cannot be reached), so its open chat stays; the bridge reports why (#494).
                 return;
             }
         }
@@ -5820,6 +5825,37 @@
             LocalBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         }
 
+        FinalizeDeletedBotUi(botId);
+    }
+
+    private async Task HandleDeleteRemoteBotAsync(Octopus.App.Bots.Live.AwBotRuntimeBridge bridge, string botId)
+    {
+        bool deleted;
+        try
+        {
+            deleted = await bridge.DeleteBotAsync(botId).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (!deleted || _isUnmounted)
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (!_isUnmounted)
+            {
+                FinalizeDeletedBotUi(botId);
+            }
+        });
+    }
+
+    private void FinalizeDeletedBotUi(string botId)
+    {
         Runtime?.ReleaseBotDock(botId);
         if (_localBotDocksByBotId.Remove(botId, out var localDock))
         {
@@ -5831,7 +5867,7 @@
 
         if (string.Equals(SelectedBotId, botId, StringComparison.Ordinal))
         {
-            SelectedBotId = EffectiveBots.FirstOrDefault()?.Id ?? "";
+            SelectedBotId = Runtime?.BotBridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? "";
         }
 
         SyncBotModeAutoOpen();

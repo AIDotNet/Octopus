@@ -145,6 +145,8 @@ public sealed class CrossHostBotDelegationService : IDisposable
 
     public BotDelegationStore Store => _store;
 
+    public string? LocalDeviceId => _transport.LocalDeviceId;
+
     public IReadOnlyList<CrossHostPeerInfo> ListPairedHosts() => _transport.ListPairedHosts();
 
     public IReadOnlyList<BotDelegationGrant> ListGrants(bool includeInactive = false) =>
@@ -200,6 +202,43 @@ public sealed class CrossHostBotDelegationService : IDisposable
             action: BotDelegationAuditAction.GrantCreated,
             detail: saved.Note ?? $"Grant created for {saved.AllowedScope}.");
         return saved;
+    }
+
+    public BotDelegationGrant? UpdateAuthorization(
+        string grantId,
+        BotDelegationScope allowedScope,
+        DateTimeOffset? expiresAt = null,
+        bool updateExpiresAt = false,
+        string? scopeDescription = null,
+        bool updateScopeDescription = false,
+        string? note = null,
+        bool updateNote = false)
+    {
+        var updated = _store.UpdateGrant(
+            grantId,
+            allowedScope,
+            expiresAt,
+            updateExpiresAt,
+            scopeDescription,
+            updateScopeDescription,
+            note,
+            updateNote);
+        if (updated is null)
+        {
+            return null;
+        }
+
+        AppendAudit(
+            direction: BotDelegationDirection.Outbound,
+            taskId: updated.Id,
+            sourceHostId: updated.SourceHostId,
+            sourceBotId: updated.SourceBotId,
+            targetHostId: updated.TargetHostId,
+            targetBotId: updated.TargetBotId,
+            scope: updated.AllowedScope,
+            action: BotDelegationAuditAction.GrantUpdated,
+            detail: updated.Note ?? $"Grant updated to {updated.AllowedScope}.");
+        return updated;
     }
 
     public bool RevokeAuthorization(string grantId, string? reason = null)

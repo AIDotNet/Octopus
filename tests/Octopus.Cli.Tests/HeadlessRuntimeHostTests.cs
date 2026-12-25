@@ -685,4 +685,82 @@ public sealed class HeadlessRuntimeHostTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task HeadlessHostWorkspace_manages_cross_host_bot_delegation_grants_via_rpc()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("octopus-headless-bot-delegation-").FullName;
+        try
+        {
+            var services = new ServiceCollection();
+            if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+            else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+            else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+            services.AddOctopusHeadlessRuntime();
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(new FixedAppPaths(tempDir)));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new FileSecretStore(sp.GetRequiredService<IAppPaths>())));
+
+            await using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<ISettingsStore>().Load();
+
+            var workspace = provider.GetRequiredService<HeadlessHostWorkspace>();
+            await workspace.InitializeAsync(deferAgentScan: true, ct);
+            Assert.True(workspace.SupportsBotDelegation);
+
+            var bot = await workspace.CreateBotAsync(new CreateBotMessage
+            {
+                Name = "Cloud Ops",
+                AgentId = "claude",
+            });
+
+            var granted = await workspace.GrantBotDelegationAsync(
+                new GrantBotDelegationMessage
+                {
+                    SourceBotId = bot.Id,
+                    TargetHostId = "desktop-1",
+                    TargetBotId = "local-bot-a",
+                    AllowedScope = "read_only",
+                    Note = "Cloud -> Desktop",
+                },
+                ct);
+            Assert.Equal("local", granted.SourceHostId);
+            Assert.Equal(bot.Id, granted.SourceBotId);
+            Assert.Equal("desktop-1", granted.TargetHostId);
+            Assert.Equal("local-bot-a", granted.TargetBotId);
+            Assert.Equal("read_only", granted.AllowedScope);
+
+            var updated = await workspace.UpdateBotDelegationGrantAsync(
+                new UpdateBotDelegationGrantMessage
+                {
+                    GrantId = granted.Id,
+                    AllowedScope = "workspace",
+                    Note = "Upgraded",
+                    UpdateNote = true,
+                },
+                ct);
+            Assert.Equal("workspace", updated.AllowedScope);
+
+            var state = await workspace.GetBotDelegationStateAsync(
+                new BotDelegationStateRequestMessage { BotId = bot.Id },
+                ct);
+            var activeGrant = Assert.Single(state.Grants);
+            Assert.Equal("workspace", activeGrant.AllowedScope);
+            Assert.Contains(state.Audit, a => string.Equals(a.Action, "GrantCreated", StringComparison.Ordinal));
+            Assert.Contains(state.Audit, a => string.Equals(a.Action, "GrantUpdated", StringComparison.Ordinal));
+
+            await workspace.RevokeBotDelegationGrantAsync(
+                new RevokeBotDelegationGrantMessage { GrantId = granted.Id, Reason = "Done" },
+                ct);
+            var afterRevoke = await workspace.GetBotDelegationStateAsync(
+                new BotDelegationStateRequestMessage { BotId = bot.Id },
+                ct);
+            Assert.Empty(afterRevoke.Grants);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

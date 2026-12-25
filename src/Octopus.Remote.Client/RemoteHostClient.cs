@@ -763,6 +763,95 @@ public sealed class RemoteHostClient : IAsyncDisposable
         return CallAsync(RemoteMethods.BotChannelDetailGet, new BotChannelRefMessage { BotId = botId, BindingId = bindingId }, RemoteJsonContext.Default.BotChannelRefMessage, RemoteJsonContext.Default.BotChannelDetailMessage, cancellationToken);
     }
 
+    public bool SupportsBotDelegation => HostHello.Capabilities.Contains(RemoteMethods.CapabilityBotDelegation);
+
+    public Task<BotDelegationStateMessage> GetBotDelegationStateAsync(
+        string botId,
+        int taskLimit = 10,
+        int auditLimit = 12,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return CallAsync(
+            RemoteMethods.BotDelegationState,
+            new BotDelegationStateRequestMessage { BotId = botId, TaskLimit = taskLimit, AuditLimit = auditLimit },
+            RemoteJsonContext.Default.BotDelegationStateRequestMessage,
+            RemoteJsonContext.Default.BotDelegationStateMessage,
+            cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<BotDelegationDiscoveryItemMessage>> DiscoverBotDelegationTargetsAsync(
+        string botId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return (await CallAsync(
+            RemoteMethods.BotDelegationDiscover,
+            new BotRefMessage { BotId = botId },
+            RemoteJsonContext.Default.BotRefMessage,
+            RemoteJsonContext.Default.BotDelegationDiscoveryListMessage,
+            cancellationToken).ConfigureAwait(false)).Items;
+    }
+
+    public Task<BotDelegationGrantMessage> GrantBotDelegationAsync(
+        GrantBotDelegationMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return CallAsync(
+            RemoteMethods.BotDelegationGrant,
+            request,
+            RemoteJsonContext.Default.GrantBotDelegationMessage,
+            RemoteJsonContext.Default.BotDelegationGrantMessage,
+            cancellationToken);
+    }
+
+    public Task<BotDelegationGrantMessage> UpdateBotDelegationGrantAsync(
+        UpdateBotDelegationGrantMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return CallAsync(
+            RemoteMethods.BotDelegationUpdate,
+            request,
+            RemoteJsonContext.Default.UpdateBotDelegationGrantMessage,
+            RemoteJsonContext.Default.BotDelegationGrantMessage,
+            cancellationToken);
+    }
+
+    public Task RevokeBotDelegationGrantAsync(
+        string grantId,
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return CallAsync(
+            RemoteMethods.BotDelegationRevoke,
+            new RevokeBotDelegationGrantMessage { GrantId = grantId, Reason = reason },
+            RemoteJsonContext.Default.RevokeBotDelegationGrantMessage,
+            RemoteJsonContext.Default.Nothing,
+            cancellationToken);
+    }
+
+    public async Task<bool> CancelBotDelegationTaskAsync(
+        string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotDelegation)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage cross-host Bot delegation.");
+        return (await CallAsync(
+            RemoteMethods.BotDelegationTaskCancel,
+            new CancelBotDelegationTaskMessage { TaskId = taskId },
+            RemoteJsonContext.Default.CancelBotDelegationTaskMessage,
+            RemoteJsonContext.Default.CancelBotDelegationTaskResultMessage,
+            cancellationToken).ConfigureAwait(false)).Canceled;
+    }
+
     public Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotChatContinueInTerminal, new BotContinueInTerminalMessage { BotId = botId, ChatId = chatId }, RemoteJsonContext.Default.BotContinueInTerminalMessage, RemoteJsonContext.Default.BotChatMessage, cancellationToken);
 

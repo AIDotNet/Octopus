@@ -209,6 +209,233 @@ public sealed partial class RemoteBotConversationParityTests
         }
     }
 
+    [Fact]
+    public async Task Deleting_a_remote_bot_in_the_shell_updates_cache_selection_and_cleans_up_its_dock()
+    {
+        await using var fixture = await Fixture.CreateAsync(withRuntime: true);
+        var bridge = AwAppHost.Get<AwBotRuntimeBridge>();
+        var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+        var remaining = new List<BotMessage>
+        {
+            ManagedBot(),
+            new()
+            {
+                Id = "bot-2",
+                Name = "Cloud Reviewer",
+                HomeChatId = "chat-bot-2",
+                Chats = [new BotChatMessage { Id = "chat-bot-2", BotId = "bot-2", Kind = "home", Title = "Home" }],
+            },
+        };
+        bridge.RemoteHostClientResolver = _ => fixture.Client;
+        bridge.RemoteBotsFetcher = (_, _) => Task.FromResult<IReadOnlyList<BotMessage>>([.. remaining]);
+        fixture.Host.OnDeleteBot = id => remaining.RemoveAll(b => string.Equals(b.Id, id, StringComparison.Ordinal));
+        bridge.ApplyRemoteHostBots("cloud-1", remaining, "Octopus Cloud", isCloud: true);
+        bridge.SetActiveDevice("remote:cloud-1", "Octopus Cloud", isCloud: true);
+        bridge.SelectBot("bot-1");
+
+        var shell = new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService };
+        using var mounted = fixture.Session.MountNode(shell, new Size(1280, 900));
+        fixture.Session.PumpFrames(2);
+
+        var oldDock = runtime.GetBotDock("bot-1");
+        shell.HandleDeleteBot("bot-1");
+
+        fixture.WaitUntil(() => !bridge.Bots.Any(b => b.Id == "bot-1") && !ReferenceEquals(oldDock, runtime.GetBotDock("bot-1")));
+        Assert.Contains("bot.delete bot-1", fixture.Host.BotCalls);
+        Assert.Equal("bot-2", bridge.SelectedBotId);
+        Assert.Empty(shell.Toasts.Items);
+        runtime.Dispose();
+    }
+
+    [Fact]
+    public async Task Deleting_a_remote_bot_surfaces_error_toast_and_keeps_dock_when_host_refuses()
+    {
+        await using var fixture = await Fixture.CreateAsync(withRuntime: true);
+        fixture.Host.RefuseBotUpdates = true;
+        var bridge = ConnectManagedBot(fixture);
+        var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+        var shell = new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService };
+        using var mounted = fixture.Session.MountNode(shell, new Size(1280, 900));
+        fixture.Session.PumpFrames(2);
+
+        var dock = runtime.GetBotDock("bot-1");
+        shell.HandleDeleteBot("bot-1");
+
+        fixture.WaitUntil(() => shell.Toasts.Items.Count > 0);
+        var toast = Assert.Single(shell.Toasts.Items);
+        Assert.Equal("Remote helper", toast.Title);
+        Assert.Contains("Refused.", toast.Message);
+        Assert.Contains(bridge.Bots, b => b.Id == "bot-1");
+        Assert.Same(dock, runtime.GetBotDock("bot-1"));
+        runtime.Dispose();
+    }
+
+    [Fact]
+    public async Task Deleting_a_remote_bot_surfaces_unsupported_toast_when_host_lacks_bot_capability()
+    {
+        await using var fixture = await Fixture.CreateAsync(withRuntime: true, advertiseBots: false);
+        var bridge = ConnectManagedBot(fixture);
+        var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+        var shell = new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService };
+        using var mounted = fixture.Session.MountNode(shell, new Size(1280, 900));
+        fixture.Session.PumpFrames(2);
+
+        var dock = runtime.GetBotDock("bot-1");
+        shell.HandleDeleteBot("bot-1");
+        fixture.Session.PumpFrames(2);
+
+        var toast = Assert.Single(shell.Toasts.Items);
+        Assert.Equal("Remote helper", toast.Title);
+        Assert.Equal(AwBotUiHelpers.L(Octopus.App.Localization.AppLangResourceKind.BotRemoteDeleteUnsupportedError), toast.Message);
+        Assert.Empty(fixture.Host.BotCalls);
+        Assert.Same(dock, runtime.GetBotDock("bot-1"));
+        runtime.Dispose();
+    }
+
+    [Fact]
+    public async Task Remote_bot_settings_shows_cross_host_delegation_with_local_desktop_target_and_enforcing_host()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var bridge = AwAppHost.Get<AwBotRuntimeBridge>();
+        bridge.RemoteHostClientResolver = _ => fixture.Client;
+        bridge.LocalDeviceIdentityResolver = static _ => Task.FromResult<(string, string)?>(("dev-local-1", "Owner Mac"));
+        bridge.ApplyRemoteHostBots("cloud-1", [ManagedBot()], "Octopus Cloud", isCloud: true);
+        var localBot = bridge.CreateBot(new NewBotRequest("Local Coder", "claude", "#5B5BD6", "blank", "Local"));
+        var remoteBot = bridge.Bots.Single(b => b.Id == "bot-1" && b.HostDeviceKey == "remote:cloud-1");
+
+        var panel = new AwBotRightPanelView { Bridge = bridge, Bot = remoteBot };
+        using var mounted = fixture.Session.MountNode(panel, new Size(360, 1600));
+        panel.OpenSettingsSubpage();
+
+        fixture.WaitUntil(() => FindByAttribute(mounted.Root.RootElement, "data-bot-id", localBot.Id) is not null);
+
+        var root = mounted.Root.RootElement;
+        var section = FindBySlot(root, "bot-setting-cross-host-delegation");
+        Assert.NotNull(section);
+        Assert.Equal("true", section!.GetAttribute("data-remote"));
+
+        var banner = FindBySlot(root, "cross-host-enforcement-banner");
+        Assert.NotNull(banner);
+        var bannerText = CollectText(banner!);
+        Assert.Contains("Remote helper", bannerText);
+        Assert.Contains("Octopus Cloud", bannerText);
+
+        var localRow = FindByAttribute(root, "data-bot-id", localBot.Id);
+        Assert.NotNull(localRow);
+        Assert.Equal("dev-local-1", localRow!.GetAttribute("data-host-id"));
+        var rowText = CollectText(localRow);
+        Assert.Contains("Local Coder", rowText);
+        Assert.Contains("Owner Mac", rowText);
+    }
+
+    [Fact]
+    public async Task Remote_bot_cross_host_delegation_routes_grant_update_revoke_and_cancel_to_remote_host()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync();
+        var bridge = AwAppHost.Get<AwBotRuntimeBridge>();
+        bridge.RemoteHostClientResolver = _ => fixture.Client;
+        bridge.LocalDeviceIdentityResolver = static _ => Task.FromResult<(string, string)?>(("dev-local-1", "Owner Mac"));
+        bridge.ApplyRemoteHostBots("cloud-1", [ManagedBot()], "Octopus Cloud", isCloud: true);
+        var localBot = bridge.CreateBot(new NewBotRequest("Local Coder", "claude", "#5B5BD6", "blank", "Local"));
+        var remoteBot = bridge.Bots.Single(b => b.Id == "bot-1" && b.HostDeviceKey == "remote:cloud-1");
+
+        var initialState = fixture.Wait(bridge.LoadCrossHostDelegationStateAsync(remoteBot, cancellationToken: ct));
+        Assert.True(initialState.IsRemote);
+        Assert.True(initialState.IsConnected);
+        Assert.True(initialState.IsSupported);
+        Assert.Equal("Octopus Cloud", initialState.SourceHostName);
+        Assert.Empty(initialState.Grants);
+
+        var targets = fixture.Wait(bridge.DiscoverCrossHostDelegationTargetsAsync(remoteBot, initialState.Grants, cancellationToken: ct));
+        var localTarget = Assert.Single(targets, t => t.IsLocalDevice && t.BotId == localBot.Id);
+        Assert.Equal("dev-local-1", localTarget.HostId);
+        Assert.Equal(RemoteBotDiscoveryStatus.Unauthorized, localTarget.Status);
+
+        // Grant Cloud Bot -> Local Bot A on the remote host (not local desktop store)
+        var granted = fixture.Wait(bridge.GrantCrossHostDelegationAsync(
+            remoteBot, localTarget.HostId, localTarget.BotId!, BotDelegationScope.ReadOnly, "Allow cloud to call local", cancellationToken: ct));
+        Assert.Equal("local", granted.SourceHostId);
+        Assert.Equal(remoteBot.Id, granted.SourceBotId);
+        Assert.Equal("dev-local-1", granted.TargetHostId);
+        Assert.Equal(localBot.Id, granted.TargetBotId);
+        Assert.Equal(BotDelegationScope.ReadOnly, granted.AllowedScope);
+        Assert.Empty(bridge.CrossHostDelegation?.ListGrants() ?? []);
+
+        // Update scope on the remote host
+        var updated = fixture.Wait(bridge.UpdateCrossHostDelegationGrantAsync(
+            remoteBot, granted.Id, BotDelegationScope.Workspace, "Upgrade to workspace", cancellationToken: ct));
+        Assert.NotNull(updated);
+        Assert.Equal(BotDelegationScope.Workspace, updated!.AllowedScope);
+
+        var afterUpdate = fixture.Wait(bridge.LoadCrossHostDelegationStateAsync(remoteBot, cancellationToken: ct));
+        Assert.Equal(BotDelegationScope.Workspace, Assert.Single(afterUpdate.Grants).AllowedScope);
+
+        var discoveredAuthorized = fixture.Wait(bridge.DiscoverCrossHostDelegationTargetsAsync(remoteBot, afterUpdate.Grants, cancellationToken: ct));
+        Assert.Equal(RemoteBotDiscoveryStatus.Authorized, Assert.Single(discoveredAuthorized, t => t.BotId == localBot.Id).Status);
+
+        // Revoke on remote host
+        fixture.Wait(bridge.RevokeCrossHostDelegationGrantAsync(remoteBot, granted.Id, "Done", cancellationToken: ct).ContinueWith(static _ => true, ct));
+        var afterRevoke = fixture.Wait(bridge.LoadCrossHostDelegationStateAsync(remoteBot, cancellationToken: ct));
+        Assert.Empty(afterRevoke.Grants);
+
+        // Cancel task routes to remote host
+        var canceled = fixture.Wait(bridge.CancelCrossHostDelegationTaskAsync(remoteBot, "del-cloud-9", cancellationToken: ct));
+        Assert.True(canceled);
+        Assert.Contains("delegation.cancel del-cloud-9", fixture.Host.BotCalls);
+    }
+
+    [Fact]
+    public async Task Remote_bot_cross_host_delegation_handles_offline_and_unsupported_hosts()
+    {
+        await using var fixture = await Fixture.CreateAsync(isOldHost: true);
+        var bridge = ConnectManagedBot(fixture);
+        var remoteBot = bridge.Bots.Single(b => b.Id == "bot-1");
+
+        // Connected to an older host without CapabilityBotDelegation
+        var panelOld = new AwBotRightPanelView { Bridge = bridge, Bot = remoteBot };
+        using (var mountedOld = fixture.Session.MountNode(panelOld, new Size(360, 1400)))
+        {
+            panelOld.OpenSettingsSubpage();
+            fixture.WaitUntil(() => FindBySlot(mountedOld.Root.RootElement, "cross-host-remote-status") is not null);
+            var statusText = CollectText(FindBySlot(mountedOld.Root.RootElement, "cross-host-remote-status")!);
+            Assert.Contains(AwBotUiHelpers.L(Octopus.App.Localization.AppLangResourceKind.BotCrossHostRemoteUnsupported), statusText);
+        }
+
+        // Offline remote host
+        bridge.RemoteHostClientResolver = static _ => null;
+        var panelOffline = new AwBotRightPanelView { Bridge = bridge, Bot = remoteBot };
+        using var mountedOffline = fixture.Session.MountNode(panelOffline, new Size(360, 1400));
+        panelOffline.OpenSettingsSubpage();
+        fixture.WaitUntil(() => FindBySlot(mountedOffline.Root.RootElement, "cross-host-remote-status") is not null);
+        var offlineText = CollectText(FindBySlot(mountedOffline.Root.RootElement, "cross-host-remote-status")!);
+        Assert.Contains(AwBotUiHelpers.L(Octopus.App.Localization.AppLangResourceKind.BotCrossHostRemoteOffline), offlineText);
+    }
+
+    private static string CollectText(Element element)
+    {
+        var parts = new List<string>();
+        void Walk(Element el)
+        {
+            if (el is TextElement text && !string.IsNullOrEmpty(text.Content))
+            {
+                parts.Add(text.Content);
+            }
+            else if (el.Children.Count == 0 && !string.IsNullOrEmpty(el.TextContent))
+            {
+                parts.Add(el.TextContent);
+            }
+
+            foreach (var child in el.Children)
+            {
+                Walk(child);
+            }
+        }
+
+        Walk(element);
+        return string.Join(' ', parts);
+    }
+
     private static void TypeTitleAndSave(AwTestSession session, AwMountedNodeHandle mounted, string title)
     {
         var field = FindByAttribute(mounted.Root.RootElement, "data-field", "work-item-title");
@@ -243,7 +470,11 @@ public sealed partial class RemoteBotConversationParityTests
 
     private sealed partial class FakeHost
     {
+        private readonly List<BotDelegationGrantMessage> _delegationGrants = [];
         public ConcurrentQueue<string> BotCalls { get; } = [];
+        public Action<string>? OnDeleteBot { get; set; }
+        public bool EnableBotDelegation { get; set; }
+        public bool SupportsBotDelegation => EnableBotDelegation;
 
         private Task Record(string call)
         {
@@ -259,7 +490,80 @@ public sealed partial class RemoteBotConversationParityTests
             return ManagedBot();
         }
 
-        public Task DeleteBotAsync(string botId) => Record($"bot.delete {botId}");
+        public async Task DeleteBotAsync(string botId)
+        {
+            await Record($"bot.delete {botId}");
+            OnDeleteBot?.Invoke(botId);
+        }
+
+        public Task<BotDelegationStateMessage> GetBotDelegationStateAsync(
+            BotDelegationStateRequestMessage request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BotDelegationStateMessage
+            {
+                HostDeviceId = "cloud-1",
+                HostName = "Octopus Cloud",
+                Grants = [.. _delegationGrants.Where(g => g.RevokedAt is null && g.SourceBotId == request.BotId)],
+            });
+
+        public Task<BotDelegationDiscoveryListMessage> DiscoverBotDelegationTargetsAsync(
+            BotRefMessage request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BotDelegationDiscoveryListMessage());
+
+        public async Task<BotDelegationGrantMessage> GrantBotDelegationAsync(
+            GrantBotDelegationMessage request,
+            CancellationToken cancellationToken = default)
+        {
+            await Record($"delegation.grant {request.SourceBotId}->{request.TargetHostId}/{request.TargetBotId}:{request.AllowedScope}");
+            var grant = new BotDelegationGrantMessage
+            {
+                Id = "grant-" + Guid.NewGuid().ToString("N")[..8],
+                SourceHostId = "local",
+                SourceBotId = request.SourceBotId,
+                TargetHostId = request.TargetHostId,
+                TargetBotId = request.TargetBotId,
+                AllowedScope = request.AllowedScope,
+                Note = request.Note,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            _delegationGrants.Add(grant);
+            return grant;
+        }
+
+        public async Task<BotDelegationGrantMessage> UpdateBotDelegationGrantAsync(
+            UpdateBotDelegationGrantMessage request,
+            CancellationToken cancellationToken = default)
+        {
+            await Record($"delegation.update {request.GrantId}:{request.AllowedScope}");
+            var grant = _delegationGrants.FirstOrDefault(g => g.Id == request.GrantId && g.RevokedAt is null)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "Grant not found.");
+            grant.AllowedScope = request.AllowedScope;
+            if (request.UpdateNote)
+            {
+                grant.Note = request.Note;
+            }
+
+            return grant;
+        }
+
+        public async Task RevokeBotDelegationGrantAsync(
+            RevokeBotDelegationGrantMessage request,
+            CancellationToken cancellationToken = default)
+        {
+            await Record($"delegation.revoke {request.GrantId}");
+            var grant = _delegationGrants.FirstOrDefault(g => g.Id == request.GrantId && g.RevokedAt is null)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "Grant not found.");
+            grant.RevokedAt = DateTimeOffset.UtcNow;
+        }
+
+        public async Task<CancelBotDelegationTaskResultMessage> CancelBotDelegationTaskAsync(
+            CancelBotDelegationTaskMessage request,
+            CancellationToken cancellationToken = default)
+        {
+            await Record($"delegation.cancel {request.TaskId}");
+            return new CancelBotDelegationTaskResultMessage { Canceled = true };
+        }
 
         public Task RenameBotChatAsync(string botId, string chatId, string? title) => Record($"chat.rename {title}");
 

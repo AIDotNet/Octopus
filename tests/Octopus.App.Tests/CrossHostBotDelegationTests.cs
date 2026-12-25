@@ -173,6 +173,52 @@ public sealed class CrossHostBotDelegationTests
     }
 
     [Fact]
+    public async Task UpdateAuthorization_UpdatesScopeRecordsAuditAndPersists()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var storePath = Path.Combine(dir.Path, BotDelegationStore.FileName);
+        var store = new BotDelegationStore(storePath);
+        var peer = new FakeCrossHostPeer(
+            supportsExecution: true,
+            bots: [new BotMessage { Id = "remote-bot", Name = "Cloud Analyst", AgentId = "claude" }],
+            agents: [new AgentMessage { Id = "claude", Name = "Claude", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui }],
+            autoReply: _ => "Updated workspace check passed.");
+        var transport = new FakeCrossHostTransport();
+        transport.AddHost(new CrossHostPeerInfo("cloud-1", "Cloud", IsCloud: true, IsConnected: true), peer);
+
+        using var service = new CrossHostBotDelegationService(store, transport, pollInterval: TimeSpan.FromMilliseconds(20));
+        var grant = service.GrantAuthorization("local", "bot-a", "cloud-1", "remote-bot", BotDelegationScope.ReadOnly, note: "initial");
+
+        // Workspace is denied before upgrade
+        var denied = await service.DelegateAsync(
+            new CrossHostBotDelegationRequest("bot-a", "Local Bot", "chat-1", "cloud-1", "remote-bot", "Edit files", BotDelegationScope.Workspace),
+            ct);
+        Assert.False(denied.Accepted);
+        Assert.Equal(CrossHostBotDelegationService.ErrorUnauthorized, denied.ErrorCode);
+
+        // Upgrade grant to Workspace
+        var updated = service.UpdateAuthorization(grant.Id, BotDelegationScope.Workspace, note: "upgraded", updateNote: true);
+        Assert.NotNull(updated);
+        Assert.Equal(BotDelegationScope.Workspace, updated!.AllowedScope);
+        Assert.Equal("upgraded", updated.Note);
+        Assert.Contains(service.ListAudit(grant.Id), a => a.Action == BotDelegationAuditAction.GrantUpdated);
+
+        var allowed = await service.DelegateAsync(
+            new CrossHostBotDelegationRequest("bot-a", "Local Bot", "chat-1", "cloud-1", "remote-bot", "Edit files", BotDelegationScope.Workspace),
+            ct);
+        Assert.True(allowed.Accepted);
+        var finished = await service.WaitForTaskAsync(allowed.Task!.TaskId, ct);
+        Assert.Equal(BotDelegationTaskStatus.Completed, finished?.Status);
+
+        // Persisted on disk
+        var reloaded = new BotDelegationStore(storePath);
+        var persisted = Assert.Single(reloaded.ListGrants());
+        Assert.Equal(BotDelegationScope.Workspace, persisted.AllowedScope);
+        Assert.Equal("upgraded", persisted.Note);
+    }
+
+    [Fact]
     public async Task DelegateAsync_RedactsSecretsAndAutoReturnsReportWithAuditTrail()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -122,6 +122,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityConditionalBotFileWrite,
             RemoteMethods.CapabilityBotWorkItems,
             RemoteMethods.CapabilityBotChannels,
+            RemoteMethods.CapabilityBotDelegation,
             RemoteMethods.CapabilityCrossHostBotGroups,
             RemoteMethods.CapabilityPeerReverse,
         ],

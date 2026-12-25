@@ -85,6 +85,54 @@ public sealed class BotDelegationStore
         return CloneGrant(stored);
     }
 
+    public BotDelegationGrant? UpdateGrant(
+        string grantId,
+        BotDelegationScope allowedScope,
+        DateTimeOffset? expiresAt = null,
+        bool updateExpiresAt = false,
+        string? scopeDescription = null,
+        bool updateScopeDescription = false,
+        string? note = null,
+        bool updateNote = false)
+    {
+        if (string.IsNullOrWhiteSpace(grantId))
+        {
+            return null;
+        }
+
+        BotDelegationGrant? updated = null;
+        lock (_gate)
+        {
+            var existing = _document.Grants.FirstOrDefault(g => string.Equals(g.Id, grantId, StringComparison.Ordinal));
+            if (existing is null || existing.RevokedAt is not null)
+            {
+                return null;
+            }
+
+            existing.AllowedScope = allowedScope;
+            if (updateExpiresAt)
+            {
+                existing.ExpiresAt = expiresAt;
+            }
+
+            if (updateScopeDescription)
+            {
+                existing.ScopeDescription = string.IsNullOrWhiteSpace(scopeDescription) ? null : scopeDescription.Trim();
+            }
+
+            if (updateNote)
+            {
+                existing.Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+            }
+
+            SaveToDiskLocked();
+            updated = CloneGrant(existing);
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
+
     public BotDelegationGrant? RevokeGrant(string grantId)
     {
         if (string.IsNullOrWhiteSpace(grantId))

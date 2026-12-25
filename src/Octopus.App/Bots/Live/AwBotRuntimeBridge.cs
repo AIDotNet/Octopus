@@ -112,6 +112,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     /// <summary>Optional delegate resolving a human-friendly display name for a remote host device key.</summary>
     public Func<string?, string?>? RemoteHostDisplayNameResolver { get; set; }
 
+    /// <summary>Optional delegate resolving this desktop device's id and display name for cross-host delegation target lists.</summary>
+    public Func<CancellationToken, Task<(string DeviceId, string DeviceName)?>>? LocalDeviceIdentityResolver { get; set; }
+
     /// <summary>
     /// Optional delegate fetching <see cref="BotMessage"/> snapshots for a remote or Octopus Cloud host id.
     /// Defaults to resolving a connected <see cref="RemoteHostClient"/> and invoking <see cref="RemoteHostClient.ListBotsAsync"/>.
@@ -848,10 +851,16 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         SyncSnapshots();
     }
 
+    /// <summary>Returns true when <paramref name="botId"/> refers to a remote/Cloud Bot rather than a local Bot.</summary>
+    public bool IsRemoteBot(string? botId) =>
+        !string.IsNullOrWhiteSpace(botId) && FindRemoteOnlyBot(botId) is not null;
+
     /// <summary>
     /// Permanently deletes <paramref name="botId"/> from the registry, removes its disk <c>bot.json</c> manifest
     /// mirror (#394), and flushes <see cref="IBotStore"/> so restarts cannot resurrect it. When
     /// <paramref name="deleteHomeDirectory"/> is true, removes the bot's entire home folder on disk as well.
+    /// For remote/Cloud Bots, dispatches deletion to the remote host (returning <see langword="false"/> and raising
+    /// <see cref="RemoteActionFailed"/> if the host is offline or does not support Bot deletion).
     /// </summary>
     public bool DeleteBot(string botId, bool deleteHomeDirectory = false)
     {
@@ -865,11 +874,44 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         if (existing is null)
         {
             // The host keeps a remote Bot's home folder; only the request travels.
-            return FindRemoteOnlyBot(botId) is { } remote && SendToHost(remote, client => client.DeleteBotAsync(remote.Id));
+            return TryStartRemoteBotDelete(botId, out _);
         }
 
+        DeleteLocalBot(existing, deleteHomeDirectory);
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes a local or remote/Cloud Bot and awaits host confirmation when the Bot lives on a remote host (#494).
+    /// Raises <see cref="RemoteActionFailed"/> with a user-visible reason whenever remote deletion cannot complete.
+    /// </summary>
+    public Task<bool> DeleteBotAsync(
+        string botId,
+        bool deleteHomeDirectory = false,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return Task.FromResult(false);
+        }
+
+        var existing = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return TryStartRemoteBotDelete(botId, out var pending, cancellationToken)
+                ? pending!
+                : Task.FromResult(false);
+        }
+
+        DeleteLocalBot(existing, deleteHomeDirectory);
+        return Task.FromResult(true);
+    }
+
+    private void DeleteLocalBot(BotDefinition existing, bool deleteHomeDirectory)
+    {
         var homePath = _bots.GetHomePath(existing);
-        _bots.DeleteBot(botId);
+        _bots.DeleteBot(existing.Id);
 
         // Enforce #394 disk cleanup: ensure the Octopus-owned bot.json mirror is gone and registry is flushed.
         _bots.Home.DeleteManifest(existing);
@@ -887,7 +929,6 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
         _botStore.Flush();
         SyncSnapshots();
-        return true;
     }
 
     /// <summary>

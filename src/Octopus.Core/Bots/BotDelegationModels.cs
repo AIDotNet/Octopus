@@ -41,6 +41,7 @@ public enum BotDelegationAuditAction
     Canceled,
     ResultReturned,
     GrantCreated,
+    GrantUpdated,
     GrantRevoked,
 }
 
