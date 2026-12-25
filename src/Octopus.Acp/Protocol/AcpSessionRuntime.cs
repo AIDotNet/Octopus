@@ -163,7 +163,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<int> _activeTurnEpochs = [];
     private readonly HashSet<int> _cancelledTurnEpochs = [];
     private readonly HashSet<string> _terminalCancelRequests = [];
-    private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Kind, string? Name, bool IsBackground)> _knownToolCalls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
     private int _cancelScope;
@@ -2351,24 +2351,27 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     : null;
                 string? knownKind = null;
                 string? knownName = null;
+                var knownIsBackground = false;
                 if (knownKey is not null && _knownToolCalls.TryGetValue(knownKey, out var known))
                 {
                     knownKind = known.Kind;
                     knownName = known.Name;
+                    knownIsBackground = known.IsBackground;
                 }
-                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName);
+                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName, knownIsBackground);
                 if (!string.IsNullOrEmpty(tc.ToolCallId))
                 {
                     var storeKey = string.IsNullOrEmpty(sessionId) ? tc.ToolCallId : $"{sessionId}\0{tc.ToolCallId}";
                     var mergedKind = !string.IsNullOrWhiteSpace(tc.Kind) ? tc.Kind : knownKind;
                     var mergedName = !string.IsNullOrWhiteSpace(tc.Name) ? tc.Name : knownName;
-                    if (mergedKind is not null || mergedName is not null)
+                    var mergedIsBackground = tc.IsBackground || knownIsBackground;
+                    if (mergedKind is not null || mergedName is not null || mergedIsBackground)
                     {
                         if (_knownToolCalls.Count >= 512 && !_knownToolCalls.ContainsKey(storeKey))
                         {
                             _knownToolCalls.Clear();
                         }
-                        _knownToolCalls[storeKey] = (mergedKind, mergedName);
+                        _knownToolCalls[storeKey] = (mergedKind, mergedName, mergedIsBackground);
                     }
                 }
                 if (!isReplay)

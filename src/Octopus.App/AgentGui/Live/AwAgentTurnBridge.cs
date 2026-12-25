@@ -194,6 +194,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private readonly AwSubagentTracker _subagents;
+    private readonly AwBackgroundShellTracker _backgroundShells;
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
 
@@ -245,13 +246,20 @@ public sealed class AwAgentTurnBridge : IDisposable
         AwAgentGuiTabState state,
         AwUiDispatcher? dispatcher = null,
         MarkdownServices? markdownServices = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        Func<int, bool>? isProcessAlive = null)
     {
         _state = state ?? throw new ArgumentNullException(nameof(state));
         _dispatcher = dispatcher;
         _markdownServices = markdownServices ?? AwMarkdownServicesFactory.Shared;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _subagents = new AwSubagentTracker(new AwUiSubagentTrackerOwner(_state, _dispatcher), _timeProvider);
+        _backgroundShells = new AwBackgroundShellTracker(
+            _state.ActivityTray,
+            _timeProvider,
+            dispatchUi: _dispatcher is null ? null : PostOnUi,
+            isProcessAlive: isProcessAlive,
+            isTurnActive: () => IsTurnActive);
         _state.HostVisibilityChanged += OnHostVisibilityChanged;
     }
 
@@ -362,6 +370,9 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     /// <summary>The subagents of this session.</summary>
     internal AwSubagentTracker Subagents => _subagents;
+
+    /// <summary>Tracks background shells and converges them across stop calls, output tails, PID checks, and turn end.</summary>
+    internal AwBackgroundShellTracker BackgroundShells => _backgroundShells;
 
     /// <summary>Settles a subagent the user stopped from the activity tray or the inspector.</summary>
     public void StopSubagent(string subagentId) => RunOnUiSync(() => _subagents.Stop(subagentId));
@@ -1368,6 +1379,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
             _subagents.OnTurnEnded();
+            _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             if (result?.Usage is { } usage)
             {
@@ -1503,6 +1515,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.ActivityTray.SettleInProgressWorkflowTasks();
             // A cancelled or failed turn sends no end event for the subagents it was still running.
             _subagents.InterruptRunning();
+            _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnMessage)
@@ -1565,6 +1578,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.ActivityTray.SettleInProgressWorkflowTasks();
             // A cancelled or failed turn sends no end event for the subagents it was still running.
             _subagents.InterruptRunning();
+            _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             Telemetry?.StopTurn();
             var summary = FormatErrorBannerSummary(errorMessage);
@@ -1678,6 +1692,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         RunOnUiSync(() => removed = _state.ActivityTray.DismissBackgroundActivity(id));
         return removed;
     }
+
+    /// <summary>Dismisses a single background shell row from <see cref="AwActivityTrayState"/>.</summary>
+    public bool DismissBackgroundShell(string id)
+    {
+        var removed = false;
+        RunOnUiSync(() => removed = _backgroundShells.Dismiss(id));
+        return removed;
+    }
+
+    /// <summary>Converges running background shells against output-file markers, tracked PIDs, and turn-end state.</summary>
+    public void ConvergeBackgroundShellsOnTurnEnd() => RunOnUiSync(_backgroundShells.ConvergeBackgroundShellsOnTurnEnd);
 
     /// <summary>Clears all background async activities from <see cref="AwActivityTrayState"/>.</summary>
     public void ClearBackgroundActivities()
@@ -2225,6 +2250,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         hiddenDrainTimer?.Dispose();
         _subagents.Dispose();
+        _backgroundShells.Dispose();
         _state.HostVisibilityChanged -= OnHostVisibilityChanged;
 
         // Never block a background disposal continuation on InvokeAsync().GetAwaiter().GetResult():
@@ -2785,6 +2811,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                 // Replayed session/load events (IsReplay == true) are explicitly exempt.
                 if (item.IsTurnScoped && !item.IsReplay && !isChildSessionItem && item.TurnEpoch == 0 && !HasActiveRootTurnOnUi())
                 {
+                    if (item.Payload is RuntimeEventPayload { RuntimeEvent: AcpToolCallEvent bgToolEvt }
+                        && _backgroundShells.Concerns(bgToolEvt.Update))
+                    {
+                        _backgroundShells.TryHandleToolCall(bgToolEvt.Update, isTurnActive: false);
+                        continue;
+                    }
+
                     var protocolVersion = Volatile.Read(ref _protocolVersion);
                     if (protocolVersion >= 2)
                     {
@@ -3257,7 +3290,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                 || toolEvt.IsTerminalOutput
                 || update.Status is "completed" or "failed");
 
-        if (suppressOrphanTurn && !_subagents.IsChildSession(toolEvt.SessionId) && !_subagents.Concerns(update))
+        if (suppressOrphanTurn
+            && !_subagents.IsChildSession(toolEvt.SessionId)
+            && !_subagents.Concerns(update)
+            && !_backgroundShells.Concerns(update))
         {
             Interlocked.Increment(ref _droppedTrailingEventCount);
             return;
@@ -3284,23 +3320,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             SyncWorkflowTasksOnUi(update.WorkflowTasks);
         }
 
-        if (!toolEvt.IsReplay && update.IsBackground && (update.Kind == "execute" || !string.IsNullOrWhiteSpace(update.Command)))
+        if (!toolEvt.IsReplay)
         {
-            var shellId = !string.IsNullOrWhiteSpace(update.BackgroundTaskId)
-                ? update.BackgroundTaskId
-                : (!string.IsNullOrWhiteSpace(update.ToolCallId) ? update.ToolCallId : NextId("shell"));
-            var isFailed = string.Equals(update.Status, "failed", StringComparison.OrdinalIgnoreCase);
-            var isRunning = update.Status is null or "pending" or "in_progress";
-            UpsertBackgroundShellOnUi(new AwBackgroundShellItem(
-                Id: shellId,
-                Command: update.Command ?? update.Title ?? "Background Shell",
-                StatusText: isFailed
-                    ? AppLangResources.Get(AppLangResourceKind.AgentGuiToolFailed)
-                    : (isRunning
-                        ? AppLangResources.Get(AppLangResourceKind.AgentGuiToolRunning)
-                        : AppLangResources.Get(AppLangResourceKind.AgentGuiToolDone)),
-                IsRunning: isRunning,
-                IsFailed: isFailed));
+            _backgroundShells.TryHandleToolCall(update, HasActiveRootTurnOnUi());
         }
 
         if (suppressOrphanTurn)
@@ -3593,6 +3615,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         _state.ActivityTray.SettleInProgressWorkflowTasks();
+        _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
 
@@ -3662,6 +3685,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             _state.ActivityTray.SettleInProgressWorkflowTasks();
+            _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
@@ -3692,23 +3716,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private void StopBackgroundWorkOnUi()
     {
         OnBackgroundWorkLost?.Invoke();
+        _backgroundShells.SettleForSessionEnd();
         _state.ActivityTray.StopBackgroundWork();
-    }
-
-    private void UpsertBackgroundShellOnUi(AwBackgroundShellItem item)
-    {
-        var existing = _state.ActivityTray.BackgroundShells.FirstOrDefault(s => string.Equals(s.Id, item.Id, StringComparison.Ordinal));
-        if (existing is not null)
-        {
-            var idx = _state.ActivityTray.BackgroundShells.IndexOf(existing);
-            _state.ActivityTray.BackgroundShells[idx] = item;
-        }
-        else
-        {
-            _state.ActivityTray.BackgroundShells.Insert(0, item);
-        }
-
-        _state.ActivityTray.NotifyDerivedChanged();
     }
 
     private void SyncWorkflowTasksOnUi(IReadOnlyList<AcpPlanEntry> entries)

@@ -255,13 +255,25 @@ public sealed record AwBackgroundShellItem(
     bool IsFailed = false,
     IReadOnlyList<AwBackgroundShellLogLine>? Logs = null,
     int? Port = null,
-    int UnreadCount = 0)
+    int UnreadCount = 0,
+    string? ToolCallId = null,
+    string? TaskId = null,
+    string? OutputFilePath = null,
+    int? Pid = null,
+    string Status = "",
+    int? ExitCode = null)
 {
     public bool HasLogs => Logs is { Count: > 0 };
 
     public bool HasPort => Port is > 0;
 
     public bool HasUnread => UnreadCount > 0;
+
+    public bool IsStatusUnknown => string.Equals(Status, "ended", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsStopped =>
+        string.Equals(Status, "stopped", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "session_ended", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record AwCollabActivityItem(
@@ -626,18 +638,36 @@ public sealed partial class AwActivityTrayState : ObservableObject
         NotifyDerivedChanged();
     }
 
+    public bool DismissBackgroundShell(string id)
+    {
+        var existing = BackgroundShells.FirstOrDefault(x =>
+            string.Equals(x.Id, id, StringComparison.Ordinal)
+            || (!string.IsNullOrWhiteSpace(x.TaskId) && string.Equals(x.TaskId, id, StringComparison.Ordinal))
+            || (!string.IsNullOrWhiteSpace(x.ToolCallId) && string.Equals(x.ToolCallId, id, StringComparison.Ordinal)));
+        if (existing is null)
+        {
+            return false;
+        }
+
+        BackgroundShells.Remove(existing);
+        NotifyDerivedChanged();
+        return true;
+    }
+
     /// <summary>Marks background shells and tasks as stopped once the agent process that ran them is gone.</summary>
     public void StopBackgroundWork()
     {
         var changed = false;
         for (var i = 0; i < BackgroundShells.Count; i++)
         {
-            if (BackgroundShells[i].IsRunning)
+            if (BackgroundShells[i].IsRunning || BackgroundShells[i].IsStatusUnknown)
             {
                 BackgroundShells[i] = BackgroundShells[i] with
                 {
                     IsRunning = false,
-                    StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeAsyncStopped),
+                    Status = "session_ended",
+                    StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashSessionEnded),
+                    Port = null,
                 };
                 changed = true;
             }

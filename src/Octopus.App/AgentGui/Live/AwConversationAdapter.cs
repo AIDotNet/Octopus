@@ -93,6 +93,7 @@ public class AwConversationAdapter : IDisposable
             }
         };
         tabView.OnStopSubagent = subagent => _ = StopSubagentAsync(subagent.Id);
+        tabView.OnDismissShell = id => State.ActivityTray.DismissBackgroundShell(id);
         tabView.OnSendQueuedNow = queued =>
         {
             if (queued is not null && !string.IsNullOrWhiteSpace(queued.Id))

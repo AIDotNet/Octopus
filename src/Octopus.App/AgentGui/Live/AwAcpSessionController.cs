@@ -2989,6 +2989,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Dismisses one background async task entry from <see cref="AwActivityTrayState"/>.</summary>
     public bool DismissBackgroundActivity(string id) => Bridge.DismissBackgroundActivity(id);
 
+    /// <summary>Dismisses one background shell entry from <see cref="AwActivityTrayState"/>.</summary>
+    public bool DismissBackgroundShell(string id) => Bridge.DismissBackgroundShell(id);
+
     /// <summary>Clears all background async task entries from <see cref="AwActivityTrayState"/>.</summary>
     public void ClearBackgroundActivities() => Bridge.ClearBackgroundActivities();
 
@@ -3096,6 +3099,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         tabView.OnRemoveQueuedItem = id => RemoveQueuedPrompt(id);
         tabView.OnStop = () => _ = CancelTurnAsync();
         tabView.OnDismissBackgroundActivity = id => DismissBackgroundActivity(id);
+        tabView.OnDismissShell = id => DismissBackgroundShell(id);
         tabView.OnClearBackgroundActivities = ClearBackgroundActivities;
         tabView.OnReconnect = () => _ = RefreshModelsAsync();
         tabView.OnPromptSuggestionsGlobalChanged = SetGlobalPromptSuggestions;

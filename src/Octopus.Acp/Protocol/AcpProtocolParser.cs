@@ -317,7 +317,8 @@ public static partial class AcpProtocolParser
         JsonElement obj,
         IAcpDialect dialect,
         string? inheritedKind = null,
-        string? inheritedName = null)
+        string? inheritedName = null,
+        bool inheritedIsBackground = false)
     {
         // Borrow live JsonElement views from the caller's JsonDocument during parse + dialect normalization
         // so we avoid cloning multi-KB rawInput / rawOutput / _meta payloads on every streaming tool update.
@@ -332,6 +333,7 @@ public static partial class AcpProtocolParser
             Name = TryStr(obj, "name"),
             Kind = TryStr(obj, "kind"),
             Status = TryStr(obj, "status"),
+            IsBackground = inheritedIsBackground,
             RawInput = rawInputView,
             RawOutput = rawOutputView,
             Meta = metaView,
@@ -450,8 +452,18 @@ public static partial class AcpProtocolParser
                 ?? TryStr(rawIn, "TaskId")
                 ?? TryStr(rawIn, "shell_id")
                 ?? TryStr(rawIn, "shellId")
+                ?? TryStr(rawIn, "ShellId")
                 ?? TryStr(rawIn, "bash_id")
-                ?? TryStr(rawIn, "bashId");
+                ?? TryStr(rawIn, "bashId")
+                ?? TryStr(rawIn, "BashId")
+                ?? TryStr(rawIn, "background_task_id")
+                ?? TryStr(rawIn, "backgroundTaskId")
+                ?? TryStr(rawIn, "job_id")
+                ?? TryStr(rawIn, "jobId");
+            tc.OutputFilePath ??= TryStr(rawIn, "output_file")
+                ?? TryStr(rawIn, "outputFile")
+                ?? TryStr(rawIn, "log_file")
+                ?? TryStr(rawIn, "logFile");
             tc.PlanMarkdown ??= TryStr(rawIn, "plan");
             ExtractCodexSubagentMetadata(rawIn, tc);
         }
@@ -461,11 +473,30 @@ public static partial class AcpProtocolParser
             tc.Stderr ??= TryStr(rawOut, "stderr");
             tc.ExitCode ??= TryInt(rawOut, "exitCode") ?? TryInt(rawOut, "exit_code");
             tc.BackgroundTaskId ??= TryStr(rawOut, "backgroundTaskId")
+                ?? TryStr(rawOut, "background_task_id")
                 ?? TryStr(rawOut, "task_id")
                 ?? TryStr(rawOut, "taskId")
                 ?? TryStr(rawOut, "shell_id")
                 ?? TryStr(rawOut, "shellId")
-                ?? TryStr(rawOut, "bash_id");
+                ?? TryStr(rawOut, "bash_id")
+                ?? TryStr(rawOut, "bashId")
+                ?? TryStr(rawOut, "job_id")
+                ?? TryStr(rawOut, "jobId");
+            tc.OutputFilePath ??= TryStr(rawOut, "output_file")
+                ?? TryStr(rawOut, "outputFile")
+                ?? TryStr(rawOut, "output_path")
+                ?? TryStr(rawOut, "outputPath")
+                ?? TryStr(rawOut, "log_file")
+                ?? TryStr(rawOut, "logFile")
+                ?? TryStr(rawOut, "stdout_file")
+                ?? TryStr(rawOut, "stdoutFile");
+            var rawPid = TryInt(rawOut, "pid")
+                ?? TryInt(rawOut, "processId")
+                ?? TryInt(rawOut, "process_id");
+            if (rawPid is > 0)
+            {
+                tc.BackgroundPid ??= rawPid;
+            }
             if (TryBool(rawOut, "isBackground") == true || TryBool(rawOut, "background") == true)
             {
                 tc.IsBackground = true;
@@ -994,7 +1025,13 @@ public static partial class AcpProtocolParser
     private static readonly HashSet<string> WorkflowToolHeadNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "EnterPlanMode", "ExitPlanMode",
-        "TaskOutput", "BashOutput", "TaskStop", "KillShell", "Bash",
+        "TaskOutput", "BashOutput", "ShellOutput", "GetTaskOutput", "ReadTaskOutput",
+        "task_output", "bash_output", "shell_output", "get_task_output", "read_task_output",
+        "TaskStop", "KillShell", "StopShell", "StopTask", "KillTask", "BashKill", "ShellKill",
+        "KillBackgroundShell", "StopBackgroundTask",
+        "task_stop", "kill_shell", "stop_shell", "stop_task", "kill_task", "bash_kill", "shell_kill",
+        "kill_background_shell", "stop_background_task",
+        "Bash",
         "invoke_subagent", "update_steps", "manage_subagents", "manage_task",
         "invoke_agent", "delegate_to_agent", "write_todos",
         "tracker_create_task", "tracker_update_task", "tracker_get_task",
@@ -1051,6 +1088,20 @@ public static partial class AcpProtocolParser
     private static readonly HashSet<string> TaskUpdateToolNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "TaskUpdate", "tracker_update_task", "update_task", "complete_task", "delete_task",
+    };
+
+    private static readonly HashSet<string> BackgroundOutputToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TaskOutput", "BashOutput", "ShellOutput", "GetTaskOutput", "ReadTaskOutput",
+        "task_output", "bash_output", "shell_output", "get_task_output", "read_task_output",
+    };
+
+    private static readonly HashSet<string> BackgroundStopToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TaskStop", "KillShell", "StopShell", "StopTask", "KillTask", "BashKill", "ShellKill",
+        "KillBackgroundShell", "StopBackgroundTask",
+        "task_stop", "kill_shell", "stop_shell", "stop_task", "kill_task", "bash_kill", "shell_kill",
+        "kill_background_shell", "stop_background_task",
     };
 
     internal static void ClassifyToolSemantics(AcpToolCallUpdate tc, string? inheritedName = null)
@@ -1315,11 +1366,13 @@ public static partial class AcpProtocolParser
             if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
             {
                 var action = TryStr(ri, "Action") ?? TryStr(ri, "action");
-                if (string.Equals(action, "status", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(action, "status", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "output", StringComparison.OrdinalIgnoreCase))
                 {
                     tc.WorkflowAction = "background_output";
                 }
-                else if (string.Equals(action, "kill", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(action, "kill", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(action, "stop", StringComparison.OrdinalIgnoreCase))
                 {
                     tc.WorkflowAction = "background_stop";
                 }
@@ -1398,32 +1451,31 @@ public static partial class AcpProtocolParser
         {
             tc.WorkflowAction = "tracker_sync";
         }
-        else if (string.Equals(toolName, "TaskOutput", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(toolName, "BashOutput", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && BackgroundOutputToolNames.Contains(toolName))
         {
             tc.WorkflowAction = "background_output";
         }
-        else if (string.Equals(toolName, "TaskStop", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(toolName, "KillShell", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && BackgroundStopToolNames.Contains(toolName))
         {
             tc.WorkflowAction = "background_stop";
         }
 
-        if (tc.IsBackground && string.IsNullOrWhiteSpace(tc.BackgroundTaskId))
+        if (tc.WorkflowAction is "background_output" or "background_stop"
+            && string.IsNullOrWhiteSpace(tc.BackgroundTaskId)
+            && tc.RawInput is { ValueKind: JsonValueKind.Object } bgIn)
         {
-            var probe = tc.Stdout ?? tc.TextOutputs.FirstOrDefault()
-                ?? (tc.RawOutput is { ValueKind: JsonValueKind.String } rs ? rs.GetString() : null);
-            if (!string.IsNullOrEmpty(probe))
-            {
-                var idx = probe.IndexOf("ID:", StringComparison.OrdinalIgnoreCase);
-                if (idx >= 0)
-                {
-                    var tail = probe[(idx + 3)..].TrimStart();
-                    var len = 0;
-                    while (len < tail.Length && (char.IsLetterOrDigit(tail[len]) || tail[len] is '-' or '_')) len++;
-                    if (len > 0) tc.BackgroundTaskId = tail[..len];
-                }
-            }
+            tc.BackgroundTaskId = TryId(bgIn, "id")
+                ?? TryId(bgIn, "target_id")
+                ?? TryId(bgIn, "targetId")
+                ?? TryId(bgIn, "command_id")
+                ?? TryId(bgIn, "commandId")
+                ?? TryId(bgIn, "process_id")
+                ?? TryId(bgIn, "processId");
+        }
+
+        if (tc.IsBackground || tc.WorkflowAction is "background_output" or "background_stop")
+        {
+            ExtractBackgroundMetadataFromOutputText(tc);
         }
     }
 
@@ -4346,4 +4398,72 @@ public static partial class AcpProtocolParser
 
         return null;
     }
+
+    private static void ExtractBackgroundMetadataFromOutputText(AcpToolCallUpdate tc)
+    {
+        var probe = tc.Stdout
+            ?? (tc.TextOutputs.Count > 0 ? string.Join("\n", tc.TextOutputs) : null)
+            ?? (tc.RawOutput is { ValueKind: JsonValueKind.String } rs ? rs.GetString() : null);
+        if (string.IsNullOrWhiteSpace(probe))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(tc.BackgroundTaskId))
+        {
+            var idMatch = BackgroundTaskIdTextRegex().Match(probe);
+            if (idMatch.Success && idMatch.Groups[1].Value is { Length: > 0 } extractedId)
+            {
+                tc.BackgroundTaskId = extractedId;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(tc.OutputFilePath))
+        {
+            var fileMatch = BackgroundOutputFileRegex().Match(probe);
+            if (fileMatch.Success)
+            {
+                var candidate = CleanExtractedFilePath(fileMatch.Groups[1].Value);
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    tc.OutputFilePath = candidate;
+                }
+            }
+        }
+
+        if (tc.BackgroundPid is null)
+        {
+            var pidMatch = BackgroundPidTextRegex().Match(probe);
+            if (pidMatch.Success && int.TryParse(pidMatch.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var parsedPid) && parsedPid > 0)
+            {
+                tc.BackgroundPid = parsedPid;
+            }
+        }
+    }
+
+    private static string? CleanExtractedFilePath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim().Trim('"', '\'', '`');
+        // Strip trailing sentence punctuation (e.g. "Output is being written to: /tmp/b1.output.") while keeping extensions.
+        while (trimmed.Length > 1 && trimmed[^1] is '.' or ',' or ';' or ')' or ']')
+        {
+            trimmed = trimmed[..^1];
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+    }
+
+    [GeneratedRegex(@"(?i)\b(?:(?:background[_\s]?)?task[_\s]?id|shell[_\s]?id|bash[_\s]?id|job[_\s]?id|ID)\s*[:=]\s*[""']?([A-Za-z0-9][A-Za-z0-9_-]*)[""']?", RegexOptions.CultureInvariant)]
+    private static partial Regex BackgroundTaskIdTextRegex();
+
+    [GeneratedRegex(@"(?i)(?:output\s+is\s+being\s+written\s+to|output[_\s]?file|output[_\s]?path|log[_\s]?file|stdout[_\s]?file)\s*[:=]\s*([^\r\n]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex BackgroundOutputFileRegex();
+
+    [GeneratedRegex(@"(?i)(?:\bpid\s*[:=]\s*|\(\s*pid\s+)(\d+)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex BackgroundPidTextRegex();
 }
