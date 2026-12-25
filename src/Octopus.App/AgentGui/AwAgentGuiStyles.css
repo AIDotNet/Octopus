@@ -866,36 +866,47 @@
     color: var(--arc-foreground);
 }
 
-/* A turn another session injected: left-aligned and quieter than the user's own bubble. */
+/* A turn another session injected: as wide as the reply below it and quieter than the user's own bubble. */
 .aw-collab-card {
     display: flex;
     flex-direction: column;
-    align-self: flex-start;
-    gap: 3px;
-    max-width: 668px;
+    gap: 6px;
+    width: 100%;
     min-width: 0;
-    padding: 5px 10px 7px 10px;
-    border-radius: 8px;
+    box-sizing: border-box;
+    padding: 8px 12px 10px 12px;
+    border-radius: 9px;
     border: 1px solid var(--arc-border-subtle);
-    background-color: transparent;
+    background-color: color-mix(in srgb, var(--arc-surface-muted) 45%, transparent);
 }
 
 .aw-collab-card-header {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     height: 22px;
     min-width: 0;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--arc-text-muted);
     user-select: none;
 }
 
 .aw-collab-card-icon {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    color: var(--arc-text-muted);
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+}
+
+.aw-collab-card-icon.task {
+    background-color: color-mix(in srgb, var(--arc-accent-strong) 14%, transparent);
+    color: var(--arc-accent-strong);
 }
 
 .aw-collab-card-kind,
@@ -911,7 +922,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 500;
-    color: var(--arc-text-secondary);
+    color: var(--arc-foreground);
     transition: color 120ms ease;
 }
 
@@ -948,16 +959,56 @@
 }
 
 .aw-collab-card-body {
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 12.5px;
+    line-height: 20px;
     white-space: pre-wrap;
     word-break: break-word;
     color: var(--arc-text-secondary);
     user-select: text;
 }
 
+/* Keep the line count in step with AwCollabMessageCard.CollapsedLines. */
+.aw-collab-card-body.collapsed {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
+
+/* The floors hold the row open for the frame before the Markdown view has laid out its blocks. */
+.aw-collab-card-markdown {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 20px;
+    user-select: text;
+}
+
+.aw-collab-card-markdown.long {
+    min-height: 60px;
+}
+
 .aw-collab-card-toggle {
-    align-self: flex-start;
+    display: inline-flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    padding: 0 4px 0 6px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-collab-card-toggle:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
 }
 
 /* ContextMenu wraps children in a .select-none trigger div; re-enable text selection on user message bodies (#469). */
@@ -1553,7 +1604,9 @@
 
 /* Dark Markdown code block polish (02-agent-conversation.dark.png) */
 [data-slot="timeline-markdown-body"] pre,
-[data-slot="timeline-markdown-body"] .sm-code-block {
+[data-slot="timeline-markdown-body"] .sm-code-block,
+.aw-collab-card-markdown pre,
+.aw-collab-card-markdown .sm-code-block {
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border-subtle);
     border-radius: 8px;

@@ -20,7 +20,12 @@
             <AwCollabMessageCard Item="@Item"
                                  Envelope="@collab"
                                  OnOpenSession="@OnOpenPeerSession"
-                                 OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)" />
+                                 OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)"
+                                 Services="@(collab.FromDevice is null ? EffectiveServices : AwMarkdownImages.ForRemoteContent(EffectiveServices))"
+                                 ImageBaseUri="@(collab.FromDevice is null ? MarkdownImageBase : null)"
+                                 OnLinkClicked="HandleMarkdownLinkClicked"
+                                 OnBodyReady="RegisterCollabMarkdown"
+                                 OnBodySelectionChanged="@(() => HandleMarkdownSelectionChanged(CollabMarkdownId))" />
         }
         else if (Item.Kind == AwTimelineItemKind.User)
         {
@@ -1299,6 +1304,7 @@
     private readonly List<AwToolCallStep> _subscribedToolSteps = [];
     private readonly List<AwApprovalQuestionState> _subscribedApprovalQuestions = [];
     private readonly List<AwPluginLiveSurface> _mountedTimelineCards = [];
+    private const string CollabMarkdownId = "collab-body";
     private readonly Dictionary<string, global::AwA.Arc.Markdown> _mountedMarkdowns = new(StringComparer.Ordinal);
     private readonly HashSet<string> _renderedMarkdownIds = new(StringComparer.Ordinal);
     private global::AwA.Arc.Markdown? _mountedPlanMarkdown;
@@ -1351,6 +1357,18 @@
         }
 
         SubscribeMarkdownLinkHover(markdown);
+    }
+
+    private void RegisterCollabMarkdown(global::AwA.Arc.Markdown? markdown)
+    {
+        if (markdown is not null)
+        {
+            RegisterMarkdownSegment(CollabMarkdownId, markdown);
+            return;
+        }
+
+        _mountedMarkdowns.Remove(CollabMarkdownId);
+        UnsubscribeAllMarkdownLinkHovers();
     }
 
     private void RegisterPlanMarkdown(global::AwA.Arc.Markdown markdown)
