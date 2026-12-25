@@ -708,10 +708,19 @@ public sealed class LocalSystemMetricsCollector(IProcessRunner runner) : ILocalS
 
     private async Task<List<ProcessMetrics>> ReadUnixProcessesAsync(SystemMetricsRequest request, CancellationToken ct)
     {
-        var args = OperatingSystem.IsMacOS()
-            ? new[] { "-axo", "pid=,ppid=,user=,state=,%cpu=,%mem=,rss=,comm=,args=" }
-            : new[] { "-eo", "pid=,ppid=,user:20=,stat=,%cpu=,%mem=,rss=,comm=,args=" };
-        var output = await RunTextAsync("ps", args, ct).ConfigureAwait(false) ?? "";
+        if (OperatingSystem.IsMacOS())
+        {
+            // On macOS ps, comm is truncated to 16 chars unless it is the last column.
+            // Run a companion pid=,comm= query so long executable paths/names are preserved intact.
+            var procTask = RunTextAsync("ps", ["-axo", "pid=,ppid=,user=,state=,%cpu=,%mem=,rss=,comm=,args="], ct);
+            var commTask = RunTextAsync("ps", ["-axo", "pid=,comm="], ct);
+            await Task.WhenAll(procTask, commTask).ConfigureAwait(false);
+            var commByPid = ParsePsCommOutput(commTask.Result);
+            var allMac = ParsePsOutput(procTask.Result ?? "", commByPid);
+            return FilterAndSortProcesses(allMac, request);
+        }
+
+        var output = await RunTextAsync("ps", ["-eo", "pid=,ppid=,user:20=,stat=,%cpu=,%mem=,rss=,comm=,args="], ct).ConfigureAwait(false) ?? "";
         var all = ParsePsOutput(output);
         return FilterAndSortProcesses(all, request);
     }
@@ -754,7 +763,44 @@ public sealed class LocalSystemMetricsCollector(IProcessRunner runner) : ILocalS
         return disks;
     }
 
-    public static List<ProcessMetrics> ParsePsOutput(string output)
+    public static Dictionary<int, string> ParsePsCommOutput(string? output)
+    {
+        var map = new Dictionary<int, string>();
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return map;
+        }
+
+        foreach (var raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            var sep = line.IndexOfAny([' ', '\t']);
+            if (sep <= 0)
+            {
+                continue;
+            }
+
+            if (!int.TryParse(line[..sep], CultureInfo.InvariantCulture, out var pid))
+            {
+                continue;
+            }
+
+            var name = ExtractProcessName(line[(sep + 1)..]);
+            if (!string.IsNullOrEmpty(name))
+            {
+                map[pid] = name;
+            }
+        }
+
+        return map;
+    }
+
+    public static List<ProcessMetrics> ParsePsOutput(string output, IReadOnlyDictionary<int, string>? commByPid = null)
     {
         var list = new List<ProcessMetrics>();
         foreach (var raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -770,7 +816,9 @@ public sealed class LocalSystemMetricsCollector(IProcessRunner runner) : ILocalS
             double.TryParse(parts[4], CultureInfo.InvariantCulture, out var cpu);
             double.TryParse(parts[5], CultureInfo.InvariantCulture, out var mem);
             long.TryParse(parts[6], CultureInfo.InvariantCulture, out var rssKb);
-            var comm = Path.GetFileName(parts[7]);
+            var comm = commByPid is not null && commByPid.TryGetValue(pid, out var resolvedComm) && !string.IsNullOrEmpty(resolvedComm)
+                ? resolvedComm
+                : ExtractProcessName(parts[7]);
             var cmd = parts.Length >= 9 ? parts[8].Trim() : parts[7];
             if (string.IsNullOrEmpty(comm)) comm = cmd.Split(' ', 2)[0];
 
@@ -788,6 +836,18 @@ public sealed class LocalSystemMetricsCollector(IProcessRunner runner) : ILocalS
             });
         }
         return list;
+    }
+
+    private static string ExtractProcessName(string rawComm)
+    {
+        var trimmed = rawComm.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var slash = trimmed.LastIndexOfAny(['/', '\\']);
+        return slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
     }
 
     public static List<ProcessMetrics> FilterAndSortProcesses(List<ProcessMetrics> all, SystemMetricsRequest request)

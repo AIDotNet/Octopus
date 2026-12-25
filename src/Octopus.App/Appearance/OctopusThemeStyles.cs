@@ -328,6 +328,30 @@ public static class OctopusThemeStyles
             flex-shrink: 0;
         }
 
+        button.octopus-plugin-link {
+            min-width: 0;
+            max-width: 100%;
+            flex-shrink: 1;
+            overflow: hidden;
+            justify-content: flex-start;
+        }
+
+        button.octopus-plugin-link > span {
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            justify-content: flex-start;
+        }
+
+        .octopus-plugin-link-label {
+            display: block;
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
         /* Work around AwAUI 0.3.16 RenderPipeline.PaintUnit hit-only replay freeing
            TranslationSlot (with _dc == null) while an ancestor's cached DisplayList
            still references the old slot generation, causing translated leaf thumbs

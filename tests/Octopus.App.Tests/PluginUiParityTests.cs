@@ -160,6 +160,155 @@ public sealed class PluginUiParityTests
     }
 
     [Fact]
+    public void Plugin_link_shrinks_and_truncates_with_ellipsis_without_overlapping_right_value()
+    {
+        using var session = AwTestApp.Fresh();
+        AwShellStyles.EnsureRegistered();
+
+        const string longProcessName = "Google Chrome Helper (Renderer) — Extremely Long macOS Process Executable Name";
+        var tree = JsonNode.Parse($$"""
+        { "t": "Column", "p": { "gap": 2, "width": 240 }, "c": [
+          { "t": "Row", "p": { "gap": 2, "align": "center", "width": 240 }, "c": [
+            { "t": "Link", "p": { "label": "{{longProcessName}}", "grow": 1 } },
+            { "t": "Text", "p": { "value": "98.4%", "width": 52, "align": "right" } }
+          ] },
+          { "t": "Row", "p": { "gap": 2, "align": "center", "width": 240 }, "c": [
+            { "t": "Link", "p": { "label": "{{longProcessName}}" } },
+            { "t": "Text", "p": { "value": "42.1%", "width": 52, "align": "right" } }
+          ] }
+        ] }
+        """);
+
+        using var mounted = session.MountNode(
+            new Div { Style = "padding: 12px; background-color: #161616;", Children = { new AwPluginUiRenderer(new Sink([])).Render(tree) } },
+            new Size(320, 160));
+        session.PumpFrames(3);
+
+        var rows = FindAll(mounted.Root.RootElement, "data-plugin-type", "Row");
+        Assert.Equal(2, rows.Count);
+
+        foreach (var row in rows)
+        {
+            var rowRect = row.GetBoundingRect();
+            var link = FindByAttribute(row, "data-plugin-type", "Link");
+            var rightText = FindByAttribute(row, "data-plugin-type", "Text");
+            Assert.NotNull(link);
+            Assert.NotNull(rightText);
+
+            var linkRect = link!.GetBoundingRect();
+            var rightRect = rightText!.GetBoundingRect();
+
+            // Link must shrink inside the 240px row and never overlap the right-side metric value.
+            Assert.True(linkRect.Width > 20f && linkRect.Width < 200f, $"Link should shrink inside row, got width={linkRect.Width}.");
+            Assert.True(linkRect.Right <= rightRect.Left + 0.5f, $"Link right ({linkRect.Right}) must not overlap value left ({rightRect.Left}).");
+            Assert.True(rightRect.Right <= rowRect.Right + 1.0f, $"Right value ({rightRect.Right}) must stay within row ({rowRect.Right}).");
+
+            var label = FindByClass(link, "octopus-plugin-link-label");
+            Assert.NotNull(label);
+            var labelRect = label!.GetBoundingRect();
+            Assert.True(labelRect.Right <= linkRect.Right + 0.5f, $"Truncated label ({labelRect.Right}) must stay inside link ({linkRect.Right}).");
+            var style = label.GetAttribute("style") ?? string.Empty;
+            Assert.Contains("text-overflow: ellipsis", style, StringComparison.Ordinal);
+            Assert.Contains("white-space: nowrap", style, StringComparison.Ordinal);
+            Assert.Contains("min-width: 0", style, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Conic_gradient_overlay_and_slider_angles_use_radians_for_smooth_per_frame_rotation()
+    {
+        // 1. Exact degrees-to-radians conversion checks (Issue #498).
+        Assert.Equal(0f, AwPluginOverlayLayer.ComputeGradientBorderAngleRadians(elapsed: 1.5, animated: false, speed: 1.0f));
+        var oneSecPluginAngle = AwPluginOverlayLayer.ComputeGradientBorderAngleRadians(elapsed: 1.0, animated: true, speed: 1.0f);
+        Assert.InRange(oneSecPluginAngle, float.DegreesToRadians(74.9f), float.DegreesToRadians(75.1f));
+
+        var pluginFrame0 = AwPluginOverlayLayer.ComputeGradientBorderAngleRadians(elapsed: 0.0, animated: true, speed: 1.0f);
+        var pluginFrame1 = AwPluginOverlayLayer.ComputeGradientBorderAngleRadians(elapsed: 1.0 / 60.0, animated: true, speed: 1.0f);
+        Assert.InRange(pluginFrame1 - pluginFrame0, 0.01f, 0.03f);
+
+        var staticRimSpin = AwSteppedPillSlider.ComputeRimSpinRadians(flameTime: 0.0, dragBoost: 0.0, hasDynamicJet: false);
+        Assert.InRange(staticRimSpin, float.DegreesToRadians(14.9f), float.DegreesToRadians(15.1f));
+
+        var sliderFrame0 = AwSteppedPillSlider.ComputeRimSpinRadians(flameTime: 0.0, dragBoost: 0.0, hasDynamicJet: true);
+        var sliderFrame1 = AwSteppedPillSlider.ComputeRimSpinRadians(flameTime: 1.0 / 60.0, dragBoost: 0.0, hasDynamicJet: true);
+        Assert.InRange(sliderFrame1 - sliderFrame0, 0.03f, 0.06f);
+
+        // 2. Rendered pixel continuity checks across a 1-frame step (degrees passed as radians caused ~72-120 deg jumps).
+        using var session = AwTestApp.Fresh();
+        var overlaySpec = new PluginOverlaySpec(
+            PluginId: "demo.snow",
+            OverlayId: "frost-rim",
+            Anchor: OverlayAnchor.ComposerBorder,
+            Layers:
+            [
+                new GradientBorderLayerSpec(
+                    Colors: ["#FF0000", "#0000FF"],
+                    Thickness: 4f,
+                    Glow: 0f,
+                    Animated: true,
+                    Speed: 1.0f,
+                    Opacity: 1.0f),
+            ]);
+
+        Color SamplePluginBorder(double elapsedSeconds)
+        {
+            var surface = new DrawingSurface(ctx => AwPluginOverlayLayer.RenderOverlays(
+                ctx.DrawingContext,
+                new Rect(10f, 10f, 100f, 100f),
+                cornerRadius: 8f,
+                isDark: true,
+                isAgentWorking: false,
+                elapsedSeconds: elapsedSeconds,
+                overlays: [overlaySpec]))
+            {
+                Style = "width: 120px; height: 120px;",
+            };
+            using var handle = session.MountNode(
+                new Div { Style = "width: 120px; height: 120px; background-color: #000000;", Children = { surface } },
+                new Size(120, 120));
+            session.PumpFrames(2);
+            var fb = handle.Window.Framebuffer ?? throw new InvalidOperationException("No frame was presented.");
+            var scale = (float)handle.Window.RenderScale;
+            return fb.GetPixel((int)(60f * scale), (int)(10f * scale));
+        }
+
+        var c0 = SamplePluginBorder(elapsedSeconds: 0.0);
+        var c1 = SamplePluginBorder(elapsedSeconds: 1.0 / 60.0);
+        var maxDelta = Math.Max(Math.Abs(c1.R - c0.R), Math.Max(Math.Abs(c1.G - c0.G), Math.Abs(c1.B - c0.B)));
+        Assert.True(maxDelta < 0.08f, $"Expected smooth 1-frame conic gradient step, but border color jumped by {maxDelta:F3} (c0={c0}, c1={c1}).");
+
+        // Same check for AwThemeInputGlowOverlay.DrawConicHalo (angleDeg=0 vs angleDeg=2).
+        Color SampleInputGlow(float angleDeg)
+        {
+            var surface = new DrawingSurface(ctx => AwThemeInputGlowOverlay.DrawConicHalo(
+                ctx.DrawingContext,
+                new Rect(10f, 10f, 100f, 100f),
+                radius: 8f,
+                palette: [Color.FromRgba(255, 0, 0, 255), Color.FromRgba(0, 255, 0, 255), Color.FromRgba(0, 0, 255, 255), Color.FromRgba(255, 255, 0, 255)],
+                angleDeg: angleDeg,
+                alphaScale: 1.0f,
+                thicknesses: [4f],
+                inflates: [0f],
+                opacities: [1.0f]))
+            {
+                Style = "width: 120px; height: 120px;",
+            };
+            using var handle = session.MountNode(
+                new Div { Style = "width: 120px; height: 120px; background-color: #000000;", Children = { surface } },
+                new Size(120, 120));
+            session.PumpFrames(2);
+            var fb = handle.Window.Framebuffer ?? throw new InvalidOperationException("No frame was presented.");
+            var scale = (float)handle.Window.RenderScale;
+            return fb.GetPixel((int)(60f * scale), (int)(10f * scale));
+        }
+
+        var g0 = SampleInputGlow(angleDeg: 0f);
+        var g1 = SampleInputGlow(angleDeg: 2f);
+        var glowDelta = Math.Max(Math.Abs(g1.R - g0.R), Math.Max(Math.Abs(g1.G - g0.G), Math.Abs(g1.B - g0.B)));
+        Assert.True(glowDelta < 0.12f, $"Expected smooth 2-degree input glow conic step, but border color jumped by {glowDelta:F3} (g0={g0}, g1={g1}).");
+    }
+
+    [Fact]
     public void Plugin_arc_charts_fill_card_width_render_sparklines_and_update_live_in_panel_host()
     {
         using var session = AwTestApp.Fresh();
@@ -522,6 +671,25 @@ public sealed class PluginUiParityTests
     }
 
     private static Element? FindByAttribute(Element root, string name, string value) => FindAll(root, name, value).FirstOrDefault();
+
+    private static Element? FindByClass(Element root, string className)
+    {
+        var classes = (root.GetAttribute("class") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (classes.Contains(className, StringComparer.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByClass(child, className) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
 
     private static List<Element> FindAll(Element root, string name, string value)
     {

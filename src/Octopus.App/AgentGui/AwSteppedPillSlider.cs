@@ -1618,7 +1618,7 @@ public sealed class AwSteppedPillSlider : Component
         var thumbRr = new RoundRect(new Rect(-thumbRadius, -thumbRadius, thumbRadius * 2f, thumbRadius * 2f), thumbRadius);
         if (intensity > 0.2f)
         {
-            var rimSpin = hasDynamicJet ? (float)((_flameTime * 165.0 + dragBoost * 50.0) % 360.0) : 15f;
+            var rimSpin = ComputeRimSpinRadians(_flameTime, dragBoost, hasDynamicJet);
             var rimAlpha = Math.Clamp(0.72 * intensity + ignitionKick * 0.18 + overdrag * 0.15, 0.0, 0.96);
             var c0 = HslToColor(0.0, 98, 60, rimAlpha);
             ReadOnlySpan<GradientStop> rimStops =
@@ -1645,6 +1645,9 @@ public sealed class AwSteppedPillSlider : Component
 
         dc.Restore();
     }
+
+    internal static float ComputeRimSpinRadians(double flameTime, double dragBoost, bool hasDynamicJet) =>
+        float.DegreesToRadians(hasDynamicJet ? (float)((flameTime * 165.0 + dragBoost * 50.0) % 360.0) : 15f);
 
     private static Color HslToColor(double hueDeg, double satPct, double lightPct, double alpha)
     {

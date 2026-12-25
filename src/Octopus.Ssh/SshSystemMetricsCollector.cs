@@ -182,6 +182,7 @@ public sealed class SshSystemMetricsCollector(IProcessRunner runner, Func<IReadO
         if (req.IncludeProcesses)
         {
             sb.Append("  echo '===PROC==='; ps -axo pid=,ppid=,user=,state=,%cpu=,%mem=,rss=,comm=,args= 2>/dev/null; ");
+            sb.Append("  echo '===PROC_COMM==='; ps -axo pid=,comm= 2>/dev/null; ");
         }
         sb.Append("fi");
         return sb.ToString();
@@ -310,7 +311,10 @@ public sealed class SshSystemMetricsCollector(IProcessRunner runner, Func<IReadO
 
         if (req.IncludeProcesses && sections.TryGetValue("PROC", out var procText))
         {
-            var all = LocalSystemMetricsCollector.ParsePsOutput(procText);
+            var commByPid = sections.TryGetValue("PROC_COMM", out var commText)
+                ? LocalSystemMetricsCollector.ParsePsCommOutput(commText)
+                : null;
+            var all = LocalSystemMetricsCollector.ParsePsOutput(procText, commByPid);
             snapshot.Processes = LocalSystemMetricsCollector.FilterAndSortProcesses(all, req);
         }
 

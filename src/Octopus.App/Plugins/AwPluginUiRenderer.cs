@@ -800,14 +800,27 @@ public sealed class AwPluginUiRenderer
         };
     }
 
-    private Node RenderLink(JsonObject p) => new ArcButton
+    private Node RenderLink(JsonObject p)
     {
-        Variant = ButtonVariant.Text,
-        Size = ControlSize.Small,
-        OnClick = _ => FireEvent(p, "onClick", JsonValue.Create(Str(p, "href") ?? string.Empty)),
-        Rest = new AttributeDictionary { ["data-plugin-type"] = "Link" },
-        Children = new NodeList { new Text(Str(p, "label") ?? Str(p, "text") ?? Str(p, "href") ?? string.Empty) },
-    };
+        var label = Str(p, "label") ?? Str(p, "text") ?? Str(p, "href") ?? string.Empty;
+        return new ArcButton
+        {
+            Variant = ButtonVariant.Text,
+            Size = ControlSize.Small,
+            Class = "octopus-plugin-link",
+            OnClick = _ => FireEvent(p, "onClick", JsonValue.Create(Str(p, "href") ?? string.Empty)),
+            Rest = new AttributeDictionary { ["data-plugin-type"] = "Link" },
+            Children = new NodeList
+            {
+                new Span
+                {
+                    Class = "octopus-plugin-link-label",
+                    Style = "display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+                    Children = { new Text(label) },
+                },
+            },
+        };
+    }
 
     private Node RenderTooltip(JsonObject p, JsonArray? childrenArray) => new Tooltip
     {

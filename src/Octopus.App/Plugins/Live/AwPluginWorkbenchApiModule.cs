@@ -513,8 +513,15 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         });
         router.Request("workspace.openView", async (call, ct) =>
         {
-            call.Plugin.Grants.Require("workspace");
             var viewId = call.RequiredString("viewId");
+            var descriptor = _views.Find(viewId);
+            var isOwnView = descriptor is not null
+                && string.Equals(descriptor.PluginId, call.Plugin.Id, StringComparison.Ordinal);
+            if (!isOwnView)
+            {
+                call.Plugin.Grants.Require("workspace");
+            }
+
             var surface = await _views.OpenViewAsync(viewId, AwPluginLiveHelpers.CloneProperty(call, "state"), call.String("title"), ct).ConfigureAwait(false);
             return PluginReply.Of(surface.InstanceId);
         });

@@ -322,7 +322,7 @@ public sealed class AwThemeInputGlowOverlay : Component
         }
     }
 
-    private static void DrawConicHalo(
+    internal static void DrawConicHalo(
         DrawingContext dc,
         Rect rect,
         float radius,
@@ -338,6 +338,7 @@ public sealed class AwThemeInputGlowOverlay : Component
         var c2 = palette.Length > 2 ? palette[2] : c1;
         var c3 = palette.Length > 3 ? palette[3] : c0;
 
+        var angleRad = float.DegreesToRadians(angleDeg);
         for (var i = 0; i < thicknesses.Length; i++)
         {
             var a = alphaScale * opacities[i];
@@ -349,7 +350,7 @@ public sealed class AwThemeInputGlowOverlay : Component
                 new GradientStop(0.80f, c3.WithAlpha(a)),
                 new GradientStop(1.00f, c0.WithAlpha(a)),
             ];
-            var brush = new ConicGradientBrush(rect.Center, angleDeg, stops, null);
+            var brush = new ConicGradientBrush(rect.Center, angleRad, stops, null);
             var rr = new RoundRect(rect.Inflate(inflates[i]), radius + inflates[i]);
             dc.StrokeRoundRect(in rr, new Paint(brush), new Stroke(thicknesses[i], StrokeCap.Butt, StrokeJoin.Round, 4f, null, 0f));
         }

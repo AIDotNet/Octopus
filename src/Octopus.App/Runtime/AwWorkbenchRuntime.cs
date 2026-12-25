@@ -1938,18 +1938,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
-        {
-            SwitchCurrentProjectAndSyncExpandedGroup(project);
-        }
+        ExitCoveringWorkspacePages();
 
         var existing = project.Items.FirstOrDefault(i =>
             i.Kind == ProjectItemKind.Plugin
             && string.Equals(i.ViewId, viewId, StringComparison.Ordinal));
         if (existing is not null)
         {
-            _projects.ActivateItem(existing.Id);
-            return GetOrCreateProjectDock(project).Panes.GetValueOrDefault(existing.Id);
+            return OpenProjectItem(project, existing);
+        }
+
+        if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
+        {
+            SwitchCurrentProjectAndSyncExpandedGroup(project);
         }
 
         var resolvedTitle = !string.IsNullOrWhiteSpace(title)
@@ -16887,6 +16888,41 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
     }
 
+    private void ExitCoveringWorkspacePages()
+    {
+        var changed = false;
+        if (IsSettingsOpen)
+        {
+            IsSettingsOpen = false;
+            changed = true;
+        }
+
+        if (IsPluginMarketplaceMode || SidebarState.IsPluginMarketplaceActive)
+        {
+            IsPluginMarketplaceMode = false;
+            SidebarState.IsPluginMarketplaceActive = false;
+            changed = true;
+        }
+
+        if (IsFleetMode || SidebarState.IsFleetActive)
+        {
+            LeaveFleetMode();
+            changed = true;
+        }
+
+        if (SidebarState.IsBotMode)
+        {
+            SidebarState.IsBotMode = false;
+            changed = true;
+        }
+
+        CloseTransientPopovers();
+        if (changed)
+        {
+            SyncActiveDockVisibility();
+        }
+    }
+
     private void OnPluginPanelOpenRequested(object? sender, string panelId)
     {
         if (_disposed || string.IsNullOrWhiteSpace(panelId))
@@ -16896,6 +16932,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         RunOnUi(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ExitCoveringWorkspacePages();
             if (!LayoutState.ShowSecondarySidebar)
             {
                 LayoutState.ToggleSecondarySidebar();
@@ -18067,6 +18109,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
+            ExitCoveringWorkspacePages();
+
             foreach (var proj in _projects.Projects)
             {
                 var existing = proj.Items.FirstOrDefault(i =>
@@ -18074,13 +18118,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     && string.Equals(i.ViewId, surface.ViewId, StringComparison.Ordinal));
                 if (existing is not null)
                 {
-                    if (_projects.Current is null || !string.Equals(_projects.Current.Id, proj.Id, StringComparison.Ordinal))
-                    {
-                        SwitchCurrentProjectAndSyncExpandedGroup(proj);
-                        SyncFromProjectService();
-                    }
-
-                    _projects.ActivateItem(existing.Id);
+                    OpenProjectItem(proj, existing);
                     return;
                 }
             }
