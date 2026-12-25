@@ -569,6 +569,37 @@ public sealed class FleetWorkbenchState : IDisposable
         Update(f => f.For(key).Label = label.Length == 0 || label == Device(key)?.Name ? null : label);
     }
 
+    public async Task RenameAsync(string key)
+    {
+        var name = await _host.AskDeviceNameAsync(NameOf(key)).ConfigureAwait(false);
+        if (name is not null) await _ui.InvokeAsync(() => SetLabel(key, name)).ConfigureAwait(false);
+    }
+
+    // ---- Connections ----
+
+    public async Task ReconnectAsync(string key)
+    {
+        if (Device(key) is not { } device)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await _host.ReconnectDeviceAsync(device).ConfigureAwait(false);
+            return null;
+        }).ConfigureAwait(false);
+        await _ui.InvokeAsync(() =>
+        {
+            // The attempt reports nothing itself.
+            if (!_disposed && Device(key) is { Status: AwDeviceConnectionStatus.Offline }) ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetConnectFailed, NameOf(key)), isError: true);
+        }).ConfigureAwait(false);
+    }
+
+    public Task DisconnectAsync(string key) => Device(key) is { } device ? RunAsync(() => _host.DisconnectDeviceAsync(device)) : System.Threading.Tasks.Task.CompletedTask;
+
+    public Task RemoveAsync(string key) => Device(key) is { } device ? RunAsync(() => _host.RemoveDeviceAsync(device, NameOf(key))) : System.Threading.Tasks.Task.CompletedTask;
+
     public void SetDefaultAgent(string key, string agentId) => Update(f => f.For(key).AgentId = agentId);
 
     public void UseRoom(string roomKey) => Update(f =>

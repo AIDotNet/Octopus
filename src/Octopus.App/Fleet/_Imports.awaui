@@ -4,5 +4,6 @@
 @using Octopus.App.Common.Icons
 @using Octopus.App.Localization
 @using Octopus.App.Shell
+@using Octopus.App.Sidebar
 @using Octopus.Core.Fleet
 @using Octopus.Core.Projects

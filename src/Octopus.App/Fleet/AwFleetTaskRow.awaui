@@ -29,7 +29,7 @@
         <text class="fl-ellipsis fl-grow fl-dim">@Where</text>
         @if (FleetText.Action(Task.State) is { } action)
         {
-            <div role="button" tabindex="0" class="fl-small-btn" data-action="fleet-task-action" @onpointerdown="@(e => e.StopPropagation())" @onclick="@OnAction">@action</div>
+            <div role="button" tabindex="0" class="fl-small-btn" data-action="fleet-task-action" @onpointerdown="@(e => { if (!AwSidebarStyles.IsContextMenuGesture(e)) e.StopPropagation(); })" @onclick="@OnAction">@action</div>
         }
     </div>
     @if (_isFresh ??= State!.TakeFresh(Task.Id))

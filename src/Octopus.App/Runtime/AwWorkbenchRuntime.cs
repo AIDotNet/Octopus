@@ -740,6 +740,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     public string SettingsSection { get; private set; } = "general";
 
+    /// <summary>The paired machine the settings open for; null for this computer.</summary>
+    public string? SettingsHostId { get; private set; }
+
     public bool IsLauncherOpen { get; private set; }
 
     public bool IsAgentLaunchPanelOpen { get; private set; }
@@ -6403,8 +6406,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     public int ProviderImportRequestVersion { get; private set; }
 
-    public void OpenSettings(string section = "general")
+    /// <param name="hostId">The paired machine whose settings are shown; null for this computer.</param>
+    public void OpenSettings(string section = "general", string? hostId = null)
     {
+        SettingsHostId = hostId;
         SettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
         IsSettingsOpen = true;
         CloseTransientPopovers();
@@ -6416,6 +6421,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(uri);
         PendingProviderImportUri = uri.AbsoluteUri;
         ProviderImportRequestVersion++;
+        SettingsHostId = null;
         SettingsSection = "providers";
         IsSettingsOpen = true;
         CloseTransientPopovers();

@@ -79,6 +79,23 @@ internal sealed class FakeFleetHost : IFleetHost
 
     public Task ReconnectDeviceAsync(FleetDevice device) => Done("connect " + device.Key);
 
+    public Task<string?> DisconnectDeviceAsync(FleetDevice device) => Done("disconnect " + device.Key);
+
+    public bool CanRemoveDevice(FleetDevice device) => device.Kind is AwDeviceKind.Remote or AwDeviceKind.Ssh;
+
+    public Task<string?> RemoveDeviceAsync(FleetDevice device, string name) => Done($"remove {device.Key} {name}");
+
+    /// <summary>What the user types when asked for a name; null cancels.</summary>
+    public string? NewName { get; set; }
+
+    public Task<string?> AskDeviceNameAsync(string name)
+    {
+        Calls.Add("name " + name);
+        return System.Threading.Tasks.Task.FromResult(NewName);
+    }
+
+    public void OpenDeviceSettings(FleetDevice device) => Calls.Add("settings " + device.Key);
+
     public void SetDeviceAllowed(FleetDevice device, bool allowed) => Calls.Add($"allowed {device.Key} {allowed}");
 
     /// <summary>What the next command gives back; it waits for this.</summary>

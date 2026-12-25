@@ -462,6 +462,9 @@
 
     public string InitialSection { get; set; } = "general";
 
+    /// <summary>The paired machine whose settings are shown first; null for this computer.</summary>
+    public string? InitialHostId { get; set; }
+
     public string? PendingProviderImportUri { get; set; }
 
     public int PendingProviderImportVersion { get; set; }
@@ -826,6 +829,11 @@
             SelectSection(InitialSection);
         }
 
+        if (!string.IsNullOrWhiteSpace(InitialHostId))
+        {
+            SelectDevice(AwSettingsDeviceOption.RemoteKey(InitialHostId));
+        }
+
         _subscribedBridge = EffectiveRemoteHostBridge;
         if (_subscribedBridge is not null)
         {
@@ -921,6 +929,7 @@
             ProjectRoot = next.ProjectRoot;
             Devices = next.Devices;
             InitialSection = next.InitialSection;
+            InitialHostId = next.InitialHostId;
             PendingProviderImportUri = next.PendingProviderImportUri;
             PendingProviderImportVersion = next.PendingProviderImportVersion;
             OnPendingProviderImportHandled = next.OnPendingProviderImportHandled;

@@ -188,6 +188,14 @@
     cursor: grabbing;
 }
 
+.fl-scene {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+}
+
 .fl-world {
     position: absolute;
     left: 0;

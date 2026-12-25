@@ -3717,6 +3717,23 @@
     <unit id="FleetInstallStarted"><segment><source>Installing {0}</source><target state="translated">正在安装 {0}</target></segment></unit>
     <unit id="FleetCopyCommand"><segment><source>Copy command</source><target state="translated">复制命令</target></segment></unit>
     <unit id="FleetCommandCopied"><segment><source>Command copied. Run it on {0}.</source><target state="translated">命令已复制，请到 {0} 上运行。</target></segment></unit>
+    <unit id="FleetMenuDetails"><segment><source>Details</source><target state="translated">查看详情</target></segment></unit>
+    <unit id="FleetMenuRename"><segment><source>Rename…</source><target state="translated">重命名…</target></segment></unit>
+    <unit id="FleetMenuLook"><segment><source>Change look…</source><target state="translated">更换外观…</target></segment></unit>
+    <unit id="FleetMenuMoveToZone"><segment><source>Move to {0}</source><target state="translated">移到{0}</target></segment></unit>
+    <unit id="FleetMenuLeaveZone"><segment><source>Take out of {0}</source><target state="translated">移出{0}</target></segment></unit>
+    <unit id="FleetMenuDisallowAgents"><segment><source>Stop agents from sending tasks here</source><target state="translated">不再允许智能体派任务到这台</target></segment></unit>
+    <unit id="FleetMenuDisconnect"><segment><source>Disconnect</source><target state="translated">断开连接</target></segment></unit>
+    <unit id="FleetMenuSettings"><segment><source>Device settings…</source><target state="translated">设备设置…</target></segment></unit>
+    <unit id="FleetMenuSshSettings"><segment><source>Manage SSH hosts…</source><target state="translated">管理 SSH 主机…</target></segment></unit>
+    <unit id="FleetMenuRemove"><segment><source>Remove device…</source><target state="translated">移除设备…</target></segment></unit>
+    <unit id="FleetConnectFailed"><segment><source>{0}: could not connect</source><target state="translated">{0}：连接失败</target></segment></unit>
+    <unit id="FleetRenameTitle"><segment><source>Rename device</source><target state="translated">重命名设备</target></segment></unit>
+    <unit id="FleetRenameNote"><segment><source>Only changes the name shown on the workbench. Leave it empty to use the original name.</source><target state="translated">只改变工作台上显示的名称。留空则恢复原来的名称。</target></segment></unit>
+    <unit id="FleetRemoveTitle"><segment><source>Remove “{0}”?</source><target state="translated">移除“{0}”？</target></segment></unit>
+    <unit id="FleetRemovePairedBody"><segment><source>This computer forgets the pairing. Files and sessions on that device stay. Pair it again to use it from here.</source><target state="translated">这台电脑会忘记与它的配对，那台设备上的文件和会话不受影响。以后要用，需要重新配对。</target></segment></unit>
+    <unit id="FleetRemoveSshBody"><segment><source>The entry “{0}” is deleted from ~/.ssh/config, so other programs lose it too. Nothing on the host changes.</source><target state="translated">会从 ~/.ssh/config 中删除“{0}”这一条，其他程序也将无法再用这个名称连接。主机上的内容不受影响。</target></segment></unit>
+    <unit id="FleetRemoveProjects"><segment><source>Projects here that use this device: {0}. They can no longer be opened.</source><target state="translated">这里有 {0} 个项目使用这台设备，移除后将无法打开。</target></segment></unit>
     <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
     <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source><target state="translated">过滤提问…</target></segment></unit>
     <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source><target state="translated">没有匹配的提问</target></segment></unit>

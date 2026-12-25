@@ -5,6 +5,7 @@ using AwAUI.Platform;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
@@ -618,6 +619,100 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         {
             _ = await ConnectAndSyncRemoteDeviceAsync(hostId, device.Kind == AwDeviceKind.Cloud).ConfigureAwait(false);
         }
+    }
+
+    public async Task<string?> DisconnectDeviceAsync(FleetDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (device.HostId is not { } hostId || FleetClients is not { } clients)
+        {
+            return null;
+        }
+
+        try
+        {
+            await clients.DisconnectAsync(hostId).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or RemoteException)
+        {
+            return e.Message;
+        }
+
+        SyncFromProjectService();
+        return null;
+    }
+
+    public bool CanRemoveDevice(FleetDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return device.Kind switch
+        {
+            // Hosts from included files or patterns have no block of their own to delete.
+            AwDeviceKind.Ssh => FindSshHost(device) is { Editable: true },
+            // The account brings its cloud machines back.
+            AwDeviceKind.Remote => device.HostId is { } hostId && FleetClients?.Hosts.Find(hostId) is not null,
+            _ => false,
+        };
+    }
+
+    public async Task<string?> RemoveDeviceAsync(FleetDevice device, string name)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (!CanRemoveDevice(device))
+        {
+            return null;
+        }
+
+        var body = device.IsSsh
+            ? AppLangResources.Format(AppLangResourceKind.FleetRemoveSshBody, FindSshHost(device)!.Alias)
+            : AppLangResources.Get(AppLangResourceKind.FleetRemovePairedBody);
+        if (device.Projects.Count > 0) body += "\n\n" + AppLangResources.Format(AppLangResourceKind.FleetRemoveProjects, device.Projects.Count);
+        if (!await Dialogs.ConfirmAsync(
+                AppLangResources.Format(AppLangResourceKind.FleetRemoveTitle, name),
+                body,
+                AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsRemove),
+                isDanger: true).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (device.HostId is { } hostId)
+            {
+                if (FleetClients is { } clients) await clients.RemoveHostAsync(hostId).ConfigureAwait(false);
+            }
+            else if (FindSshHost(device) is { } host)
+            {
+                _sshHostCatalog!.Remove(host.Alias);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or RemoteException)
+        {
+            return device.IsSsh ? AppLangResources.Format(AppLangResourceKind.SettingsSshWriteFailed, e.Message) : e.Message;
+        }
+
+        // The sidebar would stay on a machine that is no longer in its list.
+        if (_projects.ActiveDeviceKey == device.Key) await ChangeProjectsAsync(() => SidebarState.SelectDevice(DeviceKeys.Local)).ConfigureAwait(false);
+        SyncFromProjectService();
+        return null;
+    }
+
+    private SshHost? FindSshHost(FleetDevice device) => DeviceKeys.Parse(device.Key) is (ProjectLocationKind.Ssh, { } alias)
+        ? _sshHostCatalog?.Current.Hosts.FirstOrDefault(h => string.Equals(h.Alias, alias, StringComparison.OrdinalIgnoreCase))
+        : null;
+
+    public Task<string?> AskDeviceNameAsync(string name) => Dialogs.PromptNameAsync(new AwNameInputDialogRequest(
+        AppLangResources.Get(AppLangResourceKind.FleetRenameTitle),
+        name,
+        name,
+        Description: AppLangResources.Get(AppLangResourceKind.FleetRenameNote),
+        FieldLabel: AppLangResources.Get(AppLangResourceKind.FleetLookName)));
+
+    public void OpenDeviceSettings(FleetDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        OpenSettings(device.IsSsh ? "ssh" : "general", device.HostId);
     }
 
     public void SetDeviceAllowed(FleetDevice device, bool allowed)

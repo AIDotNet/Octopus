@@ -90,6 +90,7 @@
                                     CloudAutoStartService="@settingsRuntime.CloudAutoStartService"
                                     ProjectRoot="@(settingsRuntime.CurrentProject is { } cp && ProjectLocation.IsOnThisComputer(cp) ? cp.Path : null)"
                                     InitialSection="@settingsRuntime.SettingsSection"
+                                    InitialHostId="@settingsRuntime.SettingsHostId"
                                     PendingProviderImportUri="@settingsRuntime.PendingProviderImportUri"
                                     PendingProviderImportVersion="@settingsRuntime.ProviderImportRequestVersion"
                                     OnPendingProviderImportHandled="@(() => settingsRuntime.ClearPendingProviderImport())"

@@ -8,14 +8,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Activity;
 using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
 using Octopus.App.Runtime;
 using Octopus.App.Services;
+using Octopus.App.Settings;
 using Octopus.App.Shell;
+using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
+using Octopus.Ssh;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -668,6 +672,164 @@ public sealed class FleetWorkbenchTests
         Assert.Empty(projects.Current!.Workspaces);
     }
 
+    [Theory]
+    [InlineData(FleetSettings.CanvasScene)]
+    [InlineData(FleetSettings.RoomScene)]
+    public void Right_click_on_any_machine_opens_its_menu(string scene)
+    {
+        using var page = new Page();
+        page.State.SetScene(scene);
+        page.Pump();
+        foreach (var device in page.State.Snapshot.Devices)
+        {
+            page.OpenMenu(device.Key);
+            Assert.Null(page.State.Panel);
+            // Painting the room starts the services of the app, which choose the language again.
+            page.Choose(page.Menu()[0]);
+            Assert.Equal(new FleetDevicePanel(device.Key, FleetDeviceTab.Overview), page.State.Panel);
+            page.State.ClosePanel();
+            page.Pump();
+        }
+    }
+
+    [Fact]
+    public void Right_click_reaches_a_machine_painted_in_the_room_and_a_task_on_a_card_but_nothing_beside_them()
+    {
+        using var page = new Page();
+        page.RightClick(Center(page.Card(FakeFleetHost.Mini).Children[1].Children[0]));
+        Assert.Contains("Disconnect", page.Menu());
+        page.Mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        Assert.True(page.WaitFor(() => page.Menu().Count == 0));
+
+        page.RightClick(new Point(700, 830));
+        Assert.Empty(page.Menu());
+
+        page.State.SetScene(FleetSettings.RoomScene);
+        page.Pump();
+        var plate = page.Need("fleet-plate", "data-device", FakeFleetHost.Server).GetBoundingClientRect();
+        // The machine stands below its plate.
+        page.RightClick(new Point(plate.Left + (plate.Width / 2), plate.Bottom + 30));
+        Assert.Null(page.State.Drag);
+        page.Choose(page.Menu()[0]);
+        Assert.Equal(new FleetDevicePanel(FakeFleetHost.Server, FleetDeviceTab.Overview), page.State.Panel);
+    }
+
+    [Fact]
+    public void Menu_offers_what_the_kind_of_machine_can_do()
+    {
+        using var page = new Page();
+        string[] Labels(string key) => [.. FleetDeviceMenu.Items(page.State, page.State.Device(key)!).Where(static i => !i.IsSeparator).Select(static i => i.Label)];
+
+        Assert.Equal(["Details", "New task", "Open terminal", "Add an agent", "Rename…", "Change look…", "Device settings…"], Labels(DeviceKeys.Local));
+        Assert.Equal(
+            ["Details", "Send a task here", "Open terminal", "Add an agent", "Rename…", "Change look…", "Move to Lab", "Move to Production",
+                "Stop agents from sending tasks here", "Disconnect", "Device settings…", "Remove device…"],
+            Labels(FakeFleetHost.Mini));
+        Assert.DoesNotContain("Remove device…", Labels(FakeFleetHost.Cloud));
+        Assert.Contains("Reconnect", Labels(FakeFleetHost.Nas));
+        Assert.DoesNotContain("Disconnect", Labels(FakeFleetHost.Nas));
+        Assert.Equal(
+            ["Details", "Install Octopus on this host", "Rename…", "Change look…", "Move to Lab", "Move to Production", "Manage SSH hosts…", "Remove device…"],
+            Labels(FakeFleetHost.Server));
+
+        page.State.SetZone(FakeFleetHost.Server, FleetZone.Production);
+        Assert.Contains("Take out of Production", Labels(FakeFleetHost.Server));
+        Assert.DoesNotContain("Move to Production", Labels(FakeFleetHost.Server));
+    }
+
+    [Fact]
+    public void Menu_manages_the_machine_it_was_opened_on()
+    {
+        using var page = new Page();
+        void Pick(string key, string label)
+        {
+            page.OpenMenu(key);
+            page.Choose(label);
+        }
+
+        Pick(FakeFleetHost.Mini, "Disconnect");
+        Pick(FakeFleetHost.Mini, "Stop agents from sending tasks here");
+        Pick(FakeFleetHost.Windows, "Device settings…");
+        Pick(FakeFleetHost.Server, "Remove device…");
+        Assert.Equal(
+            [$"disconnect {FakeFleetHost.Mini}", $"allowed {FakeFleetHost.Mini} False", $"settings {FakeFleetHost.Windows}", $"remove {FakeFleetHost.Server} prod-api"],
+            page.Host.Calls);
+
+        Pick(FakeFleetHost.Mini, "Move to Production");
+        Assert.Equal(FleetZone.Production, page.State.ZoneOf(FakeFleetHost.Mini));
+
+        Pick(FakeFleetHost.Mini, "Rename…");
+        Assert.Equal("Mac mini", page.State.NameOf(FakeFleetHost.Mini));
+        page.Host.NewName = "Builder";
+        Pick(FakeFleetHost.Mini, "Rename…");
+        Assert.Equal("Builder", page.State.NameOf(FakeFleetHost.Mini));
+        page.Host.NewName = "";
+        Pick(FakeFleetHost.Mini, "Rename…");
+        Assert.Equal("Mac mini", page.State.NameOf(FakeFleetHost.Mini));
+
+        Pick(FakeFleetHost.Nas, "Reconnect");
+        Assert.Contains($"connect {FakeFleetHost.Nas}", page.Host.Calls);
+        Assert.Equal("nas: could not connect", page.State.Notice);
+        Assert.True(page.State.IsNoticeError);
+    }
+
+    [Fact]
+    public async Task Removing_an_ssh_host_is_asked_for_and_deletes_only_its_entry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(ct);
+        var catalog = AwAppHost.Get<ISshHostCatalog>();
+        catalog.Add(new SshHostDraft("prod-api", "10.0.0.8"));
+        catalog.Add(new SshHostDraft("staging", "10.0.0.9"));
+        var device = new FleetDevice(DeviceKeys.Ssh("prod-api"), "prod-api", AwDeviceKind.Ssh, AwDeviceConnectionStatus.SshReady, "SSH", null, null, false, [], []);
+        var dialogs = host.Runtime.Dialogs;
+        Assert.True(host.Runtime.CanRemoveDevice(device));
+        Assert.False(host.Runtime.CanRemoveDevice(device with { Key = DeviceKeys.Local, Kind = AwDeviceKind.Local }));
+
+        var cancelled = host.Runtime.RemoveDeviceAsync(device, "API");
+        Assert.Equal(AwDialogKind.Confirm, dialogs.ActiveKind);
+        dialogs.Cancel();
+        Assert.Null(await cancelled);
+        Assert.Equal(2, catalog.Current.Hosts.Count);
+
+        AwAppHost.Get<IProjectService>().SetActiveDevice(device.Key);
+        var removed = host.Runtime.RemoveDeviceAsync(device, "API");
+        dialogs.Complete(true);
+        Assert.Null(await removed);
+        Assert.Equal("staging", Assert.Single(catalog.Current.Hosts).Alias);
+        Assert.False(host.Runtime.CanRemoveDevice(device));
+        Assert.Equal(DeviceKeys.Local, AwAppHost.Get<IProjectService>().ActiveDeviceKey);
+    }
+
+    [Fact]
+    public void Settings_page_starts_with_the_machine_it_was_opened_for()
+    {
+        using var session = AwTestApp.Fresh();
+        var machine = new AwSettingsDeviceOption(AwSettingsDeviceOption.RemoteKey("mini"), "Mac mini", "LAN", "Desktop", IsLocal: false, IsCloud: false, IsOnline: true);
+        var here = new AwSettingsDeviceOption(AwSettingsDeviceOption.LocalKey, "MacBook Air", "", "Local", IsLocal: true, IsCloud: false, IsOnline: true);
+        using var mounted = session.MountNode(new AwSettingsView { Settings = session.Settings, Devices = [here, machine], InitialHostId = "mini" }, new Size(1200, 800));
+        session.PumpFrames(4);
+        Assert.NotEmpty(FindAll(mounted.Root.RootElement, "data-slot", "settings-remote-context-bar"));
+    }
+
+    [Fact]
+    public async Task Settings_open_for_the_chosen_machine_and_the_next_time_for_this_computer()
+    {
+        using var host = await LiveRuntimeTestHost.StartAsync(TestContext.Current.CancellationToken);
+        var fleet = new FakeFleetHost().Snapshot.Devices;
+
+        host.Runtime.OpenDeviceSettings(fleet.Single(static d => d.Key == FakeFleetHost.Mini));
+        Assert.True(host.Runtime.IsSettingsOpen);
+        Assert.Equal(("general", "mini"), (host.Runtime.SettingsSection, host.Runtime.SettingsHostId));
+
+        host.Runtime.OpenDeviceSettings(fleet.Single(static d => d.IsSsh));
+        Assert.Equal(("ssh", null), (host.Runtime.SettingsSection, host.Runtime.SettingsHostId));
+
+        host.Runtime.OpenDeviceSettings(fleet.Single(static d => d.Key == FakeFleetHost.Mini));
+        host.Runtime.OpenSettings();
+        Assert.Null(host.Runtime.SettingsHostId);
+    }
+
     private static Point Center(Element element)
     {
         var box = element.GetBoundingClientRect();
@@ -815,6 +977,31 @@ public sealed class FleetWorkbenchTests
         }
 
         public void ClickAt(Point point) => Send(Mounted, point, point);
+
+        public void RightClick(Point at)
+        {
+            foreach (var (type, held) in new[] { (RawPointerEventType.Down, PointerButtons.Right), (RawPointerEventType.Up, PointerButtons.None) })
+            {
+                var e = new RawPointerEvent(type, PointerType.Mouse, 1, at, PointerButtons.Right, held, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+                Mounted.Window.SendPointer(in e);
+            }
+
+            Pump();
+        }
+
+        public void OpenMenu(string key) =>
+            RightClick(State.IsRoom ? Center(Need("fleet-plate", "data-device", key)) : Head(Card(key)));
+
+        private IEnumerable<Element> MenuItems => All(Root).Where(static e => e.GetAttribute("role") == "menuitem");
+
+        public IReadOnlyList<string> Menu() => [.. MenuItems.Select(static e => e.TextContent?.Trim() ?? "")];
+
+        public void Choose(string label)
+        {
+            FleetWorkbenchTests.Click(Mounted, MenuItems.Single(e => e.TextContent?.Trim() == label));
+            // A closing menu takes the pointer until it has faded.
+            Assert.True(WaitFor(() => Menu().Count == 0));
+        }
 
         public void Drag(Point from, Point to) => Send(Mounted, from, to);
 

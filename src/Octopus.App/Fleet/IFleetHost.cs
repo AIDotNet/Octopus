@@ -29,6 +29,21 @@ public interface IFleetHost
 
     Task ReconnectDeviceAsync(FleetDevice device);
 
+    /// <summary>Ends the connection to a paired machine; the pairing stays. Work that runs there goes on.</summary>
+    Task<string?> DisconnectDeviceAsync(FleetDevice device);
+
+    /// <summary>Whether this app keeps the entry of the machine. This computer and the machines of the account are not its to remove.</summary>
+    bool CanRemoveDevice(FleetDevice device);
+
+    /// <summary>Asks the user, then forgets the pairing or deletes the SSH entry. Nothing on the machine itself changes.</summary>
+    /// <param name="name">The name the user knows the machine by.</param>
+    Task<string?> RemoveDeviceAsync(FleetDevice device, string name);
+
+    /// <summary>Asks for a new name. Null when the user cancels; empty for the machine's own name.</summary>
+    Task<string?> AskDeviceNameAsync(string name);
+
+    void OpenDeviceSettings(FleetDevice device);
+
     void SetDeviceAllowed(FleetDevice device, bool allowed);
 
     /// <summary>Runs one command on an SSH host, as the user of the SSH configuration. Nobody can type into it while it runs.</summary>

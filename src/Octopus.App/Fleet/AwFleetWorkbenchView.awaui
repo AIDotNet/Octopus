@@ -76,6 +76,8 @@
              @onpointerup="@OnUp"
              @onpointercancel="@OnCancel"
              @onwheel="@OnWheel">
+            <AwA.Arc.ContextMenu Items="@_menu">
+            <div class="fl-scene" data-slot="fleet-scene" @onpointerdown="@AimMenu">
             <AwFleetSceneSurface State="@state" Camera="@_camera" Glide="@_glide" Ambience="@_ambience" Revision="@_revision" OnSized="@OnSized" />
             <div @ref="_world" class="fl-world" style="@($"transform: {WorldTransform};")">
                 <AwFleetMotionView State="@state" Glide="@_glide" Revision="@_revision" />
@@ -166,7 +168,7 @@
                                     }
                                     @if (tasks.Count > FleetWorkbenchState.MaxTaskRows)
                                     {
-                                        <div role="button" tabindex="0" class="fl-more" @onpointerdown="@(e => e.StopPropagation())" @onclick="@(() => state.OpenDevice(device.Key))">@FleetText.F(K.FleetMoreTasks, tasks.Count - FleetWorkbenchState.MaxTaskRows)</div>
+                                        <div role="button" tabindex="0" class="fl-more" @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDevice(device.Key))">@FleetText.F(K.FleetMoreTasks, tasks.Count - FleetWorkbenchState.MaxTaskRows)</div>
                                     }
                                 }
                                 else if (!device.IsLocal)
@@ -195,6 +197,8 @@
                     }
                 }
             </div>
+            </div>
+            </AwA.Arc.ContextMenu>
 
             <AwFleetCurtain Scene="@(state.IsRoom ? state.RoomKey : "")" IsRoom="@state.IsRoom" Ambience="@_ambience" />
 
@@ -294,6 +298,7 @@
     private bool _isFitted = true;
     private bool _wasRoom;
     private Gesture? _gesture;
+    private IReadOnlyList<ArcMenuItem> _menu = [];
     private int _revision;
     private CancellationTokenSource? _polling;
     private string? _timedNotice;
@@ -597,11 +602,49 @@
         return _camera.Viewport.ToScene(at.X, at.Y);
     }
 
+    // ---- Menu ----
+
+    /// <summary>One menu serves every machine, on a card, on a plate or painted in the room. It is filled before it opens.</summary>
+    private void AimMenu(PointerEvent e)
+    {
+        if (!AwSidebarStyles.IsContextMenuGesture(e) || State is not { } state)
+        {
+            return;
+        }
+
+        if (_gesture is not null || state.Device(DeviceUnder(e) ?? state.DeviceAt(Scene(e.Position))) is not { } device)
+        {
+            // The menu does not open for a press that is already handled.
+            e.PreventDefault();
+            return;
+        }
+
+        _menu = FleetDeviceMenu.Items(state, device);
+        Invalidate();
+    }
+
+    private static string? DeviceUnder(PointerEvent e)
+    {
+        for (var element = e.Target; element is not null && element != e.CurrentTarget; element = element.Parent)
+        {
+            if (element.GetAttribute("data-device") is { } key) return key;
+        }
+
+        return null;
+    }
+
+    /// <summary>For buttons on a card: a click is theirs and does not drag the card, the menu is still the card's.</summary>
+    private static void KeepClick(PointerEvent e)
+    {
+        if (!AwSidebarStyles.IsContextMenuGesture(e)) e.StopPropagation();
+    }
+
     // ---- Dragging ----
 
     private void Begin(PointerEvent e, Gesture gesture)
     {
-        if (e.Button != PointerButtons.Left || _gesture is not null)
+        // Ctrl and a click is a right-click on a Mac.
+        if (e.Button != PointerButtons.Left || _gesture is not null || AwSidebarStyles.IsContextMenuGesture(e))
         {
             return;
         }
