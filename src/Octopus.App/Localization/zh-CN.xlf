@@ -665,10 +665,16 @@
     <unit id="SettingsUpdateStatusReady"><segment><source>{0} is ready and installs when you quit</source><target state="translated">{0} 已就绪，退出时安装</target></segment></unit>
     <unit id="SettingsUpdateDisabled"><segment><source>Development builds do not check for updates.</source><target state="translated">开发版不检查更新。</target></segment></unit>
     <unit id="MoveToGroup"><segment><source>Move to group</source><target state="translated">移到分组</target></segment></unit>
+    <unit id="MoveToGroupMenu"><segment><source>Move to group…</source><target state="translated">移到分组…</target></segment></unit>
+    <unit id="MoveToGroupCurrent"><segment><source>Current</source><target state="translated">当前分组</target></segment></unit>
     <unit id="NoGroup"><segment><source>No group</source><target state="translated">未分组</target></segment></unit>
     <unit id="NewGroupMenu"><segment><source>New group…</source><target state="translated">新建分组…</target></segment></unit>
     <unit id="NewGroupTitle"><segment><source>New group</source><target state="translated">新建分组</target></segment></unit>
     <unit id="NewGroupDefaultName"><segment><source>New group</source><target state="translated">新分组</target></segment></unit>
+    <unit id="NewGroupMemberDescription"><segment><source>Moves "{0}" into the new group.</source><target state="translated">将把“{0}”移入此新分组。</target></segment></unit>
+    <unit id="NewGroupMembersDescription"><segment><source>Moves all {0} ungrouped projects into the new group.</source><target state="translated">将把全部 {0} 个未分组项目移入此新分组。</target></segment></unit>
+    <unit id="UngroupedNewGroupOne"><segment><source>New group with this project…</source><target state="translated">新建分组并移入此项目…</target></segment></unit>
+    <unit id="UngroupedNewGroupMany"><segment><source>New group with all {0} projects…</source><target state="translated">新建分组并移入全部 {0} 个项目…</target></segment></unit>
     <unit id="GroupNameLabel"><segment><source>Group name</source><target state="translated">分组名称</target></segment></unit>
     <unit id="CreateGroup"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
     <unit id="RenameGroup"><segment><source>Rename group…</source><target state="translated">重命名分组…</target></segment></unit>

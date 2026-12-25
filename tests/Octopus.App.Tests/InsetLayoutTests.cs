@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
@@ -6,9 +7,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Localization;
 using Octopus.App.Runtime;
 using Octopus.App.Shell;
+using Octopus.App.Sidebar;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Storage;
@@ -463,6 +466,164 @@ public sealed class InsetLayoutTests
         shell.Shot("header-export");
     }
 
+    [Fact]
+    public void Right_clicking_the_ungrouped_header_creates_a_normal_persisted_group_and_keeps_future_projects_ungrouped()
+    {
+        using var shell = new Workbench();
+
+        shell.RightClick(shell.GroupHeader(string.Empty));
+        var createLabel = AppLangResources.Format(AppLangResourceKind.UngroupedNewGroupMany, 2);
+        var menuItem = Assert.Single(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(createLabel, StringComparison.Ordinal));
+        shell.Click(menuItem);
+
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.NameInput, "Expected new group name dialog.");
+        var req = Assert.IsType<AwNameInputDialogRequest>(shell.Runtime.Dialogs.ActivePayload);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.NewGroupTitle), req.Title);
+        shell.Runtime.Dialogs.Complete("Client Apps");
+
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Groups.Any(static g => g.Name == "Client Apps"),
+            "Expected Client Apps group to be created.");
+        shell.Pump(20);
+
+        var created = shell.Runtime.ProjectService.Groups.Single(static g => g.Name == "Client Apps");
+        Assert.Equal(created.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Main.Id).GroupId);
+        Assert.Equal(created.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Second.Id).GroupId);
+        Assert.Equal(shell.Group.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Grouped.Id).GroupId);
+        Assert.Equal(created.Id, shell.Runtime.ProjectService.ExpandedGroupId);
+        Assert.DoesNotContain(shell.FindAll("inset-group-header"), static h => Workbench.HasAncestorAttribute(h, "data-rail-slot-id", string.Empty));
+
+        // The newly created group is persisted to projects.json.
+        var persisted = JsonSerializer.Deserialize(
+            File.ReadAllText(Path.Combine(shell.DataDirectory, "projects.json")),
+            OctopusJsonContext.Default.ProjectsDocument);
+        Assert.NotNull(persisted);
+        var persistedGroup = Assert.Single(persisted.Groups, g => g.Id == created.Id);
+        Assert.Equal("Client Apps", persistedGroup.Name);
+        Assert.Equal(created.Id, persisted.Projects.Single(p => p.Id == shell.Main.Id).GroupId);
+        Assert.Equal(created.Id, persisted.Projects.Single(p => p.Id == shell.Second.Id).GroupId);
+
+        // The created group behaves like a normal renameable group.
+        shell.RightClick(shell.GroupHeader(created.Id));
+        var renameLabel = AppLangResources.Get(AppLangResourceKind.RenameGroup);
+        var renameItem = Assert.Single(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(renameLabel, StringComparison.Ordinal));
+        shell.Click(renameItem);
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.NameInput, "Expected rename group dialog.");
+        shell.Runtime.Dialogs.Complete("Frontend");
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Groups.Any(g => g.Id == created.Id && g.Name == "Frontend"),
+            "Expected new group to rename cleanly.");
+
+        // Future ungrouped projects still appear under default "No group" with the singular action label.
+        var fresh = shell.Add("Docs");
+        shell.Pump(20);
+        Assert.Null(shell.Runtime.ProjectService.Projects.Single(p => p.Id == fresh.Id).GroupId);
+        shell.RightClick(shell.GroupHeader(string.Empty));
+        var singleLabel = AppLangResources.Get(AppLangResourceKind.UngroupedNewGroupOne);
+        Assert.Contains(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(singleLabel, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Right_clicking_a_single_project_can_create_a_new_group_for_just_that_project()
+    {
+        using var shell = new Workbench();
+
+        shell.RightClick(shell.Project(shell.Second));
+        var moveLabel = AppLangResources.Get(AppLangResourceKind.MoveToGroupMenu);
+        var newGroupLabel = AppLangResources.Get(AppLangResourceKind.NewGroupMenu);
+        var items = shell.FindAll("arc-menu-item");
+        Assert.Contains(items, e => e.TextContent.Contains(moveLabel, StringComparison.Ordinal));
+        var newGroupItem = Assert.Single(items, e => e.TextContent.Contains(newGroupLabel, StringComparison.Ordinal));
+        shell.Click(newGroupItem);
+
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.NameInput, "Expected new group name dialog.");
+        shell.Runtime.Dialogs.Complete("Web");
+
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Groups.Any(static g => g.Name == "Web"),
+            "Expected Web group to be created.");
+        shell.Pump(20);
+
+        var webGroup = shell.Runtime.ProjectService.Groups.Single(static g => g.Name == "Web");
+        Assert.Equal(webGroup.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Second.Id).GroupId);
+        // Other ungrouped projects stay untouched in "No group".
+        Assert.Null(shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Main.Id).GroupId);
+        Assert.Equal(shell.Group.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Grouped.Id).GroupId);
+    }
+
+    [Fact]
+    public void Right_clicking_a_project_can_move_it_to_an_existing_group_ungroup_it_or_create_a_new_group()
+    {
+        using var shell = new Workbench();
+        var moveLabel = AppLangResources.Get(AppLangResourceKind.MoveToGroupMenu);
+
+        // 1. Move an ungrouped project into an existing group.
+        shell.RightClick(shell.Project(shell.Second));
+        shell.Click(Assert.Single(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(moveLabel, StringComparison.Ordinal)));
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.Choice, "Expected move-to-group choice dialog.");
+        var choiceReq = Assert.IsType<AwChoiceDialogRequest>(shell.Runtime.Dialogs.ActivePayload);
+        Assert.Contains(choiceReq.Choices, static c => c.Id == "__none__" && c.IsPrimary);
+        Assert.Contains(choiceReq.Choices, c => c.Id == shell.Group.Id);
+        Assert.Contains(choiceReq.Choices, static c => c.Id == "__new__");
+
+        shell.Runtime.Dialogs.Complete(shell.Group.Id);
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Second.Id).GroupId == shell.Group.Id,
+            "Expected Second to move into Servers.");
+        Assert.Null(shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Main.Id).GroupId);
+
+        // 2. Move it back out to "No group" from inside the group card.
+        shell.Click(shell.GroupHeader(shell.Group.Id));
+        shell.RightClick(shell.Project(shell.Second));
+        shell.Click(Assert.Single(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(moveLabel, StringComparison.Ordinal)));
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.Choice, "Expected move-to-group choice dialog.");
+        shell.Runtime.Dialogs.Complete("__none__");
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Second.Id).GroupId is null,
+            "Expected Second to return to ungrouped.");
+
+        // 3. Create a brand-new group directly from the "Move to group" choice dialog.
+        shell.Click(shell.GroupHeader(string.Empty));
+        shell.RightClick(shell.Project(shell.Second));
+        shell.Click(Assert.Single(shell.FindAll("arc-menu-item"), e => e.TextContent.Contains(moveLabel, StringComparison.Ordinal)));
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.Choice, "Expected move-to-group choice dialog.");
+        shell.Runtime.Dialogs.Complete("__new__");
+        shell.WaitUntil(() => shell.Runtime.Dialogs.ActiveKind == AwDialogKind.NameInput, "Expected chained new-group name dialog.");
+        shell.Runtime.Dialogs.Complete("Marketing");
+        shell.WaitUntil(
+            () => shell.Runtime.ProjectService.Groups.Any(static g => g.Name == "Marketing"),
+            "Expected Marketing group to be created.");
+
+        var marketing = shell.Runtime.ProjectService.Groups.Single(static g => g.Name == "Marketing");
+        Assert.Equal(marketing.Id, shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Second.Id).GroupId);
+        Assert.Null(shell.Runtime.ProjectService.Projects.Single(p => p.Id == shell.Main.Id).GroupId);
+    }
+
+    [Fact]
+    public void Project_context_menu_reflects_compatible_groups_across_sidebars()
+    {
+        var state = new AwSidebarState();
+        var local = new AwProjectChipItem("p-local", "Local", "/tmp/local", DeviceId: "local");
+        var cloud = new AwProjectChipItem("p-cloud", "Cloud", "/srv/cloud", DeviceId: "cloud-1");
+        state.SetProjects([local, cloud]);
+
+        // Without groups, "New group…" is still available while "Move to group…" is omitted.
+        var noGroupsMenu = AwProjectRailView.BuildProjectContextMenuItems(state, local);
+        Assert.Contains(noGroupsMenu, static i => i.Id == "project-new-group");
+        Assert.DoesNotContain(noGroupsMenu, static i => i.Id == "project-move-to-group");
+
+        // A remote host group only unlocks "Move to group…" for projects on that remote host.
+        var remoteGroup = new AwProjectGroupItem("g-cloud", "Cloud Group", RemoteHost: "cloud-1");
+        state.SetProjects([local, cloud], [remoteGroup]);
+        Assert.DoesNotContain(AwProjectRailView.BuildProjectContextMenuItems(state, local), static i => i.Id == "project-move-to-group");
+        Assert.Contains(AwProjectRailView.BuildProjectContextMenuItems(state, cloud), static i => i.Id == "project-move-to-group");
+
+        // Adding a local group unlocks "Move to group…" for local projects too.
+        var localGroup = new AwProjectGroupItem("g-local", "Local Group", RemoteHost: null);
+        state.SetProjects([local, cloud], [remoteGroup, localGroup]);
+        Assert.Contains(AwProjectRailView.BuildProjectContextMenuItems(state, local), static i => i.Id == "project-move-to-group");
+    }
+
     /// <summary>The shell over a started runtime with three projects, one of them in a group, and two sessions.</summary>
     private sealed class Workbench : IDisposable
     {
@@ -507,6 +668,8 @@ public sealed class InsetLayoutTests
 
         public Size Size { get; }
 
+        public string DataDirectory => _env.Paths.DataDirectory;
+
         public AwWorkbenchRuntime Runtime { get; }
 
         public Project Main { get; }
@@ -525,9 +688,9 @@ public sealed class InsetLayoutTests
 
         /// <summary>The header of a group's card; an empty id is the card of the projects without a group.</summary>
         public Element GroupHeader(string groupId) => FindAll("inset-group-header")
-            .Single(header => IsInside(header, "data-rail-slot-id", groupId));
+            .Single(header => HasAncestorAttribute(header, "data-rail-slot-id", groupId));
 
-        private static bool IsInside(Element element, string attribute, string value)
+        public static bool HasAncestorAttribute(Element element, string attribute, string value)
         {
             for (var at = element.Parent; at is not null; at = at.Parent)
             {
@@ -596,6 +759,28 @@ public sealed class InsetLayoutTests
             Pump(20);
         }
 
+        public void RightClick(Element element)
+        {
+            var box = element.GetBoundingClientRect();
+            var at = new Point(box.Left + (box.Width / 2), box.Top + (box.Height / 2));
+            Send(RawPointerEventType.Move, at, PointerButtons.None, PointerButtons.None);
+            Send(RawPointerEventType.Down, at, PointerButtons.Right, PointerButtons.Right);
+            Send(RawPointerEventType.Up, at, PointerButtons.None, PointerButtons.Right);
+            Pump(20);
+        }
+
+        public void WaitUntil(Func<bool> condition, string description)
+        {
+            var deadline = Environment.TickCount64 + 15_000;
+            while (!condition() && Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(5);
+                Pump(1);
+            }
+
+            Assert.True(condition(), description);
+        }
+
         public void Drag(Element element, Point to)
         {
             var box = element.GetBoundingClientRect();
@@ -636,10 +821,10 @@ public sealed class InsetLayoutTests
             _env.Dispose();
         }
 
-        private void Send(RawPointerEventType type, Point at, PointerButtons held)
+        private void Send(RawPointerEventType type, Point at, PointerButtons held, PointerButtons? buttonOverride = null)
         {
             _time += 20;
-            var button = type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left;
+            var button = buttonOverride ?? (type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left);
             var e = new RawPointerEvent(type, PointerType.Mouse, 1, at, button, held, KeyModifiers.None, TimeSpan.FromMilliseconds(_time));
             _mounted.Window.SendPointer(in e);
         }

@@ -665,10 +665,16 @@
     <unit id="SettingsUpdateStatusReady"><segment><source>{0} is ready and installs when you quit</source></segment></unit>
     <unit id="SettingsUpdateDisabled"><segment><source>Development builds do not check for updates.</source></segment></unit>
     <unit id="MoveToGroup"><segment><source>Move to group</source></segment></unit>
+    <unit id="MoveToGroupMenu"><segment><source>Move to group…</source></segment></unit>
+    <unit id="MoveToGroupCurrent"><segment><source>Current</source></segment></unit>
     <unit id="NoGroup"><segment><source>No group</source></segment></unit>
     <unit id="NewGroupMenu"><segment><source>New group…</source></segment></unit>
     <unit id="NewGroupTitle"><segment><source>New group</source></segment></unit>
     <unit id="NewGroupDefaultName"><segment><source>New group</source></segment></unit>
+    <unit id="NewGroupMemberDescription"><segment><source>Moves "{0}" into the new group.</source></segment></unit>
+    <unit id="NewGroupMembersDescription"><segment><source>Moves all {0} ungrouped projects into the new group.</source></segment></unit>
+    <unit id="UngroupedNewGroupOne"><segment><source>New group with this project…</source></segment></unit>
+    <unit id="UngroupedNewGroupMany"><segment><source>New group with all {0} projects…</source></segment></unit>
     <unit id="GroupNameLabel"><segment><source>Group name</source></segment></unit>
     <unit id="CreateGroup"><segment><source>Create</source></segment></unit>
     <unit id="RenameGroup"><segment><source>Rename group…</source></segment></unit>

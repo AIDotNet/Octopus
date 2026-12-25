@@ -814,6 +814,8 @@ public sealed class AwProjectRailView : Component
         }
 
         var isLocal = string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase);
+        var hasMoveToGroupTarget = !string.IsNullOrEmpty(project.GroupId)
+            || state.GetGroupsForProject(project).Count > 0;
         var items = new List<ArcMenuItem>
         {
             new(
@@ -832,6 +834,26 @@ public sealed class AwProjectRailView : Component
                 Icon: ArcIcons.FolderOpen,
                 IsEnabled: isLocal,
                 OnClick: () => state.RequestRelocateProject(project)),
+            ArcMenuItem.Separator("project-ctx-sep-group"),
+        };
+
+        if (hasMoveToGroupTarget)
+        {
+            items.Add(new ArcMenuItem(
+                Id: "project-move-to-group",
+                Label: AppLangResources.Get(AppLangResourceKind.MoveToGroupMenu),
+                Icon: ArcIcons.Folder,
+                OnClick: () => state.RequestMoveProjectToGroup(project)));
+        }
+
+        items.Add(new ArcMenuItem(
+            Id: "project-new-group",
+            Label: AppLangResources.Get(AppLangResourceKind.NewGroupMenu),
+            Icon: ArcIcons.Plus,
+            OnClick: () => state.RequestCreateGroup([project.Id])));
+
+        items.AddRange(
+        [
             ArcMenuItem.Separator("project-ctx-sep-order"),
             new(
                 Id: "project-move-up",
@@ -876,7 +898,7 @@ public sealed class AwProjectRailView : Component
                 Icon: ArcIcons.Trash2,
                 Danger: true,
                 OnClick: () => state.RequestRemoveProject(project)),
-        };
+        ]);
 
         if (state.ResolvePluginProjectMenuItems?.Invoke(project) is { Count: > 0 } pluginItems)
         {

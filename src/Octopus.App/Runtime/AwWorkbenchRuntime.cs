@@ -11997,7 +11997,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         g.Name,
                         string.IsNullOrWhiteSpace(g.Color) ? "#6366F1" : g.Color,
                         IsExpanded: string.Equals(_projects.ExpandedGroupId, g.Id, StringComparison.Ordinal),
-                        IsMergedWorkspaces: g.MergeWorkspaces))
+                        IsMergedWorkspaces: g.MergeWorkspaces,
+                        RemoteHost: g.RemoteHost))
                     .ToList();
 
                 SidebarState.SetProjects(chips, groups);
@@ -12085,11 +12086,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.ProjectRenameRequested += OnSidebarProjectRenameRequested;
         SidebarState.ProjectAppearanceRequested += OnSidebarProjectAppearanceRequested;
         SidebarState.ProjectRelocateRequested += OnSidebarProjectRelocateRequested;
+        SidebarState.ProjectMoveToGroupRequested += OnSidebarProjectMoveToGroupRequested;
         SidebarState.ProjectMoveRequested += OnSidebarProjectMoveRequested;
         SidebarState.ProjectSandboxRequested += OnSidebarProjectSandboxRequested;
         SidebarState.ProjectRevealRequested += OnSidebarProjectRevealRequested;
         SidebarState.ProjectHiddenToggled += OnSidebarProjectHiddenToggled;
         SidebarState.ProjectRemoveRequested += OnSidebarProjectRemoveRequested;
+        SidebarState.GroupCreateRequested += OnSidebarGroupCreateRequested;
         SidebarState.GroupRenameRequested += OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested += OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested += OnSidebarGroupMoveRequested;
@@ -12198,11 +12201,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.ProjectRenameRequested -= OnSidebarProjectRenameRequested;
         SidebarState.ProjectAppearanceRequested -= OnSidebarProjectAppearanceRequested;
         SidebarState.ProjectRelocateRequested -= OnSidebarProjectRelocateRequested;
+        SidebarState.ProjectMoveToGroupRequested -= OnSidebarProjectMoveToGroupRequested;
         SidebarState.ProjectMoveRequested -= OnSidebarProjectMoveRequested;
         SidebarState.ProjectSandboxRequested -= OnSidebarProjectSandboxRequested;
         SidebarState.ProjectRevealRequested -= OnSidebarProjectRevealRequested;
         SidebarState.ProjectHiddenToggled -= OnSidebarProjectHiddenToggled;
         SidebarState.ProjectRemoveRequested -= OnSidebarProjectRemoveRequested;
+        SidebarState.GroupCreateRequested -= OnSidebarGroupCreateRequested;
         SidebarState.GroupRenameRequested -= OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested -= OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested -= OnSidebarGroupMoveRequested;
@@ -13900,8 +13905,89 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
     }
 
+    private const string MoveToGroupChoiceNone = "__none__";
+    private const string MoveToGroupChoiceNew = "__new__";
+
     private void OnSidebarProjectRelocateRequested(object? sender, AwProjectChipItem chip) =>
         _ = PromptRelocateProjectAsync(chip.Id);
+
+    private void OnSidebarProjectMoveToGroupRequested(object? sender, AwProjectChipItem chip) =>
+        _ = PromptMoveProjectToGroupAsync(chip);
+
+    private async Task PromptMoveProjectToGroupAsync(AwProjectChipItem chip)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var project = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, chip.Id, StringComparison.Ordinal));
+        if (project is null)
+        {
+            return;
+        }
+
+        var currentLabel = AppLangResources.Get(AppLangResourceKind.MoveToGroupCurrent);
+        var isUngrouped = string.IsNullOrEmpty(project.GroupId);
+        var choices = new List<AwChoiceOption>
+        {
+            new(
+                Id: MoveToGroupChoiceNone,
+                Label: (isUngrouped ? "✓ " : string.Empty) + AppLangResources.Get(AppLangResourceKind.NoGroup),
+                Description: isUngrouped ? currentLabel : null,
+                IsPrimary: isUngrouped),
+        };
+
+        foreach (var group in _projects.Groups)
+        {
+            if (!string.Equals(group.RemoteHost, project.RemoteHost, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var isCurrent = string.Equals(group.Id, project.GroupId, StringComparison.Ordinal);
+            choices.Add(new AwChoiceOption(
+                Id: group.Id,
+                Label: (isCurrent ? "✓ " : string.Empty) + group.Name,
+                Description: isCurrent ? currentLabel : null,
+                IsPrimary: isCurrent));
+        }
+
+        choices.Add(new AwChoiceOption(
+            Id: MoveToGroupChoiceNew,
+            Label: AppLangResources.Get(AppLangResourceKind.NewGroupMenu)));
+
+        var chosen = await Dialogs.AskChoiceAsync(
+            title: AppLangResources.Get(AppLangResourceKind.MoveToGroup),
+            message: project.Name,
+            choices: choices).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(chosen) || _disposed)
+        {
+            return;
+        }
+
+        if (string.Equals(chosen, MoveToGroupChoiceNew, StringComparison.Ordinal))
+        {
+            await PromptCreateGroupAsync([project.Id]).ConfigureAwait(false);
+            return;
+        }
+
+        var targetGroupId = string.Equals(chosen, MoveToGroupChoiceNone, StringComparison.Ordinal)
+            ? null
+            : chosen;
+        if (string.Equals(project.GroupId, targetGroupId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await ChangeProjectsAsync(() => _projects.MoveProjectToGroup(project.Id, targetGroupId)).ConfigureAwait(false);
+        await _projects.FlushAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
+    }
 
     private void OnSidebarProjectMoveRequested(object? sender, (string ProjectId, bool MoveUp) e)
     {
@@ -13992,6 +14078,67 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         await RemoveProjectAsync(chip.Id).ConfigureAwait(false);
+    }
+
+    private void OnSidebarGroupCreateRequested(object? sender, IReadOnlyList<string> projectIds) =>
+        _ = PromptCreateGroupAsync(projectIds);
+
+    private async Task PromptCreateGroupAsync(IReadOnlyList<string> projectIds)
+    {
+        if (_disposed || projectIds.Count == 0)
+        {
+            return;
+        }
+
+        var targetProjects = new List<Project>(projectIds.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in projectIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var found = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+            if (found is not null)
+            {
+                targetProjects.Add(found);
+            }
+        }
+
+        if (targetProjects.Count == 0)
+        {
+            return;
+        }
+
+        var defaultName = AppLangResources.Get(AppLangResourceKind.NewGroupDefaultName);
+        var description = targetProjects.Count == 1
+            ? AppLangResources.Format(AppLangResourceKind.NewGroupMemberDescription, targetProjects[0].Name)
+            : AppLangResources.Format(AppLangResourceKind.NewGroupMembersDescription, targetProjects.Count);
+
+        var entered = await Dialogs.PromptNameAsync(new AwNameInputDialogRequest(
+            Title: AppLangResources.Get(AppLangResourceKind.NewGroupTitle),
+            Placeholder: defaultName,
+            InitialValue: defaultName,
+            ConfirmLabel: AppLangResources.Get(AppLangResourceKind.CreateGroup),
+            Description: description,
+            FieldLabel: AppLangResources.Get(AppLangResourceKind.GroupNameLabel))).ConfigureAwait(false);
+        if (entered is null || _disposed)
+        {
+            return;
+        }
+
+        var trimmed = entered.Trim();
+        var resolvedName = trimmed.Length > 0 ? trimmed : defaultName;
+        var memberIds = targetProjects.Select(static p => p.Id).ToList();
+
+        await ChangeProjectsAsync(() => _projects.AddGroup(resolvedName, memberIds)).ConfigureAwait(false);
+        await _projects.FlushAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
     }
 
     private void OnSidebarGroupRenameRequested(object? sender, AwProjectGroupItem group) =>

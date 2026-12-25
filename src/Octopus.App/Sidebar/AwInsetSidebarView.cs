@@ -413,7 +413,12 @@ public sealed class AwInsetSidebarView : Component
             Children =
             [
                 group is null
-                    ? header
+                    ? new AwLazyMenu
+                    {
+                        Subject = (state, "ungrouped", projects.Count),
+                        BuildItems = () => BuildUngroupedContextMenuItems(state, projects),
+                        Child = header,
+                    }
                     : new AwLazyMenu
                     {
                         Subject = (state, group),
@@ -431,6 +436,25 @@ public sealed class AwInsetSidebarView : Component
         section.Attributes["data-rail-slot-id"] = group?.Id ?? string.Empty;
         section.Attributes["data-expanded"] = isOpen ? "true" : "false";
         entries.Add(section);
+    }
+
+    internal static IReadOnlyList<ArcMenuItem> BuildUngroupedContextMenuItems(
+        AwSidebarState state,
+        IReadOnlyList<AwProjectChipItem> projects)
+    {
+        var projectIds = projects.Select(static p => p.Id).ToArray();
+        var label = projectIds.Length == 1
+            ? AppLangResources.Get(AppLangResourceKind.UngroupedNewGroupOne)
+            : AppLangResources.Format(AppLangResourceKind.UngroupedNewGroupMany, projectIds.Length);
+        return
+        [
+            new ArcMenuItem(
+                Id: "ungrouped-new-group",
+                Label: label,
+                Icon: ArcIcons.Plus,
+                IsEnabled: projectIds.Length > 0,
+                OnClick: () => state.RequestCreateGroup(projectIds)),
+        ];
     }
 
     /// <summary>What a folded group still tells: whether a session waits or works, unread results, and which projects are inside.</summary>

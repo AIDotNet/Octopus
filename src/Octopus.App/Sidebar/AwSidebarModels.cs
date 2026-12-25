@@ -275,7 +275,8 @@ public sealed record AwProjectGroupItem(
     string Name,
     string TintHex = "#6366F1",
     bool IsExpanded = false,
-    bool IsMergedWorkspaces = false);
+    bool IsMergedWorkspaces = false,
+    string? RemoteHost = null);
 
 public sealed record AwTeamSpaceOption(
     string? TeamId,
@@ -548,6 +549,8 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler<AwProjectChipItem>? ProjectRelocateRequested;
 
+    public event EventHandler<AwProjectChipItem>? ProjectMoveToGroupRequested;
+
     public event EventHandler<(string ProjectId, bool MoveUp)>? ProjectMoveRequested;
 
     public event EventHandler<AwProjectChipItem>? ProjectSandboxRequested;
@@ -561,6 +564,8 @@ public sealed partial class AwSidebarState : ObservableObject
     public event EventHandler<AwProjectChipItem>? ProjectRemoveRequested;
 
     // Context menu events: project groups
+    public event EventHandler<IReadOnlyList<string>>? GroupCreateRequested;
+
     public event EventHandler<AwProjectGroupItem>? GroupRenameRequested;
 
     public event EventHandler<AwProjectGroupItem>? GroupAppearanceRequested;
@@ -691,6 +696,18 @@ public sealed partial class AwSidebarState : ObservableObject
         string.IsNullOrWhiteSpace(groupId)
             ? null
             : _groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal));
+
+    public IReadOnlyList<AwProjectGroupItem> GetGroupsForProject(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        var remoteHost = string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase)
+            || project.DeviceId.StartsWith(DeviceKeys.SshPrefix, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : project.DeviceId;
+        return _groups
+            .Where(g => string.Equals(g.RemoteHost, remoteHost, StringComparison.Ordinal))
+            .ToList();
+    }
 
     public void SetProjectWorkspaces(string projectId, IEnumerable<AwWorkspaceGroupItem> workspaces)
     {
@@ -1712,6 +1729,12 @@ public sealed partial class AwSidebarState : ObservableObject
         ProjectRelocateRequested?.Invoke(this, project);
     }
 
+    public void RequestMoveProjectToGroup(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectMoveToGroupRequested?.Invoke(this, project);
+    }
+
     public void RequestMoveProject(string projectId, bool moveUp)
     {
         if (!string.IsNullOrWhiteSpace(projectId))
@@ -1750,6 +1773,15 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(project);
         ProjectRemoveRequested?.Invoke(this, project);
+    }
+
+    public void RequestCreateGroup(IReadOnlyList<string> projectIds)
+    {
+        ArgumentNullException.ThrowIfNull(projectIds);
+        if (projectIds.Count > 0)
+        {
+            GroupCreateRequested?.Invoke(this, projectIds);
+        }
     }
 
     public void RequestRenameGroup(AwProjectGroupItem group)
