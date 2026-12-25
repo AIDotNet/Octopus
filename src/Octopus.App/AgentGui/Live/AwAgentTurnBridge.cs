@@ -1374,7 +1374,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                 ApplyTokenUsageOnUi(usage);
             }
 
-            Telemetry?.CompleteTurn(result?.Usage);
+            if (Telemetry?.CompleteTurn(result?.Usage) is { } telemetrySnapshot)
+            {
+                ApplyTelemetrySnapshotOnUi(telemetrySnapshot);
+            }
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
 
@@ -3070,7 +3073,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             case AcpCumulativeUsageEvent cumUsageEvt:
                 ApplyTokenUsageOnUi(cumUsageEvt.Usage);
-                Telemetry?.UpdateSessionTotals(cumUsageEvt.Usage);
+                if (Telemetry?.UpdateSessionTotals(cumUsageEvt.Usage) is { } cumSnapshot)
+                {
+                    ApplyTelemetrySnapshotOnUi(cumSnapshot);
+                }
+
                 break;
 
             case AcpTitleUpdatedEvent titleEvt:
@@ -3580,7 +3587,11 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         CloseLingeringAssistantOnUi();
-        Telemetry?.CompleteTurn(usage: null);
+        if (Telemetry?.CompleteTurn(usage: null) is { } idleSnapshot)
+        {
+            ApplyTelemetrySnapshotOnUi(idleSnapshot);
+        }
+
         _state.ActivityTray.SettleInProgressWorkflowTasks();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
@@ -3645,7 +3656,11 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _hasSettledTurn = true;
             CloseLingeringAssistantOnUi();
-            Telemetry?.CompleteTurn(usage: null);
+            if (Telemetry?.CompleteTurn(usage: null) is { } taskSnapshot)
+            {
+                ApplyTelemetrySnapshotOnUi(taskSnapshot);
+            }
+
             _state.ActivityTray.SettleInProgressWorkflowTasks();
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
@@ -4875,7 +4890,8 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void ApplyTokenUsageOnUi(AcpUsage usage)
     {
-        var total = usage.TotalTokens > 0 ? usage.TotalTokens : usage.InputTokens + usage.OutputTokens;
+        var metrics = AcpUsageMetrics.Analyze(usage);
+        var total = usage.TotalTokens > 0 ? usage.TotalTokens : metrics.NormalizedTotalTokens;
         if (usage.InputTokens > 0)
         {
             _state.SessionInputTokens = usage.InputTokens;
@@ -4908,12 +4924,11 @@ public sealed class AwAgentTurnBridge : IDisposable
             var cachedReadText = FormatTokenCount(usage.CachedReadTokens.Value);
             _state.Composer.CacheUsageText = $"Cache {cachedReadText}";
             _state.Composer.TelemetryCacheReadText = cachedReadText;
-            var denom = usage.InputTokens + usage.CachedReadTokens.Value;
-            if (denom > 0)
-            {
-                var hitPct = usage.CachedReadTokens.Value * 100.0 / denom;
-                _state.Composer.TelemetryCacheHitText = $"{hitPct:0.#}%";
-            }
+        }
+
+        if (metrics.CacheHitRate is { } hitRate)
+        {
+            _state.Composer.TelemetryCacheHitText = FormatCacheHitPercent(hitRate);
         }
 
         if (usage.CachedWriteTokens is > 0)
@@ -4922,6 +4937,78 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Composer.TelemetryCacheWriteText = FormatTokenCount(usage.CachedWriteTokens.Value);
         }
     }
+
+    private void ApplyTelemetrySnapshotOnUi(SessionTelemetrySnapshot snapshot)
+    {
+        if (snapshot.TotalInputTokens > 0)
+        {
+            _state.SessionInputTokens = snapshot.TotalInputTokens;
+        }
+
+        if (snapshot.TotalOutputTokens > 0)
+        {
+            _state.SessionOutputTokens = snapshot.TotalOutputTokens;
+        }
+
+        if (snapshot.TotalCachedReadTokens > 0)
+        {
+            _state.SessionCacheReadTokens = snapshot.TotalCachedReadTokens;
+            _state.Composer.CacheUsageText = $"Cache {FormatTokenCount(snapshot.TotalCachedReadTokens)}";
+        }
+
+        if (snapshot.TotalCachedWriteTokens > 0)
+        {
+            _state.SessionCacheWriteTokens = snapshot.TotalCachedWriteTokens;
+        }
+
+        if (snapshot.TotalTokens > 0)
+        {
+            _state.SessionTotalTokens = snapshot.TotalTokens;
+        }
+
+        if (snapshot.CacheHitRate is { } cacheHitRate)
+        {
+            _state.Composer.TelemetryCacheHitText = FormatCacheHitPercent(cacheHitRate);
+        }
+
+        _state.Composer.TelemetrySessionCacheHitText = snapshot.TurnCount > 1 && snapshot.SessionCacheHitRate is { } sessionCacheHitRate
+            ? FormatCacheHitPercent(sessionCacheHitRate)
+            : string.Empty;
+
+        var showSplit = snapshot.TurnCount > 1 && snapshot.LastTotalTokens > 0;
+        if (snapshot.TotalInputTokens > 0 || snapshot.LastInputTokens > 0)
+        {
+            _state.Composer.TelemetryInputTokensText = FormatTotalOrSplitTokens(snapshot.TotalInputTokens, snapshot.LastInputTokens, showSplit);
+        }
+
+        if (snapshot.TotalOutputTokens > 0 || snapshot.LastOutputTokens > 0)
+        {
+            _state.Composer.TelemetryOutputTokensText = FormatTotalOrSplitTokens(snapshot.TotalOutputTokens, snapshot.LastOutputTokens, showSplit);
+        }
+
+        if (snapshot.TotalThoughtTokens > 0 || snapshot.LastThoughtTokens > 0)
+        {
+            _state.Composer.TelemetryThoughtTokensText = FormatTotalOrSplitTokens(snapshot.TotalThoughtTokens, snapshot.LastThoughtTokens, showSplit);
+        }
+
+        if (snapshot.TotalCachedReadTokens > 0 || snapshot.LastCachedReadTokens > 0)
+        {
+            _state.Composer.TelemetryCacheReadText = FormatTotalOrSplitTokens(snapshot.TotalCachedReadTokens, snapshot.LastCachedReadTokens, showSplit);
+        }
+
+        if (snapshot.TotalCachedWriteTokens > 0 || snapshot.LastCachedWriteTokens > 0)
+        {
+            _state.Composer.TelemetryCacheWriteText = FormatTotalOrSplitTokens(snapshot.TotalCachedWriteTokens, snapshot.LastCachedWriteTokens, showSplit);
+        }
+    }
+
+    private static string FormatCacheHitPercent(double rate) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(rate, 0.0, 1.0) * 100.0:0.#}%");
+
+    private static string FormatTotalOrSplitTokens(long totalTokens, long lastTurnTokens, bool showSplit) =>
+        showSplit
+            ? $"{FormatTokenCount(totalTokens)} / {FormatTokenCount(lastTurnTokens)}"
+            : FormatTokenCount(totalTokens > 0 ? totalTokens : lastTurnTokens);
 
     private void RecordImpactedDiffsOnUi(string stepId, IReadOnlyList<AcpToolDiff> diffs)
     {

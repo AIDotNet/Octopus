@@ -1793,6 +1793,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 BroadcastTelemetry();
                 break;
 
+            case AcpCumulativeUsageEvent cumUsageEvt:
+                _telemetry?.RecordCumulativeUsage(_item.Id, cumUsageEvt.Usage);
+                BroadcastTelemetry();
+                break;
+
             case AcpCompactionEvent compactionEvt:
                 if (string.Equals(compactionEvt.Update.Status, "completed", StringComparison.OrdinalIgnoreCase))
                 {

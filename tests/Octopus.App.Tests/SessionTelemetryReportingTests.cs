@@ -208,6 +208,175 @@ public sealed class SessionTelemetryReportingTests
         Assert.Null(telemetry.Get("s1"));
     }
 
+    [Fact]
+    public async Task DeepSeek_inclusive_usage_reports_accurate_cache_hit_rate_in_composer_and_telemetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var telemetry = new SessionTelemetryService();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "deepseek-harness", AgentName = "DeepSeek Harness" };
+        await using var controller = new AwAcpSessionController(state, transport, itemId: "dsh-1") { Telemetry = telemetry };
+
+        var turn = 0;
+        transport.OnPrompt = (_, _, _, _) =>
+        {
+            turn++;
+            return Task.FromResult(new AcpPromptResult
+            {
+                StopReason = "end_turn",
+                Usage = turn == 1
+                    ? new AcpUsage { InputTokens = 10_000, CachedReadTokens = 0, OutputTokens = 200, TotalTokens = 10_200 }
+                    : new AcpUsage { InputTokens = 660_900, CachedReadTokens = 660_100, OutputTokens = 201, TotalTokens = 661_101 },
+            });
+        };
+
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("first turn", cancellationToken: ct);
+
+        Assert.Equal("0%", state.Composer.TelemetryCacheHitText);
+        Assert.Equal(string.Empty, state.Composer.TelemetrySessionCacheHitText);
+
+        await controller.SendPromptAsync("second turn", cancellationToken: ct);
+
+        // Issue #520 regression: must report 99.9% (660.1k / 660.9k), never 50% (660.1k / (660.9k + 660.1k)).
+        Assert.Equal("99.9%", state.Composer.TelemetryCacheHitText);
+        Assert.Equal("98.4%", state.Composer.TelemetrySessionCacheHitText);
+        Assert.Equal("670.9k tok / 660.9k tok", state.Composer.TelemetryInputTokensText);
+        Assert.Equal("660.1k tok / 660.1k tok", state.Composer.TelemetryCacheReadText);
+        Assert.Equal("401 tok / 201 tok", state.Composer.TelemetryOutputTokensText);
+        Assert.Equal("661.1k tok", state.ContextUsageLabel);
+
+        var snapshot = telemetry.Get("dsh-1")!;
+        Assert.InRange(snapshot.CacheHitRate!.Value, 0.9987, 0.9989);
+        Assert.InRange(snapshot.SessionCacheHitRate!.Value, 660_100.0 / 670_900.0 - 0.0001, 660_100.0 / 670_900.0 + 0.0001);
+    }
+
+    [Fact]
+    public async Task Anthropic_exclusive_usage_includes_cache_write_and_tracks_cold_to_warm_turns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var telemetry = new SessionTelemetryService();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude Code" };
+        await using var controller = new AwAcpSessionController(state, transport, itemId: "claude-1") { Telemetry = telemetry };
+
+        var turn = 0;
+        transport.OnPrompt = (_, _, _, _) =>
+        {
+            turn++;
+            return Task.FromResult(new AcpPromptResult
+            {
+                StopReason = "end_turn",
+                Usage = turn == 1
+                    ? new AcpUsage { InputTokens = 100, CachedReadTokens = 0, CachedWriteTokens = 50_000, OutputTokens = 500, TotalTokens = 50_600 }
+                    : new AcpUsage { InputTokens = 500, CachedReadTokens = 50_000, CachedWriteTokens = 1_000, OutputTokens = 300, TotalTokens = 51_800 },
+            });
+        };
+
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("cold", cancellationToken: ct);
+        Assert.Equal("0%", state.Composer.TelemetryCacheHitText);
+
+        await controller.SendPromptAsync("warm", cancellationToken: ct);
+        Assert.Equal("97.1%", state.Composer.TelemetryCacheHitText);
+        Assert.Equal("49.2%", state.Composer.TelemetrySessionCacheHitText);
+    }
+
+    [Fact]
+    public async Task Cumulative_usage_events_report_per_turn_delta_separately_from_session_average()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var telemetry = new SessionTelemetryService();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "devin", AgentName = "Devin" };
+        await using var controller = new AwAcpSessionController(state, transport, itemId: "devin-1") { Telemetry = telemetry };
+
+        var turn = 0;
+        transport.OnPrompt = (_, _, _, _) =>
+        {
+            turn++;
+            if (turn == 1)
+            {
+                transport.Emit(new AcpCumulativeUsageEvent(new AcpUsage
+                {
+                    InputTokens = 4_000,
+                    CachedReadTokens = 0,
+                    OutputTokens = 500,
+                    TotalTokens = 4_500,
+                }));
+            }
+            else
+            {
+                transport.Emit(new AcpCumulativeUsageEvent(new AcpUsage
+                {
+                    InputTokens = 5_000,
+                    CachedReadTokens = 9_000,
+                    OutputTokens = 800,
+                    TotalTokens = 14_800,
+                }));
+            }
+
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("turn 1", cancellationToken: ct);
+        Assert.Equal("0%", state.Composer.TelemetryCacheHitText);
+
+        await controller.SendPromptAsync("turn 2", cancellationToken: ct);
+        // Turn 2 delta: 1,000 uncached + 9,000 cachedRead -> 90%; cumulative session avg: 9,000 / 14,000 = 64.3%.
+        Assert.Equal("90%", state.Composer.TelemetryCacheHitText);
+        Assert.Equal("64.3%", state.Composer.TelemetrySessionCacheHitText);
+    }
+
+    [Fact]
+    public async Task SessionTelemetry_plugin_popover_does_not_double_count_inclusive_cache_tokens()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(
+            ct,
+            static services => services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new DeepSeekTransportFactory())));
+        await host.AddGitProjectAsync("telemetry-deepseek", ct);
+        var runtime = host.Runtime;
+        var tab = runtime.OpenAgentTab("deepseek-harness")!;
+        var controller = runtime.FindAgentSession(tab.Id)!;
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        string BarText() => runtime.PluginHost!.StatusBar.VisibleItems.FirstOrDefault(static i => i.Id == BarItemId)?.Text ?? string.Empty;
+        WaitUntil(() => BarText().Contains("100%", StringComparison.Ordinal), BarText);
+        Assert.DoesNotContain("50%", BarText(), StringComparison.Ordinal);
+
+        await using var popover = await runtime.PluginHost!.StatusBar.ClickStatusBarItemAsync(BarItemId, ct);
+        Assert.NotNull(popover);
+        Assert.NotNull(popover!.Tree);
+        var renderedJson = popover.Tree!.ToJsonString();
+        Assert.Contains("661.1k tok", renderedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("1.32M tok", renderedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DeepSeek_inclusive_usage_without_telemetry_service_still_computes_accurate_cache_hit_rate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = static (_, _, _, _) => Task.FromResult(new AcpPromptResult
+            {
+                StopReason = "end_turn",
+                Usage = new AcpUsage { InputTokens = 660_900, CachedReadTokens = 660_100, OutputTokens = 201, TotalTokens = 0 },
+            }),
+        };
+        var state = new AwAgentGuiTabState { AgentId = "deepseek-harness", AgentName = "DeepSeek Harness" };
+        await using var controller = new AwAcpSessionController(state, transport, itemId: "dsh-no-telemetry");
+
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.Equal("99.9%", state.Composer.TelemetryCacheHitText);
+        Assert.Equal("661.1k tok", state.ContextUsageLabel);
+    }
+
     private static AwAcpSessionController CreateController(
         IAwAgentTransport transport, ISessionTelemetryService telemetry, TimeProvider? clock = null) =>
         new(new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude" }, transport, timeProvider: clock, itemId: "s1")
@@ -243,6 +412,25 @@ public sealed class SessionTelemetryReportingTests
                 {
                     StopReason = "end_turn",
                     Usage = new AcpUsage { InputTokens = 1_000, CachedReadTokens = cached, OutputTokens = 100, TotalTokens = 1_100 },
+                });
+            };
+            return transport;
+        }
+    }
+
+    /// <summary>Simulates DeepSeek inclusive usage from Issue #520 (660.9k total input, 660.1k cache read, 201 output).</summary>
+    private sealed class DeepSeekTransportFactory : IAwAgentTransportFactory
+    {
+        public IAwAgentTransport Create(string agentId)
+        {
+            var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+            transport.OnPrompt = (_, _, _, _) =>
+            {
+                transport.Emit(new AcpTextDeltaEvent("message", new string('m', 400), null));
+                return Task.FromResult(new AcpPromptResult
+                {
+                    StopReason = "end_turn",
+                    Usage = new AcpUsage { InputTokens = 660_900, CachedReadTokens = 660_100, OutputTokens = 201, TotalTokens = 661_101 },
                 });
             };
             return transport;

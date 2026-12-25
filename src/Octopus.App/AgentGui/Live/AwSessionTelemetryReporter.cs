@@ -32,11 +32,11 @@ internal sealed class AwSessionTelemetryReporter(
         telemetry.RecordTurnStart(itemId, state.AgentId, state.AgentName, state.Composer.SelectedModelId);
     }
 
-    public void CompleteTurn(AcpUsage? usage)
+    public SessionTelemetrySnapshot? CompleteTurn(AcpUsage? usage)
     {
         if (!_turnOpen)
         {
-            return;
+            return null;
         }
 
         _turnOpen = false;
@@ -47,6 +47,7 @@ internal sealed class AwSessionTelemetryReporter(
             state.Composer.SelectedModelId,
             usage,
             timeProvider.GetElapsedTime(_turnStarted).TotalSeconds);
+        return telemetry.Get(itemId);
     }
 
     /// <summary>Ends a turn that was cancelled, failed or lost its connection.</summary>
@@ -88,5 +89,9 @@ internal sealed class AwSessionTelemetryReporter(
     public void UpdateContext(AcpContextUsage usage) =>
         telemetry.RecordContextUsage(itemId, usage.Used, usage.Size, usage.CostAmount, usage.CostCurrency);
 
-    public void UpdateSessionTotals(AcpUsage usage) => telemetry.RecordCumulativeUsage(itemId, usage);
+    public SessionTelemetrySnapshot? UpdateSessionTotals(AcpUsage usage)
+    {
+        telemetry.RecordCumulativeUsage(itemId, usage);
+        return telemetry.Get(itemId);
+    }
 }

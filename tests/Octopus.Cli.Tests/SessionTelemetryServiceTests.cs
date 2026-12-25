@@ -151,5 +151,159 @@ public sealed class SessionTelemetryServiceTests
         Assert.Equal(4_466_042, snap.TotalTokens);
         Assert.Equal(83_154, snap.TotalOutputTokens);
         Assert.Equal(32_510, snap.TotalThoughtTokens);
+        Assert.NotNull(snap.SessionCacheHitRate);
+        Assert.InRange(snap.SessionCacheHitRate!.Value, 3_972_608.0 / (410_280.0 + 3_972_608.0) - 0.0001, 3_972_608.0 / (410_280.0 + 3_972_608.0) + 0.0001);
+    }
+
+    [Fact]
+    public void DeepSeek_reasoning_turns_preserve_true_cache_hit_rate_with_thought_tokens()
+    {
+        var clock = new FakeTimeProvider();
+        using var service = new SessionTelemetryService(timeProvider: clock);
+        service.SetActiveItem("dsh-item");
+        service.RegisterSession("dsh-item", "deepseek-harness", "DeepSeek Harness", "deepseek-reasoner");
+
+        // Turn 1: cold cache with separate thought tokens.
+        service.RecordTurnStart("dsh-item", "deepseek-harness", "DeepSeek Harness", "deepseek-reasoner");
+        service.RecordTurnComplete(
+            "dsh-item",
+            "deepseek-harness",
+            "DeepSeek Harness",
+            "deepseek-reasoner",
+            new AcpUsage
+            {
+                InputTokens = 10_000,
+                CachedReadTokens = 0,
+                OutputTokens = 300,
+                ThoughtTokens = 1_200,
+                TotalTokens = 11_500,
+            },
+            elapsedSeconds: 3.0);
+
+        var afterTurn1 = service.Active!;
+        Assert.Equal(0.0, afterTurn1.CacheHitRate);
+        Assert.Equal(0.0, afterTurn1.SessionCacheHitRate);
+
+        // Turn 2: warm cache (Issue #520 style) with thought tokens -> must report ~99.9%, NOT 50%.
+        service.RecordTurnStart("dsh-item", "deepseek-harness", "DeepSeek Harness", "deepseek-reasoner");
+        service.RecordTurnComplete(
+            "dsh-item",
+            "deepseek-harness",
+            "DeepSeek Harness",
+            "deepseek-reasoner",
+            new AcpUsage
+            {
+                InputTokens = 660_900,
+                CachedReadTokens = 660_100,
+                OutputTokens = 201,
+                ThoughtTokens = 1_500,
+                TotalTokens = 662_601,
+            },
+            elapsedSeconds: 4.0);
+
+        var afterTurn2 = service.Active!;
+        Assert.NotNull(afterTurn2.CacheHitRate);
+        Assert.InRange(afterTurn2.CacheHitRate!.Value, 0.9987, 0.9989);
+        Assert.NotNull(afterTurn2.SessionCacheHitRate);
+        Assert.InRange(afterTurn2.SessionCacheHitRate!.Value, 660_100.0 / 670_900.0 - 0.0001, 660_100.0 / 670_900.0 + 0.0001);
+    }
+
+    [Fact]
+    public void Anthropic_cold_cache_write_turn_followed_by_warm_turn_computes_accurate_session_cache_hit_rate()
+    {
+        var clock = new FakeTimeProvider();
+        using var service = new SessionTelemetryService(timeProvider: clock);
+        service.SetActiveItem("claude-item");
+        service.RegisterSession("claude-item", "claude", "Claude Code", "claude-sonnet-4");
+
+        // Turn 1: cold cache creation (100 uncached + 50,000 cache write).
+        service.RecordTurnStart("claude-item", "claude", "Claude Code", "claude-sonnet-4");
+        service.RecordTurnComplete(
+            "claude-item",
+            "claude",
+            "Claude Code",
+            "claude-sonnet-4",
+            new AcpUsage
+            {
+                InputTokens = 100,
+                CachedReadTokens = 0,
+                CachedWriteTokens = 50_000,
+                OutputTokens = 500,
+                TotalTokens = 50_600,
+            },
+            elapsedSeconds: 2.0);
+
+        Assert.Equal(0.0, service.Active!.CacheHitRate);
+        Assert.Equal(0.0, service.Active!.SessionCacheHitRate);
+
+        // Turn 2: warm cache read (500 uncached + 50,000 cache read + 1,000 cache write).
+        service.RecordTurnStart("claude-item", "claude", "Claude Code", "claude-sonnet-4");
+        service.RecordTurnComplete(
+            "claude-item",
+            "claude",
+            "Claude Code",
+            "claude-sonnet-4",
+            new AcpUsage
+            {
+                InputTokens = 500,
+                CachedReadTokens = 50_000,
+                CachedWriteTokens = 1_000,
+                OutputTokens = 300,
+                TotalTokens = 51_800,
+            },
+            elapsedSeconds: 2.0);
+
+        var snap = service.Active!;
+        Assert.InRange(snap.CacheHitRate!.Value, 50_000.0 / 51_500.0 - 0.0001, 50_000.0 / 51_500.0 + 0.0001);
+        // Session denominator must be 50,100 + 51,500 = 101,600 (not 100 + 51,500 = 51,600).
+        Assert.InRange(snap.SessionCacheHitRate!.Value, 50_000.0 / 101_600.0 - 0.0001, 50_000.0 / 101_600.0 + 0.0001);
+    }
+
+    [Fact]
+    public void Cumulative_usage_without_total_tokens_does_not_poison_inclusive_cache_hit_rate_across_turns()
+    {
+        var clock = new FakeTimeProvider();
+        using var service = new SessionTelemetryService(timeProvider: clock);
+        service.SetActiveItem("cum-item");
+        service.RegisterSession("cum-item", "deepseek-harness", "DeepSeek Harness", "deepseek-chat");
+
+        // Turn 1: inclusive cumulative usage with TotalTokens omitted (0).
+        service.RecordTurnStart("cum-item", "deepseek-harness", "DeepSeek Harness", "deepseek-chat");
+        service.RecordCumulativeUsage("cum-item", new AcpUsage
+        {
+            InputTokens = 100_000,
+            CachedReadTokens = 0,
+            OutputTokens = 200,
+            TotalTokens = 0,
+        });
+        service.RecordTurnComplete("cum-item", "deepseek-harness", "DeepSeek Harness", "deepseek-chat", usage: null, elapsedSeconds: 2.0);
+
+        var turn1 = service.Active!;
+        Assert.Equal(100_200, turn1.TotalTokens);
+        Assert.Equal(0.0, turn1.CacheHitRate);
+        Assert.Equal(0.0, turn1.SessionCacheHitRate);
+
+        // Turn 2: cumulative grows by +660,900 input (+660,100 cachedRead), +201 output, TotalTokens still omitted.
+        service.RecordTurnStart("cum-item", "deepseek-harness", "DeepSeek Harness", "deepseek-chat");
+        service.RecordCumulativeUsage("cum-item", new AcpUsage
+        {
+            InputTokens = 760_900,
+            CachedReadTokens = 660_100,
+            OutputTokens = 401,
+            TotalTokens = 0,
+        });
+
+        // Even mid-turn (before RecordTurnComplete), SessionCacheHitRate must stay synced and <= 1.0.
+        var midTurn2 = service.Active!;
+        Assert.InRange(midTurn2.SessionCacheHitRate!.Value, 660_100.0 / 760_900.0 - 0.0001, 660_100.0 / 760_900.0 + 0.0001);
+
+        service.RecordTurnComplete("cum-item", "deepseek-harness", "DeepSeek Harness", "deepseek-chat", usage: null, elapsedSeconds: 2.0);
+
+        var turn2 = service.Active!;
+        Assert.Equal(761_301, turn2.TotalTokens);
+        Assert.Equal(660_900, turn2.LastInputTokens);
+        Assert.Equal(660_100, turn2.LastCachedReadTokens);
+        Assert.InRange(turn2.CacheHitRate!.Value, 660_100.0 / 660_900.0 - 0.0001, 660_100.0 / 660_900.0 + 0.0001);
+        Assert.InRange(turn2.SessionCacheHitRate!.Value, 660_100.0 / 760_900.0 - 0.0001, 660_100.0 / 760_900.0 + 0.0001);
     }
 }
