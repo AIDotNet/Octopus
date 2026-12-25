@@ -33,6 +33,7 @@ public sealed class AwCustomTitleBar : Component
     private static readonly SvgDocument? FallbackOctopusSvg = ParseFallbackOctopusSvg();
 
     private string _renderedLanguage = string.Empty;
+    private AwWindowChromeController? _subscribedChrome;
 
     public AwWindowChromeController? Chrome { get; set; }
 
@@ -73,14 +74,31 @@ public sealed class AwCustomTitleBar : Component
     {
         AwShellStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SyncChromeSubscription();
     }
 
     protected override void OnUnmount()
     {
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        _subscribedChrome?.Changed -= OnChromeChanged;
+        _subscribedChrome = null;
     }
 
     private void OnLanguageChanged(object? sender, string language) => Invalidate();
+
+    private void OnChromeChanged(object? sender, EventArgs e) => Invalidate();
+
+    private void SyncChromeSubscription()
+    {
+        if (ReferenceEquals(_subscribedChrome, Chrome))
+        {
+            return;
+        }
+
+        _subscribedChrome?.Changed -= OnChromeChanged;
+        _subscribedChrome = Chrome;
+        _subscribedChrome?.Changed += OnChromeChanged;
+    }
 
     protected override Node Build()
     {
@@ -550,5 +568,9 @@ public sealed class AwCustomTitleBar : Component
         OnMinimize = o.OnMinimize;
         OnMaximizeRestore = o.OnMaximizeRestore;
         OnClose = o.OnClose;
+        if (IsMounted)
+        {
+            SyncChromeSubscription();
+        }
     }
 }

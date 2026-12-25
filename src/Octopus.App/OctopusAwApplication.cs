@@ -298,6 +298,11 @@ public sealed class OctopusAwApplication : Application
         PlatformServices?.Attach(platform, root);
         ThemeService?.AttachAppearancePreference(PlatformServices?.AppearancePreference);
         AttachReducedMotionPreference(root);
+        if (_trackedMainWindow is { IsClosed: false } trackedMainWindow)
+        {
+            WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(trackedMainWindow);
+        }
+
         ApplyWindowGlass();
         AttachActivationService(platform);
 

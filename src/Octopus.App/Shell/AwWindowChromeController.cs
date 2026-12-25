@@ -19,13 +19,20 @@ public sealed class AwWindowChromeController : IDisposable
     public const double MacTrafficLightMinimumInset = 72.0;
 
     private bool _disposed;
+    private WindowState _lastKnownWindowState = WindowState.Normal;
+    private int _stateChangedVersion;
 
-    public AwWindowChromeController(Window? window = null, WindowCaptionStyle? captionStyleOverride = null)
+    public AwWindowChromeController(
+        Window? window = null,
+        WindowCaptionStyle? captionStyleOverride = null,
+        bool? supportsSnapLayoutsOverride = null)
     {
         CaptionStyle = captionStyleOverride ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
+        SupportsSnapLayouts = supportsSnapLayoutsOverride ?? OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
         if (window is not null)
         {
             Window = window;
+            _lastKnownWindowState = window.WindowState;
             SubscribeWindowEvents(window);
         }
     }
@@ -39,6 +46,12 @@ public sealed class AwWindowChromeController : IDisposable
     public Window? Window { get; private set; }
 
     public WindowCaptionStyle CaptionStyle { get; }
+
+    /// <summary>
+    /// True on Windows 11+ where returning <see cref="WindowHitTestKind.MaximizeButton"/> enables the native
+    /// Snap Layouts flyout. False on Windows 10 and Linux so maximize button clicks stay on the standard client path (#483).
+    /// </summary>
+    public bool SupportsSnapLayouts { get; }
 
     public double TopRowHeight { get; set; } = DefaultTopRowHeight;
 
@@ -123,12 +136,17 @@ public sealed class AwWindowChromeController : IDisposable
             }
 
             Window = window;
+            _lastKnownWindowState = window.WindowState;
             SubscribeWindowEvents(window);
         }
 
         if (!window.IsShown)
         {
             window.Decorations = decorations;
+        }
+        else
+        {
+            WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(window);
         }
 
         if (window.Decorations is WindowDecorations.None or WindowDecorations.ExtendClientArea)
@@ -249,7 +267,35 @@ public sealed class AwWindowChromeController : IDisposable
             return false;
         }
 
-        return Window.ToggleMaximize();
+        var previousState = Window.WindowState;
+        if (previousState is not (WindowState.Maximized or WindowState.FullScreen) && !Window.Resizable)
+        {
+            return false;
+        }
+
+        WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(Window);
+        _lastKnownWindowState = previousState;
+        var stateVersionBefore = _stateChangedVersion;
+
+        if (!Window.ToggleMaximize())
+        {
+            return false;
+        }
+
+        var currentState = Window.WindowState;
+        if (_stateChangedVersion == stateVersionBefore && currentState != previousState)
+        {
+            var restoredFromMaximized = previousState == WindowState.Maximized && currentState == WindowState.Normal;
+            _lastKnownWindowState = currentState;
+            if (restoredFromMaximized)
+            {
+                _ = AwWindowPlacementTracker.EnsureDistinctNormalBounds(Window);
+            }
+
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return true;
     }
 
     public void Close()
@@ -292,9 +338,13 @@ public sealed class AwWindowChromeController : IDisposable
         for (var current = element; current is not null; current = current.Parent)
         {
             var slot = current.GetAttribute("data-slot");
-            if (CaptionStyle != WindowCaptionStyle.MacOS && string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
+            if (CaptionStyle != WindowCaptionStyle.MacOS
+                && SupportsSnapLayouts
+                && Window is not { Resizable: false }
+                && string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
             {
-                // Expose MaximizeButton to Win32 WM_NCHITTEST so Windows 11 Snap Layouts flyout activates on hover.
+                // Expose MaximizeButton to Win32 WM_NCHITTEST on Windows 11+ so Snap Layouts flyout activates on hover.
+                // On Windows 10 and Linux, let it resolve as Client so clicks follow the same direct client path as Minimize/Close (#483).
                 return WindowHitTestKind.MaximizeButton;
             }
 
@@ -427,14 +477,38 @@ public sealed class AwWindowChromeController : IDisposable
 
     private void SubscribeWindowEvents(Window window)
     {
+        window.Opened += OnWindowOpened;
         window.TitleBarInsetsChanged += OnWindowChromeMetricsChanged;
-        window.StateChanged += OnWindowChromeMetricsChanged;
+        window.StateChanged += OnWindowStateChanged;
     }
 
     private void UnsubscribeWindowEvents(Window window)
     {
+        window.Opened -= OnWindowOpened;
         window.TitleBarInsetsChanged -= OnWindowChromeMetricsChanged;
-        window.StateChanged -= OnWindowChromeMetricsChanged;
+        window.StateChanged -= OnWindowStateChanged;
+    }
+
+    private void OnWindowOpened(Window window)
+    {
+        _lastKnownWindowState = window.WindowState;
+        WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(window);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnWindowStateChanged(Window window)
+    {
+        _stateChangedVersion++;
+        var previousState = _lastKnownWindowState;
+        var currentState = window.WindowState;
+        _lastKnownWindowState = currentState;
+
+        if (previousState == WindowState.Maximized && currentState == WindowState.Normal)
+        {
+            _ = AwWindowPlacementTracker.EnsureDistinctNormalBounds(window);
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnWindowChromeMetricsChanged(Window _) => Changed?.Invoke(this, EventArgs.Empty);

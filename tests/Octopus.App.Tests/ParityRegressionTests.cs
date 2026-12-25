@@ -1,4 +1,5 @@
 using System.Globalization;
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -12,6 +13,7 @@ using Octopus.App.Settings.Skills;
 using Octopus.App.Shell;
 using Octopus.App.Localization;
 using Octopus.Core.Common;
+using Octopus.Core.Settings;
 using Octopus.Git;
 using Octopus.Plugins.Customizations;
 using Xunit;
@@ -127,6 +129,167 @@ public sealed class ParityRegressionTests
             Assert.Equal(WindowState.Minimized, window.WindowState);
         });
         Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void Borderless_windows_style_policy_adds_maximize_box_without_frame_artifacts_or_minimize_regression_483()
+    {
+        const uint awauiBorderlessStyle = WindowsMinimizeRestorePolicy.WsPopup
+            | WindowsMinimizeRestorePolicy.WsClipChildren
+            | WindowsMinimizeRestorePolicy.WsSysMenu
+            | WindowsMinimizeRestorePolicy.WsMinimizeBox;
+
+        var updated = WindowsMinimizeRestorePolicy.ResolveBorderlessStyle(awauiBorderlessStyle, isBorderless: true, resizable: true);
+
+        Assert.NotEqual(0u, updated & WindowsMinimizeRestorePolicy.WsMaximizeBox);
+        Assert.NotEqual(0u, updated & WindowsMinimizeRestorePolicy.WsPopup);
+        Assert.NotEqual(0u, updated & WindowsMinimizeRestorePolicy.WsSysMenu);
+        Assert.NotEqual(0u, updated & WindowsMinimizeRestorePolicy.WsMinimizeBox);
+        Assert.NotEqual(0u, updated & WindowsMinimizeRestorePolicy.WsClipChildren);
+        Assert.Equal(0u, updated & WindowsMinimizeRestorePolicy.WsCaption);
+        Assert.Equal(0u, updated & WindowsMinimizeRestorePolicy.WsBorder);
+        Assert.Equal(0u, updated & WindowsMinimizeRestorePolicy.WsDlgFrame);
+        Assert.Equal(0u, updated & WindowsMinimizeRestorePolicy.WsThickFrame);
+
+        Assert.Equal(
+            awauiBorderlessStyle,
+            WindowsMinimizeRestorePolicy.ResolveBorderlessStyle(awauiBorderlessStyle, isBorderless: true, resizable: false));
+        Assert.Equal(
+            awauiBorderlessStyle,
+            WindowsMinimizeRestorePolicy.ResolveBorderlessStyle(awauiBorderlessStyle, isBorderless: false, resizable: true));
+    }
+
+    [Fact]
+    public void Windows_maximize_caption_button_toggles_normal_and_maximized_and_gates_snap_layouts_hittest_483()
+    {
+        using var session = AwTestApp.Fresh();
+
+        using var win10Chrome = new AwWindowChromeController(
+            captionStyleOverride: WindowCaptionStyle.Windows,
+            supportsSnapLayoutsOverride: false);
+
+        var exitCode = session.RunDesktop(
+            verify: ctx =>
+            {
+                var window = ctx.Lifetime.MainWindow!;
+                win10Chrome.Attach(window, WindowDecorations.None);
+                session.PumpFrames(2);
+
+                var maxButton = FindBySlot(ctx.MainHost.Root.RootElement, "arc-caption-maximize");
+                Assert.NotNull(maxButton);
+                Assert.Equal("Maximize window", maxButton!.GetAttribute("aria-label"));
+                Assert.Equal(WindowState.Normal, window.WindowState);
+
+                // On Windows 10 (no Snap Layouts), maximize button resolves as Client like minimize/close
+                var maxRect = maxButton.GetBoundingRect();
+                var maxCenter = new Point(
+                    maxRect.X + (maxRect.Width / 2f),
+                    maxRect.Y + (maxRect.Height / 2f));
+                Assert.Equal(WindowHitTestKind.Client, win10Chrome.HitTest(maxCenter));
+
+                // On Windows 11 (Snap Layouts supported), maximize button exposes MaximizeButton for the hover flyout
+                using var win11Chrome = new AwWindowChromeController(
+                    window,
+                    captionStyleOverride: WindowCaptionStyle.Windows,
+                    supportsSnapLayoutsOverride: true);
+                Assert.Equal(WindowHitTestKind.MaximizeButton, win11Chrome.HitTest(maxCenter));
+
+                // Click 1: Normal -> Maximized
+                ctx.MainHost.Root.Input.Click(maxButton, maxCenter);
+                session.PumpFrames(2);
+                Assert.Equal(WindowState.Maximized, window.WindowState);
+                Assert.True(win10Chrome.IsMaximized);
+                maxButton = FindBySlot(ctx.MainHost.Root.RootElement, "arc-caption-maximize");
+                Assert.NotNull(maxButton);
+                Assert.Equal("Restore window", maxButton!.GetAttribute("aria-label"));
+
+                // Click 2: Maximized -> Normal
+                ctx.MainHost.Root.Input.Click(maxButton, maxCenter);
+                session.PumpFrames(2);
+                Assert.Equal(WindowState.Normal, window.WindowState);
+                Assert.False(win10Chrome.IsMaximized);
+                maxButton = FindBySlot(ctx.MainHost.Root.RootElement, "arc-caption-maximize");
+                Assert.NotNull(maxButton);
+                Assert.Equal("Maximize window", maxButton!.GetAttribute("aria-label"));
+
+                // Minimize button still minimizes without activation undoing it (#483)
+                var minButton = FindBySlot(ctx.MainHost.Root.RootElement, "arc-caption-minimize");
+                Assert.NotNull(minButton);
+                ctx.MainHost.Root.Input.Click(minButton!);
+                session.PumpFrames(1);
+                Assert.Equal(WindowState.Minimized, window.WindowState);
+                ((IWindowLifecycleEvents)ctx.MainHost).OnActivated(true);
+                Assert.Equal(WindowState.Minimized, window.WindowState);
+            },
+            shellFactory: _ => new Div
+            {
+                Style = "display:flex;flex-direction:column;width:100%;height:100%;",
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "display:flex;flex-direction:row;justify-content:flex-end;align-items:center;height:34px;width:100%;",
+                        Children = [new AwWindowCaptionHost { Chrome = win10Chrome }],
+                    },
+                    new AwFramelessResizeGrips { Chrome = win10Chrome },
+                ],
+            });
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void Restoring_from_maximized_or_high_dpi_startup_produces_distinct_normal_bounds_483()
+    {
+        var fhd100 = new Rect(0f, 0f, 1920f, 1040f);
+        Assert.False(AwWindowPlacementTracker.FillsOrExceedsWorkingArea(new Size(1280f, 820f), fhd100));
+        Assert.True(AwWindowPlacementTracker.FillsOrExceedsWorkingArea(new Size(1920f, 1040f), fhd100));
+        var restored100 = AwWindowPlacementTracker.ComputeRestoredNormalSize(fhd100, minWidth: 720, minHeight: 480);
+        Assert.Equal(1280f, restored100.Width, precision: 0);
+        Assert.Equal(820f, restored100.Height, precision: 0);
+
+        // 1920x1080 @ 150% DPI has a 1280x680 logical working area where default 1280x820 overflows the screen
+        var fhd150 = new Rect(0f, 0f, 1280f, 680f);
+        Assert.True(AwWindowPlacementTracker.FillsOrExceedsWorkingArea(new Size(1280f, 820f), fhd150));
+        var restored150 = AwWindowPlacementTracker.ComputeRestoredNormalSize(fhd150, minWidth: 720, minHeight: 480);
+        Assert.InRange(restored150.Width, 720f, fhd150.Width - 32f);
+        Assert.InRange(restored150.Height, 480f, fhd150.Height - 32f);
+
+        // Poisoned settings with full work-area bounds must restore to a distinct non-maximized normal window
+        using var session = AwTestApp.Fresh();
+        session.Settings.Update(s => s.Window = new WindowSettings
+        {
+            X = 0,
+            Y = 0,
+            Width = 1920,
+            Height = 1080,
+            IsMaximized = true,
+        });
+
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            var window = ctx.Lifetime.MainWindow!;
+            var chrome = Assert.IsType<AwWindowChromeController>(ctx.Application.ChromeController);
+            Assert.Equal(WindowState.Maximized, window.WindowState);
+
+            Assert.True(chrome.ToggleMaximize());
+            Assert.Equal(WindowState.Normal, window.WindowState);
+            Assert.True(window.ClientSize.Width < 1920f - 24f, $"Expected restored width smaller than work area, got {window.ClientSize.Width}");
+            Assert.True(window.ClientSize.Height < 1080f - 24f, $"Expected restored height smaller than work area, got {window.ClientSize.Height}");
+        });
+        Assert.Equal(0, exitCode);
+
+        // First launch on a 150% DPI laptop screen (1280x680 work area) clamps default 1280x820 to distinct normal bounds
+        using var highDpiSession = AwTestApp.Fresh();
+        highDpiSession.Platform.HeadlessScreens.SetScreens(
+            new Screen("Laptop 150%", new Rect(0f, 0f, 1280f, 720f), new Rect(0f, 0f, 1280f, 680f), 1.5, isPrimary: true));
+        var highDpiExitCode = highDpiSession.RunDesktop(ctx =>
+        {
+            var window = ctx.Lifetime.MainWindow!;
+            Assert.Equal(WindowState.Normal, window.WindowState);
+            Assert.True(window.ClientSize.Width <= 1280f - 32f, $"Expected normal width inside 150% DPI work area, got {window.ClientSize.Width}");
+            Assert.True(window.ClientSize.Height <= 680f - 32f, $"Expected normal height inside 150% DPI work area, got {window.ClientSize.Height}");
+        });
+        Assert.Equal(0, highDpiExitCode);
     }
 
     [Fact]
