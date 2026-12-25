@@ -394,6 +394,7 @@ public sealed class FleetWorkbenchState : IDisposable
 
         Update(f =>
         {
+            KeepOthersWhereTheyAre(f, key);
             var device = f.For(key);
             device.ZoneValue = zone;
             device.X = device.Y = null;
@@ -532,6 +533,7 @@ public sealed class FleetWorkbenchState : IDisposable
             zone = FleetLayout.ZoneAt(Room, column, row);
             Update(f =>
             {
+                KeepOthersWhereTheyAre(f, key);
                 var device = f.For(key);
                 if (device.ZoneValue != zone)
                 {
@@ -548,6 +550,7 @@ public sealed class FleetWorkbenchState : IDisposable
             var origin = Canvas.OriginOf(zone);
             Update(f =>
             {
+                KeepOthersWhereTheyAre(f, key);
                 var device = f.For(key);
                 if (device.ZoneValue != zone)
                 {
@@ -567,6 +570,30 @@ public sealed class FleetWorkbenchState : IDisposable
                 FleetZone.Lab => AppLangResourceKind.FleetZoneLabRule,
                 _ => AppLangResourceKind.FleetZoneStandardRule,
             })));
+        }
+    }
+
+    /// <summary>
+    /// Machines nobody placed are laid out around the placed ones, so taking one away would shift the others into its gap.
+    /// Writing down where they stand now keeps them still. Only the scene on screen is touched: the other one is not affected.
+    /// </summary>
+    private void KeepOthersWhereTheyAre(FleetSettings settings, string moving)
+    {
+        foreach (var device in Snapshot.Devices.Where(d => d.Key != moving))
+        {
+            var state = settings.For(device.Key);
+            if (IsRoom)
+            {
+                if (state.Column is null || state.Row is null)
+                {
+                    if (Cells.TryGetValue(device.Key, out var cell)) (state.Column, state.Row) = cell;
+                }
+            }
+            else if ((state.X is null || state.Y is null) && Canvas.Cards.TryGetValue(device.Key, out var card))
+            {
+                var origin = Canvas.OriginOf(ZoneOf(device.Key));
+                (state.X, state.Y) = (card.X - origin.X, card.Y - origin.Y);
+            }
         }
     }
 

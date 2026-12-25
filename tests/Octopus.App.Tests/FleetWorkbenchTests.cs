@@ -289,7 +289,9 @@ public sealed class FleetWorkbenchTests
         using var page = new Page(motion: ArcMotionLevel.Full);
         page.Run(500);
         var before = page.Card(FakeFleetHost.Mini).GetBoundingClientRect();
-        page.State.Place(FakeFleetHost.Mini, page.State.Canvas.Cards[FakeFleetHost.Mini] + new System.Numerics.Vector2(0, -300));
+        // Below everything: the others stay where they are now, so a spot among them would be covered.
+        var bounds = page.State.Canvas.Bounds;
+        page.State.Place(FakeFleetHost.Mini, new System.Numerics.Vector2(page.State.Canvas.Cards[FakeFleetHost.Mini].X, (float)bounds.Bottom + 60));
 
         var offset = page.Card(FakeFleetHost.Mini).VisualOverride;
         Assert.False(offset.IsIdentity);
@@ -532,6 +534,28 @@ public sealed class FleetWorkbenchTests
             .Select(static c => FleetGrid.Project(c.Column + .5, c.Row + .5)).First());
         Assert.NotEqual(cell, page.State.Cells[FakeFleetHost.Mini]);
         Assert.True(page.WaitFor(() => !page.Shot("fleet-view").AsSpan().SequenceEqual(before)));
+    }
+
+    [Fact]
+    public void Moving_one_machine_leaves_every_other_one_where_it_was_on_the_canvas_and_in_the_room()
+    {
+        using var page = new Page();
+        var mover = FakeFleetHost.Mini;
+
+        var cards = page.State.Canvas.Cards.Where(c => c.Key != mover).ToDictionary();
+        page.State.Place(mover, page.State.Canvas.Cards[mover] + new System.Numerics.Vector2(0, 300));
+        Assert.All(cards, c => Assert.Equal(c.Value, page.State.Canvas.Cards[c.Key]));
+
+        page.State.SetScene(FleetSettings.RoomScene);
+        var cells = page.State.Cells.Where(c => c.Key != mover).ToDictionary();
+        var cell = page.State.Cells[mover];
+        // A cell the other machines would drift into if the mover left a gap in their order.
+        var target = Enumerable.Range(0, FleetGrid.Columns * FleetGrid.Rows)
+            .Select(static i => (Column: i % FleetGrid.Columns, Row: i / FleetGrid.Columns))
+            .First(c => c != cell && FleetLayout.CanStandOn(page.State.Room, c.Column, c.Row) && !page.State.Cells.Values.Contains(c));
+        page.State.Place(mover, FleetGrid.Project(target.Column + .5, target.Row + .5));
+        Assert.Equal(target, page.State.Cells[mover]);
+        Assert.All(cells, c => Assert.Equal(c.Value, page.State.Cells[c.Key]));
     }
 
     [Fact]
