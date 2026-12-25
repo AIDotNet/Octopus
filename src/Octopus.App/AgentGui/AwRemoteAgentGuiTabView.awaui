@@ -461,7 +461,15 @@
         // The host only mirrors preview text, so editing pulls it back into the composer and drops the host's copy.
         State.Session.QueuedPrompts.Remove(item.Id);
         OnRemoveQueuedItem?.Invoke(item.Id);
-        State.Session.Composer.InputText = !string.IsNullOrWhiteSpace(item.FullTooltip) ? item.FullTooltip : item.PreviewText;
+        if (item.Payload is { } queuedPayload)
+        {
+            State.Session.Composer.RestoreDraft(queuedPayload);
+        }
+        else
+        {
+            State.Session.Composer.InputText = !string.IsNullOrWhiteSpace(item.FullTooltip) ? item.FullTooltip : item.PreviewText;
+        }
+
         Invalidate();
     }
 

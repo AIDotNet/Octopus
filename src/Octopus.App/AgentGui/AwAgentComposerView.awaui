@@ -3193,6 +3193,7 @@
         State.ClearAttachments();
         State.ClearQuotes();
         State.SetSkills(null);
+        State.ClearRestoredMentions();
         _pickedMentions.Clear();
         State.HasSessionMention = false;
         _isNavigatingHistory = false;
@@ -3260,21 +3261,31 @@
 
     private List<CollabMentionReference> CollectActiveMentions(string text)
     {
-        if (_pickedMentions.Count == 0 || string.IsNullOrEmpty(text))
+        var restored = State.RestoredMentions;
+        if ((_pickedMentions.Count == 0 && restored.Count == 0) || string.IsNullOrEmpty(text))
         {
             return [];
         }
 
-        var result = new List<CollabMentionReference>(_pickedMentions.Count);
-        foreach (var mention in _pickedMentions)
+        var result = new List<CollabMentionReference>(_pickedMentions.Count + restored.Count);
+        void AddIfActive(IReadOnlyList<CollabMentionReference> source)
         {
-            if (!string.IsNullOrWhiteSpace(mention.DisplayLabel)
-                && text.Contains(mention.DisplayLabel, StringComparison.Ordinal))
+            foreach (var mention in source)
             {
-                result.Add(mention);
+                if (!string.IsNullOrWhiteSpace(mention.DisplayLabel)
+                    && text.Contains(mention.DisplayLabel, StringComparison.Ordinal)
+                    && !result.Any(existing =>
+                        string.Equals(existing.Kind, mention.Kind, StringComparison.Ordinal)
+                        && string.Equals(existing.TargetId, mention.TargetId, StringComparison.Ordinal)
+                        && string.Equals(existing.DisplayLabel, mention.DisplayLabel, StringComparison.Ordinal)))
+                {
+                    result.Add(mention);
+                }
             }
         }
 
+        AddIfActive(_pickedMentions);
+        AddIfActive(restored);
         return result;
     }
 

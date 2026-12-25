@@ -950,8 +950,15 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 new AgentMessage { Id = "antigravity", Name = "Antigravity CLI", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui },
             ]);
 
-        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+        public Func<string, Task>? OnAttachConversationAsync { get; set; }
+
+        public async Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
         {
+            if (OnAttachConversationAsync is { } onAttach)
+            {
+                await onAttach(itemId).ConfigureAwait(false);
+            }
+
             _acpListeners[itemId] = updated;
             var item = _items.TryGetValue(itemId, out var existing) ? existing : null;
             var snapshot = new AcpSnapshotMessage
@@ -973,7 +980,7 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 },
             };
 
-            return Task.FromResult<IAcpAttachment>(new FakeAcpAttachment(snapshot, () => _acpListeners.TryRemove(itemId, out _)));
+            return new FakeAcpAttachment(snapshot, () => _acpListeners.TryRemove(itemId, out _));
         }
 
         public Task SetConversationOptionAsync(AcpSetOptionMessage option)

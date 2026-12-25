@@ -18492,10 +18492,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             catch (Exception ex) when (ex is InvalidOperationException or IOException or Win32Exception or UnauthorizedAccessException)
             {
                 EmitAgentUnavailableTurn(state, payload, ex.Message);
+                if (!payload.KeepsDraft)
+                {
+                    RunOnUi(() => state.Composer.RestoreDraft(payload));
+                }
+
                 return false;
             }
         }
-        else if (!controller.IsConnected)
+        else if (!controller.IsConnected && !controller.IsConnectInFlight)
         {
             try
             {
@@ -18508,6 +18513,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             catch (Exception ex)
             {
                 EmitAgentUnavailableTurn(state, payload, ex.Message);
+                if (!payload.KeepsDraft)
+                {
+                    RunOnUi(() => state.Composer.RestoreDraft(payload));
+                }
+
                 return false;
             }
         }

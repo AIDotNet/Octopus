@@ -87,6 +87,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private int _retryInFlight;
     private int _historyLoadDepth;
     private volatile bool _sessionStartedWithPromptSuggestions;
+    private bool _hasStartedOnce;
     private bool _disposed;
 
     public AwAcpSessionController(
@@ -250,6 +251,18 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     public bool IsBusy => State.IsBusy || Bridge.IsTurnActive || Volatile.Read(ref _promptSendInFlight) != 0;
 
     public bool IsConnected => _transport?.IsConnected ?? false;
+
+    /// <summary>True while an ACP session start or reconnect is currently running.</summary>
+    public bool IsConnectInFlight
+    {
+        get
+        {
+            lock (_connectGate)
+            {
+                return _connectTask is { IsCompleted: false };
+            }
+        }
+    }
 
     public bool IsAwaitingIdle => _transport?.IsAwaitingIdle ?? false;
 
@@ -971,7 +984,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         try
         {
-            start.TrySetResult(await StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline).ConfigureAwait(false));
+            var started = await StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline).ConfigureAwait(false);
+            start.TrySetResult(started);
+            if (!_disposed && IsConnected && !IsBusy)
+            {
+                ScheduleQueueDrainIfReady();
+            }
         }
         catch (OperationCanceledException e)
         {
@@ -1506,6 +1524,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         lock (_connectGate)
         {
             _lastStartResult = started;
+            _hasStartedOnce = true;
         }
 
         Volatile.Write(ref _isIdleSuspended, false);
@@ -1579,7 +1598,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         var effectiveMentions = mentions is { Count: > 0 } ? mentions : payload.Mentions;
-        return SendPromptCoreAsync(promptText, payload.Attachments, effectiveMentions, payload.Quotes, cancellationToken);
+        return SendPromptCoreAsync(promptText, payload.Attachments, effectiveMentions, payload.Quotes, payload, cancellationToken);
     }
 
     /// <summary>
@@ -1825,7 +1844,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             item = State.EnqueuePrompt(payload);
         });
 
-        if (!IsBusy && !IsInitialPromptPendingOrDispatching && !IsAgentSwitchInFlight && !State.QueuedPrompts.IsQueuePaused)
+        if (!IsBusy && !IsInitialPromptPendingOrDispatching && !IsAgentSwitchInFlight && !IsConnectInFlight && !State.QueuedPrompts.IsQueuePaused)
         {
             ScheduleQueueDrainIfReady();
         }
@@ -2115,13 +2134,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         IReadOnlyList<AwAttachmentChip>? attachments = null,
         IReadOnlyList<CollabMentionReference>? mentions = null,
         CancellationToken cancellationToken = default) =>
-        SendPromptCoreAsync(text, attachments, mentions, quotes: null, cancellationToken);
+        SendPromptCoreAsync(text, attachments, mentions, quotes: null, sourcePayload: null, cancellationToken);
 
     private async Task<AcpPromptResult> SendPromptCoreAsync(
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
         IReadOnlyList<CollabMentionReference>? mentions,
         IReadOnlyList<AwQuoteChip>? quotes,
+        AwComposerSendPayload? sourcePayload,
         CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -2132,7 +2152,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return new AcpPromptResult { StopReason = "cancelled" };
         }
 
-        return await SendPromptCoreAsync(text ?? string.Empty, attachments, mentions, quotes, decision.OverrideModelId, cancellationToken)
+        return await SendPromptCoreAsync(
+                text ?? string.Empty,
+                attachments,
+                mentions,
+                quotes,
+                decision.OverrideModelId,
+                sourcePayload,
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -2190,26 +2217,86 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
     }
 
+    private Task<AcpPromptResult> SendPromptCoreAsync(
+        string text,
+        IReadOnlyList<AwAttachmentChip>? attachments,
+        IReadOnlyList<CollabMentionReference>? mentions,
+        IReadOnlyList<AwQuoteChip>? quotes,
+        string? budgetModelId,
+        CancellationToken cancellationToken) =>
+        SendPromptCoreAsync(text, attachments, mentions, quotes, budgetModelId, sourcePayload: null, cancellationToken);
+
     private async Task<AcpPromptResult> SendPromptCoreAsync(
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
         IReadOnlyList<CollabMentionReference>? mentions,
         IReadOnlyList<AwQuoteChip>? quotes,
         string? budgetModelId,
+        AwComposerSendPayload? sourcePayload,
         CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _promptSendInFlight);
         var promptInFlightHeld = true;
+        RecordActivity();
+        string? pendingConnectQueuedId = null;
+        var turnStarted = false;
+        var promptWrittenConfirmed = 0;
+        var userCancelled = false;
+
         try
         {
-            RecordActivity();
             await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
             if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
             {
+                if (sourcePayload is not null && IsConnectInFlight)
+                {
+                    RunOnUi(() => pendingConnectQueuedId = State.EnqueuePrompt(sourcePayload).Id);
+                }
+
                 var resumed = await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
                 if (resumed is null && IsIdleSuspended)
                 {
                     throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive));
+                }
+            }
+            else if (IsConnectInFlight || (_transport is not { IsConnected: true } && _hasStartedOnce))
+            {
+                if (sourcePayload is not null && IsConnectInFlight)
+                {
+                    RunOnUi(() => pendingConnectQueuedId = State.EnqueuePrompt(sourcePayload).Id);
+                }
+
+                await EnsureStartedAsync(
+                    resumeSessionId: SessionId ?? ConfiguredResumeSessionId,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            if (pendingConnectQueuedId is not null)
+            {
+                var queuedId = pendingConnectQueuedId;
+                var keepQueued = false;
+                AwQueuedPromptItem? claimed = null;
+                RunOnUi(() =>
+                {
+                    // Exclude our own _promptSendInFlight hold so we only defer when another turn/send claimed the slot.
+                    if (State.IsBusy || Bridge.IsTurnActive || Volatile.Read(ref _promptSendInFlight) > 1)
+                    {
+                        keepQueued = true;
+                        return;
+                    }
+
+                    claimed = State.QueuedPrompts.TakeById(queuedId);
+                });
+                pendingConnectQueuedId = null;
+                if (keepQueued)
+                {
+                    return new AcpPromptResult { StopReason = "queued" };
+                }
+
+                if (claimed is null)
+                {
+                    // User edited or removed the queued prompt before reconnect completed.
+                    return new AcpPromptResult { StopReason = "cancelled" };
                 }
             }
 
@@ -2314,6 +2401,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks);
             });
             var epoch = Bridge.BeginUserTurn(visibleText, attachments, quotes);
+            turnStarted = true;
 
             var turn = new ActiveTurn(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
             lock (_turnGate)
@@ -2321,20 +2409,17 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 _activeTurn = turn;
             }
 
-            var promptWrittenConfirmed = 0;
-            Action? onPromptWritten = pendingAgentPrompt is null && string.IsNullOrWhiteSpace(handoffContext)
-                ? null
-                : () =>
+            Action onPromptWritten = () =>
+            {
+                if (Interlocked.Exchange(ref promptWrittenConfirmed, 1) == 0)
                 {
-                    if (Interlocked.Exchange(ref promptWrittenConfirmed, 1) == 0)
+                    pendingAgentPrompt?.ConfirmWritten();
+                    if (!string.IsNullOrWhiteSpace(handoffContext))
                     {
-                        pendingAgentPrompt?.ConfirmWritten();
-                        if (!string.IsNullOrWhiteSpace(handoffContext))
-                        {
-                            Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
-                        }
+                        Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
                     }
-                };
+                }
+            };
 
             var completedNormally = false;
             var suppressedCancel = false;
@@ -2372,6 +2457,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
             catch (OperationCanceledException) when (turn.CancelRequested || cancellationToken.IsCancellationRequested)
             {
+                userCancelled = true;
                 Bridge.CancelUserTurn(epoch);
                 suppressedCancel = turn.SuppressQueuePause;
                 if (!suppressedCancel)
@@ -2432,6 +2518,39 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     }
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            if (pendingConnectQueuedId is not null)
+            {
+                var queuedId = pendingConnectQueuedId;
+                RunOnUi(() => State.QueuedPrompts.Remove(queuedId));
+            }
+
+            // Restore composer draft when the prompt never reached the transport (reconnect failed, disconnected,
+            // or pre-write transport error). Never restore once written or when the user explicitly stopped (#517).
+            var cancelledByCaller = userCancelled || (ex is OperationCanceledException && cancellationToken.IsCancellationRequested);
+            if (!_disposed
+                && !cancelledByCaller
+                && sourcePayload is { KeepsDraft: false }
+                && Volatile.Read(ref promptWrittenConfirmed) == 0)
+            {
+                RunOnUi(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    State.Composer.RestoreDraft(sourcePayload);
+                    if (!turnStarted && string.IsNullOrWhiteSpace(State.ErrorBanner) && ex is not OperationCanceledException)
+                    {
+                        State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
+                    }
+                });
+            }
+
+            throw;
         }
         finally
         {
@@ -2962,7 +3081,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         ArgumentNullException.ThrowIfNull(tabView);
         tabView.State = State;
-        tabView.OnSend = payload => _ = SendPromptAsync(payload);
+        tabView.OnSend = payload => _ = SendPromptFromComposerAsync(payload);
         tabView.OnEditTurnSubmitted = (messageId, payload) => _ = SendEditedTurnAsync(messageId, payload);
         tabView.OnEnqueuePrompt = payload => EnqueuePrompt(payload);
         tabView.OnSendQueuedNow = item =>
@@ -2981,6 +3100,29 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         tabView.OnReconnect = () => _ = RefreshModelsAsync();
         tabView.OnPromptSuggestionsGlobalChanged = SetGlobalPromptSuggestions;
         tabView.OnPromptSuggestionsAgentModeChanged = SetAgentPromptSuggestionsMode;
+    }
+
+    private async Task SendPromptFromComposerAsync(AwComposerSendPayload payload)
+    {
+        if (_disposed || payload is null || (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0))
+        {
+            return;
+        }
+
+        if (IsBusy || IsInitialPromptPendingOrDispatching)
+        {
+            EnqueuePrompt(payload);
+            return;
+        }
+
+        try
+        {
+            await SendPromptAsync(payload).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // SendPromptAsync records errors and restores the draft on pre-write failure.
+        }
     }
 
     Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(
@@ -4561,7 +4703,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private void ScheduleQueueDrainIfReady()
     {
-        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
+        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight || IsConnectInFlight)
         {
             return;
         }
@@ -4634,7 +4776,26 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 if (!IsConnected)
                 {
-                    await EnsureStartedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await EnsureStartedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException or IOException)
+                    {
+                        if (!_disposed && !payload.KeepsDraft)
+                        {
+                            RunOnUi(() =>
+                            {
+                                State.Composer.RestoreDraft(payload);
+                                if (string.IsNullOrWhiteSpace(State.ErrorBanner) && ex is not OperationCanceledException)
+                                {
+                                    State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
+                                }
+                            });
+                        }
+
+                        break;
+                    }
                 }
 
                 await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);

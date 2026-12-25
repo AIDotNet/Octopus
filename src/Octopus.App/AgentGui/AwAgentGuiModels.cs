@@ -5227,6 +5227,87 @@ public sealed partial class AwComposerState : ObservableObject
         NotifyQuotesChanged();
     }
 
+    private readonly List<CollabMentionReference> _restoredMentions = [];
+
+    /// <summary>Mentions carried by a draft restored after a failed send so re-sending keeps their target metadata.</summary>
+    public IReadOnlyList<CollabMentionReference> RestoredMentions => _restoredMentions;
+
+    public void ClearRestoredMentions() => _restoredMentions.Clear();
+
+    /// <summary>
+    /// Restores a submitted payload back into the composer so unsent user input is never lost.
+    /// If the user already typed a new draft, prepends the restored text and merges attachments, quotes, skills,
+    /// and mentions without losing either draft.
+    /// </summary>
+    public void RestoreDraft(AwComposerSendPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+
+        var restoredText = payload.RawText ?? payload.Text ?? string.Empty;
+        if (string.IsNullOrEmpty(InputText))
+        {
+            InputText = restoredText;
+        }
+        else if (!string.IsNullOrEmpty(restoredText)
+            && !string.Equals(InputText, restoredText, StringComparison.Ordinal))
+        {
+            InputText = $"{restoredText}\n\n{InputText}";
+        }
+
+        if (payload.Attachments.Count > 0)
+        {
+            foreach (var chip in payload.Attachments)
+            {
+                if (chip is null)
+                {
+                    continue;
+                }
+
+                var duplicate = Attachments.Any(existing =>
+                    string.Equals(existing.Id, chip.Id, StringComparison.Ordinal)
+                    || (!string.IsNullOrWhiteSpace(chip.FullPath)
+                        && string.Equals(existing.FullPath, chip.FullPath, StringComparison.Ordinal)));
+                if (!duplicate)
+                {
+                    AddAttachment(chip.CanRemove ? chip : chip with { CanRemove = true });
+                }
+            }
+        }
+
+        if (payload.Quotes is { Count: > 0 } quotes
+            && (payload.RawText is not null || !HasFormattedQuotePrefix(payload.Text)))
+        {
+            foreach (var quote in quotes)
+            {
+                AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+            }
+        }
+
+        if (payload.Skills is { Count: > 0 } skills)
+        {
+            SetSkills(Skills.Count > 0 ? Skills.Concat(skills) : skills);
+        }
+
+        if (payload.Mentions is { Count: > 0 } mentions)
+        {
+            foreach (var mention in mentions)
+            {
+                if (!_restoredMentions.Any(m =>
+                    string.Equals(m.Kind, mention.Kind, StringComparison.Ordinal)
+                    && string.Equals(m.TargetId, mention.TargetId, StringComparison.Ordinal)
+                    && string.Equals(m.DisplayLabel, mention.DisplayLabel, StringComparison.Ordinal)))
+                {
+                    _restoredMentions.Add(mention);
+                }
+
+                if (string.Equals(mention.Kind, CollabMentionKinds.Session, StringComparison.Ordinal))
+                {
+                    HasSessionMention = true;
+                }
+            }
+        }
+    }
+
     public string FormatQuotedPrompt(string prompt) =>
         FormatQuotedPrompt(Quotes, prompt);
 

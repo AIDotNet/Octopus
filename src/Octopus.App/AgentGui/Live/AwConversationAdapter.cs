@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using Octopus.Agents.Subagents;
 using Octopus.App.Common.Icons;
@@ -7,6 +9,7 @@ using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.Core.Agents;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Security;
 
 namespace Octopus.App.AgentGui.Live;
 
@@ -281,8 +284,34 @@ public class AwConversationAdapter : IDisposable
             await call(linked.Token).ConfigureAwait(false);
             return true;
         }
-        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        catch (OperationCanceledException)
         {
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                RunOnUi(() =>
+                {
+                    if (!_disposed && string.IsNullOrWhiteSpace(State.ErrorBanner))
+                    {
+                        State.ErrorBanner = AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected);
+                    }
+                });
+            }
+
+            return false;
+        }
+        catch (ObjectDisposedException e)
+        {
+            if (!_disposed)
+            {
+                RunOnUi(() =>
+                {
+                    if (!_disposed)
+                    {
+                        State.ErrorBanner = e.Message;
+                    }
+                });
+            }
+
             return false;
         }
         catch (Exception e) when (e is RemoteException
@@ -290,7 +319,10 @@ public class AwConversationAdapter : IDisposable
             or InvalidDataException
             or InvalidOperationException
             or UnauthorizedAccessException
-            or TimeoutException)
+            or TimeoutException
+            or SocketException
+            or WebSocketException
+            or HandshakeException)
         {
             RunOnUi(() =>
             {
@@ -305,24 +337,12 @@ public class AwConversationAdapter : IDisposable
 
     private void RestoreDraft(AwComposerSendPayload payload)
     {
-        var composer = State.Composer;
-        if (_disposed || !string.IsNullOrEmpty(composer.InputText) || composer.HasAttachments || composer.HasQuotes)
+        if (_disposed || payload.KeepsDraft)
         {
             return;
         }
 
-        composer.InputText = payload.RawText ?? payload.Text;
-        foreach (var chip in payload.Attachments)
-        {
-            composer.AddAttachment(chip);
-        }
-
-        foreach (var quote in payload.RawText is null ? [] : payload.Quotes ?? [])
-        {
-            composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
-        }
-
-        composer.SetSkills(payload.Skills ?? []);
+        State.Composer.RestoreDraft(payload);
     }
 
     private void ApplyAgent(string? agentId, string? agentName)
