@@ -19,6 +19,7 @@ public sealed partial class OwnedProcess
         private const int EPERM = 1;
         private const int ESrch = 3;
         private const int EChild = 10;
+        private static int EAgain => OperatingSystem.IsMacOS() ? 35 : 11;
         private const int SigTerm = 15;
         private const int SigKill = 9;
         private const int SigPipe = 13;
@@ -244,7 +245,7 @@ public sealed partial class OwnedProcess
                 var spawnResult = PosixSpawn(ref pid, executablePath.Pointer, actions.Pointer, attributes.Pointer, argv.Pointer, envp.Pointer);
                 if (spawnResult != 0)
                 {
-                    throw new System.ComponentModel.Win32Exception(spawnResult, $"posix_spawn failed for '{executable}'.");
+                    throw new System.ComponentModel.Win32Exception(spawnResult, FormatPosixSpawnFailure(executable, spawnResult));
                 }
                 stdinRead.Dispose();
                 stdoutWrite.Dispose();
@@ -563,8 +564,20 @@ public sealed partial class OwnedProcess
         {
             if (result != 0)
             {
-                throw new System.ComponentModel.Win32Exception(result, $"posix_spawn failed to {operation}.");
+                var reason = Marshal.GetPInvokeErrorMessage(result);
+                throw new System.ComponentModel.Win32Exception(result, $"posix_spawn failed to {operation}: {reason} (errno {result}).");
             }
+        }
+
+        private static string FormatPosixSpawnFailure(string executable, int error)
+        {
+            var reason = Marshal.GetPInvokeErrorMessage(error);
+            if (error == EAgain)
+            {
+                return $"posix_spawn failed for '{executable}': {reason} (errno {error}; process or thread limit reached).";
+            }
+
+            return $"posix_spawn failed for '{executable}': {reason} (errno {error}).";
         }
 
         private static bool IsSafeUnixProcessGroup(int processGroupId)

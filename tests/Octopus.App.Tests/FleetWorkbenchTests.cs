@@ -907,7 +907,9 @@ public sealed class FleetWorkbenchTests
         Assert.True(page.WaitFor(() => page.Menu().Count == 0));
 
         page.RightClick(new Point(700, 830));
-        Assert.Empty(page.Menu());
+        Assert.Contains("Manage zones…", page.Menu());
+        page.Mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        Assert.True(page.WaitFor(() => page.Menu().Count == 0));
 
         page.State.SetScene(FleetSettings.RoomScene);
         page.Pump();
@@ -976,6 +978,99 @@ public sealed class FleetWorkbenchTests
         Assert.Contains($"connect {FakeFleetHost.Nas}", page.Host.Calls);
         Assert.Equal("nas: could not connect", page.State.Notice);
         Assert.True(page.State.IsNoticeError);
+    }
+
+    [Fact]
+    public async Task Zones_can_be_created_moved_resized_collapsed_configured_and_batch_operated()
+    {
+        using var page = new Page();
+
+        // Create a custom Read-Only zone in clear canvas space and move Mini into it.
+        var zone = page.State.CreateZone(FleetZonePreset.ReadOnly, "Inspect Cluster", x: 580, y: -180);
+        page.State.SetDeviceZone(FakeFleetHost.Mini, zone.Id);
+        page.Pump();
+        Assert.Equal(zone.Id, page.State.ZoneIdOf(FakeFleetHost.Mini));
+        Assert.True(page.State.PolicyOf(FakeFleetHost.Mini).IsReadOnly);
+
+        // Dispatch to read-only zone forces Plan permission.
+        page.State.OpenDispatch(FakeFleetHost.Mini);
+        page.Pump();
+        page.Click(page.Need("fleet-dispatch-text"));
+        page.Mounted.Root.Input.DispatchTextInput("Check logs");
+        page.Pump();
+        page.Click(page.Need("fleet-dispatch", action: "fleet-dispatch-send"));
+        Assert.Equal(PermissionModes.Plan, Assert.Single(page.Host.Dispatched).Permission);
+
+        // Move and resize the zone (widening into 2 columns).
+        page.State.MoveZone(zone.Id, 600, -140);
+        page.State.ResizeZone(zone.Id, FleetLayout.WidthForColumns(2), 340);
+        page.Pump();
+        var layoutZone = page.State.Canvas.FindZone(zone.Id)!;
+        Assert.Equal((600, -140), (layoutZone.Rect.X, layoutZone.Rect.Y));
+        Assert.Equal(2, layoutZone.Columns);
+
+        // Locked zone cannot be moved.
+        page.State.ToggleZoneLocked(zone.Id);
+        page.State.MoveZone(zone.Id, 100, 100);
+        Assert.Equal(600, page.State.Canvas.FindZone(zone.Id)!.Rect.X);
+        page.State.ToggleZoneLocked(zone.Id);
+
+        // Collapsing hides member cards on the canvas while keeping the zone header visible.
+        page.State.ToggleZoneCollapsed(zone.Id);
+        page.Pump();
+        Assert.True(page.State.IsInCollapsedZone(FakeFleetHost.Mini));
+        Assert.Null(page.Every("fleet-card").FirstOrDefault(e => e.GetAttribute("data-device") == FakeFleetHost.Mini));
+        Assert.NotNull(page.Need("fleet-zone", "data-zone", zone.Id));
+        page.State.ToggleZoneCollapsed(zone.Id);
+        page.Pump();
+        Assert.NotNull(page.Every("fleet-card").FirstOrDefault(e => e.GetAttribute("data-device") == FakeFleetHost.Mini));
+
+        // Fit camera so the zone header is on screen, then open zone list & zone inspector panel via UI clicks.
+        page.Click(page.Need("fleet-zoom", action: "fleet-zoom-fit"));
+        page.Click(page.Need("fleet-toolbar", action: "fleet-zones"));
+        Assert.IsType<FleetZoneListPanel>(page.State.Panel);
+        Assert.NotNull(page.Find("fleet-zone-list"));
+
+        var zoneHead = page.Need("fleet-zone", "data-zone", zone.Id).GetBoundingClientRect();
+        page.ClickAt(new Point(zoneHead.Left + 40, zoneHead.Top + (zoneHead.Height / 2)));
+        Assert.Equal(zone.Id, Assert.IsType<FleetZonePanel>(page.State.Panel).ZoneId);
+        Assert.NotNull(page.Find("fleet-zone-panel"));
+
+        // Right-clicking a zone header opens the zone context menu.
+        page.RightClick(new Point(zoneHead.Left + 40, zoneHead.Top + (zoneHead.Height / 2)));
+        Assert.Contains("Edit zone…", page.Menu());
+        page.Mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        Assert.True(page.WaitFor(() => page.Menu().Count == 0));
+
+        // Batch actions: reconnect offline, toggle allow agents, batch dispatch, broadcast SSH command.
+        page.State.SetDeviceZone(FakeFleetHost.Nas, zone.Id);
+        page.State.SetDeviceZone(FakeFleetHost.Server, zone.Id);
+        await page.State.ReconnectZoneAsync(zone.Id);
+        Assert.Contains($"connect {FakeFleetHost.Nas}", page.Host.Calls);
+
+        page.State.SetZoneDevicesAllowed(zone.Id, false);
+        Assert.Contains($"allowed {FakeFleetHost.Mini} False", page.Host.Calls);
+
+        var sent = await page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Audit", inPlace: false);
+        Assert.Equal(1, sent);
+
+        var sshCount = await page.State.BroadcastCommandToZoneAsync(zone.Id, "uptime");
+        Assert.Equal(1, sshCount);
+
+        // Paused zone blocks dispatch.
+        page.State.UpdateZone(zone.Id, z => z.DispatchPaused = true);
+        Assert.Equal(0, await page.State.DispatchToZoneAsync(zone.Id, "p-octopus", null, PermissionModes.Default, "Blocked", inPlace: false));
+
+        // Deleting a zone releases members without losing them; restoring defaults brings built-ins back.
+        page.State.DeleteZone(zone.Id);
+        Assert.Null(page.State.ZoneIdOf(FakeFleetHost.Mini));
+        Assert.Null(page.State.FindZone(zone.Id));
+
+        page.State.DeleteZone(FleetDeviceState.LabZone);
+        Assert.Null(page.State.FindZone(FleetDeviceState.LabZone));
+        page.State.ResetDefaultZones();
+        Assert.NotNull(page.State.FindZone(FleetDeviceState.LabZone));
+        Assert.NotNull(page.State.FindZone(FleetDeviceState.ProductionZone));
     }
 
     [Fact]

@@ -3786,7 +3786,6 @@
     <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source><target state="translated">上一条提问</target></segment></unit>
     <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
     <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
-    <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
     <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source><target state="translated">单栏</target></segment></unit>
     <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Projects and sessions in one sidebar, the workspace as an inset card</source><target state="translated">项目和会话合并为一栏，工作区是内嵌的圆角卡片</target></segment></unit>
     <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source><target state="translated">项目分组</target></segment></unit>
@@ -3807,5 +3806,102 @@
     <unit id="AgentHeaderMore"><segment><source>More session actions</source><target state="translated">更多会话操作</target></segment></unit>
     <unit id="AgentHeaderMcp"><segment><source>MCP servers</source><target state="translated">MCP 服务</target></segment></unit>
     <unit id="AgentHeaderCopyConversation"><segment><source>Copy conversation</source><target state="translated">复制对话</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusActive"><segment><source>Active</source><target state="translated">有效</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusExpired"><segment><source>Expired</source><target state="translated">已过期</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusLoading"><segment><source>Generating…</source><target state="translated">生成中…</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusScanned"><segment><source>Scanned</source><target state="translated">已扫码</target></segment></unit>
+    <unit id="SettingsRemotePairingQrExpiredTitle"><segment><source>QR code expired</source><target state="translated">二维码已过期</target></segment></unit>
+    <unit id="SettingsRemotePairingQrLoadingTitle"><segment><source>Generating QR code…</source><target state="translated">正在生成二维码…</target></segment></unit>
+    <unit id="SettingsRemotePairingQrRefreshAction"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
+    <unit id="FleetGateBodyZone"><segment><source>{0} wants to run this in zone "{1}":
+
+{2}</source><target state="translated">{0} 要在「{1}」执行：
+
+{2}</target></segment></unit>
+    <unit id="FleetReasonZonePaused"><segment><source>Dispatches to this zone are paused</source><target state="translated">该区域已暂停派发</target></segment></unit>
+    <unit id="FleetZones"><segment><source>Zones</source><target state="translated">区域</target></segment></unit>
+    <unit id="FleetZonesTip"><segment><source>Create, organize and configure canvas zones</source><target state="translated">新建、管理并配置画布区域与规则</target></segment></unit>
+    <unit id="FleetZonesTitle"><segment><source>Zones</source><target state="translated">区域管理</target></segment></unit>
+    <unit id="FleetZonesSubtitle"><segment><source>Group machines and set dispatch rules</source><target state="translated">对设备分组并配置安全与派发规则</target></segment></unit>
+    <unit id="FleetZonesManage"><segment><source>Manage zones…</source><target state="translated">管理全部区域…</target></segment></unit>
+    <unit id="FleetZonesAll"><segment><source>All zones</source><target state="translated">全部区域</target></segment></unit>
+    <unit id="FleetZonesEmpty"><segment><source>No zones yet. Pick a template above or right-click the canvas.</source><target state="translated">还没有区域。点上方模板新建，或在画布空白处右键新建。</target></segment></unit>
+    <unit id="FleetZoneNewHeading"><segment><source>New zone</source><target state="translated">新建区域</target></segment></unit>
+    <unit id="FleetZoneNewHerePreset"><segment><source>New "{0}" zone here</source><target state="translated">在此新建「{0}」区域</target></segment></unit>
+    <unit id="FleetZoneMarqueeHint"><segment><source>Tip: Hold Shift and drag on the canvas to box-select machines into a new zone.</source><target state="translated">提示：按住 Shift 在画布空白处框选，可直接将多台设备打包为新区域。</target></segment></unit>
+    <unit id="FleetZonePresets"><segment><source>Quick presets</source><target state="translated">策略预设</target></segment></unit>
+    <unit id="FleetZonePresetGroup"><segment><source>Group</source><target state="translated">普通分组</target></segment></unit>
+    <unit id="FleetZonePresetReadOnly"><segment><source>Read-only</source><target state="translated">只读排查区</target></segment></unit>
+    <unit id="FleetZonePresetMaintenance"><segment><source>Maintenance</source><target state="translated">维护冻结区</target></segment></unit>
+    <unit id="FleetZoneAppearance"><segment><source>Appearance</source><target state="translated">外观</target></segment></unit>
+    <unit id="FleetZoneNameLabel"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="FleetZoneDescLabel"><segment><source>Note</source><target state="translated">说明</target></segment></unit>
+    <unit id="FleetZoneDescPlaceholder"><segment><source>Auto-summarized from rules</source><target state="translated">留空则自动展示策略摘要</target></segment></unit>
+    <unit id="FleetZoneBorderLabel"><segment><source>Border</source><target state="translated">边框</target></segment></unit>
+    <unit id="FleetZoneBorderSolid"><segment><source>Solid</source><target state="translated">实线</target></segment></unit>
+    <unit id="FleetZoneBorderDashed"><segment><source>Dashed</source><target state="translated">虚线</target></segment></unit>
+    <unit id="FleetZoneBorderHazard"><segment><source>Hazard</source><target state="translated">警示</target></segment></unit>
+    <unit id="FleetZoneColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="FleetZoneDefaultAgent"><segment><source>Agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="FleetZoneAgentInherit"><segment><source>Use machine default</source><target state="translated">沿用设备默认</target></segment></unit>
+    <unit id="FleetZoneAgentEachDefault"><segment><source>Each machine's default</source><target state="translated">各自默认智能体</target></segment></unit>
+    <unit id="FleetZonePermInherit"><segment><source>Chosen per task</source><target state="translated">按派发时选择</target></segment></unit>
+    <unit id="FleetZonePermPlan"><segment><source>Read-only (Plan)</source><target state="translated">强制只读（Plan）</target></segment></unit>
+    <unit id="FleetZoneRuleConfirm"><segment><source>Confirm every run and command</source><target state="translated">每次执行任务和命令都需要确认</target></segment></unit>
+    <unit id="FleetZoneRuleAllowAgents"><segment><source>Allow AI agents to delegate here</source><target state="translated">允许 AI 智能体自动委派到此区</target></segment></unit>
+    <unit id="FleetZoneRuleExcludeRec"><segment><source>Exclude from automatic recommendations</source><target state="translated">不参与任务自动推荐</target></segment></unit>
+    <unit id="FleetZoneRulePaused"><segment><source>Pause dispatches (maintenance)</source><target state="translated">暂停派发（维护冻结）</target></segment></unit>
+    <unit id="FleetZoneLayoutHeading"><segment><source>Canvas layout</source><target state="translated">画布布局</target></segment></unit>
+    <unit id="FleetZoneAutoArrange"><segment><source>Auto-arrange machines in grid</source><target state="translated">区内设备自动网格对齐</target></segment></unit>
+    <unit id="FleetZoneLock"><segment><source>Lock zone position and size</source><target state="translated">锁定此区域位置与大小</target></segment></unit>
+    <unit id="FleetZoneUnlock"><segment><source>Unlock zone</source><target state="translated">解锁此区域</target></segment></unit>
+    <unit id="FleetZoneCollapse"><segment><source>Collapse zone</source><target state="translated">折叠区域</target></segment></unit>
+    <unit id="FleetZoneExpand"><segment><source>Expand zone</source><target state="translated">展开区域</target></segment></unit>
+    <unit id="FleetZoneHide"><segment><source>Hide zone</source><target state="translated">隐藏区域</target></segment></unit>
+    <unit id="FleetZoneShow"><segment><source>Show zone</source><target state="translated">显示区域</target></segment></unit>
+    <unit id="FleetZoneDelete"><segment><source>Delete zone</source><target state="translated">删除区域</target></segment></unit>
+    <unit id="FleetZoneDeleted"><segment><source>Deleted zone "{0}"</source><target state="translated">已删除区域「{0}」</target></segment></unit>
+    <unit id="FleetZoneDuplicate"><segment><source>Duplicate</source><target state="translated">复制区域</target></segment></unit>
+    <unit id="FleetZoneTidy"><segment><source>Tidy machines</source><target state="translated">整理区内设备</target></segment></unit>
+    <unit id="FleetZoneFitSize"><segment><source>Auto-fit size</source><target state="translated">自适应大小</target></segment></unit>
+    <unit id="FleetZoneCols1"><segment><source>1 column</source><target state="translated">单列</target></segment></unit>
+    <unit id="FleetZoneCols2"><segment><source>2 columns</source><target state="translated">双列</target></segment></unit>
+    <unit id="FleetZoneMoveUp"><segment><source>Move up</source><target state="translated">上移</target></segment></unit>
+    <unit id="FleetZoneMoveDown"><segment><source>Move down</source><target state="translated">下移</target></segment></unit>
+    <unit id="FleetZoneResetDefaults"><segment><source>Restore default zones</source><target state="translated">恢复默认区域</target></segment></unit>
+    <unit id="FleetZoneDefaultsRestored"><segment><source>Restored default Lab and Production zones</source><target state="translated">已恢复默认的实验区和生产区</target></segment></unit>
+    <unit id="FleetZoneMenuEdit"><segment><source>Edit zone…</source><target state="translated">编辑区域…</target></segment></unit>
+    <unit id="FleetZoneMenuDevices"><segment><source>Machines &amp; batch ({0})</source><target state="translated">设备与批量操作（{0}）</target></segment></unit>
+    <unit id="FleetZoneTabSettings"><segment><source>Settings</source><target state="translated">规则与外观</target></segment></unit>
+    <unit id="FleetZoneTabDevices"><segment><source>Machines &amp; batch</source><target state="translated">设备与批量</target></segment></unit>
+    <unit id="FleetZonePauseDispatch"><segment><source>Pause dispatches</source><target state="translated">暂停派发</target></segment></unit>
+    <unit id="FleetZoneResumeDispatch"><segment><source>Resume dispatches</source><target state="translated">恢复派发</target></segment></unit>
+    <unit id="FleetZonePausedShort"><segment><source>Dispatches paused</source><target state="translated">已暂停派发</target></segment></unit>
+    <unit id="FleetZonePausedTag"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="FleetZoneReadOnlyShort"><segment><source>Read-only plan</source><target state="translated">强制只读</target></segment></unit>
+    <unit id="FleetZoneReadOnlyRule"><segment><source>forced read-only plan mode</source><target state="translated">强制只读计划模式，不修改文件</target></segment></unit>
+    <unit id="FleetZoneNoAgentsShort"><segment><source>No AI delegation</source><target state="translated">禁止 AI 委派</target></segment></unit>
+    <unit id="FleetZoneGroupShort"><segment><source>Visual group</source><target state="translated">普通分组</target></segment></unit>
+    <unit id="FleetZoneConfirmWarning"><segment><source>{0} is in "{1}". Check the task before you send it.</source><target state="translated">{0} 在「{1}」。发送前请核对任务内容。</target></segment></unit>
+    <unit id="FleetZoneResizeTip"><segment><source>Drag to resize; double-click to auto-fit</source><target state="translated">拖动调整大小，双击恢复自适应</target></segment></unit>
+    <unit id="FleetZoneCollapsedRunning"><segment><source>{0} running</source><target state="translated">{0} 执行中</target></segment></unit>
+    <unit id="FleetZoneCollapsedFailed"><segment><source>{0} failed</source><target state="translated">{0} 失败</target></segment></unit>
+    <unit id="FleetZoneMembersHeading"><segment><source>Machines in this zone</source><target state="translated">区域内设备</target></segment></unit>
+    <unit id="FleetZoneBatchActions"><segment><source>Batch actions</source><target state="translated">批量操作</target></segment></unit>
+    <unit id="FleetZoneBatchReconnect"><segment><source>Reconnect offline ({0})</source><target state="translated">重连离线设备（{0}）</target></segment></unit>
+    <unit id="FleetZoneBatchNoneOffline"><segment><source>No offline machines in this zone.</source><target state="translated">该区域内没有离线设备。</target></segment></unit>
+    <unit id="FleetZoneBatchReconnected"><segment><source>Reconnected {0} machine(s) in "{1}"</source><target state="translated">已重连「{1}」中的 {0} 台设备</target></segment></unit>
+    <unit id="FleetZoneBatchAllowBtn"><segment><source>Allow AI for all</source><target state="translated">全部允许 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDisallowBtn"><segment><source>Disallow AI for all</source><target state="translated">全部禁止 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchAllowed"><segment><source>Enabled AI delegation for {0} machine(s) in "{1}"</source><target state="translated">已为「{1}」中的 {0} 台设备开启 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDisallowed"><segment><source>Disabled AI delegation for {0} machine(s) in "{1}"</source><target state="translated">已为「{1}」中的 {0} 台设备关闭 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDispatchHeading"><segment><source>Batch dispatch ({0} online)</source><target state="translated">批量派发任务（{0} 台在线）</target></segment></unit>
+    <unit id="FleetZoneBatchDispatchBtn"><segment><source>Send to {0} machine(s)</source><target state="translated">派发到 {0} 台设备</target></segment></unit>
+    <unit id="FleetZoneBatchDispatched"><segment><source>Sent task to {0} machine(s) in "{1}"</source><target state="translated">已向「{1}」中的 {0} 台设备派发任务</target></segment></unit>
+    <unit id="FleetZoneBatchNoTargets"><segment><source>No eligible online machines in this zone.</source><target state="translated">该区域内没有可派发的在线设备。</target></segment></unit>
+    <unit id="FleetZoneBatchSshHeading"><segment><source>Broadcast SSH command ({0} online)</source><target state="translated">批量执行 SSH 命令（{0} 台在线）</target></segment></unit>
+    <unit id="FleetZoneBatchRunCmdBtn"><segment><source>Run on {0} SSH host(s)</source><target state="translated">在 {0} 台 SSH 主机执行</target></segment></unit>
+    <unit id="FleetZoneBatchCommandSent"><segment><source>Running command on {0} SSH host(s) in "{1}"</source><target state="translated">正在「{1}」的 {0} 台 SSH 主机执行命令</target></segment></unit>
+    <unit id="FleetZoneBatchNoSsh"><segment><source>No idle online SSH hosts in this zone.</source><target state="translated">该区域内没有空闲的在线 SSH 主机。</target></segment></unit>
   </file>
 </xliff>

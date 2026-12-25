@@ -38,6 +38,7 @@ public static class ExternalImportSourceKinds
             case "t3code":
             case "t3-code":
             case "t3_code":
+            case "t3 code":
                 kind = ExternalImportSourceKind.T3Code;
                 return true;
             default:

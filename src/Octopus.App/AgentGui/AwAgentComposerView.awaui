@@ -18,7 +18,9 @@
 @using Octopus.Core.Agents
 @using Octopus.Core.Settings
 
-<div class="aw-composer-wrap" data-slot="agent-composer-view">
+<div class="@(IsCompact ? "aw-composer-wrap compact" : "aw-composer-wrap")"
+     data-slot="agent-composer-view"
+     data-compact="@(IsCompact ? "true" : "false")">
     <AwMentionPickerView State="@State.MentionPicker"
                          OnItemSelected="HandleMentionSelected"
                          OnClosed="HandleMentionClosed"
@@ -30,38 +32,41 @@
                           OnDragOver="HandleDragOver"
                           OnDragLeave="HandleDragLeave"
                           OnDrop="HandleDrop">
-        <AwThemeInputGlowOverlay @key="@("composer-glow")"
-                                 EffectsState="@EffectsState"
-                                 CornerRadius="@ComposerCornerRadius"
-                                 IsAgentWorking="@(EffectiveHostVisible && State.IsTurnActive)" />
-        <AwThemeSnowOverlay @key="@("composer-snow")"
-                            EffectsState="@EffectsState"
-                            CornerRadius="@ComposerCornerRadius"
-                            IsHostVisible="@EffectiveHostVisible"
-                            IsAgentWorking="@State.IsTurnActive" />
-        <AwPluginOverlayLayer @key="@("composer-plugin-overlay")"
-                              IsComposerHost="true"
-                              EffectsState="@EffectsState"
-                              CornerRadius="@ComposerCornerRadius"
-                              IsHostVisible="@EffectiveHostVisible"
-                              IsAgentWorking="@State.IsTurnActive" />
-        <AwThemeMascotOverlay @key="@("composer-mascot")"
-                              EffectsState="@EffectsState"
-                              IsHostVisible="@EffectiveHostVisible"
-                              IsAgentWorking="@State.IsTurnActive" />
+        @if (!IsCompact)
+        {
+            <AwThemeInputGlowOverlay @key="@("composer-glow")"
+                                     EffectsState="@EffectsState"
+                                     CornerRadius="@ComposerCornerRadius"
+                                     IsAgentWorking="@(EffectiveHostVisible && State.IsTurnActive)" />
+            <AwThemeSnowOverlay @key="@("composer-snow")"
+                                EffectsState="@EffectsState"
+                                CornerRadius="@ComposerCornerRadius"
+                                IsHostVisible="@EffectiveHostVisible"
+                                IsAgentWorking="@State.IsTurnActive" />
+            <AwPluginOverlayLayer @key="@("composer-plugin-overlay")"
+                                  IsComposerHost="true"
+                                  EffectsState="@EffectsState"
+                                  CornerRadius="@ComposerCornerRadius"
+                                  IsHostVisible="@EffectiveHostVisible"
+                                  IsAgentWorking="@State.IsTurnActive" />
+            <AwThemeMascotOverlay @key="@("composer-mascot")"
+                                  EffectsState="@EffectsState"
+                                  IsHostVisible="@EffectiveHostVisible"
+                                  IsAgentWorking="@State.IsTurnActive" />
 
-        <div @key="@("composer-resize-grip")"
-             class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
-             data-slot="composer-resize-grip"
-             data-rows="@State.ComposerRows"
-             title="@ResizeGripTooltip"
-             @onpointerdown="HandleResizeGripPointerDown"
-             @onpointermove="HandleResizeGripPointerMove"
-             @onpointerup="HandleResizeGripPointerUp"
-             @onpointercancel="HandleResizeGripPointerCancel"
-             @ondblclick="HandleResizeGripDoubleClick">
-            <span class="aw-composer-resize-pill"></span>
-        </div>
+            <div @key="@("composer-resize-grip")"
+                 class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
+                 data-slot="composer-resize-grip"
+                 data-rows="@State.ComposerRows"
+                 title="@ResizeGripTooltip"
+                 @onpointerdown="HandleResizeGripPointerDown"
+                 @onpointermove="HandleResizeGripPointerMove"
+                 @onpointerup="HandleResizeGripPointerUp"
+                 @onpointercancel="HandleResizeGripPointerCancel"
+                 @ondblclick="HandleResizeGripDoubleClick">
+                <span class="aw-composer-resize-pill"></span>
+            </div>
+        }
 
         @if (IsDragOver)
         {
@@ -71,7 +76,7 @@
             </div>
         }
 
-        @if (_composerHeaderSlotSurfaces.Count > 0)
+        @if (!IsCompact && _composerHeaderSlotSurfaces.Count > 0)
         {
             <div @key="@("composer-plugin-header-slots")"
                  style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 2px 4px 2px;"
@@ -247,14 +252,14 @@
             <div @key="@("composer-input-grow")"
                  class="aw-composer-input-grow"
                  data-slot="composer-input-scroll"
-                 style="@($"max-height: {AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows)}px;")">
+                 style="@($"max-height: {(IsCompact ? 120 : AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows))}px;")">
                 <NativeTextArea @key="@("composer-textarea")"
                                 Ref="@_composerInputRef"
                                 Value="@State.InputText"
                                 Disabled="@(!State.IsInputEnabled)"
                                 Placeholder="@State.EffectiveComposerPlaceholder"
                                 HighlightSpans="@BuildMentionHighlightSpans()"
-                                Style="@($"min-height: {AwComposerState.ComposerHeightForRows(State.ComposerRows)}px; width: 100%;")"
+                                Style="@($"min-height: {(IsCompact ? 34 : AwComposerState.ComposerHeightForRows(State.ComposerRows))}px; width: 100%;")"
                                 OnInput="HandleNativeInputChanged"
                                 OnSelectionChange="HandleComposerSelectionChanged"
                                 OnPaste="HandleComposerPaste" />
@@ -332,7 +337,7 @@
 
         <div @key="@("composer-toolbar")" class="aw-composer-toolbar" data-slot="composer-toolbar">
             <div class="aw-composer-toolbar-left">
-                @if (State.SupportsImageAttachments)
+                @if (State.SupportsImageAttachments && (!IsCompact || OnPickAttachment is not null))
                 {
                     var attachTip = AppLangResources.Get(AppLangResourceKind.AgentGuiAttachImage);
                     <Tooltip @key="@("composer-attach-tip")"
@@ -359,7 +364,7 @@
                     </span>
                 }
 
-                @if (State.ShowFanOutDispatch)
+                @if (!IsCompact && State.ShowFanOutDispatch)
                 {
                     var fanOutTip = AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
                     <Tooltip @key="@("composer-fanout-tip")"
@@ -376,6 +381,8 @@
                     </Tooltip>
                 }
 
+                @if (!IsCompact)
+                {
                 <!-- Unified Split Engine/Model + Account Badge + Permission + Inline Effort Capsule -->
                 <div class="@(IsEnginePickerOpen ? "aw-split-model-capsule open" : "aw-split-model-capsule")"
                      data-slot="composer-engine-capsule">
@@ -619,6 +626,7 @@
                         }
                     </div>
                 }
+                }
             </div>
 
             <div class="aw-composer-toolbar-right">
@@ -627,7 +635,7 @@
                     <text class="aw-composer-inline-hint" data-slot="composer-inline-hint">@State.ComposerHint</text>
                 }
 
-                @if (State.IsInputEnabled)
+                @if (!IsCompact && State.IsInputEnabled)
                 {
                     <span class="@EnhancePromptButtonClass"
                           data-slot="composer-enhance-prompt-btn"
@@ -646,7 +654,7 @@
                     </span>
                 }
 
-                @if (State.SupportsVoiceInput)
+                @if (!IsCompact && State.SupportsVoiceInput)
                 {
                     <span class="aw-composer-icon-btn"
                           data-slot="composer-voice-btn"
@@ -690,6 +698,8 @@
     </AwComposerDropTarget>
 
     <!-- Minimal Frameless Composer Footer Strip (01, 02, 03a PNGs) -->
+    @if (!IsCompact)
+    {
     <div class="aw-composer-footer" data-slot="composer-footer-metrics">
         @if (State.DevicePicker.IsVisible)
         {
@@ -997,12 +1007,15 @@
             </Popover>
         </div>
     </div>
+    }
 </div>
 
 @code {
     public AwComposerState State { get; set; } = new();
 
     public bool IsHostVisible { get; set; } = true;
+
+    public bool IsCompact { get; set; }
 
     public AwThemeEffectsState? EffectsState { get; set; } = AwThemeEffectsState.Current;
 
@@ -1178,7 +1191,13 @@
         }
     }
 
-    private string ComposerCardClass => IsDragOver ? "aw-composer-card drag-over" : "aw-composer-card";
+    private string ComposerCardClass => (IsCompact, IsDragOver) switch
+    {
+        (true, true) => "aw-composer-card compact drag-over",
+        (true, false) => "aw-composer-card compact",
+        (false, true) => "aw-composer-card drag-over",
+        (false, false) => "aw-composer-card",
+    };
 
     private string SendButtonClass
     {
@@ -1408,6 +1427,7 @@
         other is AwAgentComposerView next
         && ReferenceEquals(State, next.State)
         && IsHostVisible == next.IsHostVisible
+        && IsCompact == next.IsCompact
         && ReferenceEquals(EffectsState, next.EffectsState)
         && ReferenceEquals(PluginHost, next.PluginHost)
         && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
@@ -1421,6 +1441,7 @@
         var wasEffectiveVisible = EffectiveHostVisible;
         State = next.State;
         IsHostVisible = next.IsHostVisible;
+        IsCompact = next.IsCompact;
         EffectsState = next.EffectsState;
         PluginHost = next.PluginHost;
         ItemId = next.ItemId;
@@ -2366,7 +2387,8 @@
             return;
         }
 
-        if (isPrimaryMod
+        if (!IsCompact
+            && isPrimaryMod
             && !isAlt
             && isShift
             && (e.PhysicalKey == PhysicalKey.KeyE || string.Equals(e.Key, "e", StringComparison.OrdinalIgnoreCase)))
@@ -2380,7 +2402,8 @@
             }
         }
 
-        if (isPrimaryMod
+        if (!IsCompact
+            && isPrimaryMod
             && !isAlt
             && !isShift
             && (e.PhysicalKey == PhysicalKey.KeyM || string.Equals(e.Key, "m", StringComparison.OrdinalIgnoreCase)))

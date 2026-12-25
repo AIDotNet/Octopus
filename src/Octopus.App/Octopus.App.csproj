@@ -71,7 +71,6 @@
         <PackageReference Include="AwAUI.DevTools" Condition="'$(PublishAot)' != 'true'" />
         <PackageReference Include="AwAUI.Imaging" />
         <PackageReference Include="AwAUI.Svg" />
-        <PackageReference Include="AwAUI.Charts" />
         <PackageReference Include="AwAUI.WebView" />
         <PackageReference Include="AwAUI.WebView.Desktop" />
         <PackageReference Include="AwAUI.WebView.MacOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
@@ -89,6 +88,7 @@
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
         <PackageReference Include="AwAUI.Arc.Fonts" />
         <PackageReference Include="AwAUI.Arc.Dock" />
+        <PackageReference Include="AwAUI.Arc.Charts" />
         <PackageReference Include="AwAUI.Arc.Markdown" />
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />

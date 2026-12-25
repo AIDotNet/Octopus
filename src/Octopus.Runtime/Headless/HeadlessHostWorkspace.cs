@@ -188,6 +188,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
+        _projectService?.Changed += OnProjectsChanged;
         _activity?.Changed += OnDesktopActivityChanged;
         _conversations.SwitchableAgentsProvider = BuildSwitchableAgentsForConversation;
         _scanner.Changed += OnScannerChanged;
@@ -1962,6 +1963,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _channels?.StatusChanged -= OnChannelStatusChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
         _subagents?.Changed -= OnSubagentsChanged;
+        _projectService?.Changed -= OnProjectsChanged;
         _activity?.Changed -= OnDesktopActivityChanged;
 
         foreach (var uploadId in _uploads.Keys)
@@ -2240,19 +2242,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     {
         var workspace = item.WorkspaceId is null ? null : project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId);
         var isGui = IsGui(item);
-        bool isRunning;
-        string activity;
-        if (isGui)
-        {
-            var conv = _conversations.Find(item.Id);
-            isRunning = conv?.IsRunning == true;
-            activity = conv?.Activity ?? ItemActivities.Idle;
-        }
-        else
-        {
-            isRunning = _sessions.Find(item.Id)?.IsRunning == true;
-            activity = isRunning ? ItemActivities.Working : ItemActivities.Idle;
-        }
+        var (isRunning, activity) = ResolveItemState(item);
 
         List<ItemSubagentMessage>? subagents = null;
         if (_subagents is not null)
@@ -2408,6 +2398,63 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         }
         var itemDir = Path.Combine(_uploadRoot, itemId);
         try { if (Directory.Exists(itemDir)) Directory.Delete(itemDir, recursive: true); } catch { }
+    }
+
+    private (bool IsRunning, string Activity) ResolveItemState(ProjectItem item)
+    {
+        var desktopActivity = _activity is not null ? MapItemActivity(_activity.Of(item.Id)) : ItemActivities.Idle;
+        if (IsGui(item))
+        {
+            var conv = _conversations.Find(item.Id);
+            var activity = conv is { Activity: not ItemActivities.Idle } ? conv.Activity : desktopActivity;
+            var isRunning = conv?.IsRunning == true || activity is ItemActivities.Working or ItemActivities.Waiting;
+            return (isRunning, activity);
+        }
+
+        var headlessRunning = _sessions.Find(item.Id)?.IsRunning == true;
+        var terminalActivity = desktopActivity != ItemActivities.Idle
+            ? desktopActivity
+            : (headlessRunning ? ItemActivities.Working : ItemActivities.Idle);
+        var terminalRunning = headlessRunning || terminalActivity is ItemActivities.Working or ItemActivities.Waiting;
+        return (terminalRunning, terminalActivity);
+    }
+
+    private static string MapItemActivity(ItemActivity activity) => activity switch
+    {
+        ItemActivity.Working => ItemActivities.Working,
+        ItemActivity.Waiting => ItemActivities.Waiting,
+        ItemActivity.Error => ItemActivities.Error,
+        _ => ItemActivities.Idle,
+    };
+
+    private static bool IsSessionItem(ProjectItem item) =>
+        item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent;
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        // Only local projects and local groups are exported by HeadlessHostWorkspace; mirrored remote/SSH changes
+        // must not trigger spurious notifications or bidirectional sync loops.
+        if (e.RemoteHost is not null) return;
+        if (e.Project is not null && !ProjectLocation.IsOnThisComputer(e.Project)) return;
+
+        switch (e.Kind)
+        {
+            case ProjectChangeKind.Projects
+                or ProjectChangeKind.Groups
+                or ProjectChangeKind.Items
+                or ProjectChangeKind.Order
+                or ProjectChangeKind.Workspaces:
+                Changed?.Invoke();
+                break;
+            case ProjectChangeKind.ItemTitle when e.Item is { } item && e.Project is { } project && IsSessionItem(item):
+                ItemMessage message;
+                lock (_projectsGate)
+                {
+                    message = ToItemMessage(project, item);
+                }
+                ItemChanged?.Invoke(message);
+                break;
+        }
     }
 
     private static bool IsGui(ProjectItem item) =>

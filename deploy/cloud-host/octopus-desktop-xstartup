@@ -7,6 +7,16 @@ export XDG_SESSION_TYPE="x11"
 export XDG_CURRENT_DESKTOP="XFCE"
 export HOME="${HOME:-/home/octo}"
 
+# Guard against duplicate XFCE/dbus/autocutsel stacks on the same display (e.g. after octopus-host restarts).
+LOCK_FILE="/tmp/octopus-desktop-${DISPLAY#:}.lock"
+exec 9>"${LOCK_FILE}"
+if command -v flock >/dev/null 2>&1 && ! flock -n 9; then
+    exit 0
+fi
+if command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x xfce4-session >/dev/null 2>&1; then
+    exit 0
+fi
+
 # Seed a Chromium desktop shortcut on first boot of the persistent volume.
 mkdir -p "${HOME}/Desktop"
 if [ ! -f "${HOME}/Desktop/Chromium.desktop" ] && [ -f /usr/share/applications/octopus-chrome.desktop ]; then
@@ -16,8 +26,12 @@ fi
 
 # Synchronize CLIPBOARD and PRIMARY selections with Xvnc ClientCutText/ServerCutText.
 if command -v autocutsel >/dev/null 2>&1; then
-    autocutsel -fork -selection CLIPBOARD || true
-    autocutsel -fork -selection PRIMARY || true
+    if ! command -v pgrep >/dev/null 2>&1 || ! pgrep -u "$(id -u)" -f "autocutsel -fork -selection CLIPBOARD" >/dev/null 2>&1; then
+        autocutsel -fork -selection CLIPBOARD || true
+    fi
+    if ! command -v pgrep >/dev/null 2>&1 || ! pgrep -u "$(id -u)" -f "autocutsel -fork -selection PRIMARY" >/dev/null 2>&1; then
+        autocutsel -fork -selection PRIMARY || true
+    fi
 fi
 
 exec dbus-launch --exit-with-session startxfce4

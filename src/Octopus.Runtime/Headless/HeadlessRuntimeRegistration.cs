@@ -29,6 +29,7 @@ using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Protocol;
 using Octopus.Runtime.Activity;
+using Octopus.Runtime.Import;
 using Octopus.Runtime.Plugins;
 using Octopus.Runtime.Services;
 using Octopus.Sandbox;
@@ -413,6 +414,15 @@ public static class HeadlessRuntimeRegistration
                 sp.GetRequiredService<RemoteClientRuntime>().AcceptReverseAccess(key, description, addresses),
         });
         services.AddSingleton<HeadlessRuntimeBootstrapper>();
+
+        services.TryAddSingleton<IExternalImportService>(sp => new ExternalImportService(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IExternalToolPaths>(),
+            sp.GetRequiredService<PathComparer>(),
+            sp.GetService<IGitService>(),
+            sp.GetService<IBotService>(),
+            sp.GetService<TimeProvider>()));
 
         return services;
     }

@@ -1665,7 +1665,9 @@ public sealed partial class AwSidebarState : ObservableObject
 
             if (string.Equals(ActiveSessionId, session.Id, StringComparison.Ordinal))
             {
-                ActiveSessionId = GetAllSessions(session.ProjectId).FirstOrDefault()?.Id;
+                // When a runtime/shell handles SessionClosed, let the dock/project pick the real next active tab
+                // instead of flashing the first session in the list.
+                ActiveSessionId = SessionClosed is null ? GetAllSessions(session.ProjectId).FirstOrDefault()?.Id : null;
             }
 
             NotifyChanged();

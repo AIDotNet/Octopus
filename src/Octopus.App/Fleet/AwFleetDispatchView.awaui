@@ -49,24 +49,35 @@
                 </div>
             }
             <text class="fl-dim">@FleetText.T(K.FleetPermission)</text>
-            @if (Zone == FleetZone.Lab)
+            @if (Policy.IsReadOnly)
+            {
+                <text>@FleetText.T(K.FleetZoneReadOnlyRule)</text>
+            }
+            else if (Policy.PermissionOverride == PermissionModes.Full)
             {
                 <text>@FleetText.T(K.FleetZoneLabRule)</text>
             }
             else
             {
-                <AwA.Arc.Select Value="@_permission" ValueChanged="@(v => { _permission = v; Invalidate(); })" Options="@FleetText.Permissions()" Size="ControlSize.Small" />
+                <AwA.Arc.Select Value="@EffectivePermission" ValueChanged="@(v => { _permission = v; Invalidate(); })" Options="@FleetText.Permissions()" Size="ControlSize.Small" />
             }
         </div>
-        @if (Zone == FleetZone.Production)
+        @if (Policy.DispatchPaused)
+        {
+            <div class="fl-hazard" data-slot="fleet-zone-paused-warning">
+                <Icon Document="@ArcIcons.Pause" Size="13px" />
+                <text>@FleetText.T(K.FleetReasonZonePaused)</text>
+            </div>
+        }
+        else if (Policy.RequireConfirmation)
         {
             <div class="fl-hazard" data-slot="fleet-production-warning">
                 <Icon Document="@ArcIcons.TriangleAlert" Size="13px" />
-                <text>@FleetText.F(K.FleetProductionWarning, State!.NameOf(device.Key))</text>
+                <text>@WarningText(device.Key)</text>
             </div>
         }
         <div class="fl-row fl-actions">
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isSending" Disabled="@(!CanSend)" data-action="fleet-dispatch-send" OnClick="@(e => _ = SendAsync(device))">@(Zone == FleetZone.Production ? FleetText.F(K.FleetDispatchConfirmTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isSending" Disabled="@(!CanSend)" data-action="fleet-dispatch-send" OnClick="@(e => _ = SendAsync(device))">@(Policy.RequireConfirmation ? FleetText.F(K.FleetDispatchConfirmTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
         </div>
         <text class="fl-note" data-slot="fleet-dispatch-note">@FleetText.T(Note)</text>
     }
@@ -76,7 +87,7 @@
     private string _text = "";
     private string? _agentId;
     private string? _projectId;
-    private string _permission = PermissionModes.Default;
+    private string? _permission;
     private bool _inPlace;
     private bool _isSending;
 
@@ -106,7 +117,16 @@
 
     private FleetDevice? Device => State!.Device(Target);
 
-    private FleetZone Zone => Target is { } key ? State!.ZoneOf(key) : FleetZone.Standard;
+    private FleetZonePolicy Policy => Target is { } key ? State!.PolicyOf(key) : FleetZonePolicy.Default;
+
+    private string EffectivePermission => Policy.IsReadOnly ? PermissionModes.Plan
+        : Policy.PermissionOverride == PermissionModes.Full ? PermissionModes.Full
+        : _permission ?? Policy.PermissionOverride ?? PermissionModes.Default;
+
+    private string WarningText(string deviceKey) =>
+        State!.ZoneConfigOf(deviceKey) is { } z && !(z.Id == FleetDeviceState.ProductionZone && string.IsNullOrEmpty(z.Name))
+            ? FleetText.F(K.FleetZoneConfirmWarning, State.NameOf(deviceKey), FleetText.ZoneName(z))
+            : FleetText.F(K.FleetProductionWarning, State.NameOf(deviceKey));
 
     /// <summary>The session's own agent when the machine has it, because that is what the user already works with.</summary>
     private string? Agent => Device is not { } device ? null
@@ -118,7 +138,7 @@
 
     private string Title => Device is { } device ? FleetText.F(K.FleetDispatchTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchTitle);
 
-    private bool CanSend => !_isSending && !string.IsNullOrWhiteSpace(_text) && Agent is not null && (Session ?? (object?)Project) is not null
+    private bool CanSend => !_isSending && !Policy.DispatchPaused && !string.IsNullOrWhiteSpace(_text) && Agent is not null && (Session ?? (object?)Project) is not null
         && FitsFor(Agent).Any(f => f.Key == Target && f.CanTake);
 
     private static string Hint(FleetFit fit) => !fit.CanTake ? FleetWorkbenchState.ReasonText(fit.Reason)
@@ -146,7 +166,7 @@
     {
         var state = State!;
         var dispatch = new FleetDispatch(
-            device.Key, Session?.ProjectId ?? Project!, Agent!, Zone == FleetZone.Lab ? PermissionModes.Full : _permission, _text.Trim(), Session?.Id, _inPlace && IsAtHome);
+            device.Key, Session?.ProjectId ?? Project!, Agent!, EffectivePermission, _text.Trim(), Session?.Id, _inPlace && IsAtHome);
         _isSending = true;
         Invalidate();
         var isSent = false;

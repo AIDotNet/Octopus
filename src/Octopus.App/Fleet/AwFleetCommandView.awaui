@@ -5,11 +5,18 @@
 @* One command for an SSH host, and what it answered. *@
 <textarea class="fl-textarea fl-command" data-slot="fleet-command" value="@Text" placeholder="@FleetText.T(K.FleetCommandPlaceholder)" aria-label="@FleetText.T(K.FleetCommand)"
           @oninput="@(e => { _text = e.Value ?? ""; _isConfirming = false; Invalidate(); })" />
-@if (_isConfirming)
+@if (Policy.DispatchPaused)
+{
+    <div class="fl-hazard" data-slot="fleet-zone-paused-warning">
+        <Icon Document="@ArcIcons.Pause" Size="13px" />
+        <text>@FleetText.T(K.FleetReasonZonePaused)</text>
+    </div>
+}
+else if (_isConfirming)
 {
     <div class="fl-hazard" data-slot="fleet-production-warning">
         <Icon Document="@ArcIcons.TriangleAlert" Size="13px" />
-        <text>@FleetText.F(K.FleetProductionWarning, State!.NameOf(DeviceKey))</text>
+        <text>@ConfirmWarning</text>
     </div>
 }
 <div class="fl-row fl-actions">
@@ -20,7 +27,7 @@
     }
     else
     {
-        <AwA.Arc.Button Variant="@(_isConfirming ? ButtonVariant.Danger : ButtonVariant.Primary)" Size="ControlSize.Small" Disabled="@string.IsNullOrWhiteSpace(Text)" data-action="fleet-command-run" OnClick="@(_ => Start())">@(_isConfirming ? FleetText.F(K.FleetCommandConfirm, State!.NameOf(DeviceKey)) : FleetText.T(K.FleetCommandRun))</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="@(_isConfirming ? ButtonVariant.Danger : ButtonVariant.Primary)" Size="ControlSize.Small" Disabled="@(Policy.DispatchPaused || string.IsNullOrWhiteSpace(Text))" data-action="fleet-command-run" OnClick="@(_ => Start())">@(_isConfirming ? FleetText.F(K.FleetCommandConfirm, State!.NameOf(DeviceKey)) : FleetText.T(K.FleetCommandRun))</AwA.Arc.Button>
     }
 </div>
 @if (Run is { Result: { } result } done)
@@ -57,10 +64,18 @@
 
     private FleetCommandRun? Run => State!.CommandOn(DeviceKey);
 
+    private FleetZonePolicy Policy => State!.PolicyOf(DeviceKey);
+
+    private string ConfirmWarning =>
+        State!.ZoneConfigOf(DeviceKey) is { } z && !(z.Id == FleetDeviceState.ProductionZone && string.IsNullOrEmpty(z.Name))
+            ? FleetText.F(K.FleetZoneConfirmWarning, State.NameOf(DeviceKey), FleetText.ZoneName(z))
+            : FleetText.F(K.FleetProductionWarning, State.NameOf(DeviceKey));
+
     private void Start()
     {
-        // On a production machine the first press only asks.
-        if (State!.ZoneOf(DeviceKey) == FleetZone.Production && !_isConfirming)
+        if (Policy.DispatchPaused) return;
+        // On a confirmation-gated machine the first press only asks.
+        if (Policy.RequireConfirmation && !_isConfirming)
         {
             _isConfirming = true;
             Invalidate();
@@ -68,6 +83,6 @@
         }
 
         _isConfirming = false;
-        _ = State.RunCommandAsync(DeviceKey, Text);
+        _ = State!.RunCommandAsync(DeviceKey, Text);
     }
 }

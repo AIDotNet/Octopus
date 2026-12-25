@@ -908,10 +908,12 @@
             @if (Runtime is { IsQrPairingOpen: true } qrRuntime)
             {
                 <div @key="@("workbench-qr-pairing-modal")" class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
-                    <div style="width: 560px; max-width: 94vw;" @onpointerdown="@(e => e.StopPropagation())">
+                    <div class="octo-account-qr-modal-shell" @onpointerdown="@(e => e.StopPropagation())">
                         <AwAccountQrPairingView Bridge="@qrRuntime.DevicePairing"
                                                 RemoteHost="@qrRuntime.RemoteHost"
-                                                OnCopyLink="HandleCopyText" />
+                                                OnCopyLink="HandleCopyText"
+                                                OnCopyPassword="HandleCopyText"
+                                                OnClose="qrRuntime.CloseQrPairing" />
                     </div>
                 </div>
             }
@@ -2242,19 +2244,6 @@
         Func<Task<AwPluginLiveSurface?>> openSurfaceAsync)
     {
         ClosePluginPopover(bumpRender: false);
-        if (_activePluginDialog?.Surface is { } activeDialogSurface)
-        {
-            activeDialogSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
-        }
-
-        _activePluginDialog = null;
-        if (_subscribedPluginHost is { } subscribedPluginHost)
-        {
-            subscribedPluginHost.WorkbenchModule.DialogOpened -= OnPluginDialogOpened;
-            subscribedPluginHost.WorkbenchModule.DialogClosed -= OnPluginDialogClosed;
-            subscribedPluginHost.Views.ViewOpened -= OnPluginHostViewOpened;
-            _subscribedPluginHost = null;
-        }
         var requestVersion = Interlocked.Increment(ref _pluginPopoverVersion);
 
         AwPluginLiveSurface? surface;
@@ -4338,19 +4327,6 @@
                 break;
             case AwShellOverlayKind.PluginPopover:
                 ClosePluginPopover(bumpRender: false);
-        if (_activePluginDialog?.Surface is { } activeDialogSurface)
-        {
-            activeDialogSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
-        }
-
-        _activePluginDialog = null;
-        if (_subscribedPluginHost is { } subscribedPluginHost)
-        {
-            subscribedPluginHost.WorkbenchModule.DialogOpened -= OnPluginDialogOpened;
-            subscribedPluginHost.WorkbenchModule.DialogClosed -= OnPluginDialogClosed;
-            subscribedPluginHost.Views.ViewOpened -= OnPluginHostViewOpened;
-            _subscribedPluginHost = null;
-        }
                 break;
             case AwShellOverlayKind.AccountMenu:
                 CloseAccountMenu();

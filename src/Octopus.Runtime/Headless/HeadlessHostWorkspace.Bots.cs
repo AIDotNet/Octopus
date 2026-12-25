@@ -1019,7 +1019,7 @@ public sealed partial class HeadlessHostWorkspace
 
     private string ResolveBotChatActivity(string chatId)
     {
-        if (_conversations.Find(chatId) is { } conv)
+        if (_conversations.Find(chatId) is { } conv && !string.Equals(conv.Activity, ItemActivities.Idle, StringComparison.Ordinal))
         {
             return conv.Activity;
         }

@@ -3232,6 +3232,51 @@ public sealed class ShellWorkspaceTests
         return null;
     }
 
+    [Fact]
+    public async Task Project_dock_close_keeps_workspace_active_pane_aligned_with_visible_group_tab()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var project = new Project { Id = "proj-close-align", Name = "Close Align", Path = "/tmp/close-align" };
+        var registry = new AwTabContentRegistry(
+            static (_, item) => new AwTabContentHandle(item.Id, item.Kind, new Text(item.Title)));
+
+        using var dock = new AwProjectDockController(project, registry);
+        var itemA = new ProjectItem { Id = "a", Kind = ProjectItemKind.Agent, Title = "A" };
+        var itemB = new ProjectItem { Id = "b", Kind = ProjectItemKind.Agent, Title = "B" };
+        var itemC = new ProjectItem { Id = "c", Kind = ProjectItemKind.Agent, Title = "C" };
+
+        dock.OpenItem(itemA, activate: true);
+        dock.OpenItem(itemB, activate: true);
+        dock.OpenItem(itemC, activate: true);
+
+        // MRU becomes [C, A, B]; closing C reveals adjacent tab B inside the group.
+        Assert.True(dock.ActivateTab(itemA.Id));
+        Assert.True(dock.ActivateTab(itemC.Id));
+
+        var emittedActiveIds = new List<string?>();
+        dock.ActivePaneChanged += (_, pane) => emittedActiveIds.Add(pane?.Id);
+
+        Assert.True(await dock.CloseTabAsync(itemC.Id).WaitAsync(TimeSpan.FromSeconds(5), ct));
+        var group = Assert.Single(dock.Workspace.AllGroups());
+        Assert.Equal(itemB.Id, group.ActivePane?.Id);
+        Assert.Equal(itemB.Id, dock.ActivePane?.Id);
+        Assert.Equal(itemB.Id, project.ActiveItemId);
+        Assert.DoesNotContain(itemA.Id, emittedActiveIds);
+
+        // Also guard direct Workspace.ClosePane calls that bypass CloseTabAsync.
+        dock.OpenItem(itemC, activate: true);
+        Assert.True(dock.ActivateTab(itemA.Id));
+        Assert.True(dock.ActivateTab(itemC.Id));
+        emittedActiveIds.Clear();
+
+        Assert.True(dock.Workspace.ClosePane(itemC.Id, force: true));
+        group = Assert.Single(dock.Workspace.AllGroups());
+        Assert.Equal(itemB.Id, group.ActivePane?.Id);
+        Assert.Equal(itemB.Id, dock.ActivePane?.Id);
+        Assert.Equal(itemB.Id, project.ActiveItemId);
+        Assert.DoesNotContain(itemA.Id, emittedActiveIds);
+    }
+
     private sealed class MountCountingProbeComponent(string id) : Component
     {
         public int MountCount { get; private set; }

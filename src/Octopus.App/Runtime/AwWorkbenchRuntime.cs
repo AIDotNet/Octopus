@@ -149,6 +149,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwHeadlessConversationAdapter> _headlessAgentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _mentionPickerAppliedVersions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _deferredAutoConnectItems = new(StringComparer.Ordinal);
     private readonly SshCredentialStore _sshCredentials;
     private AwAcpIdleReaper? _acpIdleReaper;
     private readonly ConcurrentDictionary<string, AwPluginLiveSurface> _pluginSurfaces = new(StringComparer.Ordinal);
@@ -1419,7 +1420,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             surfaceKey,
             panelId,
             isView: false,
-            panelHost,
+            action => action(panelHost),
             () => _disposed || !_explorerPluginPanels.ContainsKey(panelId),
             _ => { });
 
@@ -7523,17 +7524,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             // The dock writes the active item straight into the project, which raises no project event.
             _pluginHost?.TelemetryService.RefreshActiveItem();
-            if (pane is not null)
+            if (ReferenceEquals(ActiveProjectDock, dock))
             {
-                SidebarState.ActiveSessionId = pane.Id;
-                if (_agentSessions.TryGetValue(pane.Id, out var activeController))
+                if (pane is not null)
                 {
-                    RefreshMentionPickerIfStale(activeController);
+                    SidebarState.ActiveSessionId = pane.Id;
+                    if (_agentSessions.TryGetValue(pane.Id, out var activeController))
+                    {
+                        RefreshMentionPickerIfStale(activeController);
+                    }
                 }
-            }
-            else if (ReferenceEquals(ActiveProjectDock, dock))
-            {
-                SidebarState.ActiveSessionId = null;
+                else
+                {
+                    SidebarState.ActiveSessionId = null;
+                }
             }
 
             NotifyStateChanged();
@@ -8386,7 +8390,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _ = HydrateLocalTranscriptInBackgroundAsync(controller, resumeSessionId);
         }
 
-        if (_agentTransportFactory is not null && definition?.SupportsAcp != false)
+        var deferAutoConnect = _deferredAutoConnectItems.Remove(item.Id);
+        if (!deferAutoConnect && _agentTransportFactory is not null && definition?.SupportsAcp != false)
         {
             state.IsConnecting = true;
             state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
@@ -9007,6 +9012,34 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 var viewId = item.ViewId;
                 var displayTitle = viewDesc?.DisplayTitle ?? panelDesc?.DisplayTitle ?? item.DisplayTitle;
+                var hostsLock = new Lock();
+                var panelHosts = new List<WeakReference<AwPluginPanelHost>>();
+
+                void ForEachPanelHost(Action<AwPluginPanelHost> action)
+                {
+                    List<AwPluginPanelHost> live;
+                    lock (hostsLock)
+                    {
+                        live = new List<AwPluginPanelHost>(panelHosts.Count);
+                        for (var i = panelHosts.Count - 1; i >= 0; i--)
+                        {
+                            if (panelHosts[i].TryGetTarget(out var target))
+                            {
+                                live.Add(target);
+                            }
+                            else
+                            {
+                                panelHosts.RemoveAt(i);
+                            }
+                        }
+                    }
+
+                    foreach (var target in live)
+                    {
+                        action(target);
+                    }
+                }
+
                 AwPluginPanelHost CreatePanelHost()
                 {
                     var host = new AwPluginPanelHost
@@ -9017,9 +9050,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     };
                     if (_pluginSurfaces.TryGetValue(item.Id, out var loadedSurface))
                     {
+                        host.OnRefresh = () => _ = loadedSurface.RefreshAsync();
                         loadedSurface.ApplyToPanelHost(host);
                         host.IsLoading = false;
-                        host.OnRefresh = () => _ = loadedSurface.RefreshAsync();
+                    }
+
+                    lock (hostsLock)
+                    {
+                        panelHosts.Add(new WeakReference<AwPluginPanelHost>(host));
                     }
 
                     return host;
@@ -9033,7 +9071,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     item.Id,
                     viewId,
                     isView: viewDesc is not null,
-                    panelHost,
+                    ForEachPanelHost,
                     () => Volatile.Read(ref tabReleased) != 0,
                     handler => surfaceUpdatedHandler = handler);
 
@@ -18364,7 +18402,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string itemId,
         string viewId,
         bool isView,
-        AwPluginPanelHost panelHost,
+        Action<Action<AwPluginPanelHost>> forEachPanelHost,
         Func<bool> isReleased,
         Action<EventHandler> registerUpdateHandler)
     {
@@ -18395,7 +18433,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 RunOnUi(() =>
                 {
-                    surface.ApplyToPanelHost(panelHost);
+                    forEachPanelHost(host => surface.ApplyToPanelHost(host));
                     NotifyStateChanged();
                 });
             }
@@ -18405,9 +18443,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             RunOnUi(() =>
             {
-                surface.ApplyToPanelHost(panelHost);
-                panelHost.IsLoading = false;
-                panelHost.OnRefresh = () => _ = surface.RefreshAsync();
+                forEachPanelHost(host =>
+                {
+                    host.OnRefresh = () => _ = surface.RefreshAsync();
+                    host.IsLoading = false;
+                    surface.ApplyToPanelHost(host);
+                });
                 NotifyStateChanged();
             });
         }
@@ -18420,8 +18461,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             RunOnUi(() =>
             {
-                panelHost.IsLoading = false;
-                panelHost.ErrorMessage = ex.Message;
+                forEachPanelHost(host =>
+                {
+                    host.IsLoading = false;
+                    host.ErrorMessage = ex.Message;
+                    host.NotifyUpdated();
+                });
                 NotifyStateChanged();
             });
         }

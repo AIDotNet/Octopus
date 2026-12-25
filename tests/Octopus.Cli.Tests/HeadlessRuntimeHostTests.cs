@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Activity;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
@@ -577,6 +579,106 @@ public sealed class HeadlessRuntimeHostTests
             var count = Volatile.Read(ref callbacks);
             Assert.InRange(count, 1, 3);
             lock (changedFiles) Assert.Contains("burst.txt", changedFiles);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task HeadlessHostWorkspace_reports_and_broadcasts_desktop_activity_and_project_changes_without_echoing_remote_projects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("octopus-headless-desktop-activity-").FullName;
+        var projectDir = Path.Combine(tempDir, "local-repo");
+        Directory.CreateDirectory(projectDir);
+        try
+        {
+            var services = new ServiceCollection();
+            if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+            else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+            else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+            services.AddOctopusHeadlessRuntime();
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(new FixedAppPaths(tempDir)));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new FileSecretStore(sp.GetRequiredService<IAppPaths>())));
+
+            await using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<ISettingsStore>().Load();
+
+            var workspace = provider.GetRequiredService<HeadlessHostWorkspace>();
+            var projects = provider.GetRequiredService<IProjectService>();
+            var activity = provider.GetRequiredService<IItemActivityService>();
+            await workspace.InitializeAsync(deferAgentScan: true, ct);
+
+            var workspaceChangedCount = 0;
+            var itemUpdates = new ConcurrentQueue<ItemMessage>();
+            workspace.Changed += () => Interlocked.Increment(ref workspaceChangedCount);
+            workspace.ItemChanged += itemUpdates.Enqueue;
+
+            var localProject = projects.AddProject(projectDir, "Local Repo", activate: true);
+            var guiItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "codex",
+                Title = "Desktop GUI",
+                Surface = AgentSurface.Gui,
+            };
+            var terminalItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Terminal,
+                Title = "Desktop Terminal",
+            };
+            projects.AddItem(localProject, guiItem);
+            projects.AddItem(localProject, terminalItem);
+            Assert.True(Volatile.Read(ref workspaceChangedCount) >= 2);
+
+            projects.RenameItem(guiItem.Id, "Renamed Desktop GUI");
+            Assert.Contains(itemUpdates, u => u.Id == guiItem.Id && u.Title == "Renamed Desktop GUI");
+
+            // Desktop GUI & terminal items report activity through IItemActivityService (not headless _conversations/_sessions).
+            activity.ReportStatus(guiItem.Id, ItemActivity.Working);
+            activity.ReportStatus(terminalItem.Id, ItemActivity.Waiting);
+
+            var listed = await workspace.ListItemsAsync(localProject.Id);
+            var listedGui = Assert.Single(listed, i => i.Id == guiItem.Id);
+            var listedTerm = Assert.Single(listed, i => i.Id == terminalItem.Id);
+            Assert.Equal(ItemActivities.Working, listedGui.Activity);
+            Assert.True(listedGui.IsRunning);
+            Assert.Equal(ItemActivities.Waiting, listedTerm.Activity);
+            Assert.True(listedTerm.IsRunning);
+            Assert.Contains(itemUpdates, u => u.Id == guiItem.Id && u.Activity == ItemActivities.Working && u.IsRunning);
+            Assert.Contains(itemUpdates, u => u.Id == terminalItem.Id && u.Activity == ItemActivities.Waiting && u.IsRunning);
+
+            activity.ReportStatus(guiItem.Id, ItemActivity.Error);
+            var afterError = Assert.Single(await workspace.ListItemsAsync(localProject.Id), i => i.Id == guiItem.Id);
+            Assert.Equal(ItemActivities.Error, afterError.Activity);
+            Assert.False(afterError.IsRunning);
+            Assert.Contains(itemUpdates, u => u.Id == guiItem.Id && u.Activity == ItemActivities.Error);
+
+            activity.ResetToIdle(guiItem.Id);
+            var afterIdle = Assert.Single(await workspace.ListItemsAsync(localProject.Id), i => i.Id == guiItem.Id);
+            Assert.Equal(ItemActivities.Idle, afterIdle.Activity);
+            Assert.False(afterIdle.IsRunning);
+            Assert.Contains(itemUpdates, u => u.Id == guiItem.Id && u.Activity == ItemActivities.Idle && !u.IsRunning);
+
+            // Mirrored remote projects and their activity must never echo back to peers.
+            var beforeRemoteWorkspaceChanges = Volatile.Read(ref workspaceChangedCount);
+            while (itemUpdates.TryDequeue(out _)) { }
+            var remoteProject = projects.AddRemoteProject("peer-host-1", "remote-proj-1", "/remote/repo", "Remote Repo");
+            var remoteItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "codex",
+                Title = "Mirrored Session",
+                Surface = AgentSurface.Gui,
+            };
+            projects.AddItem(remoteProject, remoteItem, activate: false);
+            activity.ReportRemote(remoteItem.Id, ItemActivity.Working);
+
+            Assert.Equal(beforeRemoteWorkspaceChanges, Volatile.Read(ref workspaceChangedCount));
+            Assert.DoesNotContain(itemUpdates, u => u.Id == remoteItem.Id);
         }
         finally
         {

@@ -637,6 +637,55 @@
     border-radius: 10px 10px 0 0;
 }
 
+.fl-panel.sheet.task {
+    height: 76%;
+}
+
+.fl-task-strip {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    flex-shrink: 0;
+    padding: 0 12px 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.fl-task-meta {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 180px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.fl-task-branch {
+    max-width: 130px;
+}
+
+.fl-task-strip-actions {
+    flex-shrink: 0;
+}
+
+.fl-tag-prod {
+    flex-shrink: 0;
+    background-color: var(--arc-warning-subtle);
+    color: var(--arc-warning);
+}
+
+.fl-task-session {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .fl-panel-head {
     display: flex;
     flex-direction: row;
@@ -1076,4 +1125,174 @@
     justify-content: center;
     height: 44px;
     color: var(--arc-danger);
+}
+
+/* Interactive canvas zones */
+.fl-zone-head {
+    position: absolute;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 0 8px 0 12px;
+    border-radius: 8px 8px 0 0;
+    cursor: grab;
+}
+
+.fl-zone-head.collapsed {
+    border-radius: 8px;
+}
+
+.fl-zone-head.locked {
+    cursor: pointer;
+}
+
+.fl-zone-head:hover .fl-zone-tools,
+.fl-zone-head.selected .fl-zone-tools,
+.fl-zone-head.collapsed .fl-zone-tools {
+    opacity: 1;
+}
+
+.fl-zone-icon,
+.fl-zone-badge-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--arc-text-secondary);
+}
+
+.fl-zone-rule {
+    max-width: 140px;
+}
+
+.fl-zone-tools {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    opacity: 0.45;
+}
+
+.octo-fleet .fl-zone-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+}
+
+.octo-fleet .fl-zone-tool:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.fl-zone-resize {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border-right: 2px solid var(--arc-border-strong);
+    border-bottom: 2px solid var(--arc-border-strong);
+    border-radius: 0 0 4px 0;
+    opacity: 0.45;
+    cursor: nwse-resize;
+}
+
+.fl-zone-resize:hover {
+    border-color: var(--fl-run);
+    opacity: 1;
+}
+
+.fl-zone-pill {
+    padding: 0 5px;
+    border: 1px solid var(--arc-border-strong);
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+}
+
+/* Zone manager and editor panels */
+.octo-fleet .fl-pill-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--arc-border);
+    border-radius: 12px;
+    background-color: var(--arc-surface);
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.octo-fleet .fl-pill-btn:hover {
+    border-color: var(--fl-run);
+    color: var(--arc-foreground);
+}
+
+.octo-fleet .fl-icon-pick {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 5px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-fleet .fl-icon-pick:hover {
+    border-color: var(--arc-border-strong);
+    color: var(--arc-foreground);
+}
+
+.octo-fleet .fl-icon-pick.on {
+    border-color: var(--fl-run);
+    background-color: var(--arc-surface-muted);
+    color: var(--fl-run);
+}
+
+.fl-zone-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 6px 6px 8px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 6px;
+    background-color: var(--arc-surface);
+}
+
+.fl-zone-item:hover {
+    border-color: var(--arc-border-strong);
+}
+
+.fl-zone-item.hidden-zone {
+    opacity: 0.55;
+}
+
+.fl-zone-item-main {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+}
+
+.fl-zone-swatch {
+    width: 4px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 2px;
 }

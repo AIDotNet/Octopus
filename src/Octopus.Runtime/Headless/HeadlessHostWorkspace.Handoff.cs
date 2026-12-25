@@ -1,4 +1,5 @@
 using Octopus.App.Activity;
+using Octopus.Core.Projects;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 
@@ -47,9 +48,46 @@ public sealed partial class HeadlessHostWorkspace
         foreach (var watcher in LeftBehind(itemId)) watcher.Resync();
     }
 
-    // The end of a desktop turn, not its start: while it runs the desktop does not give the session up.
+    // Propagate desktop-originated activity changes (GUI & terminal sessions, plus bot chats) to connected remote
+    // clients, and resync left-behind watchers when a desktop turn finishes.
     private void OnDesktopActivityChanged(object? sender, string itemId)
     {
+        ItemMessage? message = null;
+        var isBotChat = false;
+        lock (_projectsGate)
+        {
+            var foundInProjects = false;
+            foreach (var candidate in ActiveProjectsLocked())
+            {
+                var found = candidate.Items.FirstOrDefault(i => i.Id == itemId);
+                if (found is null) continue;
+                foundInProjects = true;
+                // Only local projects are exported by HeadlessHostWorkspace; mirrored remote/SSH project activity
+                // must not be echoed back to peers (which causes bidirectional Working <-> Idle oscillation loops).
+                if (ProjectLocation.IsOnThisComputer(candidate) && IsSessionItem(found))
+                {
+                    message = ToItemMessage(candidate, found);
+                }
+                break;
+            }
+
+            if (!foundInProjects && TryFindBotItem(itemId, out var backing, out var botItem) && IsSessionItem(botItem))
+            {
+                message = ToItemMessage(backing, botItem);
+                isBotChat = true;
+            }
+        }
+
+        if (message is not null)
+        {
+            ItemChanged?.Invoke(message);
+            if (isBotChat)
+            {
+                BotsChanged?.Invoke();
+                Changed?.Invoke();
+            }
+        }
+
         var watchers = LeftBehind(itemId);
         if (watchers.Count == 0) return;
         var busy = _activity?.Of(itemId) is ItemActivity.Working or ItemActivity.Waiting;

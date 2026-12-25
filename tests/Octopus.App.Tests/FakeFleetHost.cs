@@ -75,6 +75,10 @@ internal sealed class FakeFleetHost : IFleetHost
 
     public string? Output { get; set; } = "All **tests** pass.";
 
+    public Func<FleetTask, FleetTaskSessionHandle?>? TaskSessionViewFactory { get; set; }
+
+    public FleetTaskSessionHandle? OpenTaskSessionView(FleetTask task) => TaskSessionViewFactory?.Invoke(task);
+
     public Task<string?> ReadOutputAsync(FleetTask task, CancellationToken cancellationToken) => System.Threading.Tasks.Task.FromResult(Output);
 
     public Task<string?> SendFollowUpAsync(FleetTask task, string text) => Done($"tell {task.Id} {text}");

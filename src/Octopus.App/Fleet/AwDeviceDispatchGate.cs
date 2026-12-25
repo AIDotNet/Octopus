@@ -89,7 +89,9 @@ public sealed class AwDeviceDispatchGate(AwDialogCoordinator dialogs, IUiDispatc
         await dialogs.ConfirmAsync(
             AppLangResources.Format(
                 request.IsFollowUp ? AppLangResourceKind.FleetGateFollowUpTitle : AppLangResourceKind.FleetGateTitle, request.DeviceName),
-            AppLangResources.Format(AppLangResourceKind.FleetGateBody, request.CallerTitle, request.Text),
+            request.ZoneName is { Length: > 0 } zoneName
+                ? AppLangResources.Format(AppLangResourceKind.FleetGateBodyZone, request.CallerTitle, zoneName, request.Text)
+                : AppLangResources.Format(AppLangResourceKind.FleetGateBody, request.CallerTitle, request.Text),
             AppLangResources.Get(AppLangResourceKind.FleetGateConfirm),
             isDanger: true,
             cancellationToken).ConfigureAwait(false);

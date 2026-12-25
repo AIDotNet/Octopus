@@ -262,6 +262,38 @@ public sealed class CollabDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Custom_zone_policies_enforce_readonly_disallow_agents_and_pause()
+    {
+        AllowDevice();
+        var deviceKey = DeviceKeys.Remote(HostId);
+
+        // Read-only zone forces Plan permission even when caller requests full.
+        _settings.Update(s =>
+        {
+            var ro = FleetZoneConfig.CreatePreset("zone-ro", "Staging RO", FleetZonePreset.ReadOnly);
+            s.Fleet.EnsureMutableZones().Add(ro);
+            s.Fleet.For(deviceKey).Zone = ro.Id;
+        });
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Inspect", ["device"] = HostId, ["permission"] = PermissionModes.Full });
+        Assert.Equal(PermissionModes.Plan, Assert.Single(_devices.Connection.Created).Permission);
+
+        // Disallowing agent delegation blocks delegate_task immediately.
+        _settings.Update(s => s.Fleet.FindZone("zone-ro")!.AllowAgentDelegate = false);
+        var blocked = await CallAsync("delegate_task", new() { ["prompt"] = "Again", ["device"] = HostId }, expectError: true);
+        Assert.Contains("does not allow agent delegation", Text(blocked, "error"), StringComparison.Ordinal);
+
+        // Paused maintenance zone blocks delegate_task with pause message.
+        _settings.Update(s =>
+        {
+            var z = s.Fleet.FindZone("zone-ro")!;
+            z.AllowAgentDelegate = true;
+            z.DispatchPaused = true;
+        });
+        var paused = await CallAsync("delegate_task", new() { ["prompt"] = "Again", ["device"] = HostId }, expectError: true);
+        Assert.Contains("paused", Text(paused, "error"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Fleet_asset_check_returns_the_mistakes_or_a_picture()
     {
         var folder = Directory.CreateDirectory(Path.Combine(_paths.Root, "my-mini")).FullName;

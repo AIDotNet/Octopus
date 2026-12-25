@@ -159,6 +159,295 @@ public sealed class PluginUiParityTests
         Assert.Equal(["button"], fired);
     }
 
+    [Fact]
+    public void Plugin_arc_charts_fill_card_width_render_sparklines_and_update_live_in_panel_host()
+    {
+        using var session = AwTestApp.Fresh();
+        AwShellStyles.EnsureRegistered();
+        session.ThemeService.SetTheme("dark");
+
+        var mode = "stacked";
+        var metric = "cost";
+        var events = new List<(string Handler, string Args)>();
+
+        JsonNode BuildTree()
+        {
+            var chartType = mode == "line" ? "LineChart" : "BarChart";
+            var heading = metric == "cost" ? "Cost per day (USD, API est.)" : "Tokens per day";
+            var unit = metric == "cost" ? "USD" : "";
+            return JsonNode.Parse($$"""
+            {
+              "t": "Column",
+              "p": { "gap": 3, "padding": 4 },
+              "c": [
+                {
+                  "t": "Grid",
+                  "p": { "columns": 4, "gap": 3 },
+                  "c": [
+                    {
+                      "t": "Card",
+                      "p": {},
+                      "c": [
+                        { "t": "Stat", "p": { "label": "7-day cost", "value": "$4,182.73" } },
+                        { "t": "Sparkline", "p": { "values": [1104.26, 200.5, 934.52, 813.07, 426.68, 696.62, 567.79], "unit": "USD", "area": true, "height": 28, "interactive": false, "level": "accent" } }
+                      ]
+                    },
+                    {
+                      "t": "Card",
+                      "p": {},
+                      "c": [
+                        { "t": "Stat", "p": { "label": "Per active day", "value": "$597.53" } },
+                        { "t": "Sparkline", "p": { "values": [1104.26, 200.5, 934.52, 813.07, 426.68, 696.62, 567.79], "threshold": 597.53, "unit": "USD", "area": false, "height": 28, "interactive": false, "level": "default" } }
+                      ]
+                    },
+                    {
+                      "t": "Card",
+                      "p": {},
+                      "c": [
+                        { "t": "Stat", "p": { "label": "Today", "value": "$567.79" } },
+                        { "t": "Sparkline", "p": { "values": [1104.26, 200.5, 934.52, 813.07, 426.68, 696.62, 567.79], "unit": "USD", "area": true, "height": 28, "interactive": false, "level": "warning" } }
+                      ]
+                    },
+                    {
+                      "t": "Card",
+                      "p": {},
+                      "c": [
+                        { "t": "Stat", "p": { "label": "7-day tokens", "value": "11.24B" } },
+                        { "t": "Sparkline", "p": { "values": [2400000000, 900000000, 1800000000, 2100000000, 1300000000, 1600000000, 1140000000], "unit": "tok", "area": true, "height": 28, "interactive": false, "level": "success" } }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Card",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Row",
+                      "p": { "justify": "between", "align": "center", "gap": 2, "wrap": true },
+                      "c": [
+                        { "t": "Text", "p": { "value": "{{heading}}", "variant": "heading", "grow": 1 } },
+                        {
+                          "t": "Row",
+                          "p": { "gap": 2, "align": "center" },
+                          "c": [
+                            {
+                              "t": "Segmented",
+                              "p": {
+                                "value": "{{mode}}",
+                                "options": [
+                                  { "value": "stacked", "label": "Stacked" },
+                                  { "value": "grouped", "label": "Grouped" },
+                                  { "value": "line", "label": "Line" }
+                                ],
+                                "onChange": { "$h": "mode" }
+                              }
+                            },
+                            {
+                              "t": "Segmented",
+                              "p": {
+                                "value": "{{metric}}",
+                                "options": [
+                                  { "value": "cost", "label": "Cost" },
+                                  { "value": "tokens", "label": "Token" }
+                                ],
+                                "onChange": { "$h": "metric" }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "{{chartType}}",
+                      "k": "{{metric}}:{{mode}}:agent",
+                      "p": {
+                        "categories": ["12-19", "12-20", "12-21", "12-22", "12-23", "12-24", "12-25"],
+                        "series": [
+                          { "name": "Claude", "color": "#D97706", "values": [647.88, 128.4, 34.72, 302.69, 324.27, 626.15, 301.76] },
+                          { "name": "Antigravity", "color": "#3B82F6", "values": [456.38, 72.1, 899.8, 510.38, 102.41, 70.47, 266.03] },
+                          { "name": "Devin", "color": "#8B5CF6", "values": [0, 0, 0, 0, 0, 0, 0] }
+                        ],
+                        "mode": "{{(mode == "grouped" ? "grouped" : "stacked")}}",
+                        "plotHeight": 224,
+                        "label": "{{(metric == "cost" ? "USD" : "tokens")}}",
+                        "unit": "{{unit}}",
+                        "averageLabel": "Daily average",
+                        "valueLabel": "That day",
+                        "totalLabel": "Total",
+                        "showAverage": true,
+                        "area": true,
+                        "compact": true,
+                        "showLegend": true,
+                        "period": "2026-12-19 – 2026-12-25"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """)!;
+        }
+
+        AwPluginPanelHost? panelHost = null;
+        var sink = new CallbackSink((handler, args) =>
+        {
+            events.Add((handler, args.ToJsonString()));
+            var argVal = args.Count > 0 ? args[0]?.GetValue<string>() : null;
+            if (handler == "mode" && argVal is not null)
+            {
+                mode = argVal;
+            }
+            else if (handler == "metric" && argVal is not null)
+            {
+                metric = argVal;
+            }
+
+            if (panelHost is not null)
+            {
+                panelHost.Tree = BuildTree();
+                panelHost.NotifyUpdated();
+            }
+        });
+
+        panelHost = new AwPluginPanelHost
+        {
+            PanelId = "octopus.agent-usage.history",
+            Title = "用量历史",
+            Tree = BuildTree(),
+            EventSink = sink,
+        };
+
+        using var mounted = session.MountNode(panelHost, new Size(1024, 760));
+        session.PumpFrames(4);
+
+        var root = mounted.Root.RootElement;
+        var barHost = FindByAttribute(root, "data-plugin-type", "BarChart");
+        Assert.NotNull(barHost);
+        var barRect = barHost!.GetBoundingRect();
+        Assert.True(barRect.Width > 800f, $"BarChart must fill the card width responsively, got {barRect.Width}.");
+
+        var text = CollectText(root);
+        Assert.Contains("2026-12-19 – 2026-12-25", text, StringComparison.Ordinal);
+        Assert.Contains("Claude", text, StringComparison.Ordinal);
+        Assert.Contains("Antigravity", text, StringComparison.Ordinal);
+
+        var sparklines = FindAll(root, "data-plugin-type", "Sparkline");
+        Assert.Equal(4, sparklines.Count);
+        foreach (var sp in sparklines)
+        {
+            var rect = sp.GetBoundingRect();
+            Assert.True(rect.Width > 120f, $"Sparkline must fill its KPI card, got width={rect.Width}.");
+            Assert.True(rect.Height >= 24f, $"Sparkline must keep its requested height, got height={rect.Height}.");
+        }
+
+        Assert.True(CountDistinctColorsInRect(mounted, sparklines[0].GetBoundingRect()) >= 3, "Sparkline must paint visible pixels at height=28.");
+
+        // Click "Grouped" on the SegmentedControl and verify the mounted AwPluginPanelHost live-updates.
+        var groupedButton = FindByText(root, "Grouped");
+        Assert.NotNull(groupedButton);
+        Click(mounted, groupedButton!);
+        session.PumpFrames(4);
+        Assert.Contains(events, e => e.Handler == "mode" && e.Args.Contains("grouped", StringComparison.Ordinal));
+        Assert.Equal("grouped", mode);
+
+        // Click "Line" and verify AwPluginPanelHost replaces BarChart with full-width LineChart live.
+        var lineButton = FindByText(mounted.Root.RootElement, "Line");
+        Assert.NotNull(lineButton);
+        Click(mounted, lineButton!);
+        session.PumpFrames(4);
+        Assert.Equal("line", mode);
+        var lineHost = FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "LineChart");
+        Assert.NotNull(lineHost);
+        Assert.Null(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "BarChart"));
+        Assert.True(lineHost!.GetBoundingRect().Width > 800f, $"LineChart must fill the card width, got {lineHost.GetBoundingRect().Width}.");
+
+        // Click "Token" and verify metric switches live.
+        var tokenButton = FindByText(mounted.Root.RootElement, "Token");
+        Assert.NotNull(tokenButton);
+        Click(mounted, tokenButton!);
+        Assert.Equal("tokens", metric);
+        Assert.Contains("Tokens per day", CollectText(mounted.Root.RootElement), StringComparison.Ordinal);
+    }
+
+    private static int CountDistinctColorsInRect(AwMountedNodeHandle handle, Rect rect)
+    {
+        var frame = handle.Window.Framebuffer ?? throw new InvalidOperationException("No frame was presented.");
+        var scale = (float)handle.Window.RenderScale;
+        var seen = new HashSet<uint>();
+        var x0 = Math.Max(0, (int)(rect.X * scale));
+        var y0 = Math.Max(0, (int)(rect.Y * scale));
+        var x1 = Math.Min(frame.Width, (int)((rect.X + rect.Width) * scale));
+        var y1 = Math.Min(frame.Height, (int)((rect.Y + rect.Height) * scale));
+        for (var y = y0; y < y1; y++)
+        {
+            for (var x = x0; x < x1; x++)
+            {
+                var c = frame.GetPixel(x, y);
+                var packed = ((uint)(c.R * 255f) << 16) | ((uint)(c.G * 255f) << 8) | (uint)(c.B * 255f);
+                seen.Add(packed);
+            }
+        }
+
+        return seen.Count;
+    }
+
+    private static string CollectText(Element root)
+    {
+        var sb = new System.Text.StringBuilder();
+        Walk(root);
+        return sb.ToString();
+
+        void Walk(Element el)
+        {
+            if (el is TextElement te && !string.IsNullOrEmpty(te.Content))
+            {
+                sb.Append(te.Content).Append(' ');
+            }
+            else if (el.Children.Count == 0 && !string.IsNullOrEmpty(el.TextContent))
+            {
+                sb.Append(el.TextContent).Append(' ');
+            }
+
+            foreach (var child in el.Children)
+            {
+                Walk(child);
+            }
+        }
+    }
+
+    private static Element? FindByText(Element root, string text)
+    {
+        if (root is TextElement te && string.Equals(te.Content?.Trim(), text, StringComparison.Ordinal))
+        {
+            return root.Parent ?? root;
+        }
+
+        if (root.Children.Count == 0 && string.Equals(root.TextContent?.Trim(), text, StringComparison.Ordinal))
+        {
+            return root.Parent ?? root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByText(child, text) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class CallbackSink(Action<string, JsonArray> onFire) : IAwPluginUiEventSink
+    {
+        public void Fire(string handlerId, JsonArray args) => onFire(handlerId, args);
+
+        public void ExecuteCommand(string commandId, JsonArray args) => onFire(commandId, args);
+
+        public Task<string?> PickPathAsync(bool folder, string? title) => Task.FromResult<string?>(null);
+    }
+
     /// <summary>The overlays run on the window's clock, which follows real time; stay on this thread, as the headless dispatcher does.</summary>
     private static void LetTimePass(AwTestSession session)
     {

@@ -36,6 +36,7 @@ public sealed class AwProjectDockController : IDisposable
     private readonly Dictionary<string, Task> _pendingCloseReleases = new(StringComparer.Ordinal);
     private readonly bool _hideSessionTabsOnClose;
     private bool _isProjectVisible = true;
+    private DockGroup? _closingActivePaneGroup;
     private int _batchDepth;
     private bool _pendingChanged;
     private bool _pendingPersistLayout;
@@ -601,6 +602,8 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         Task? releaseTask = null;
+        var previousClosingGroup = _closingActivePaneGroup;
+        _closingActivePaneGroup = ReferenceEquals(Workspace.ActivePane, pane) ? pane.Group : null;
         try
         {
             bool closed;
@@ -620,6 +623,7 @@ public sealed class AwProjectDockController : IDisposable
         }
         finally
         {
+            _closingActivePaneGroup = previousClosingGroup;
             _forcedRemoveClose.Remove(itemId);
             _awaitingCloseReleases.Remove(itemId);
             if (releaseTask is null)
@@ -987,6 +991,17 @@ public sealed class AwProjectDockController : IDisposable
 
         if (e.Pane is { } pane)
         {
+            // DockWorkspace.ClosePane moves Workspace.ActivePane to the MRU/first pane without activating it
+            // inside its group, so wait for OnWorkspacePaneClosed to align with the tab actually shown.
+            if ((pane.Group?.ActivePane is { } groupFront && !ReferenceEquals(groupFront, pane))
+                || (_closingActivePaneGroup?.ActivePane is { } closingFront
+                    && !ReferenceEquals(closingFront, pane)
+                    && _panes.ContainsKey(closingFront.Id)))
+            {
+                _lastActivePaneEventId = null;
+                return;
+            }
+
             _lastActivePaneEventId = pane.Id;
             _project.ActiveItemId = pane.Id;
             var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal));
@@ -1064,6 +1079,21 @@ public sealed class AwProjectDockController : IDisposable
         _deferredPaneIds.Remove(id);
         var wasDetachedWindow = _detachedPlaceholders.Remove(id);
         WarmDocking.Release(id);
+
+        // Keep Workspace.ActivePane aligned with the tab actually displayed (group.ActivePane) after ClosePane.
+        var visibleActive = _closingActivePaneGroup?.ActivePane is { } closedGroupFront
+            && !string.Equals(closedGroupFront.Id, id, StringComparison.Ordinal)
+            && _panes.ContainsKey(closedGroupFront.Id)
+            ? closedGroupFront
+            : Workspace.ActivePane is { Group.ActivePane: { } groupFront } wsActive
+                && !ReferenceEquals(groupFront, wsActive)
+                && _panes.ContainsKey(groupFront.Id)
+                ? groupFront
+                : null;
+        if (visibleActive is not null && !ReferenceEquals(Workspace.ActivePane, visibleActive))
+        {
+            Workspace.ActivatePane(visibleActive);
+        }
 
         if (!forceRemove && HidesOnClose(id))
         {

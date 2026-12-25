@@ -11,6 +11,18 @@ public sealed class PromptTocTests
     private const int PromptCount = 20;
 
     [Fact]
+    public void Floating_nav_buttons_are_not_rendered()
+    {
+        using var session = AwTestApp.Fresh();
+        using var handle = Mount(session, CreateConversation(session));
+
+        Assert.Empty(All(handle, "prompt-toc-float"));
+        Assert.Empty(All(handle, "prompt-toc-prev"));
+        Assert.Empty(All(handle, "prompt-toc-next"));
+        Assert.Empty(All(handle, "prompt-toc-toggle"));
+    }
+
+    [Fact]
     public void Clicking_an_entry_scrolls_to_the_prompt_and_moves_the_highlight()
     {
         using var session = AwTestApp.Fresh();
@@ -192,9 +204,13 @@ public sealed class PromptTocTests
 
     private static void OpenToc(AwMountedNodeHandle handle)
     {
-        // The buttons are centred with translateY(-50%), which GetBoundingRect does not include.
-        var shift = Assert.Single(All(handle, "prompt-toc-float")).GetBoundingRect().Height * -0.5f;
-        Click(handle, Assert.Single(All(handle, "prompt-toc-toggle")), shift);
+        var sink = Find(
+            handle.Root.RootElement,
+            static e => string.Equals(e.GetAttribute("class"), "aw-prompt-toc-focus-sink", StringComparison.Ordinal));
+        Assert.NotNull(sink);
+        Assert.True(sink!.Focus());
+        var modifiers = Shortcuts.UseMacConventions ? KeyModifiers.Alt | KeyModifiers.Meta : KeyModifiers.Alt;
+        handle.Window.TypeKey(PhysicalKey.KeyO, modifiers);
         handle.Session.PumpFrames(6);
         Assert.Single(All(handle, "prompt-toc-panel"));
     }

@@ -1,0 +1,348 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@using Octopus.Core.Agents
+@using Octopus.Core.Fleet
+@if (State!.FindZone(ZoneId) is { } zone)
+{
+    var devices = State.DevicesInZone(ZoneId);
+    <AwFleetPanelHead State="@State" Title="@FleetText.ZoneName(zone)" Subtitle="@FleetText.ZoneShortRule(zone)" Revision="@Revision"
+                      Leading="@(new Icon { Document = FleetText.ZoneIcon(zone), Size = "16px" })" />
+    <div class="fl-tabs" role="tablist">
+        <div tabindex="0" class="@Cx("fl-tab", ("on", Tab == FleetZoneTab.Settings))" role="tab" aria-selected="@(Tab == FleetZoneTab.Settings ? "true" : "false")" data-tab="Settings" @onclick="@(() => State.OpenZone(ZoneId, FleetZoneTab.Settings))">
+            <text>@FleetText.T(K.FleetZoneTabSettings)</text>
+        </div>
+        <div tabindex="0" class="@Cx("fl-tab", ("on", Tab == FleetZoneTab.Devices))" role="tab" aria-selected="@(Tab == FleetZoneTab.Devices ? "true" : "false")" data-tab="Devices" @onclick="@(() => State.OpenZone(ZoneId, FleetZoneTab.Devices))">
+            <text>@FleetText.T(K.FleetZoneTabDevices)</text>
+            @if (devices.Count > 0)
+            {
+                <text class="fl-dim">@devices.Count</text>
+            }
+        </div>
+    </div>
+    <div class="fl-panel-body" @key="@Tab" data-slot="fleet-zone-panel" data-zone="@ZoneId" data-tab="@Tab">
+        @if (Tab == FleetZoneTab.Settings)
+        {
+            <text class="fl-heading">@FleetText.T(K.FleetZonePresets)</text>
+            <div class="fl-row fl-wrap">
+                @foreach (var preset in FleetZonePreset.All)
+                {
+                    <div @key="@preset" role="button" tabindex="0" class="fl-pill-btn" data-action="@($"fleet-zone-preset-{preset}")" @onclick="@(() => State.ApplyZonePreset(ZoneId, preset))">
+                        <text>@FleetText.PresetName(preset)</text>
+                    </div>
+                }
+            </div>
+
+            <text class="fl-heading">@FleetText.T(K.FleetZoneAppearance)</text>
+            <div class="fl-form">
+                <text class="fl-dim">@FleetText.T(K.FleetZoneNameLabel)</text>
+                <input class="fl-input" value="@(_name ?? FleetText.ZoneName(zone))" aria-label="@FleetText.T(K.FleetZoneNameLabel)" data-slot="fleet-zone-name-input"
+                       @oninput="@(e => { _name = e.Value; Invalidate(); })" @onblur="@(_ => CommitName(zone))" @onkeydown="@(e => { if (e.Key == "Enter") CommitName(zone); })" />
+                <text class="fl-dim">@FleetText.T(K.FleetZoneDescLabel)</text>
+                <input class="fl-input" value="@(_desc ?? zone.Description ?? "")" placeholder="@FleetText.T(K.FleetZoneDescPlaceholder)" aria-label="@FleetText.T(K.FleetZoneDescLabel)" data-slot="fleet-zone-desc-input"
+                       @oninput="@(e => { _desc = e.Value; Invalidate(); })" @onblur="@(_ => CommitDesc())" @onkeydown="@(e => { if (e.Key == "Enter") CommitDesc(); })" />
+                <text class="fl-dim">@FleetText.T(K.FleetZoneBorderLabel)</text>
+                <div class="fl-seg" role="group" aria-label="@FleetText.T(K.FleetZoneBorderLabel)">
+                    <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", zone.Border == FleetZoneBorder.Solid))" data-action="fleet-zone-border-solid" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Border = FleetZoneBorder.Solid))">@FleetText.T(K.FleetZoneBorderSolid)</div>
+                    <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", zone.Border == FleetZoneBorder.Dashed))" data-action="fleet-zone-border-dashed" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Border = FleetZoneBorder.Dashed))">@FleetText.T(K.FleetZoneBorderDashed)</div>
+                    <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", zone.Border == FleetZoneBorder.Hazard))" data-action="fleet-zone-border-hazard" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Border = FleetZoneBorder.Hazard))">@FleetText.T(K.FleetZoneBorderHazard)</div>
+                </div>
+            </div>
+
+            <div class="fl-slot">
+                <text class="fl-slot-name">@FleetText.T(K.FleetZoneColorLabel)</text>
+                <div role="button" tabindex="0" class="@Cx("fl-swatch-default", ("on", zone.Color is null))" @onclick="@(() => SetColor(null))">@FleetText.T(K.FleetColorDefault)</div>
+                @foreach (var swatch in FleetZoneColors.Swatches)
+                {
+                    <div @key="@swatch" role="button" tabindex="0" class="@Cx("fl-swatch", ("on", string.Equals(zone.Color, swatch, StringComparison.OrdinalIgnoreCase)))" style="@($"background-color: {swatch};")" @onclick="@(() => SetColor(swatch))"></div>
+                }
+                <input class="fl-hex" value="@(_hex ?? zone.Color ?? "")" placeholder="#rrggbb" aria-label="@FleetText.T(K.FleetColorOwn)"
+                       @oninput="@(e => OnHex(e.Value))" @onblur="@(_ => { _hex = null; Invalidate(); })" />
+            </div>
+
+            <div class="fl-row fl-wrap">
+                @foreach (var iconKey in FleetZoneIcons.All)
+                {
+                    if (FleetText.ZoneIconByKey(iconKey) is { } doc)
+                    {
+                        <div @key="@iconKey" role="button" tabindex="0" class="@Cx("fl-icon-pick", ("on", zone.Icon == iconKey))" data-action="@($"fleet-zone-icon-{iconKey}")" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Icon = z.Icon == iconKey ? null : iconKey))">
+                            <Icon Document="@doc" Size="13px" />
+                        </div>
+                    }
+                }
+            </div>
+
+            <text class="fl-heading">@FleetText.T(K.FleetRules)</text>
+            <div class="fl-form">
+                <text class="fl-dim">@FleetText.T(K.FleetPermission)</text>
+                <AwA.Arc.Select Value="@(zone.PermissionOverride ?? "")" ValueChanged="@(v => State.UpdateZone(ZoneId, z => z.PermissionOverride = string.IsNullOrEmpty(v) ? null : v))" Options="@FleetText.ZonePermissionOverrides()" Size="ControlSize.Small" />
+                <text class="fl-dim">@FleetText.T(K.FleetZoneDefaultAgent)</text>
+                <AwA.Arc.Select Value="@(zone.DefaultAgentId ?? "")" ValueChanged="@(v => State.UpdateZone(ZoneId, z => z.DefaultAgentId = string.IsNullOrEmpty(v) ? null : v))" Options="@AvailableAgents()" Size="ControlSize.Small" />
+            </div>
+
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneRuleConfirm)</text>
+                <AwA.Arc.Switch Checked="@zone.RequireConfirmation" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.RequireConfirmation = v))" />
+            </div>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneRuleAllowAgents)</text>
+                <AwA.Arc.Switch Checked="@zone.AllowAgentDelegate" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.AllowAgentDelegate = v))" />
+            </div>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneRuleExcludeRec)</text>
+                <AwA.Arc.Switch Checked="@zone.ExcludeFromRecommendation" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.ExcludeFromRecommendation = v))" />
+            </div>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneRulePaused)</text>
+                <AwA.Arc.Switch Checked="@zone.DispatchPaused" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.DispatchPaused = v))" />
+            </div>
+
+            <text class="fl-heading">@FleetText.T(K.FleetZoneLayoutHeading)</text>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneAutoArrange)</text>
+                <AwA.Arc.Switch Checked="@zone.AutoArrange" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.AutoArrange = v))" />
+            </div>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneLock)</text>
+                <AwA.Arc.Switch Checked="@zone.IsLocked" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.IsLocked = v))" />
+            </div>
+            <div class="fl-row">
+                <text class="fl-grow">@FleetText.T(K.FleetZoneCollapse)</text>
+                <AwA.Arc.Switch Checked="@zone.IsCollapsed" CheckedChanged="@(v => State.UpdateZone(ZoneId, z => z.IsCollapsed = v))" />
+            </div>
+
+            <div class="fl-row fl-actions">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-cols-1" OnClick="@(_ => SetColumns(1))">@FleetText.T(K.FleetZoneCols1)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-cols-2" OnClick="@(_ => SetColumns(2))">@FleetText.T(K.FleetZoneCols2)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-tidy" OnClick="@(_ => State.TidyZone(ZoneId))">@FleetText.T(K.FleetZoneTidy)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-fit" OnClick="@(_ => State.FitZoneSize(ZoneId))">@FleetText.T(K.FleetZoneFitSize)</AwA.Arc.Button>
+            </div>
+            <div class="fl-row fl-actions">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-duplicate" OnClick="@(e => _ = State.DuplicateZone(ZoneId))">@FleetText.T(K.FleetZoneDuplicate)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zone-hide" OnClick="@(_ => State.ToggleZoneHidden(ZoneId))">@FleetText.T(zone.IsHidden ? K.FleetZoneShow : K.FleetZoneHide)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" data-action="fleet-zone-delete" OnClick="@(_ => State.DeleteZone(ZoneId))">@FleetText.T(K.FleetZoneDelete)</AwA.Arc.Button>
+            </div>
+        }
+        else
+        {
+            var offline = devices.Count(static d => d.HostId is not null && d.Status == Sidebar.AwDeviceConnectionStatus.Offline);
+            var agentTargets = devices.Where(static d => d is { IsOnline: true, IsSsh: false, Agents.Count: > 0 }).ToList();
+            var sshTargets = devices.Where(static d => d is { IsOnline: true, IsSsh: true }).ToList();
+
+            <text class="fl-heading">@FleetText.T(K.FleetZoneMembersHeading)</text>
+            <div class="fl-list">
+                @foreach (var device in State.Snapshot.Devices)
+                {
+                    var isMember = string.Equals(State.ZoneIdOf(device.Key), ZoneId, StringComparison.Ordinal);
+                    <div @key="@device.Key" role="button" tabindex="0" class="@Cx("fl-choice", ("on", isMember))" data-slot="fleet-zone-member" data-device="@device.Key" @onclick="@(() => State.SetDeviceZone(device.Key, isMember ? null : ZoneId))">
+                        <div class="@Cx("fl-dot", ("on", device.IsOnline), ("square", device.IsSsh))"></div>
+                        <text class="fl-ellipsis fl-grow">@State.NameOf(device.Key)</text>
+                        @if (isMember)
+                        {
+                            <Icon Document="@ArcIcons.Check" Size="12px" />
+                        }
+                        else if (State.ZoneIdOf(device.Key) is { } otherId)
+                        {
+                            <text class="fl-dim">@State.ZoneNameOf(otherId)</text>
+                        }
+                    </div>
+                }
+            </div>
+
+            <text class="fl-heading">@FleetText.T(K.FleetZoneBatchActions)</text>
+            <div class="fl-row fl-actions">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(offline == 0)" data-action="fleet-zone-batch-reconnect" OnClick="@(e => _ = State.ReconnectZoneAsync(ZoneId))">@FleetText.F(K.FleetZoneBatchReconnect, offline)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(devices.All(static d => d.HostId is null))" data-action="fleet-zone-batch-allow" OnClick="@(_ => State.SetZoneDevicesAllowed(ZoneId, true))">@FleetText.T(K.FleetZoneBatchAllowBtn)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(devices.All(static d => d.HostId is null))" data-action="fleet-zone-batch-disallow" OnClick="@(_ => State.SetZoneDevicesAllowed(ZoneId, false))">@FleetText.T(K.FleetZoneBatchDisallowBtn)</AwA.Arc.Button>
+            </div>
+
+            @if (zone.DispatchPaused)
+            {
+                <div class="fl-hazard" data-slot="fleet-zone-paused-banner">
+                    <Icon Document="@ArcIcons.Pause" Size="13px" />
+                    <text>@FleetText.T(K.FleetReasonZonePaused)</text>
+                </div>
+            }
+            else
+            {
+                @if (agentTargets.Count > 0)
+                {
+                    <text class="fl-heading">@FleetText.F(K.FleetZoneBatchDispatchHeading, agentTargets.Count)</text>
+                    <textarea class="fl-textarea fl-follow-up" data-slot="fleet-zone-batch-text" value="@_batchText" placeholder="@FleetText.T(K.FleetDispatchPlaceholder)" @oninput="@(e => { _batchText = e.Value ?? ""; Invalidate(); })" />
+                    <div class="fl-form">
+                        <text class="fl-dim">@FleetText.T(K.FleetFactProject)</text>
+                        <AwA.Arc.Select Value="@(BatchProject ?? "")" ValueChanged="@(v => { _batchProject = v; Invalidate(); })" Options="@BatchProjects(agentTargets)" Size="ControlSize.Small" />
+                        <text class="fl-dim">@FleetText.T(K.FleetAgent)</text>
+                        <AwA.Arc.Select Value="@_batchAgent" ValueChanged="@(v => { _batchAgent = v; Invalidate(); })" Options="@BatchAgents(agentTargets)" Size="ControlSize.Small" />
+                    </div>
+                    <div class="fl-row fl-actions">
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isBatchSending" Disabled="@(_isBatchSending || string.IsNullOrWhiteSpace(_batchText) || BatchProject is null)" data-action="fleet-zone-batch-dispatch" OnClick="@(e => _ = SendBatchAsync())">@FleetText.F(K.FleetZoneBatchDispatchBtn, agentTargets.Count)</AwA.Arc.Button>
+                    </div>
+                }
+
+                @if (sshTargets.Count > 0)
+                {
+                    <text class="fl-heading">@FleetText.F(K.FleetZoneBatchSshHeading, sshTargets.Count)</text>
+                    <textarea class="fl-textarea fl-command" data-slot="fleet-zone-batch-cmd" value="@_batchCmd" placeholder="@FleetText.T(K.FleetCommandPlaceholder)" @oninput="@(e => { _batchCmd = e.Value ?? ""; Invalidate(); })" />
+                    <div class="fl-row fl-actions">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@string.IsNullOrWhiteSpace(_batchCmd)" data-action="fleet-zone-batch-run-cmd" OnClick="@(e => _ = BroadcastCommandAsync())">@FleetText.F(K.FleetZoneBatchRunCmdBtn, sshTargets.Count)</AwA.Arc.Button>
+                    </div>
+                    @foreach (var ssh in sshTargets)
+                    {
+                        if (State.CommandOn(ssh.Key) is { } run)
+                        {
+                            <div @key="@ssh.Key" class="fl-group">
+                                <div class="fl-row">
+                                    <text class="fl-strong fl-grow fl-ellipsis">@State.NameOf(ssh.Key)</text>
+                                    @if (run.Result is null)
+                                    {
+                                        <text class="fl-dim">@FleetText.T(K.FleetStateRunning)</text>
+                                    }
+                                    else if (run.Result.ExitCode is { } code)
+                                    {
+                                        <text class="@Cx("fl-dim", ("fl-low", code != 0))">@FleetText.F(K.FleetCommandExit, code)</text>
+                                    }
+                                </div>
+                                @if (run.Result is { Output.Length: > 0 } res)
+                                {
+                                    <text class="fl-code">@res.Output</text>
+                                }
+                            </div>
+                        }
+                    }
+                }
+            }
+        }
+    </div>
+}
+
+@code {
+    private string? _name;
+    private string? _desc;
+    private string? _hex;
+    private string _batchText = "";
+    private string? _batchProject;
+    private string _batchAgent = "";
+    private string _batchCmd = "";
+    private bool _isBatchSending;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public string ZoneId { get; set; } = "";
+
+    public FleetZoneTab Tab { get; set; }
+
+    public int Revision { get; set; }
+
+    private string? BatchProject
+    {
+        get
+        {
+            var list = BatchProjects(State!.DevicesInZone(ZoneId).Where(static d => d is { IsOnline: true, IsSsh: false, Agents.Count: > 0 }).ToList());
+            return list.Any(p => p.Value == _batchProject) ? _batchProject : list.FirstOrDefault()?.Value;
+        }
+    }
+
+    private void CommitName(FleetZoneConfig zone)
+    {
+        if (_name is { } name)
+        {
+            var trimmed = name.Trim();
+            var defaultName = zone.Id switch
+            {
+                FleetDeviceState.ProductionZone => FleetText.T(K.FleetZoneProduction),
+                FleetDeviceState.LabZone => FleetText.T(K.FleetZoneLab),
+                _ => null,
+            };
+            State!.UpdateZone(ZoneId, z => z.Name = trimmed.Length == 0 || trimmed == defaultName ? null : trimmed);
+        }
+
+        _name = null;
+        Invalidate();
+    }
+
+    private void CommitDesc()
+    {
+        if (_desc is { } desc)
+        {
+            var trimmed = desc.Trim();
+            State!.UpdateZone(ZoneId, z => z.Description = trimmed.Length == 0 ? null : trimmed);
+        }
+
+        _desc = null;
+        Invalidate();
+    }
+
+    private void SetColor(string? color)
+    {
+        _hex = null;
+        State!.UpdateZone(ZoneId, z => z.Color = color);
+    }
+
+    private void OnHex(string? value)
+    {
+        _hex = value;
+        if (FleetZoneColors.Normalize(value) is { } valid)
+        {
+            State!.UpdateZone(ZoneId, z => z.Color = valid);
+        }
+
+        Invalidate();
+    }
+
+    private void SetColumns(int columns) =>
+        State!.ResizeZone(ZoneId, FleetLayout.WidthForColumns(columns), State.FindZone(ZoneId)?.Height);
+
+    private List<SelectOption> AvailableAgents()
+    {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var agent in State!.Snapshot.Devices.SelectMany(static d => d.Agents))
+        {
+            seen.TryAdd(agent.Id, agent.Name);
+        }
+
+        return [new("", FleetText.T(K.FleetZoneAgentInherit)), .. seen.Select(static p => new SelectOption(p.Key, p.Value))];
+    }
+
+    private List<SelectOption> BatchProjects(List<FleetDevice> targets)
+    {
+        var projects = State!.Device(DeviceKeys.Local)?.Projects.ToList() ?? [];
+        var seen = projects.Select(static p => p.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var p in targets.SelectMany(static d => d.Projects))
+        {
+            if (p.LocalProjectId is null && seen.Add(p.Id)) projects.Add(p);
+        }
+
+        return [.. projects.Select(static p => new SelectOption(p.Id, p.Name))];
+    }
+
+    private static List<SelectOption> BatchAgents(List<FleetDevice> targets)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var agent in targets.SelectMany(static d => d.Agents))
+        {
+            seen.TryAdd(agent.Id, agent.Name);
+        }
+
+        return [new("", FleetText.T(K.FleetZoneAgentEachDefault)), .. seen.Select(static p => new SelectOption(p.Key, p.Value))];
+    }
+
+    private async Task SendBatchAsync()
+    {
+        if (BatchProject is not { } projectId || string.IsNullOrWhiteSpace(_batchText)) return;
+        _isBatchSending = true;
+        Invalidate();
+        var sent = await State!.DispatchToZoneAsync(ZoneId, projectId, string.IsNullOrEmpty(_batchAgent) ? null : _batchAgent, PermissionModes.Default, _batchText, inPlace: false);
+        _isBatchSending = false;
+        if (sent > 0) _batchText = "";
+        if (IsMounted) Invalidate();
+    }
+
+    private async Task BroadcastCommandAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_batchCmd)) return;
+        await State!.BroadcastCommandToZoneAsync(ZoneId, _batchCmd);
+        if (IsMounted) Invalidate();
+    }
+}

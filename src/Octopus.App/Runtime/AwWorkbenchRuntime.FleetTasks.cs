@@ -255,6 +255,123 @@ public sealed partial class AwWorkbenchRuntime
         OnFleetSourceChanged();
     });
 
+    public FleetTaskSessionHandle? OpenTaskSessionView(FleetTask task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        if (_disposed
+            || _projects.FindProjectOf(task.Id) is not { } project
+            || _projects.FindItem(task.Id) is not { Kind: ProjectItemKind.Agent } item
+            || item.Surface == AgentSurface.Terminal)
+        {
+            return null;
+        }
+
+        var isRemote = ExecutionTargets.For(project, item).IsRemote;
+        if (isRemote && EnsureRemoteProjectsBridge() is null)
+        {
+            return null;
+        }
+
+        var isExisting = TabRegistry.Find(item.Id) is not null;
+        var isLiveHeadless = EffectiveHeadlessAcpManager?.Find(item.Id) is not null;
+        // Viewing a finished idle local card should show its saved timeline without spawning a new CLI process until the user sends a prompt.
+        var shouldDeferAutoConnect = !isExisting && !isLiveHeadless && !isRemote
+            && task.State is FleetTaskState.Done or FleetTaskState.Finished or FleetTaskState.ToMerge or FleetTaskState.Failed;
+        if (shouldDeferAutoConnect)
+        {
+            _deferredAutoConnectItems.Add(item.Id);
+        }
+
+        Workspace.IAwTabContent content;
+        try
+        {
+            content = TabRegistry.GetOrCreate(project, item);
+        }
+        finally
+        {
+            _deferredAutoConnectItems.Remove(item.Id);
+        }
+
+        var view = content.CreateView();
+        if (view is AwAgentGuiTabView tabView)
+        {
+            tabView.IsCompactCard = true;
+            tabView.OnActivateCollabParent = WrapLeaveFleet(tabView.OnActivateCollabParent);
+            tabView.OnOpenDiff = WrapLeaveFleet(tabView.OnOpenDiff);
+            tabView.OnOpenFilePath = WrapLeaveFleet(tabView.OnOpenFilePath);
+            tabView.OnFocusCollab = WrapLeaveFleet(tabView.OnFocusCollab);
+            tabView.OnOpenSettings = WrapLeaveFleet(tabView.OnOpenSettings);
+            tabView.OnOpenCollab = WrapLeaveFleet(tabView.OnOpenCollab);
+            tabView.OnOpenPlan = WrapLeaveFleet(tabView.OnOpenPlan);
+            tabView.OnOpenImpactedFileDiff = WrapLeaveFleet(tabView.OnOpenImpactedFileDiff);
+            tabView.OnOpenImpactedFilePath = WrapLeaveFleet(tabView.OnOpenImpactedFilePath);
+            tabView.OnFocusTaskOwner = WrapLeaveFleet(tabView.OnFocusTaskOwner);
+            tabView.OnSelectSubagent = WrapLeaveFleet(tabView.OnSelectSubagent);
+            tabView.OnNewSession = WrapLeaveFleet(tabView.OnNewSession);
+            tabView.OnContinueInTerminal = WrapLeaveFleet(tabView.OnContinueInTerminal);
+        }
+        else if (view is AwRemoteAgentGuiTabView remoteView)
+        {
+            remoteView.IsCompactCard = true;
+            remoteView.OnSwitchToHostDevice = WrapLeaveFleet(remoteView.OnSwitchToHostDevice);
+            remoteView.OnJumpToParent = WrapLeaveFleet(remoteView.OnJumpToParent);
+        }
+        else
+        {
+            if (!isExisting)
+            {
+                TabRegistry.Detach(item.Id);
+            }
+
+            return null;
+        }
+
+        content.SetHostVisible(true);
+        return new FleetTaskSessionHandle(view, onDispose: () =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var activeDockItemId = SidebarState.IsBotMode
+                ? (_activeBotDock ?? ResolveActiveBotDockOrNull())?.ActivePane?.Id
+                : ActiveProjectDock?.ActivePane?.Id;
+            if (!IsFleetMode && string.Equals(activeDockItemId, item.Id, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (isExisting)
+            {
+                content.SetHostVisible(false);
+                content.DetachView();
+            }
+            else
+            {
+                TabRegistry.Detach(item.Id);
+            }
+        });
+    }
+
+    private Action? WrapLeaveFleet(Action? action) =>
+        action is null
+            ? null
+            : () =>
+            {
+                CloseFleet();
+                action();
+            };
+
+    private Action<T>? WrapLeaveFleet<T>(Action<T>? action) =>
+        action is null
+            ? null
+            : value =>
+            {
+                CloseFleet();
+                action(value);
+            };
+
     public async Task<string?> ReadOutputAsync(FleetTask task, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(task);

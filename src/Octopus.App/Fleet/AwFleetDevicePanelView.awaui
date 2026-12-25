@@ -217,8 +217,14 @@
                 }
                 @if (!device.IsLocal)
                 {
-                    <text class="fl-heading">@FleetText.T(K.FleetRules)</text>
-                    <AwA.Arc.Select Value="@State.ZoneOf(DeviceKey).ToString()" ValueChanged="@(v => State.SetZone(DeviceKey, Enum.Parse<FleetZone>(v)))" Options="@Zones" Size="ControlSize.Small" />
+                    <div class="fl-row">
+                        <text class="fl-heading fl-grow">@FleetText.T(K.FleetRules)</text>
+                        @if (State.ZoneIdOf(DeviceKey) is { } currentZoneId)
+                        {
+                            <div role="button" tabindex="0" class="fl-link" data-action="fleet-device-open-zone" @onclick="@(() => State.OpenZone(currentZoneId))">@FleetText.T(K.FleetZoneMenuEdit)</div>
+                        }
+                    </div>
+                    <AwA.Arc.Select Value="@(State.ZoneIdOf(DeviceKey) ?? "")" ValueChanged="@(v => State.SetDeviceZone(DeviceKey, string.IsNullOrEmpty(v) ? null : v))" Options="@Zones()" Size="ControlSize.Small" />
                     <text class="fl-note">@FleetText.T(K.FleetRulesNote)</text>
                     @if (device.HostId is not null)
                     {
@@ -253,8 +259,11 @@
 
     private FleetDrawState Draw => State!.DrawStateOf(DeviceKey, ArcThemeManager.Appearance == ArcAppearance.Dark);
 
-    private static List<SelectOption> Zones =>
-        [.. new[] { FleetZone.Standard, FleetZone.Lab, FleetZone.Production }.Select(static z => new SelectOption(z.ToString(), $"{FleetText.Zone(z)}: {FleetText.ZoneRule(z)}"))];
+    private List<SelectOption> Zones() =>
+    [
+        new("", $"{FleetText.T(K.FleetZoneStandard)}: {FleetText.T(K.FleetZoneStandardRule)}"),
+        .. State!.Zones.Select(static z => new SelectOption(z.Id, $"{FleetText.ZoneName(z)}: {FleetText.ZoneShortRule(z)}")),
+    ];
 
     private static List<SelectOption> Screens =>
     [

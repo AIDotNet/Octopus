@@ -72,24 +72,25 @@ public static class FleetDeviceMenu
     private static void AddRules(List<ArcMenuItem> items, FleetWorkbenchState state, FleetDevice device)
     {
         var key = device.Key;
-        var zone = state.ZoneOf(key);
+        var currentZoneId = state.ZoneIdOf(key);
         items.Add(ArcMenuItem.Separator("fleet-menu-sep-rules"));
-        foreach (var other in new[] { FleetZone.Lab, FleetZone.Production }.Where(z => z != zone))
+        foreach (var zone in state.Zones.Where(z => !string.Equals(z.Id, currentZoneId, StringComparison.Ordinal)))
         {
+            var id = zone.Id;
             items.Add(new(
-                $"fleet-menu-zone-{other}",
-                FleetText.F(K.FleetMenuMoveToZone, FleetText.Zone(other)),
-                Icon: other == FleetZone.Production ? ArcIcons.ShieldCheck : ArcIcons.Zap,
-                OnClick: () => state.SetZone(key, other)));
+                $"fleet-menu-zone-{id}",
+                FleetText.F(K.FleetMenuMoveToZone, FleetText.ZoneName(zone)),
+                Icon: FleetText.ZoneIcon(zone),
+                OnClick: () => state.SetDeviceZone(key, id)));
         }
 
-        if (zone != FleetZone.Standard)
+        if (currentZoneId is not null)
         {
             items.Add(new(
                 $"fleet-menu-zone-{FleetZone.Standard}",
-                FleetText.F(K.FleetMenuLeaveZone, FleetText.Zone(zone)),
+                FleetText.F(K.FleetMenuLeaveZone, state.ZoneNameOf(currentZoneId)),
                 Icon: ArcIcons.LogOut,
-                OnClick: () => state.SetZone(key, FleetZone.Standard)));
+                OnClick: () => state.SetDeviceZone(key, null)));
         }
 
         if (device.HostId is not null)

@@ -9,6 +9,7 @@ public enum FleetFitReason
     CannotRunAgents,
     AgentMissing,
     QuotaUsedUp,
+    ZonePaused,
 }
 
 /// <summary>What is known about a machine when work is about to go there. Unknown values are null and never block.</summary>
@@ -24,7 +25,16 @@ public sealed record FleetMachineFacts(
     IReadOnlyDictionary<string, double>? QuotaLeft,
     double? CpuPercent,
     int RunningTasks,
-    bool HasProject);
+    bool HasProject,
+    FleetZonePolicy? Policy = null)
+{
+    public FleetZonePolicy EffectivePolicy => Policy ?? Zone switch
+    {
+        FleetZone.Production => FleetZonePolicy.Production,
+        FleetZone.Lab => FleetZonePolicy.Lab,
+        _ => FleetZonePolicy.Default,
+    };
+}
 
 public sealed record FleetFit(string Key, bool CanTake, FleetFitReason Reason, double Score, bool IsRecommended = false);
 
@@ -40,17 +50,22 @@ public static class FleetMatcher
         ArgumentNullException.ThrowIfNull(machines);
         var facts = machines.ToList();
         var fits = facts.Select(m => Fit(m, agentId, fromKey)).ToList();
-        // Never suggest production: going there should be the user's idea.
-        var best = fits.Zip(facts).Where(static p => p.First.CanTake && p.Second.Zone != FleetZone.Production)
-            .OrderByDescending(static p => p.First.Score).Select(static p => p.First).FirstOrDefault();
+        // Never suggest machines in zones excluded from automatic recommendation (e.g. production).
+        var best = fits.Zip(facts)
+            .Where(static p => p.First.CanTake && !p.Second.EffectivePolicy.ExcludeFromRecommendation)
+            .OrderByDescending(static p => p.First.Score)
+            .Select(static p => p.First)
+            .FirstOrDefault();
         return [.. fits.Select(f => f == best ? f with { IsRecommended = true } : f)
             .OrderByDescending(static f => f.CanTake).ThenByDescending(static f => f.Score)];
     }
 
     private static FleetFit Fit(FleetMachineFacts machine, string? agentId, string? fromKey)
     {
+        var policy = machine.EffectivePolicy;
         var quota = agentId is not null && machine.QuotaLeft is { } left && left.TryGetValue(agentId, out var value) ? value : (double?)null;
         var reason = machine.Key == fromKey ? FleetFitReason.SameMachine
+            : policy.DispatchPaused ? FleetFitReason.ZonePaused
             : !machine.CanRunAgents ? FleetFitReason.CannotRunAgents
             : !machine.IsOnline ? FleetFitReason.Offline
             : agentId is not null && machine.Agents is { } agents && !agents.Contains(agentId) ? FleetFitReason.AgentMissing

@@ -5290,36 +5290,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     flex-shrink: 0;
 }
 
-/* ---- Prompt TOC: floating nav buttons, blocking mask and the right-side directory panel ---- */
-
-.aw-prompt-toc-float {
-    position: absolute;
-    right: 14px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    z-index: 6;
-}
-
-.aw-prompt-toc-float-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border-subtle);
-    color: var(--arc-text-secondary);
-    cursor: pointer;
-}
-
-.aw-prompt-toc-float-button:hover {
-    background-color: var(--arc-surface-muted);
-    color: var(--arc-foreground);
-}
+/* ---- Prompt TOC: blocking mask and the right-side directory panel ---- */
 
 /* The mask stops at the panel column (340px, keep in sync with .aw-prompt-toc-panel width) so
    the area behind the panel stays undimmed and readable through it. */
@@ -5438,4 +5409,39 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     word-break: break-word;
     max-height: 32px;
     overflow: hidden;
+}
+
+/* ==================== Compact Card Mode (embedded in Fleet task panel) ==================== */
+.aw-agent-tab.compact-card {
+    flex: 1;
+    min-height: 0;
+    background-color: transparent;
+}
+
+.aw-agent-tab.compact-card .aw-agent-banners {
+    padding: 6px 10px 0 10px;
+}
+
+.aw-agent-tab.compact-card .aw-agent-dock {
+    padding: 4px 10px 10px 10px;
+    background-color: transparent;
+}
+
+.aw-composer-wrap.compact {
+    max-width: none;
+    margin: 0;
+}
+
+.aw-composer-card.compact {
+    gap: 4px;
+    padding: 7px 9px 6px 9px;
+    border-radius: 8px;
+}
+
+.aw-composer-card.compact .aw-composer-toolbar {
+    gap: 6px;
+}
+
+.aw-composer-card.compact .aw-composer-inline-hint {
+    font-size: 10.5px;
 }

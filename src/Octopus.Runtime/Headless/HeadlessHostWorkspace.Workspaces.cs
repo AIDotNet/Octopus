@@ -692,19 +692,11 @@ public sealed partial class HeadlessHostWorkspace
     }
 
     /// <summary>Activity of a mentioned peer, matching the desktop host's status names closely enough for the model.</summary>
-    private string DescribeMentionStatusLocked(ProjectItem item)
+    private string DescribeMentionStatusLocked(ProjectItem item) => ResolveItemState(item).Activity switch
     {
-        if (!IsGui(item))
-        {
-            return _sessions.Find(item.Id)?.IsRunning == true ? ItemActivities.Working : ItemActivities.Idle;
-        }
-        return _conversations.Find(item.Id)?.Activity switch
-        {
-            ItemActivities.Waiting => "waiting_approval",
-            null => ItemActivities.Idle,
-            var activity => activity,
-        };
-    }
+        ItemActivities.Waiting => "waiting_approval",
+        var activity => activity,
+    };
 
     private List<AcpSwitchableAgentMessage> BuildSwitchableAgentsForConversation(
         Project project,

@@ -547,13 +547,30 @@ public sealed partial class AwWorkbenchRuntime
         void ShowStage(AppLangResourceKind stage) =>
             RunOnUi(() => composer.DevicePicker.ShowStatus(AppLangResources.Get(stage), isBusy: true));
 
-        // The first message to a production machine is confirmed like every other piece of work sent there.
-        if (_settings.Current.Fleet.ZoneOf(DeviceKeys.Remote(draft.HostId)) == FleetZone.Production
+        // Enforce zone policies (paused, confirmation gate, read-only override) before sending to a remote machine.
+        var zoneKey = DeviceKeys.Remote(draft.HostId);
+        var zonePolicy = _settings.Current.Fleet.PolicyOf(zoneKey);
+        var zoneConfig = _settings.Current.Fleet.FindZone(_settings.Current.Fleet.ZoneIdOf(zoneKey));
+        var zoneName = zoneConfig is { Id: FleetDeviceState.ProductionZone, Name: null or "" }
+            ? null
+            : zoneConfig?.Name ?? zoneConfig?.Id;
+        if (zonePolicy.DispatchPaused)
+        {
+            draft.Sending = null;
+            RunOnUi(() => RestoreDeviceDraft(draft, payload, AppLangResources.Get(AppLangResourceKind.FleetReasonZonePaused)));
+            return;
+        }
+
+        var selectedPermission = zonePolicy.IsReadOnly
+            ? PermissionModes.Plan
+            : Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId);
+
+        if (zonePolicy.RequireConfirmation
             && (AwAppHost.TryGet<IDeviceDispatchGate>() is not { } gate
                 || !await gate.ConfirmAsync(
                     new DeviceDispatchRequest(
                         draft.HostId, draft.HostName, item.Id, item.DisplayTitle, agent.Id,
-                        Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId), payload.RawText ?? payload.Text, IsFollowUp: false),
+                        selectedPermission, payload.RawText ?? payload.Text, IsFollowUp: false, zoneName),
                     ct).ConfigureAwait(false)))
         {
             draft.Sending = null;
@@ -566,7 +583,7 @@ public sealed partial class AwWorkbenchRuntime
         {
             Model = composer.ShowModelSelector && composer.SelectedModelId.Length > 0 ? composer.SelectedModelId : null,
             Effort = draft.EffortIds.ElementAtOrDefault(composer.SelectedEffortIndex) is { Length: > 0 } effort ? effort : null,
-            Permission = Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId),
+            Permission = selectedPermission,
             BackendRef = composer.RunningBackendRef,
         };
         var includeUncommitted = composer.DevicePicker is { ShowUncommittedChoice: true, IncludeUncommitted: true };

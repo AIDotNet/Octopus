@@ -1,155 +1,246 @@
 @using System.Globalization
 @using System.Security.Cryptography
+@using global::AwAUI.Platform
 @using Octopus.App.Composition
 @using Octopus.App.Platform
 @using Octopus.App.Remote
 @using global::Octopus.Remote.Host
 @using global::Octopus.Remote.Security
 
-<div class="octo-account-qr-panel" data-slot="account-qr-pairing-view" data-lang="@LangVersion">
-    <div class="octo-row-between">
-        <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
-            <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground);">
-                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)
-            </text>
-            <text class="octo-settings-row-desc">
+<div class="octo-account-qr-panel"
+     data-slot="account-qr-pairing-view"
+     data-lang="@LangVersion"
+     tabindex="0"
+     @onkeydown="HandleKeyDown">
+    <!-- Fixed Modal Header -->
+    <div class="octo-account-qr-header">
+        <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground);">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)
+                </text>
+                <div data-slot="pairing-status-badge" style="display: inline-flex;">
+                    <AwA.Arc.Badge @key="@StatusBadgeVariant" Variant="@StatusBadgeVariant">
+                        @StatusBadgeText
+                    </AwA.Arc.Badge>
+                </div>
+            </div>
+            <text class="octo-settings-row-desc" style="line-height: 1.45;">
                 @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrHint)
             </text>
         </div>
-        <AwA.Arc.Badge Variant="@(QrStatus == QrCodeStatus.Active ? BadgeVariant.Success : BadgeVariant.Warning)">
-            @QrStatus.ToString()
-        </AwA.Arc.Badge>
+        @if (OnClose is not null)
+        {
+            <div data-slot="pairing-close-button" style="display: inline-flex; flex-shrink: 0;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => OnClose?.Invoke())">
+                    <Icon Document="@ArcIcons.X" Size="14px" />
+                </AwA.Arc.Button>
+            </div>
+        }
     </div>
 
-    <!-- Real AwA.Arc.QrCode.QrCode pairing matrix -->
-    <div class="octo-row-inline" style="gap: 18px; align-items: flex-start;">
-        <div class="octo-account-qr-frame" data-slot="pairing-qr-card">
-            <AwA.Arc.QrCode.QrCode Value="@PairingPayload"
-                                   Size="176"
-                                   ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
-                                   Variant="QrCodeVariant.Bordered"
-                                   Status="@QrStatus"
-                                   OnRefresh="OnQrRefreshTriggered"
-                                   AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
-            <div class="octo-account-qr-countdown" data-slot="pairing-countdown">
-                <Icon Document="@ArcIcons.Clock" Size="12px" />
-                <span>@CountdownText</span>
-            </div>
-        </div>
-
-        <div class="octo-col" style="flex: 1; min-width: 0; gap: 10px;">
-            <!-- 8-character access password -->
-            <div class="octo-settings-card-muted">
-                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)</text>
-                <text class="octo-account-code-digits" data-slot="access-password-value">
-                    @(RevealPassword ? AccessPassword : "••••••••")
-                </text>
-                <div class="octo-row-inline" style="flex-wrap: wrap;">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPassword = !RevealPassword)">
-                        <Icon Document="@ArcIcons.Eye" Size="13px" />
-                        <span>@AppLangResources.Get(RevealPassword ? AppLangResourceKind.AccountDevicesHide : AppLangResourceKind.AccountDevicesShow)</span>
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
-                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
-                        <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)</span>
-                    </AwA.Arc.Button>
-                </div>
-            </div>
-
-            <!-- Live pairing link + copy / refresh actions -->
-            <div class="octo-account-qr-link-box">
-                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)</text>
-                <text class="octo-settings-mono" style="word-break: break-all;" data-slot="pairing-uri-text">@PairingPayload</text>
-                <div class="octo-row-inline" style="flex-wrap: wrap;">
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                    Size="ControlSize.Small"
-                                    OnClick="OnCopyPairingLinkClick">
-                        <Icon Document="@(LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
-                        <span>@AppLangResources.Get(LinkCopied ? AppLangResourceKind.AccountCodeCopied : AppLangResourceKind.SettingsRemoteCopy)</span>
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                    Size="ControlSize.Small"
-                                    IsLoading="@IsRefreshing"
-                                    Disabled="@IsRefreshing"
-                                    OnClick="OnRefreshQrClick">
-                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
-                        <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrRefresh)</span>
-                    </AwA.Arc.Button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Incoming SAS Pairing Requests -->
-    @if (_pendingRequests.Count > 0)
-    {
-        <div data-slot="pairing-pending-requests">
-            <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingWaiting)">
-                @foreach (var req in _pendingRequests)
-                {
-                    var captured = req;
-                    <div @key="@captured.DeviceId" class="octo-settings-row" data-slot="pairing-request-row" data-device-id="@captured.DeviceId">
-                        <div class="octo-settings-row-info" style="gap: 4px;">
-                            <div class="octo-row-inline" style="gap: 6px;">
-                                <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
-                                <text style="font-weight: 600;">@captured.Device.Name</text>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCompare)</AwA.Arc.Badge>
-                            </div>
-                            <div class="octo-row-inline" style="gap: 8px;">
-                                <text class="octo-account-code-digits" style="font-size: 18px; letter-spacing: 2px;" data-slot="pairing-request-sas">@captured.Sas</text>
-                                <text class="octo-settings-mono">@captured.DeviceId</text>
-                            </div>
+    <!-- Scrollable Modal Body -->
+    <div class="octo-account-qr-body" data-slot="pairing-modal-body">
+        <!-- Main Pairing Row: QR Code + Access Password & Link -->
+        <div class="octo-account-qr-main">
+            <div class="octo-account-qr-frame" data-slot="pairing-qr-card">
+                <div class="@(IsQrReady ? "octo-account-qr-canvas-wrap" : "octo-account-qr-canvas-wrap inactive")">
+                    @if (!string.IsNullOrWhiteSpace(PairingPayload))
+                    {
+                        <AwA.Arc.QrCode.QrCode Value="@PairingPayload"
+                                               Size="160"
+                                               ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
+                                               Variant="QrCodeVariant.Borderless"
+                                               ColorScheme="QrColorScheme.Scannable"
+                                               Status="QrCodeStatus.Active"
+                                               AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
+                    }
+                    @if (IsRefreshing || QrStatus == QrCodeStatus.Loading)
+                    {
+                        <div class="octo-account-qr-overlay" data-slot="pairing-qr-loading">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="18px" />
+                            <text class="octo-account-qr-overlay-title">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrLoadingTitle)
+                            </text>
                         </div>
-                        <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
-                            <AwA.Arc.Button Variant="ButtonVariant.Danger"
-                                            Size="ControlSize.Small"
-                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-refuse", ["data-device-id"] = captured.DeviceId })"
-                                            OnClick="@(_ => RefusePendingRequest(captured.DeviceId))">
-                                <Icon Document="@ArcIcons.X" Size="12px" />
-                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
-                            </AwA.Arc.Button>
+                    }
+                    else if (QrStatus == QrCodeStatus.Expired || string.IsNullOrWhiteSpace(PairingPayload))
+                    {
+                        <div class="octo-account-qr-overlay" data-slot="pairing-qr-expired">
+                            <text class="octo-account-qr-overlay-title">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrExpiredTitle)
+                            </text>
                             <AwA.Arc.Button Variant="ButtonVariant.Primary"
                                             Size="ControlSize.Small"
-                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-allow", ["data-device-id"] = captured.DeviceId })"
-                                            OnClick="@(_ => AllowPendingRequest(captured.DeviceId))">
-                                <Icon Document="@ArcIcons.Check" Size="12px" />
-                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-qr-overlay-refresh" })"
+                                            OnClick="OnRefreshQrClick">
+                                <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrRefreshAction)</span>
                             </AwA.Arc.Button>
                         </div>
-                    </div>
-                }
-            </AwSettingsGroup>
-        </div>
-    }
+                    }
+                </div>
+                <div class="@(QrStatus == QrCodeStatus.Expired ? "octo-account-qr-countdown expired" : "octo-account-qr-countdown")"
+                     data-slot="pairing-countdown">
+                    <Icon Document="@ArcIcons.Clock" Size="12px" />
+                    <span>@CountdownText</span>
+                </div>
+            </div>
 
-    <!-- Paired Account Devices -->
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
-        @if (_devices.Count == 0)
+            <div class="octo-col" style="flex: 1; min-width: 0; gap: 10px;">
+                <!-- 8-character access password -->
+                <div class="octo-account-qr-info-card">
+                    <div class="octo-row-between">
+                        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)</text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => RevealPassword = !RevealPassword)">
+                            <Icon Document="@(RevealPassword ? ArcIcons.EyeOff : ArcIcons.Eye)" Size="13px" />
+                            <span>@AppLangResources.Get(RevealPassword ? AppLangResourceKind.AccountDevicesHide : AppLangResourceKind.AccountDevicesShow)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                    <text class="octo-account-code-digits" data-slot="access-password-value">
+                        @(RevealPassword ? AccessPassword : "••••-••••")
+                    </text>
+                    <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Disabled="@string.IsNullOrWhiteSpace(AccessPassword)"
+                                        Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-copy-password" })"
+                                        OnClick="OnCopyPasswordClick">
+                            <Icon Document="@(PasswordCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                            <span>@AppLangResources.Get(PasswordCopied ? AppLangResourceKind.AccountDevicesCopied : AppLangResourceKind.SettingsRemoteCopy)</span>
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        OnClick="OnRegeneratePassword">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+
+                <!-- Live pairing link + copy / refresh actions -->
+                <div class="octo-account-qr-info-card">
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)</text>
+                    <div class="octo-account-qr-uri-box">
+                        <text class="octo-account-qr-uri-text" data-slot="pairing-uri-text">
+                            @(string.IsNullOrWhiteSpace(PairingPayload)
+                                ? AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrExpiredTitle)
+                                : PairingPayload)
+                        </text>
+                    </div>
+                    <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Disabled="@(string.IsNullOrWhiteSpace(PairingPayload) || IsRefreshing)"
+                                        OnClick="OnCopyPairingLinkClick">
+                            <Icon Document="@(LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                            <span>@AppLangResources.Get(LinkCopied ? AppLangResourceKind.AccountCodeCopied : AppLangResourceKind.SettingsRemoteCopy)</span>
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@IsRefreshing"
+                                        Disabled="@IsRefreshing"
+                                        OnClick="OnRefreshQrClick">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrRefresh)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Incoming SAS Pairing Requests -->
+        @if (_pendingRequests.Count > 0)
         {
-            <div class="octo-settings-row" data-slot="pairing-no-devices">
-                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteNoDevices)</text>
+            <div data-slot="pairing-pending-requests">
+                <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingWaiting)">
+                    @foreach (var req in _pendingRequests)
+                    {
+                        var captured = req;
+                        <div @key="@captured.DeviceId" class="octo-settings-row" data-slot="pairing-request-row" data-device-id="@captured.DeviceId">
+                            <div class="octo-settings-row-info" style="gap: 4px;">
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                                    <text style="font-weight: 600;">@captured.Device.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCompare)</AwA.Arc.Badge>
+                                </div>
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text class="octo-account-code-digits" style="font-size: 18px; letter-spacing: 2px;" data-slot="pairing-request-sas">@captured.Sas</text>
+                                    <text class="octo-settings-mono">@captured.DeviceId</text>
+                                </div>
+                            </div>
+                            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                                Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-refuse", ["data-device-id"] = captured.DeviceId })"
+                                                OnClick="@(_ => RefusePendingRequest(captured.DeviceId))">
+                                    <Icon Document="@ArcIcons.X" Size="12px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-allow", ["data-device-id"] = captured.DeviceId })"
+                                                OnClick="@(_ => AllowPendingRequest(captured.DeviceId))">
+                                    <Icon Document="@ArcIcons.Check" Size="12px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                </AwSettingsGroup>
             </div>
         }
-        else
-        {
-            @foreach (var d in _devices)
-            {
-                <div @key="@d.DeviceId" class="octo-settings-row">
-                    <div class="octo-settings-row-info">
-                        <div class="octo-row-inline">
-                            <Icon Document="@(d.IsMobile ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
-                            <text style="font-weight: 600;">@d.Name</text>
-                            <AwA.Arc.Badge Variant="@(d.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
-                                @AppLangResources.Get(d.Online ? AppLangResourceKind.AccountDevicesOnline : AppLangResourceKind.SettingsRemoteHostsStateOffline)
-                            </AwA.Arc.Badge>
-                        </div>
-                        <text class="octo-settings-mono">@d.DeviceId</text>
-                    </div>
-                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@d.LastSeen</AwA.Arc.Badge>
+
+        <!-- Paired Account Devices (Bounded Scrollable Card) -->
+        <div class="octo-account-qr-devices-section" data-slot="pairing-devices-section">
+            <div class="octo-row-between">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)</text>
+                    @if (_devices.Count > 0)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@_devices.Count</AwA.Arc.Badge>
+                    }
                 </div>
-            }
-        }
-    </AwSettingsGroup>
+            </div>
+            <div class="octo-account-qr-devices-card">
+                @if (_devices.Count == 0)
+                {
+                    <div class="octo-account-qr-device-row" data-slot="pairing-no-devices">
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteNoDevices)</text>
+                    </div>
+                }
+                else
+                {
+                    <div class="octo-account-qr-devices-list" data-slot="pairing-devices-list">
+                        @foreach (var d in _devices)
+                        {
+                            <div @key="@d.DeviceId" class="octo-account-qr-device-row" data-slot="pairing-device-row">
+                                <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                                    <div class="@(d.Online ? "octo-account-qr-device-icon online" : "octo-account-qr-device-icon")">
+                                        <Icon Document="@(d.IsMobile ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                                    </div>
+                                    <div class="octo-col" style="gap: 1px; flex: 1; min-width: 0;">
+                                        <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                            <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@d.Name</text>
+                                            <AwA.Arc.Badge Variant="@(d.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                                @AppLangResources.Get(d.Online ? AppLangResourceKind.AccountDevicesOnline : AppLangResourceKind.SettingsRemoteHostsStateOffline)
+                                            </AwA.Arc.Badge>
+                                        </div>
+                                        <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@d.DeviceId</text>
+                                    </div>
+                                </div>
+                                <text class="octo-account-qr-device-time">@d.LastSeen</text>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
 </div>
 
 @code {
@@ -168,8 +259,14 @@
     /// <summary>Optional callback invoked when the user copies the pairing link.</summary>
     public Action<string>? OnCopyLink { get; set; }
 
+    /// <summary>Optional callback invoked when the user copies the access password.</summary>
+    public Action<string>? OnCopyPassword { get; set; }
+
     /// <summary>Optional callback invoked when QR refresh is triggered.</summary>
     public Action? OnRefreshRequested { get; set; }
+
+    /// <summary>Optional callback invoked when the user closes the modal.</summary>
+    public Action? OnClose { get; set; }
 
     /// <summary>Pairing window lifetime used for the countdown timer when operating standalone.</summary>
     public TimeSpan PairingDuration { get; set; } = AwDevicePairingBridge.DefaultPairingDuration;
@@ -196,6 +293,9 @@
     private bool _linkCopied;
 
     [State]
+    private bool _passwordCopied;
+
+    [State]
     private bool _isRefreshing;
 
     private readonly List<PairedDeviceRow> _devices = [];
@@ -205,6 +305,7 @@
     private AwRemoteHostBridge? _attachedRemoteHost;
     private DateTimeOffset? _expiresAt;
     private Timer? _countdownTimer;
+    private CancellationTokenSource? _unmountCts;
     private bool _mounted;
 
     public string CurrentPairingPayload => PairingPayload;
@@ -217,13 +318,36 @@
 
     public bool IsLinkCopied => LinkCopied;
 
+    public bool IsPasswordCopied => PasswordCopied;
+
     public bool IsBridgeBound => Bridge is not null;
 
     public IReadOnlyList<PairingRequest> CurrentPendingRequests => _pendingRequests;
 
+    private bool IsQrReady => !IsRefreshing && QrStatus == QrCodeStatus.Active && !string.IsNullOrWhiteSpace(PairingPayload);
+
+    private BadgeVariant StatusBadgeVariant => IsRefreshing || QrStatus == QrCodeStatus.Loading
+        ? BadgeVariant.Outline
+        : QrStatus switch
+        {
+            QrCodeStatus.Active => BadgeVariant.Success,
+            QrCodeStatus.Scanned => BadgeVariant.Accent,
+            _ => BadgeVariant.Warning,
+        };
+
+    private string StatusBadgeText => IsRefreshing || QrStatus == QrCodeStatus.Loading
+        ? AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrStatusLoading)
+        : QrStatus switch
+        {
+            QrCodeStatus.Active => AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrStatusActive),
+            QrCodeStatus.Scanned => AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrStatusScanned),
+            _ => AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrStatusExpired),
+        };
+
     protected override void OnMount()
     {
         _mounted = true;
+        _unmountCts = new CancellationTokenSource();
         AwAccountStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         ArcQrCodeControls.Register();
@@ -242,17 +366,36 @@
         DetachBridges();
         _countdownTimer?.Dispose();
         _countdownTimer = null;
+        if (_unmountCts is not null)
+        {
+            _unmountCts.Cancel();
+            _unmountCts.Dispose();
+            _unmountCts = null;
+        }
+    }
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (OnClose is not null
+            && (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnClose.Invoke();
+        }
     }
 
     public void RefreshPairingCode()
     {
         if (Bridge is not null)
         {
-            _ = RefreshFromBridgeAsync();
+            _ = RefreshFromBridgeAsync(_unmountCts?.Token ?? CancellationToken.None);
             return;
         }
 
         AccessPassword = GenerateEightCharPassword();
+        PasswordCopied = false;
         PairingPayload = BuildPairingUri();
         _expiresAt = DateTimeOffset.UtcNow + PairingDuration;
         QrStatus = QrCodeStatus.Active;
@@ -271,11 +414,21 @@
 
         IsRefreshing = true;
         LinkCopied = false;
+        if (QrStatus != QrCodeStatus.Active)
+        {
+            QrStatus = QrCodeStatus.Loading;
+        }
+
         try
         {
             await bridge.RefreshPairingSessionAsync(cancellationToken: ct).ConfigureAwait(false);
             RunOnUiThread(() =>
             {
+                if (!_mounted)
+                {
+                    return;
+                }
+
                 SyncFromBridge(bridge);
                 OnRefreshRequested?.Invoke();
             });
@@ -285,11 +438,23 @@
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
         {
-            RunOnUiThread(() => QrStatus = QrCodeStatus.Expired);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    QrStatus = QrCodeStatus.Expired;
+                }
+            });
         }
         finally
         {
-            RunOnUiThread(() => IsRefreshing = false);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsRefreshing = false;
+                }
+            });
         }
     }
 
@@ -311,6 +476,27 @@
         if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
         {
             _ = platform.Clipboard.SetTextAsync(payload);
+        }
+    }
+
+    public void CopyAccessPassword()
+    {
+        var password = AccessPassword;
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            return;
+        }
+
+        PasswordCopied = true;
+        if (OnCopyPassword is not null)
+        {
+            OnCopyPassword.Invoke(password);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(password);
         }
     }
 
@@ -405,6 +591,11 @@
         if (Bridge is { } bridge)
         {
             SyncFromBridge(bridge);
+            if (NeedsAutoOpen(bridge))
+            {
+                _ = RefreshFromBridgeAsync(_unmountCts?.Token ?? CancellationToken.None);
+            }
+
             return;
         }
 
@@ -422,6 +613,11 @@
         SyncDevicesFromRemoteHost(RemoteHost);
     }
 
+    private static bool NeedsAutoOpen(AwDevicePairingBridge bridge) =>
+        bridge.QrStatus != QrCodeStatus.Active
+        || string.IsNullOrWhiteSpace(bridge.PairingUri)
+        || (bridge.ExpiresAt is { } expiresAt && expiresAt <= DateTimeOffset.UtcNow);
+
     private void SyncFromBridge(AwDevicePairingBridge bridge)
     {
         if (!string.IsNullOrWhiteSpace(bridge.HostBridge.DeviceName))
@@ -432,10 +628,6 @@
         if (!string.IsNullOrWhiteSpace(bridge.FormattedAccessPassword))
         {
             AccessPassword = bridge.FormattedAccessPassword;
-        }
-        else if (string.IsNullOrWhiteSpace(AccessPassword))
-        {
-            AccessPassword = GenerateEightCharPassword();
         }
 
         if (!string.IsNullOrWhiteSpace(bridge.PairingUri))
@@ -452,8 +644,8 @@
         }
         else
         {
-            PairingPayload = BuildPairingUri();
-            QrStatus = bridge.QrStatus;
+            PairingPayload = string.Empty;
+            QrStatus = IsRefreshing ? QrCodeStatus.Loading : bridge.QrStatus;
             _expiresAt = bridge.ExpiresAt;
         }
 
@@ -606,14 +798,15 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void OnQrRefreshTriggered() => RefreshPairingCode();
-
     private void OnRefreshQrClick(global::AwAUI.UI.PointerEvent _) => RefreshPairingCode();
 
     private void OnCopyPairingLinkClick(global::AwAUI.UI.PointerEvent _) => CopyPairingLink();
 
+    private void OnCopyPasswordClick(global::AwAUI.UI.PointerEvent _) => CopyAccessPassword();
+
     private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent e)
     {
+        PasswordCopied = false;
         if (Bridge is { } bridge)
         {
             _ = RegenerateBridgePasswordAsync(bridge);
@@ -627,7 +820,8 @@
     {
         try
         {
-            var password = await bridge.RegenerateAccessPasswordAsync().ConfigureAwait(false);
+            var password = await bridge.RegenerateAccessPasswordAsync(
+                cancellationToken: _unmountCts?.Token ?? CancellationToken.None).ConfigureAwait(false);
             RunOnUiThread(() =>
             {
                 if (_mounted)
@@ -635,6 +829,9 @@
                     AccessPassword = password;
                 }
             });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
         {

@@ -72,30 +72,52 @@ public sealed partial class HeadlessCollabHandler
         return devices;
     }
 
-    private FleetZone ZoneOf(string deviceId) => _settings.Current.Fleet.ZoneOf(DeviceKeys.Remote(deviceId));
+    private FleetZonePolicy PolicyOf(string deviceId) => _settings.Current.Fleet.PolicyOf(DeviceKeys.Remote(deviceId));
+
+    private FleetZoneConfig? ZoneConfigOf(string deviceId) =>
+        _settings.Current.Fleet.FindZone(_settings.Current.Fleet.ZoneIdOf(DeviceKeys.Remote(deviceId)));
 
     /// <summary>
-    /// Asks the user before anything reaches a computer in the production zone. Checked here rather than in the UI, because
-    /// agents start delegations on their own. Returns the error for the agent, or null when the work may go ahead.
+    /// Enforces zone rules (paused, disallow agent delegation, confirmation gate) before anything reaches a computer.
+    /// Checked here rather than in the UI, because agents start delegations on their own. Returns the error for the agent,
+    /// or null when the work may go ahead.
     /// </summary>
     private async Task<JsonObject?> RefuseProductionDispatchAsync(
         string callerItemId, string deviceId, string deviceName, string? agentId, string? permission, string text, bool isFollowUp, CancellationToken ct)
     {
-        if (ZoneOf(deviceId) != FleetZone.Production)
+        var policy = PolicyOf(deviceId);
+        var zone = ZoneConfigOf(deviceId);
+        var isBuiltInProduction = string.Equals(zone?.Id, FleetDeviceState.ProductionZone, StringComparison.Ordinal) && string.IsNullOrEmpty(zone?.Name);
+        var zoneLabel = isBuiltInProduction ? null : zone?.Name ?? zone?.Id;
+
+        if (policy.DispatchPaused)
+        {
+            var place = zoneLabel is not null ? $"zone '{zoneLabel}'" : "a paused zone";
+            return Error($"{deviceName} is in {place} where new tasks are paused. Ask the user to resume dispatches for that zone.");
+        }
+
+        if (!policy.AllowAgentDelegate)
+        {
+            var place = zoneLabel is not null ? $"zone '{zoneLabel}'" : "a restricted zone";
+            return Error($"{deviceName} is in {place}, which does not allow agent delegation.");
+        }
+
+        if (!policy.RequireConfirmation)
         {
             return null;
         }
 
+        var zoneDesc = zoneLabel is not null ? $"zone '{zoneLabel}'" : "the user's production zone";
         if (_dispatchGate is null)
         {
-            return Error($"{deviceName} is in the user's production zone. Work for it has to be confirmed in the Octopus desktop app, which is not running here.");
+            return Error($"{deviceName} is in {zoneDesc}. Work for it has to be confirmed in the Octopus desktop app, which is not running here.");
         }
 
         var request = new DeviceDispatchRequest(
-            deviceId, deviceName, callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle ?? callerItemId, agentId, permission, text, isFollowUp);
+            deviceId, deviceName, callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle ?? callerItemId, agentId, permission, text, isFollowUp, zoneLabel);
         return await _dispatchGate.ConfirmAsync(request, ct).ConfigureAwait(false)
             ? null
-            : Error($"{deviceName} is in the user's production zone and the user did not confirm this. Do not retry on your own; ask the user how to continue.");
+            : Error($"{deviceName} is in {zoneDesc} and the user did not confirm this. Do not retry on your own; ask the user how to continue.");
     }
 
     private async Task<JsonObject> DelegateToDeviceAsync(
@@ -128,9 +150,12 @@ public sealed partial class HeadlessCollabHandler
             return Error("Delegating to another computer starts from a session in a project on this computer.");
         }
 
-        var zone = ZoneOf(device.DeviceId);
-        var permission = Str(args, "permission")
-            ?? (zone == FleetZone.Lab ? PermissionModes.Full : _settings.Current.Agents.Collab.DefaultRemotePermission);
+        var policy = PolicyOf(device.DeviceId);
+        var permission = policy.IsReadOnly
+            ? PermissionModes.Plan
+            : Str(args, "permission")
+                ?? policy.PermissionOverride
+                ?? _settings.Current.Agents.Collab.DefaultRemotePermission;
         permission = PermissionModes.All.FirstOrDefault(m => string.Equals(m, permission, StringComparison.OrdinalIgnoreCase));
         if (permission is null) return Error($"Unknown permission. Use one of: {string.Join(", ", PermissionModes.All)}.");
 
@@ -153,7 +178,7 @@ public sealed partial class HeadlessCollabHandler
 
         // The agents are only known once the device has been connected.
         var agents = _devices.ListDevices().FirstOrDefault(d => d.DeviceId == device.DeviceId)?.Agents ?? [];
-        var wanted = requestedAgent ?? agents.FirstOrDefault(static a => a.IsDefault)?.AgentId ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
+        var wanted = requestedAgent ?? policy.DefaultAgentId ?? agents.FirstOrDefault(static a => a.IsDefault)?.AgentId ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
         var agent = agents.FirstOrDefault(a => string.Equals(a.AgentId, wanted, StringComparison.OrdinalIgnoreCase))
             ?? agents.FirstOrDefault(a => string.Equals(a.Name, wanted, StringComparison.OrdinalIgnoreCase));
         if (agent is null && agents.Count > 0)

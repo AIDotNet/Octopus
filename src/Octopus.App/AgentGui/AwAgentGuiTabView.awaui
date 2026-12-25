@@ -9,32 +9,38 @@
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
 
-<div class="aw-agent-tab" data-slot="agent-gui-tab-view" @onkeydown="HandleTabViewKeyDown">
-    <AwPromptTocFocusSink ElementRef="@_tocFocusSinkRef" />
-    <AwAgentConversationHeaderView State="@State"
-                                   Actions="@HeaderActions"
-                                   Extras="@HeaderExtras"
-                                   OnActivateCollabParent="@OnActivateCollabParent"
-                                   OnOpenHistory="@OnOpenHistory"
-                                   OnRefreshHistorySessions="@OnRefreshHistorySessions"
-                                   OnSelectHistorySession="@OnSelectHistorySession"
-                                   OnCopySessionId="@OnCopySessionId"
-                                   OnLoadMoreHistory="@OnLoadMoreHistory"
-                                   OnHistoryScopeChanged="@OnHistoryScopeChanged"
-                                   OnExportConversation="@OnExportConversation"
-                                   OnClearTimeline="@OnClearTimeline"
-                                   OnLogout="@OnLogout"
-                                   OnCopyConversation="@OnCopyConversation"
-                                   OnOpenMcp="@OnOpenMcp"
-                                   OnOpenMcpSettings="@OnOpenMcpSettings"
-                                   OnOpenCollab="@OnOpenCollab"
-                                   OnForkSession="@OnForkSession"
-                                   OnOpenPlan="@OnOpenPlan"
-                                   OnNewSession="@OnNewSession"
-                                   OnDetachSession="@OnDetachSession"
-                                   OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
-                                   OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
-                                   OnContinueInTerminal="@OnContinueInTerminal" />
+<div class="@(IsCompactCard ? "aw-agent-tab compact-card" : "aw-agent-tab")"
+     data-slot="agent-gui-tab-view"
+     data-compact="@(IsCompactCard ? "true" : "false")"
+     @onkeydown="HandleTabViewKeyDown">
+    @if (!IsCompactCard)
+    {
+        <AwPromptTocFocusSink ElementRef="@_tocFocusSinkRef" />
+        <AwAgentConversationHeaderView State="@State"
+                                       Actions="@HeaderActions"
+                                       Extras="@HeaderExtras"
+                                       OnActivateCollabParent="@OnActivateCollabParent"
+                                       OnOpenHistory="@OnOpenHistory"
+                                       OnRefreshHistorySessions="@OnRefreshHistorySessions"
+                                       OnSelectHistorySession="@OnSelectHistorySession"
+                                       OnCopySessionId="@OnCopySessionId"
+                                       OnLoadMoreHistory="@OnLoadMoreHistory"
+                                       OnHistoryScopeChanged="@OnHistoryScopeChanged"
+                                       OnExportConversation="@OnExportConversation"
+                                       OnClearTimeline="@OnClearTimeline"
+                                       OnLogout="@OnLogout"
+                                       OnCopyConversation="@OnCopyConversation"
+                                       OnOpenMcp="@OnOpenMcp"
+                                       OnOpenMcpSettings="@OnOpenMcpSettings"
+                                       OnOpenCollab="@OnOpenCollab"
+                                       OnForkSession="@OnForkSession"
+                                       OnOpenPlan="@OnOpenPlan"
+                                       OnNewSession="@OnNewSession"
+                                       OnDetachSession="@OnDetachSession"
+                                       OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                       OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
+                                       OnContinueInTerminal="@OnContinueInTerminal" />
+    }
 
     @if (State.HasForkBanner)
     {
@@ -229,21 +235,23 @@
         {
             <AwAgentTimelineView @key="@("agent-timeline-view")"
                                  State="@State"
+                                 StreamPadding="@(IsCompactCard ? "8px 10px 14px 10px" : "12px 18px 24px 18px")"
+                                 ShowQuoteActions="@(!IsCompactCard)"
                                  MarkdownServices="@MarkdownServices"
-                                 PluginHost="@PluginHost"
+                                 PluginHost="@(IsCompactCard ? null : PluginHost)"
                                  PathExistsCheck="@PathExistsCheck"
                                  OnLinkClicked="@OnLinkClicked"
                                  OnEditTurn="HandleBeginEditTurn"
                                  OnReusePrompt="HandleReusePrompt"
                                  OnRetryTurn="@OnRetryTurn"
-                                 OnForkTurn="@OnForkTurn"
+                                 OnForkTurn="@(IsCompactCard ? null : OnForkTurn)"
                                  OnOpenPeerSession="@OnFocusCollab"
                                  OnQuoteMessage="HandleQuoteMessage"
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"
                                  OnPreviewImage="HandleOpenImagePreview"
                                  OnExpandPlan="HandleExpandPlan"
-                                 OnSideQuest="@OnSideQuest"
+                                 OnSideQuest="@(IsCompactCard ? null : OnSideQuest)"
                                  OnCopyMessageText="@OnCopyMessageText"
                                  OnCopyFilePath="@OnCopyFilePath"
                                  OnRevealFilePath="@OnRevealFilePath"
@@ -326,7 +334,8 @@
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Composer"
                              IsHostVisible="@State.IsHostVisible"
-                             PluginHost="@PluginHost"
+                             IsCompact="@IsCompactCard"
+                             PluginHost="@(IsCompactCard ? null : PluginHost)"
                              ItemId="@ItemId"
                              ProjectId="@ProjectId"
                              ProjectPath="@State.WorkingDirectory"
@@ -392,34 +401,10 @@
                          OnOpenFilePath="@OnOpenFilePath"
                          OnRevealFilePath="@OnRevealFilePath" />
 
-    @* Prompt TOC: floating nav buttons, blocking mask and the right-side directory panel.
+    @* Prompt TOC: blocking mask and the right-side directory panel.
        While the TOC is open the mask swallows every click over the page; navigation happens only
-       through the panel entries, the arrow buttons or the shortcuts in AwPromptTocShortcuts. *@
-    @if (State.Messages.Count > 0)
-    {
-        <div class="aw-prompt-toc-float" data-slot="prompt-toc-float">
-            <div class="aw-prompt-toc-float-button"
-                 data-slot="prompt-toc-prev"
-                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocPrevTip)"
-                 @onclick="HandlePromptTocPrev">
-                <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
-            </div>
-            <div class="aw-prompt-toc-float-button"
-                 data-slot="prompt-toc-next"
-                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocNextTip)"
-                 @onclick="HandlePromptTocNext">
-                <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
-            </div>
-            <div class="aw-prompt-toc-float-button"
-                 data-slot="prompt-toc-toggle"
-                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocToggleTip)"
-                 @onclick="HandleTogglePromptToc">
-                <Icon Document="@ArcIcons.ListChecks" Size="14px" />
-            </div>
-        </div>
-    }
-
-    @if (State.IsPromptTocOpen)
+       through the panel entries, the panel header arrow buttons or the shortcuts in AwPromptTocShortcuts. *@
+    @if (!IsCompactCard && State.IsPromptTocOpen)
     {
         <div class="aw-prompt-toc-mask"
              data-slot="prompt-toc-mask"
@@ -502,6 +487,8 @@
     public string? ItemId { get; set; }
 
     public string? ProjectId { get; set; }
+
+    public bool IsCompactCard { get; set; }
 
     public global::AwAUI.UI.Node? HeaderActions { get; set; }
 
@@ -709,6 +696,7 @@
     protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
         other is AwAgentGuiTabView next
         && ReferenceEquals(State, next.State)
+        && IsCompactCard == next.IsCompactCard
         && ReferenceEquals(MarkdownServices, next.MarkdownServices)
         && ReferenceEquals(PluginHost, next.PluginHost)
         && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
@@ -721,6 +709,7 @@
     {
         var next = (AwAgentGuiTabView)other;
         State = next.State;
+        IsCompactCard = next.IsCompactCard;
         MarkdownServices = next.MarkdownServices;
         PluginHost = next.PluginHost;
         ItemId = next.ItemId;
@@ -1187,8 +1176,6 @@
     // Receives focus back after the TOC panel unmounts, so the root @onkeydown shortcuts stay alive.
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _tocFocusSinkRef = new();
 
-    private void HandleTogglePromptToc(PointerEvent e) => HandleTogglePromptTocCore();
-
     private void HandleClosePromptToc(PointerEvent e)
     {
         e.StopPropagation();
@@ -1262,6 +1249,11 @@
 
     private void HandleTabViewKeyDown(KeyEvent e)
     {
+        if (IsCompactCard)
+        {
+            return;
+        }
+
         if (State.IsPromptTocOpen && IsPromptTocEscapeKey(e))
         {
             e.PreventDefault();

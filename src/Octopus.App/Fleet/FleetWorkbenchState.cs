@@ -16,6 +16,12 @@ public enum FleetDeviceTab
     Look,
 }
 
+public enum FleetZoneTab
+{
+    Settings,
+    Devices,
+}
+
 /// <summary>The one floating panel of the page. <see cref="Back"/> is where its back button leads.</summary>
 public abstract record FleetPanel
 {
@@ -34,6 +40,34 @@ public sealed record FleetDispatchPanel(string? DeviceKey, string? SessionId, st
 
 /// <param name="Draft">The file being edited.</param>
 public sealed record FleetLibraryPanel(string Kind, string Pick, string? Draft = null) : FleetPanel;
+
+public sealed record FleetZonePanel(string ZoneId, FleetZoneTab Tab = FleetZoneTab.Settings) : FleetPanel;
+
+public sealed record FleetZoneListPanel : FleetPanel;
+
+public enum FleetZoneDragKind
+{
+    Move,
+    Resize,
+}
+
+/// <summary>Active drag or resize preview for a canvas zone, together with snap alignment guides.</summary>
+public sealed record FleetZoneDrag(
+    string ZoneId,
+    FleetZoneDragKind Kind,
+    FleetRect StartRect,
+    FleetRect CurrentRect,
+    IReadOnlyList<FleetSnapGuide> Guides);
+
+/// <summary>Marquee rectangle dragged on the canvas background to select devices and group them into a new zone.</summary>
+public sealed record FleetMarquee(Vector2 Start, Vector2 Current)
+{
+    public FleetRect Rect => new(
+        Math.Min(Start.X, Current.X),
+        Math.Min(Start.Y, Current.Y),
+        Math.Abs(Current.X - Start.X),
+        Math.Abs(Current.Y - Start.Y));
+}
 
 /// <summary>Pan and zoom: a point of the scene is shown at <c>point * Zoom + (X, Y)</c>.</summary>
 public readonly record struct FleetViewport(double X, double Y, double Zoom)
@@ -121,6 +155,12 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public FleetDrag? Drag { get; private set; }
 
+    public FleetZoneDrag? ZoneDrag { get; private set; }
+
+    public FleetMarquee? Marquee { get; private set; }
+
+    public bool IsAnyDragging => Drag is not null || ZoneDrag is not null || Marquee is not null;
+
     /// <summary>A short message about the last action; the page shows it for a few seconds.</summary>
     public string? Notice { get; private set; }
 
@@ -174,7 +214,31 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public string NameOf(string key) => Settings.Devices.GetValueOrDefault(key)?.Label is { Length: > 0 } label ? label : Device(key)?.Name ?? key;
 
+    public IReadOnlyList<FleetZoneConfig> Zones => Settings.EffectiveZones();
+
+    public FleetZoneConfig? FindZone(string? zoneId) => Settings.FindZone(zoneId);
+
+    public string? ZoneIdOf(string key) => Settings.ZoneIdOf(key);
+
+    public FleetZoneConfig? ZoneConfigOf(string key) => FindZone(ZoneIdOf(key));
+
     public FleetZone ZoneOf(string key) => Settings.ZoneOf(key);
+
+    public FleetZonePolicy PolicyOf(string key) => Settings.PolicyOf(key);
+
+    public string ZoneNameOf(string? zoneId) => FleetText.ZoneName(FindZone(zoneId));
+
+    public bool IsInCollapsedZone(string key) =>
+        !IsRoom && ZoneIdOf(key) is { } zid && Canvas.FindZone(zid) is { IsCollapsed: true };
+
+    public IReadOnlyList<FleetDevice> DevicesInZone(string zoneId) =>
+        [.. Snapshot.Devices.Where(d => string.Equals(ZoneIdOf(d.Key), zoneId, StringComparison.Ordinal))];
+
+    public IReadOnlyList<FleetTask> TasksInZone(string zoneId)
+    {
+        var keys = DevicesInZone(zoneId).Select(static d => d.Key).ToHashSet(StringComparer.Ordinal);
+        return keys.Count == 0 ? [] : [.. Snapshot.Tasks.Where(t => keys.Contains(t.HomeKey))];
+    }
 
     public FleetDeviceLook LookOf(string key) =>
         Settings.Devices.GetValueOrDefault(key)?.Look is { AssetId.Length: > 0 } look ? look : new FleetDeviceLook { AssetId = DefaultAsset(Device(key)) };
@@ -185,8 +249,10 @@ public sealed class FleetWorkbenchState : IDisposable
     {
         ArgumentNullException.ThrowIfNull(device);
         var chosen = Settings.Devices.GetValueOrDefault(device.Key)?.AgentId;
-        return device.Agents.Any(a => a.Id == chosen) ? chosen
-            : device.Agents.FirstOrDefault(a => a.Id == _settings.Current.Agents.DefaultAgentId)?.Id ?? device.Agents.FirstOrDefault()?.Id;
+        if (device.Agents.Any(a => a.Id == chosen)) return chosen;
+        var zoneAgent = PolicyOf(device.Key).DefaultAgentId;
+        if (zoneAgent is not null && device.Agents.Any(a => a.Id == zoneAgent)) return zoneAgent;
+        return device.Agents.FirstOrDefault(a => a.Id == _settings.Current.Agents.DefaultAgentId)?.Id ?? device.Agents.FirstOrDefault()?.Id;
     }
 
     public FleetDrawState DrawStateOf(string key, bool dark) => new(
@@ -250,18 +316,20 @@ public sealed class FleetWorkbenchState : IDisposable
         FleetDevicePanel p when Device(p.Key) is null => null,
         FleetTaskPanel p when Task(p.TaskId) is null => Surviving(p.Back),
         FleetDispatchPanel { DeviceKey: { } key } p when Device(key) is null => Surviving(p.Back),
+        FleetZonePanel p when FindZone(p.ZoneId) is null => Surviving(p.Back),
         _ => panel,
     };
 
     private void Relayout()
     {
         var placed = Placed();
-        Canvas = FleetLayout.Canvas(placed);
+        Canvas = FleetLayout.Canvas(placed, Settings.EffectiveZones());
         (Room, Cells) = FleetRoomPlan.Fit(placed, Assets.Room(RoomKey), Settings.RoomSize);
     }
 
     private List<FleetPlacedDevice> Placed() =>
-        [.. Snapshot.Devices.Select(d => new FleetPlacedDevice(d.Key, d.IsLocal, ZoneOf(d.Key), CardHeight(d), Settings.Devices.GetValueOrDefault(d.Key)))];
+        [.. Snapshot.Devices.Select(d => new FleetPlacedDevice(
+            d.Key, d.IsLocal, ZoneOf(d.Key), CardHeight(d), Settings.Devices.GetValueOrDefault(d.Key), ZoneIdOf(d.Key)))];
 
     /// <summary>The stylesheet gives the rows the same fixed heights.</summary>
     public double CardHeight(FleetDevice device)
@@ -308,6 +376,16 @@ public sealed class FleetWorkbenchState : IDisposable
     public void OpenLibrary(string kind = FleetAsset.DeviceKind) =>
         Show(new FleetLibraryPanel(kind, kind == FleetAsset.RoomKind ? RoomKey : FleetAssetCatalog.DefaultDevice));
 
+    public void OpenZone(string zoneId, FleetZoneTab tab = FleetZoneTab.Settings)
+    {
+        if (FindZone(zoneId) is not null)
+        {
+            Show(new FleetZonePanel(zoneId, tab) { Back = Panel is FleetZoneListPanel ? Panel : Panel is FleetZonePanel z ? z.Back : null });
+        }
+    }
+
+    public void OpenZoneList() => Show(new FleetZoneListPanel());
+
     public void Show(FleetPanel? panel)
     {
         Panel = panel;
@@ -331,6 +409,9 @@ public sealed class FleetWorkbenchState : IDisposable
         FleetDispatchPanel p => p.DeviceKey ?? DeviceKeys.Local,
         _ => null,
     };
+
+    /// <summary>The zone the open panel belongs to; the page puts the panel beside that zone.</summary>
+    public string? AnchorZoneId => Panel is FleetZonePanel p ? p.ZoneId : null;
 
     // ---- Layout ----
 
@@ -375,7 +456,7 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public void SetLocked(bool locked) => Update(f => f.IsLocked = locked);
 
-    /// <summary>Forgets where machines were put. Zones stay: they are rules, not decoration.</summary>
+    /// <summary>Forgets where machines and unlocked zones were put. Zones and their rules stay.</summary>
     public void Tidy() => Update(f =>
     {
         foreach (var device in f.Devices.Values)
@@ -383,11 +464,27 @@ public sealed class FleetWorkbenchState : IDisposable
             if (f.Scene == FleetSettings.RoomScene) device.Column = device.Row = null;
             else device.X = device.Y = null;
         }
+
+        if (f.Scene != FleetSettings.RoomScene && f.Zones is { Count: > 0 })
+        {
+            foreach (var zone in f.Zones.Where(static z => !z.IsLocked))
+            {
+                zone.X = zone.Y = null;
+            }
+        }
     });
 
-    public void SetZone(string key, FleetZone zone)
+    public void SetZone(string key, FleetZone zone) => SetDeviceZone(key, zone switch
     {
-        if (ZoneOf(key) == zone)
+        FleetZone.Production => FleetDeviceState.ProductionZone,
+        FleetZone.Lab => FleetDeviceState.LabZone,
+        _ => null,
+    });
+
+    public void SetDeviceZone(string key, string? zoneId)
+    {
+        var normalized = string.IsNullOrEmpty(zoneId) || FindZone(zoneId) is null ? null : zoneId;
+        if (string.Equals(ZoneIdOf(key), normalized, StringComparison.Ordinal))
         {
             return;
         }
@@ -396,16 +493,476 @@ public sealed class FleetWorkbenchState : IDisposable
         {
             KeepOthersWhereTheyAre(f, key);
             var device = f.For(key);
-            device.ZoneValue = zone;
+            device.Zone = normalized;
             device.X = device.Y = null;
             device.Column = device.Row = null;
         });
-        ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), AppLangResources.Get(zone switch
+        ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), FleetText.ZoneLongRule(FindZone(normalized))));
+    }
+
+    // ---- Zone Management ----
+
+    public FleetZoneConfig CreateZone(
+        string preset,
+        string? name = null,
+        double? x = null,
+        double? y = null,
+        double? width = null,
+        double? height = null,
+        IReadOnlyList<string>? deviceKeys = null,
+        bool openPanel = true)
+    {
+        var id = "zone-" + Guid.NewGuid().ToString("N")[..8];
+        var existingNames = Zones.Select(FleetText.ZoneName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var baseName = string.IsNullOrWhiteSpace(name) ? FleetText.PresetName(preset) : name.Trim();
+        var finalName = baseName;
+        for (var n = 2; existingNames.Contains(finalName); n++)
         {
-            FleetZone.Production => AppLangResourceKind.FleetZoneProductionRule,
-            FleetZone.Lab => AppLangResourceKind.FleetZoneLabRule,
-            _ => AppLangResourceKind.FleetZoneStandardRule,
-        })));
+            finalName = $"{baseName} {n}";
+        }
+
+        var zone = FleetZoneConfig.CreatePreset(id, finalName, preset);
+        if (x is { } zx && y is { } zy)
+        {
+            (zone.X, zone.Y) = (zx, zy);
+        }
+
+        if (width is { } zw) zone.Width = Math.Clamp(zw, FleetLayout.ZoneMinWidth, FleetLayout.ZoneMaxWidth);
+        if (height is { } zh) zone.Height = Math.Clamp(zh, FleetLayout.ZoneMinHeight, FleetLayout.ZoneMaxHeight);
+
+        Update(f =>
+        {
+            var list = f.EnsureMutableZones();
+            list.Add(zone);
+            if (deviceKeys is { Count: > 0 })
+            {
+                foreach (var key in deviceKeys)
+                {
+                    if (Device(key) is null) continue;
+                    var device = f.For(key);
+                    device.Zone = id;
+                    device.X = device.Y = null;
+                }
+            }
+        });
+
+        if (openPanel)
+        {
+            OpenZone(id);
+        }
+
+        return zone;
+    }
+
+    public void UpdateZone(string zoneId, Action<FleetZoneConfig> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        Update(f =>
+        {
+            var zone = f.EnsureMutableZones().FirstOrDefault(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+            if (zone is not null)
+            {
+                change(zone);
+                _ = FleetZoneConfig.Normalize(zone);
+            }
+        });
+    }
+
+    public void ApplyZonePreset(string zoneId, string preset) => UpdateZone(zoneId, z => z.ApplyPreset(preset));
+
+    public FleetZoneConfig? DuplicateZone(string zoneId)
+    {
+        if (FindZone(zoneId) is not { } source)
+        {
+            return null;
+        }
+
+        var id = "zone-" + Guid.NewGuid().ToString("N")[..8];
+        var copyName = AppLangResources.Format(AppLangResourceKind.FleetCopyName, FleetText.ZoneName(source));
+        var copy = source.CloneWith(id, copyName);
+        if (Canvas.FindZone(zoneId) is { } rect && source.X is not null && source.Y is not null)
+        {
+            copy.X = rect.Rect.X + 40;
+            copy.Y = rect.Rect.Y + 40;
+        }
+
+        Update(f => f.EnsureMutableZones().Add(copy));
+        OpenZone(id);
+        return copy;
+    }
+
+    public void DeleteZone(string zoneId)
+    {
+        if (FindZone(zoneId) is null)
+        {
+            return;
+        }
+
+        // Preserve each member's current canvas coordinates so cards stay put instead of jumping.
+        var positions = DevicesInZone(zoneId)
+            .Where(d => Canvas.Cards.ContainsKey(d.Key))
+            .ToDictionary(d => d.Key, d => Canvas.Cards[d.Key], StringComparer.Ordinal);
+        var removedName = ZoneNameOf(zoneId);
+        Update(f =>
+        {
+            var list = f.EnsureMutableZones();
+            _ = list.RemoveAll(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+            foreach (var (key, device) in f.Devices)
+            {
+                if (!string.Equals(device.Zone, zoneId, StringComparison.Ordinal)) continue;
+                device.Zone = null;
+                if (positions.TryGetValue(key, out var at))
+                {
+                    (device.X, device.Y) = (at.X, at.Y);
+                }
+            }
+        });
+        Panel = Surviving(Panel);
+        ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneDeleted, removedName));
+    }
+
+    public void ResetDefaultZones()
+    {
+        Update(f =>
+        {
+            var list = f.EnsureMutableZones();
+            foreach (var id in new[] { FleetDeviceState.LabZone, FleetDeviceState.ProductionZone })
+            {
+                var fresh = FleetZoneConfig.CreateBuiltIn(id);
+                var idx = list.FindIndex(z => string.Equals(z.Id, id, StringComparison.Ordinal));
+                if (idx >= 0) list[idx] = fresh;
+                else list.Insert(id == FleetDeviceState.LabZone ? 0 : Math.Min(1, list.Count), fresh);
+            }
+        });
+        ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetZoneDefaultsRestored));
+    }
+
+    public void ToggleZoneCollapsed(string zoneId) => UpdateZone(zoneId, z => z.IsCollapsed = !z.IsCollapsed);
+
+    public void ToggleZoneHidden(string zoneId) => UpdateZone(zoneId, z => z.IsHidden = !z.IsHidden);
+
+    public void ToggleZoneLocked(string zoneId) => UpdateZone(zoneId, z => z.IsLocked = !z.IsLocked);
+
+    public void ReorderZone(string zoneId, int delta)
+    {
+        if (delta == 0) return;
+        Update(f =>
+        {
+            var list = f.EnsureMutableZones();
+            var idx = list.FindIndex(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+            var next = idx + delta;
+            if (idx < 0 || next < 0 || next >= list.Count) return;
+            (list[idx], list[next]) = (list[next], list[idx]);
+        });
+    }
+
+    public void TidyZone(string zoneId) => Update(f =>
+    {
+        var zone = f.EnsureMutableZones().FirstOrDefault(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+        if (zone is null) return;
+        zone.Height = null;
+        foreach (var device in f.Devices.Values.Where(d => string.Equals(d.Zone, zoneId, StringComparison.Ordinal)))
+        {
+            device.X = device.Y = null;
+        }
+    });
+
+    public void FitZoneSize(string zoneId) => UpdateZone(zoneId, z => z.Width = z.Height = null);
+
+    public void MoveZone(string zoneId, double x, double y)
+    {
+        if (IsLocked || FindZone(zoneId) is not { IsLocked: false }) return;
+        Update(f =>
+        {
+            KeepOtherZonesWhereTheyAre(f, zoneId);
+            var zone = f.EnsureMutableZones().FirstOrDefault(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+            if (zone is not null)
+            {
+                (zone.X, zone.Y) = (x, y);
+            }
+        });
+    }
+
+    public void ResizeZone(string zoneId, double? width, double? height)
+    {
+        if (IsLocked || FindZone(zoneId) is not { IsLocked: false }) return;
+        Update(f =>
+        {
+            var zone = f.EnsureMutableZones().FirstOrDefault(z => string.Equals(z.Id, zoneId, StringComparison.Ordinal));
+            if (zone is null) return;
+            if ((zone.X is null || zone.Y is null) && Canvas.FindZone(zoneId) is { } current)
+            {
+                KeepOtherZonesWhereTheyAre(f, zoneId);
+                (zone.X, zone.Y) = (current.Rect.X, current.Rect.Y);
+            }
+
+            zone.Width = width is { } w ? Math.Clamp(w, FleetLayout.ZoneMinWidth, FleetLayout.ZoneMaxWidth) : null;
+            zone.Height = height is { } h ? Math.Clamp(h, FleetLayout.ZoneMinHeight, FleetLayout.ZoneMaxHeight) : null;
+        });
+    }
+
+    public void BeginZoneMove(string zoneId)
+    {
+        if (IsLocked || FindZone(zoneId) is not { IsLocked: false } || Canvas.FindZone(zoneId) is not { } layout)
+        {
+            return;
+        }
+
+        ZoneDrag = new FleetZoneDrag(zoneId, FleetZoneDragKind.Move, layout.Rect, layout.Rect, []);
+        Notify();
+    }
+
+    public void MoveZoneDrag(double dx, double dy)
+    {
+        if (ZoneDrag is not { Kind: FleetZoneDragKind.Move } drag)
+        {
+            return;
+        }
+
+        var candidate = drag.StartRect with { X = drag.StartRect.X + dx, Y = drag.StartRect.Y + dy };
+        var (sx, sy, guides) = Canvas.SnapZone(candidate, drag.ZoneId);
+        ZoneDrag = drag with { CurrentRect = candidate with { X = sx, Y = sy }, Guides = guides };
+        Notify();
+    }
+
+    public void BeginZoneResize(string zoneId)
+    {
+        if (IsLocked || FindZone(zoneId) is not { IsLocked: false, IsCollapsed: false } || Canvas.FindZone(zoneId) is not { } layout)
+        {
+            return;
+        }
+
+        ZoneDrag = new FleetZoneDrag(zoneId, FleetZoneDragKind.Resize, layout.Rect, layout.Rect, []);
+        Notify();
+    }
+
+    public void ResizeZoneDrag(double dw, double dh)
+    {
+        if (ZoneDrag is not { Kind: FleetZoneDragKind.Resize } drag)
+        {
+            return;
+        }
+
+        var width = Math.Clamp(drag.StartRect.Width + dw, FleetLayout.ZoneMinWidth, FleetLayout.ZoneMaxWidth);
+        var height = Math.Clamp(drag.StartRect.Height + dh, FleetLayout.ZoneMinHeight, FleetLayout.ZoneMaxHeight);
+        // Snap right/bottom edges gently to other zones for crisp alignment.
+        List<FleetSnapGuide> guides = [];
+        const double threshold = 10;
+        var right = drag.StartRect.X + width;
+        var bottom = drag.StartRect.Y + height;
+        foreach (var other in Canvas.Zones.Where(z => !string.Equals(z.Id, drag.ZoneId, StringComparison.Ordinal)))
+        {
+            if (Math.Abs(other.Rect.Right - right) <= threshold)
+            {
+                width = Math.Clamp(other.Rect.Right - drag.StartRect.X, FleetLayout.ZoneMinWidth, FleetLayout.ZoneMaxWidth);
+                guides.Add(new FleetSnapGuide(true, other.Rect.Right, Math.Min(drag.StartRect.Y, other.Rect.Y) - 16, Math.Max(bottom, other.Rect.Bottom) + 16));
+                break;
+            }
+        }
+
+        foreach (var other in Canvas.Zones.Where(z => !string.Equals(z.Id, drag.ZoneId, StringComparison.Ordinal)))
+        {
+            if (Math.Abs(other.Rect.Bottom - bottom) <= threshold)
+            {
+                height = Math.Clamp(other.Rect.Bottom - drag.StartRect.Y, FleetLayout.ZoneMinHeight, FleetLayout.ZoneMaxHeight);
+                guides.Add(new FleetSnapGuide(false, other.Rect.Bottom, Math.Min(drag.StartRect.X, other.Rect.X) - 16, Math.Max(drag.StartRect.X + width, other.Rect.Right) + 16));
+                break;
+            }
+        }
+
+        ZoneDrag = drag with { CurrentRect = drag.StartRect with { Width = width, Height = height }, Guides = guides };
+        Notify();
+    }
+
+    public void CommitZoneDrag()
+    {
+        if (ZoneDrag is not { } drag)
+        {
+            return;
+        }
+
+        ZoneDrag = null;
+        if (drag.Kind == FleetZoneDragKind.Move)
+        {
+            MoveZone(drag.ZoneId, drag.CurrentRect.X, drag.CurrentRect.Y);
+        }
+        else
+        {
+            ResizeZone(drag.ZoneId, drag.CurrentRect.Width, drag.CurrentRect.Height);
+        }
+    }
+
+    public void BeginMarquee(Vector2 start)
+    {
+        if (IsRoom || IsLocked) return;
+        Marquee = new FleetMarquee(start, start);
+        Notify();
+    }
+
+    public void MoveMarquee(Vector2 current)
+    {
+        if (Marquee is not { } m) return;
+        Marquee = m with { Current = current };
+        Notify();
+    }
+
+    public void CommitMarquee()
+    {
+        if (Marquee is not { } m) return;
+        var rect = m.Rect;
+        Marquee = null;
+        var picked = Snapshot.Devices
+            .Where(d => !IsInCollapsedZone(d.Key) && BoxOf(d.Key) is { Width: > 0 } box && rect.Intersects(box))
+            .Select(static d => d.Key)
+            .ToList();
+        if (picked.Count == 0 && (rect.Width < 80 || rect.Height < 80))
+        {
+            Notify();
+            return;
+        }
+
+        var width = Math.Max(FleetLayout.ZoneWidth, Math.Min(FleetLayout.ZoneMaxWidth, rect.Width + 40));
+        var height = Math.Max(FleetLayout.ZoneMinHeight, Math.Min(FleetLayout.ZoneMaxHeight, rect.Height + 56));
+        _ = CreateZone(
+            FleetZonePreset.Standard,
+            x: rect.X - 20,
+            y: rect.Y - 40,
+            width: width,
+            height: height,
+            deviceKeys: picked);
+    }
+
+    private void KeepOtherZonesWhereTheyAre(FleetSettings settings, string movingZoneId)
+    {
+        var list = settings.EnsureMutableZones();
+        foreach (var zone in list)
+        {
+            if (string.Equals(zone.Id, movingZoneId, StringComparison.Ordinal)) continue;
+            if ((zone.X is null || zone.Y is null) && Canvas.FindZone(zone.Id) is { } layout)
+            {
+                (zone.X, zone.Y) = (layout.Rect.X, layout.Rect.Y);
+            }
+        }
+    }
+
+    // ---- Zone Batch Operations ----
+
+    public async Task ReconnectZoneAsync(string zoneId)
+    {
+        var targets = DevicesInZone(zoneId)
+            .Where(static d => d.HostId is not null && d.Status == AwDeviceConnectionStatus.Offline)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetZoneBatchNoneOffline));
+            return;
+        }
+
+        await System.Threading.Tasks.Task.WhenAll(targets.Select(d => _host.ReconnectDeviceAsync(d))).ConfigureAwait(false);
+        await _ui.InvokeAsync(() =>
+        {
+            if (!_disposed)
+            {
+                ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneBatchReconnected, targets.Count, ZoneNameOf(zoneId)));
+                Refresh();
+            }
+        }).ConfigureAwait(false);
+    }
+
+    public void SetZoneDevicesAllowed(string zoneId, bool allowed)
+    {
+        var targets = DevicesInZone(zoneId).Where(static d => d.HostId is not null).ToList();
+        foreach (var device in targets)
+        {
+            _host.SetDeviceAllowed(device, allowed);
+        }
+
+        ShowNotice(AppLangResources.Format(
+            allowed ? AppLangResourceKind.FleetZoneBatchAllowed : AppLangResourceKind.FleetZoneBatchDisallowed,
+            targets.Count,
+            ZoneNameOf(zoneId)));
+    }
+
+    public async Task<int> DispatchToZoneAsync(string zoneId, string projectId, string? agentId, string permission, string text, bool inPlace)
+    {
+        text = text?.Trim() ?? "";
+        if (text.Length == 0 || FindZone(zoneId) is not { } zone)
+        {
+            return 0;
+        }
+
+        var policy = zone.EffectivePolicy();
+        if (policy.DispatchPaused)
+        {
+            ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetReasonZonePaused), isError: true);
+            return 0;
+        }
+
+        var effectivePerm = policy.IsReadOnly ? Core.Agents.PermissionModes.Plan
+            : policy.PermissionOverride is { Length: > 0 } ov ? ov
+            : permission;
+        var targets = DevicesInZone(zoneId)
+            .Where(static d => d is { IsOnline: true, IsSsh: false, Agents.Count: > 0 })
+            .ToList();
+        var sent = 0;
+        string? lastError = null;
+        foreach (var device in targets)
+        {
+            var chosenAgent = agentId is { Length: > 0 } && device.Agents.Any(a => a.Id == agentId)
+                ? agentId
+                : DefaultAgentOf(device);
+            if (chosenAgent is null) continue;
+            var resolvedProject = device.Projects.FirstOrDefault(p => p.Id == projectId || p.LocalProjectId == projectId)?.Id ?? projectId;
+            var isAtHome = device.Projects.Any(p => p.Id == resolvedProject);
+            var dispatch = new FleetDispatch(device.Key, resolvedProject, chosenAgent, effectivePerm, text, null, inPlace && isAtHome);
+            var error = await _host.DispatchAsync(dispatch, CancellationToken.None).ConfigureAwait(false);
+            if (error is null) sent++;
+            else lastError = error;
+        }
+
+        await _ui.InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            if (sent > 0)
+            {
+                ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneBatchDispatched, sent, ZoneNameOf(zoneId)));
+            }
+            else
+            {
+                ShowNotice(lastError ?? AppLangResources.Get(AppLangResourceKind.FleetZoneBatchNoTargets), isError: true);
+            }
+
+            Refresh();
+        }).ConfigureAwait(false);
+        return sent;
+    }
+
+    public async Task<int> BroadcastCommandToZoneAsync(string zoneId, string command)
+    {
+        command = command?.Trim() ?? "";
+        if (command.Length == 0 || FindZone(zoneId) is not { } zone)
+        {
+            return 0;
+        }
+
+        if (zone.EffectivePolicy().DispatchPaused)
+        {
+            ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetReasonZonePaused), isError: true);
+            return 0;
+        }
+
+        var targets = DevicesInZone(zoneId)
+            .Where(d => d is { IsSsh: true, IsOnline: true } && CommandOn(d.Key) is not { Result: null })
+            .ToList();
+        if (targets.Count == 0)
+        {
+            ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetZoneBatchNoSsh), isError: true);
+            return 0;
+        }
+
+        ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneBatchCommandSent, targets.Count, ZoneNameOf(zoneId)));
+        await System.Threading.Tasks.Task.WhenAll(targets.Select(d => RunCommandAsync(d.Key, command))).ConfigureAwait(false);
+        return targets.Count;
     }
 
     public void BeginDeviceDrag(string key, Vector2 at)
@@ -452,6 +1009,8 @@ public sealed class FleetWorkbenchState : IDisposable
     public void CancelDrag()
     {
         Drag = null;
+        ZoneDrag = null;
+        Marquee = null;
         Notify();
     }
 
@@ -519,8 +1078,8 @@ public sealed class FleetWorkbenchState : IDisposable
     /// <summary>Puts a machine down. On the canvas the point is its card's anchor, in the room any point of the floor.</summary>
     public void Place(string key, Vector2 at)
     {
-        var before = ZoneOf(key);
-        FleetZone zone;
+        var beforeId = ZoneIdOf(key);
+        string? afterId;
         if (IsRoom)
         {
             var (column, row) = FleetGrid.CellAt(at);
@@ -530,46 +1089,47 @@ public sealed class FleetWorkbenchState : IDisposable
                 return;
             }
 
-            zone = FleetLayout.ZoneAt(Room, column, row);
+            var roomZone = FleetLayout.ZoneAt(Room, column, row);
+            afterId = roomZone switch
+            {
+                FleetZone.Production => FleetDeviceState.ProductionZone,
+                FleetZone.Lab => FleetDeviceState.LabZone,
+                _ => beforeId is not null and not (FleetDeviceState.ProductionZone or FleetDeviceState.LabZone) ? beforeId : null,
+            };
             Update(f =>
             {
                 KeepOthersWhereTheyAre(f, key);
                 var device = f.For(key);
-                if (device.ZoneValue != zone)
+                if (!string.Equals(device.Zone, afterId, StringComparison.Ordinal))
                 {
                     device.X = device.Y = null;
                 }
 
-                device.ZoneValue = zone;
+                device.Zone = afterId;
                 (device.Column, device.Row) = (column, row);
             });
         }
         else
         {
-            zone = Canvas.ZoneAt(at.X, at.Y);
-            var origin = Canvas.OriginOf(zone);
+            afterId = Canvas.ZoneIdAt(at.X, at.Y);
+            var origin = Canvas.OriginOfZone(afterId);
             Update(f =>
             {
                 KeepOthersWhereTheyAre(f, key);
                 var device = f.For(key);
-                if (device.ZoneValue != zone)
+                if (!string.Equals(device.Zone, afterId, StringComparison.Ordinal))
                 {
                     device.Column = device.Row = null;
                 }
 
-                device.ZoneValue = zone;
+                device.Zone = afterId;
                 (device.X, device.Y) = (at.X - origin.X, at.Y - origin.Y);
             });
         }
 
-        if (zone != before)
+        if (!string.Equals(afterId, beforeId, StringComparison.Ordinal))
         {
-            ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), AppLangResources.Get(zone switch
-            {
-                FleetZone.Production => AppLangResourceKind.FleetZoneProductionRule,
-                FleetZone.Lab => AppLangResourceKind.FleetZoneLabRule,
-                _ => AppLangResourceKind.FleetZoneStandardRule,
-            })));
+            ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), FleetText.ZoneLongRule(FindZone(afterId))));
         }
     }
 
@@ -591,7 +1151,7 @@ public sealed class FleetWorkbenchState : IDisposable
             }
             else if ((state.X is null || state.Y is null) && Canvas.Cards.TryGetValue(device.Key, out var card))
             {
-                var origin = Canvas.OriginOf(ZoneOf(device.Key));
+                var origin = Canvas.OriginOfZone(ZoneIdOf(device.Key));
                 (state.X, state.Y) = (card.X - origin.X, card.Y - origin.Y);
             }
         }
@@ -607,8 +1167,14 @@ public sealed class FleetWorkbenchState : IDisposable
                 .Where(c => BoxOf(c.Key).Contains(at.X, at.Y)).Select(static c => c.Key).FirstOrDefault();
         }
 
-        return Snapshot.Devices.Where(d => BoxOf(d.Key).Contains(at.X, at.Y)).Select(static d => d.Key).LastOrDefault();
+        return Snapshot.Devices.Where(d => !IsInCollapsedZone(d.Key) && BoxOf(d.Key).Contains(at.X, at.Y)).Select(static d => d.Key).LastOrDefault();
     }
+
+    /// <summary>Current rectangle of a visible canvas zone, including live move/resize preview.</summary>
+    public FleetRect ZoneRectOf(string zoneId) =>
+        ZoneDrag is { } zd && string.Equals(zd.ZoneId, zoneId, StringComparison.Ordinal)
+            ? zd.CurrentRect
+            : Canvas.FindZone(zoneId)?.Rect ?? default;
 
     /// <summary>The space a machine takes in the current scene.</summary>
     public FleetRect BoxOf(string key)
@@ -627,9 +1193,23 @@ public sealed class FleetWorkbenchState : IDisposable
             return new FleetRect(floor.X - (FleetGrid.TileX * scale), floor.Y - height, FleetGrid.TileX * 2 * scale, height + (FleetGrid.TileY * scale));
         }
 
-        return Canvas.Cards.TryGetValue(key, out var card) && Device(key) is { } device
-            ? new FleetRect(card.X - (FleetLayout.CardWidth / 2), card.Y, FleetLayout.CardWidth, CardHeight(device))
-            : default;
+        if (ZoneIdOf(key) is { } zid && Canvas.FindZone(zid) is { IsCollapsed: true })
+        {
+            return ZoneRectOf(zid);
+        }
+
+        if (!Canvas.Cards.TryGetValue(key, out var card) || Device(key) is not { } device)
+        {
+            return default;
+        }
+
+        var box = new FleetRect(card.X - (FleetLayout.CardWidth / 2), card.Y, FleetLayout.CardWidth, CardHeight(device));
+        if (ZoneDrag is { Kind: FleetZoneDragKind.Move } zd && string.Equals(ZoneIdOf(key), zd.ZoneId, StringComparison.Ordinal))
+        {
+            box = box with { X = box.X + (zd.CurrentRect.X - zd.StartRect.X), Y = box.Y + (zd.CurrentRect.Y - zd.StartRect.Y) };
+        }
+
+        return box;
     }
 
     // ---- Looks ----
@@ -766,17 +1346,22 @@ public sealed class FleetWorkbenchState : IDisposable
     /// <summary>Machines the work can go to, the suggestion first. This computer takes new tasks, but not its own sessions.</summary>
     public IReadOnlyList<FleetFit> Fits(string? agentId, bool isSession, string? localProjectId = null)
     {
-        var machines = Snapshot.Devices.Where(d => !isSession || !d.IsLocal).Select(d => new FleetMachineFacts(
-            d.Key,
-            d.IsOnline,
-            CanRunAgents: !d.IsSsh,
-            d.IsAllowed || !isSession,
-            ZoneOf(d.Key),
-            d.Agents.Count == 0 ? null : [.. d.Agents.Select(static a => a.Id)],
-            d.Agents.Where(static a => a.QuotaLeft is not null).ToDictionary(static a => a.Id, static a => a.QuotaLeft!.Value),
-            d.Cpu,
-            Snapshot.Tasks.Count(t => t.DeviceKey == d.Key && t.State == FleetTaskState.Running),
-            localProjectId is not null && d.Projects.Any(p => (d.IsLocal ? p.Id : p.LocalProjectId) == localProjectId)));
+        var machines = Snapshot.Devices.Where(d => !isSession || !d.IsLocal).Select(d =>
+        {
+            var policy = PolicyOf(d.Key);
+            return new FleetMachineFacts(
+                d.Key,
+                d.IsOnline,
+                CanRunAgents: !d.IsSsh,
+                (d.IsAllowed && policy.AllowAgentDelegate) || !isSession,
+                ZoneOf(d.Key),
+                d.Agents.Count == 0 ? null : [.. d.Agents.Select(static a => a.Id)],
+                d.Agents.Where(static a => a.QuotaLeft is not null).ToDictionary(static a => a.Id, static a => a.QuotaLeft!.Value),
+                d.Cpu,
+                Snapshot.Tasks.Count(t => t.DeviceKey == d.Key && t.State == FleetTaskState.Running),
+                localProjectId is not null && d.Projects.Any(p => (d.IsLocal ? p.Id : p.LocalProjectId) == localProjectId),
+                policy);
+        });
         return FleetMatcher.Rank(machines, agentId, isSession ? DeviceKeys.Local : null);
     }
 
@@ -832,6 +1417,7 @@ public sealed class FleetWorkbenchState : IDisposable
             FleetFitReason.QuotaUsedUp => AppLangResourceKind.FleetReasonQuota,
             FleetFitReason.NotAllowed => AppLangResourceKind.FleetReasonNotAllowed,
             FleetFitReason.SameMachine => AppLangResourceKind.FleetReasonSameMachine,
+            FleetFitReason.ZonePaused => AppLangResourceKind.FleetReasonZonePaused,
             _ => AppLangResourceKind.FleetReasonOffline,
         });
 

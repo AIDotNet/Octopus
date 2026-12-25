@@ -409,6 +409,76 @@ public sealed class RemoteDesktopSessionHandoffTests
         }
     }
 
+    [Fact]
+    public async Task Desktop_active_agent_turn_is_reported_as_working_to_remote_host_workspace()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
+        {
+            DefaultSessionId = "desktop-live-visibility",
+        };
+        desktopFactory.NextPromptHandler = async (_, _, token) =>
+        {
+            turnStarted.TrySetResult();
+            await releaseTurn.Task.WaitAsync(token).ConfigureAwait(false);
+            desktopFactory.LastTransport?.EmitReply("Desktop reply");
+            return new AcpPromptResult { StopReason = "end_turn" };
+        };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
+            var workspaceChanged = 0;
+            var itemUpdates = new ConcurrentQueue<ItemMessage>();
+            workspace.Changed += () => Interlocked.Increment(ref workspaceChanged);
+            workspace.ItemChanged += itemUpdates.Enqueue;
+
+            var projectDir = Path.Combine(env.Root, "desktop-live-repo");
+            Directory.CreateDirectory(projectDir);
+            var project = await runtime.AddProjectAsync(projectDir, "Desktop Live Repo", activate: true, ct);
+
+            var desktopPane = runtime.OpenAgentTab("codex", projectDir);
+            Assert.NotNull(desktopPane);
+            var itemId = desktopPane!.Id;
+            var controller = runtime.FindAgentSession(itemId);
+            Assert.NotNull(controller);
+            WaitUntil(() => controller!.IsConnected, ct);
+            Assert.True(Volatile.Read(ref workspaceChanged) > 0);
+
+            var sendTask = runtime.SendAgentPromptAsync(itemId, CreateSendPayload("Run desktop task"), ct);
+            await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            WaitUntil(() => itemUpdates.Any(u => u.Id == itemId && u.Activity == ItemActivities.Working && u.IsRunning), ct);
+
+            var whileRunning = Assert.Single(await workspace.ListItemsAsync(project.Id), i => i.Id == itemId);
+            Assert.Equal(ItemActivities.Working, whileRunning.Activity);
+            Assert.True(whileRunning.IsRunning);
+
+            releaseTurn.TrySetResult();
+            Assert.True(await sendTask);
+            WaitUntil(() => itemUpdates.Any(u => u.Id == itemId && u.Activity == ItemActivities.Idle && !u.IsRunning), ct);
+
+            var afterDone = Assert.Single(await workspace.ListItemsAsync(project.Id), i => i.Id == itemId);
+            Assert.Equal(ItemActivities.Idle, afterDone.Activity);
+            Assert.False(afterDone.IsRunning);
+        }
+        finally
+        {
+            releaseTurn.TrySetResult();
+            AwAppHost.Reset();
+        }
+    }
+
     private static AwComposerSendPayload CreateSendPayload(string text) => new(
         Text: text,
         Attachments: [],
@@ -592,6 +662,9 @@ public sealed class RemoteDesktopSessionHandoffTests
                 EventReceived?.Invoke(new AcpTextDeltaEvent("message", $"Desktop reply: {text}", "dm-1"));
                 return new AcpPromptResult { StopReason = "end_turn" };
             }
+
+            public void EmitReply(string text) =>
+                EventReceived?.Invoke(new AcpTextDeltaEvent("message", text, "dm-1"));
 
             public Task CancelAsync(CancellationToken cancellationToken = default)
             {

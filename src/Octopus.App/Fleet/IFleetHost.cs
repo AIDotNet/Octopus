@@ -1,4 +1,16 @@
+using AwAUI.UI;
+
 namespace Octopus.App.Fleet;
+
+/// <summary>A live compact conversation view rented by a task card; disposing detaches it without stopping the session.</summary>
+public sealed class FleetTaskSessionHandle(Node view, Action? onDispose = null) : IDisposable
+{
+    private Action? _onDispose = onDispose;
+
+    public Node View { get; } = view ?? throw new ArgumentNullException(nameof(view));
+
+    public void Dispose() => Interlocked.Exchange(ref _onDispose, null)?.Invoke();
+}
 
 /// <summary>What the workbench needs from the running app. Methods that can fail return the reason, or null when they worked.</summary>
 public interface IFleetHost
@@ -23,6 +35,9 @@ public interface IFleetHost
 
     /// <summary>Removes the worktree after asking, or only stops showing work that has none.</summary>
     Task CleanWorkAsync(FleetTask task);
+
+    /// <summary>Rents a live compact conversation view for a task, or null when the task has no embeddable GUI session.</summary>
+    FleetTaskSessionHandle? OpenTaskSessionView(FleetTask task);
 
     /// <summary>What the agent said last, as Markdown; null when that is not known here.</summary>
     Task<string?> ReadOutputAsync(FleetTask task, CancellationToken cancellationToken);

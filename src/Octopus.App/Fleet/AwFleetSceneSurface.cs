@@ -169,7 +169,19 @@ internal sealed class AwFleetSceneSurface : Component
 
     private DisplayList CanvasOf(FleetWorkbenchState state, ArcDesignTokens tokens)
     {
-        object?[] content = [state.Snapshot, string.Join(';', state.Lines()), state.Canvas, state.Drag is { DeviceKey: not null } ? state.Drag : null, _themeVersion, Glide?.Version];
+        object?[] content =
+        [
+            state.Snapshot,
+            string.Join(';', state.Lines()),
+            state.Canvas,
+            state.Drag is { DeviceKey: not null } ? state.Drag : null,
+            state.ZoneDrag,
+            state.Marquee,
+            state.AnchorZoneId,
+            Revision,
+            _themeVersion,
+            Glide?.Version,
+        ];
         if (_canvas is null || !content.SequenceEqual(_canvasContent))
         {
             using var dc = new DrawingContext();
@@ -184,19 +196,48 @@ internal sealed class AwFleetSceneSurface : Component
     // processor, and one as wide as the view does not even stay cached. Hence the dashes made by hand.
     private static void PaintCanvas(DrawingContext dc, FleetWorkbenchState state, ArcDesignTokens tokens, FleetGlide? glide)
     {
-        var over = state.Drag is { DeviceKey: not null } drag ? state.Canvas.ZoneAt(drag.At.X, drag.At.Y) : FleetZone.Standard;
-        PaintZone(state.Canvas.Lab, over == FleetZone.Lab, isDashed: true);
-        PaintZone(state.Canvas.Production, over == FleetZone.Production, isDashed: false);
-        dc.Save();
-        var badge = new Rect((float)state.Canvas.Production.X + 14, (float)state.Canvas.Production.Y + 14, 26, 15);
-        dc.ClipRoundRect(new RoundRect(badge, 3));
-        dc.FillRect(badge, HazardDark);
-        for (var x = badge.Left - 12; x < badge.Right; x += 13)
+        var overZoneId = state.Drag is { DeviceKey: not null } drag ? state.Canvas.ZoneIdAt(drag.At.X, drag.At.Y) : null;
+        var blue = ColorOf(FleetTaskState.Running, tokens);
+
+        foreach (var cz in state.Canvas.Zones)
         {
-            dc.FillPath(Polygon([new(x, badge.Bottom), new(x + 12, badge.Top), new(x + 18.5f, badge.Top), new(x + 6.5f, badge.Bottom)]), HazardYellow);
+            var cfg = state.FindZone(cz.Id);
+            var rect = state.ZoneRectOf(cz.Id);
+            var isTarget = string.Equals(overZoneId, cz.Id, StringComparison.Ordinal);
+            var isSelected = string.Equals(state.AnchorZoneId, cz.Id, StringComparison.Ordinal)
+                || string.Equals(state.ZoneDrag?.ZoneId, cz.Id, StringComparison.Ordinal);
+            var border = cfg?.Border ?? FleetZoneBorder.Solid;
+            Color? accent = cfg?.Color is { Length: > 0 } hex ? FleetPainter.ToColor(FleetRgba.Parse(hex)) : null;
+
+            PaintZone(rect, isTarget, isSelected, border == FleetZoneBorder.Dashed, accent, cz.IsCollapsed);
+
+            if (border == FleetZoneBorder.Hazard)
+            {
+                dc.Save();
+                var badgeY = cz.IsCollapsed ? (float)rect.Y + 15.5f : (float)rect.Y + 14;
+                var badge = new Rect((float)rect.X + 14, badgeY, 26, 15);
+                dc.ClipRoundRect(new RoundRect(badge, 3));
+                dc.FillRect(badge, HazardDark);
+                for (var x = badge.Left - 12; x < badge.Right; x += 13)
+                {
+                    dc.FillPath(Polygon([new(x, badge.Bottom), new(x + 12, badge.Top), new(x + 18.5f, badge.Top), new(x + 6.5f, badge.Bottom)]), HazardYellow);
+                }
+
+                dc.Restore();
+            }
         }
 
-        dc.Restore();
+        if (state.ZoneDrag is { Guides.Count: > 0 } zdrag)
+        {
+            var guideColor = blue.WithAlpha(.8f);
+            foreach (var guide in zdrag.Guides)
+            {
+                var p1 = guide.IsVertical ? new Vector2((float)guide.Position, (float)guide.From) : new Vector2((float)guide.From, (float)guide.Position);
+                var p2 = guide.IsVertical ? new Vector2((float)guide.Position, (float)guide.To) : new Vector2((float)guide.To, (float)guide.Position);
+                PaintLine(dc, [p1, p2], guideColor, 1.25f);
+            }
+        }
+
         var lines = state.Lines();
         foreach (var (device, isBusy) in Idle(state, lines))
         {
@@ -210,15 +251,42 @@ internal sealed class AwFleetSceneSurface : Component
             PaintMark(dc, wire, status, color, isRoom: false);
         }
 
-        void PaintZone(FleetRect zone, bool isTarget, bool isDashed)
+        if (state.Marquee is { } marquee)
+        {
+            var r = marquee.Rect;
+            if (r.Width >= 2 || r.Height >= 2)
+            {
+                var mbox = new Rect((float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+                var mshape = new RoundRect(mbox, 6);
+                dc.FillRoundRect(mshape, blue.WithAlpha(.10f));
+                dc.StrokeRoundRect(mshape, blue.WithAlpha(.85f), new Stroke(1.25f));
+            }
+        }
+
+        void PaintZone(FleetRect zone, bool isTarget, bool isSelected, bool isDashed, Color? accent, bool isCollapsed)
         {
             var box = new Rect((float)zone.X, (float)zone.Y, (float)zone.Width, (float)zone.Height);
             var shape = new RoundRect(box, 8);
-            var blue = ColorOf(FleetTaskState.Running, tokens);
-            if (isTarget) dc.FillRoundRect(shape, blue.WithAlpha(.08f));
-            if (isTarget || !isDashed)
+            if (isTarget)
             {
-                dc.StrokeRoundRect(shape, isTarget ? blue : tokens.BorderStrong, new Stroke(1));
+                dc.FillRoundRect(shape, blue.WithAlpha(.09f));
+            }
+            else if (accent is { } c)
+            {
+                dc.FillRoundRect(shape, c.WithAlpha(isSelected ? .10f : isCollapsed ? .08f : .045f));
+            }
+            else if (isCollapsed || isSelected)
+            {
+                dc.FillRoundRect(shape, tokens.BorderStrong.WithAlpha(isSelected ? .12f : .08f));
+            }
+
+            var strokeColor = isTarget ? blue
+                : isSelected ? accent ?? blue
+                : accent is { } ac ? ac.WithAlpha(.72f)
+                : tokens.BorderStrong;
+            if (isTarget || isSelected || !isDashed)
+            {
+                dc.StrokeRoundRect(shape, strokeColor, new Stroke(isTarget || isSelected ? 1.5f : 1));
                 return;
             }
 
@@ -235,7 +303,7 @@ internal sealed class AwFleetSceneSurface : Component
                 dashes.Add(new Rect(box.Right - .5f, y, 1, 6));
             }
 
-            dc.FillRects(CollectionsMarshal.AsSpan(dashes), tokens.BorderStrong);
+            dc.FillRects(CollectionsMarshal.AsSpan(dashes), strokeColor);
         }
     }
 
@@ -472,8 +540,10 @@ internal sealed class AwFleetSceneSurface : Component
         var room = state.Room;
         var picture = FleetPainter.Room(room, state.RoomColors, IsDark);
         picture.Floor.Draw(dc);
-        PaintFloorZone(dc, text, room.Zones!.Lab, AppLangResourceKind.FleetZoneLab, null, isHazard: false);
-        PaintFloorZone(dc, text, room.Zones.Prod, AppLangResourceKind.FleetZoneProduction, AppLangResourceKind.FleetZoneProductionShort, isHazard: true);
+        var labZone = state.FindZone(FleetDeviceState.LabZone);
+        var prodZone = state.FindZone(FleetDeviceState.ProductionZone);
+        PaintFloorZone(dc, text, room.Zones!.Lab, FleetText.ZoneName(labZone), null, isHazard: false);
+        PaintFloorZone(dc, text, room.Zones.Prod, FleetText.ZoneName(prodZone), prodZone is not null ? FleetText.ZoneShortRule(prodZone) : AppLangResources.Get(AppLangResourceKind.FleetZoneProductionShort), isHazard: true);
         if (without is null) PaintTargetCell(dc, state, tokens);
 
         var cable = FleetPainter.ToColor(FleetRgba.Parse((room.Cable ?? new FleetColor("#6d4c35")).For(IsDark)));
@@ -550,7 +620,7 @@ internal sealed class AwFleetSceneSurface : Component
             FleetLayout.CanStandOn(state.Room, at.Column, at.Row) && !state.Cells.Any(c => c.Key != key && c.Value == at);
     }
 
-    private static void PaintFloorZone(DrawingContext dc, TextEngine text, int[] zone, AppLangResourceKind name, AppLangResourceKind? rule, bool isHazard)
+    private static void PaintFloorZone(DrawingContext dc, TextEngine text, int[] zone, string name, string? rule, bool isHazard)
     {
         var outline = Polygon([.. FleetGrid.Cells(zone[0], zone[1], zone[2], zone[3]).Select(ToPoint)]);
         if (isHazard)
@@ -568,12 +638,12 @@ internal sealed class AwFleetSceneSurface : Component
         dc.Save();
         var origin = FleetGrid.Project(zone[0] + .16, zone[3] - .46);
         dc.Transform(new Matrix3x2(.894f, .447f, -.894f, .447f, origin.X, origin.Y));
-        var title = Write(AppLangResources.Get(name), 19, FontWeight.Bold);
+        var title = Write(name, 19, FontWeight.Bold);
         title.Paint(dc, new Point(0, 0));
-        if (rule is { } kind)
+        if (rule is { Length: > 0 })
         {
             // The rule is also in the panel of every machine in the zone; in a small zone it would run over the edge.
-            var note = Write(AppLangResources.Get(kind), 13, FontWeight.Normal);
+            var note = Write(rule, 13, FontWeight.Normal);
             var room = (FleetGrid.Project(zone[2], 0) - FleetGrid.Project(zone[0] + .3, 0)).Length();
             if (title.Width + 9 + note.Width <= room) note.Paint(dc, new Point(title.Width + 9, 5));
         }

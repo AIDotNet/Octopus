@@ -87,6 +87,85 @@ internal static class FleetText
         _ => K.FleetZoneStandardRule,
     });
 
+    public static string ZoneName(FleetZoneConfig? zone)
+    {
+        if (zone is null) return T(K.FleetZoneStandard);
+        if (zone.Name is { Length: > 0 } custom) return custom;
+        return zone.Id switch
+        {
+            FleetDeviceState.ProductionZone => T(K.FleetZoneProduction),
+            FleetDeviceState.LabZone => T(K.FleetZoneLab),
+            _ => zone.Id,
+        };
+    }
+
+    public static string ZoneShortRule(FleetZoneConfig zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        if (zone.Description is { Length: > 0 } desc) return desc;
+        var policy = zone.EffectivePolicy();
+        if (policy.DispatchPaused) return T(K.FleetZonePausedShort);
+        if (zone.Id == FleetDeviceState.ProductionZone && policy == FleetZonePolicy.Production) return T(K.FleetZoneProductionShort);
+        if (zone.Id == FleetDeviceState.LabZone && policy == FleetZonePolicy.Lab) return T(K.FleetZoneLabShort);
+
+        List<string> parts = [];
+        if (policy.IsReadOnly) parts.Add(T(K.FleetZoneReadOnlyShort));
+        else if (policy.PermissionOverride == PermissionModes.Full) parts.Add(T(K.FleetZoneLabShort));
+        else if (policy.PermissionOverride == PermissionModes.AcceptEdits) parts.Add(T(K.FleetPermissionEdits));
+        else if (policy.PermissionOverride == PermissionModes.Default) parts.Add(T(K.FleetPermissionAsk));
+
+        if (policy.RequireConfirmation) parts.Add(T(K.FleetZoneProductionShort));
+        if (!policy.AllowAgentDelegate) parts.Add(T(K.FleetZoneNoAgentsShort));
+
+        return parts.Count > 0 ? string.Join(" · ", parts) : T(K.FleetZoneGroupShort);
+    }
+
+    public static string ZoneLongRule(FleetZoneConfig? zone)
+    {
+        if (zone is null) return T(K.FleetZoneStandardRule);
+        var policy = zone.EffectivePolicy();
+        if (zone.Id == FleetDeviceState.ProductionZone && policy == FleetZonePolicy.Production) return T(K.FleetZoneProductionRule);
+        if (zone.Id == FleetDeviceState.LabZone && policy == FleetZonePolicy.Lab) return T(K.FleetZoneLabRule);
+        return ZoneShortRule(zone);
+    }
+
+    public static string PresetName(string preset) => T(preset switch
+    {
+        FleetZonePreset.Lab => K.FleetZoneLab,
+        FleetZonePreset.Production => K.FleetZoneProduction,
+        FleetZonePreset.ReadOnly => K.FleetZonePresetReadOnly,
+        FleetZonePreset.Maintenance => K.FleetZonePresetMaintenance,
+        _ => K.FleetZonePresetGroup,
+    });
+
+    public static SvgDocument ZoneIcon(FleetZoneConfig zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        return ZoneIconByKey(zone.Icon) ?? (zone.EffectivePolicy() switch
+        {
+            { DispatchPaused: true } => ArcIcons.Pause,
+            { RequireConfirmation: true } => ArcIcons.ShieldCheck,
+            { PermissionOverride: PermissionModes.Full } => ArcIcons.Zap,
+            { PermissionOverride: PermissionModes.Plan } => ArcIcons.Eye,
+            _ => ArcIcons.Layers,
+        });
+    }
+
+    public static SvgDocument? ZoneIconByKey(string? key) => key switch
+    {
+        FleetZoneIcons.Zap => ArcIcons.Zap,
+        FleetZoneIcons.Shield => ArcIcons.ShieldCheck,
+        FleetZoneIcons.Eye => ArcIcons.Eye,
+        FleetZoneIcons.Pause => ArcIcons.Pause,
+        FleetZoneIcons.Folder => ArcIcons.Folder,
+        FleetZoneIcons.Server => ArcIcons.Server,
+        FleetZoneIcons.Cloud => ArcIcons.Cloud,
+        FleetZoneIcons.Cpu => ArcIcons.Cpu,
+        FleetZoneIcons.Wrench => ArcIcons.Wrench,
+        FleetZoneIcons.Sparkles => ArcIcons.Sparkles,
+        _ => null,
+    };
+
     /// <summary>The line under a machine's name: how it is connected, how far away it is and how busy.</summary>
     public static string Subtitle(FleetDevice device)
     {
@@ -106,5 +185,14 @@ internal static class FleetText
         new(PermissionModes.Default, T(K.FleetPermissionAsk)),
         new(PermissionModes.AcceptEdits, T(K.FleetPermissionEdits)),
         new(PermissionModes.Full, T(K.FleetPermissionFull)),
+    ];
+
+    public static IReadOnlyList<SelectOption> ZonePermissionOverrides() =>
+    [
+        new("", T(K.FleetZonePermInherit)),
+        new(PermissionModes.Full, T(K.FleetPermissionFull)),
+        new(PermissionModes.AcceptEdits, T(K.FleetPermissionEdits)),
+        new(PermissionModes.Default, T(K.FleetPermissionAsk)),
+        new(PermissionModes.Plan, T(K.FleetZonePermPlan)),
     ];
 }

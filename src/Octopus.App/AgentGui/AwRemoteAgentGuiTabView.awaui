@@ -8,7 +8,12 @@
     SyncTeamReadOnlyState();
 }
 
-<div class="aw-agent-tab" data-slot="remote-agent-gui-tab-view" data-cloud="@(State.IsCloudHost ? "true" : "false")">
+<div class="@(IsCompactCard ? "aw-agent-tab compact-card" : "aw-agent-tab")"
+     data-slot="remote-agent-gui-tab-view"
+     data-compact="@(IsCompactCard ? "true" : "false")"
+     data-cloud="@(State.IsCloudHost ? "true" : "false")">
+    @if (!IsCompactCard)
+    {
     <div class="aw-agent-header" data-slot="remote-agent-header">
         <div class="aw-agent-header-left">
             @if (State.HasParentSession && !string.IsNullOrWhiteSpace(State.ParentSessionTitle))
@@ -100,6 +105,7 @@
             }
         </div>
     </div>
+    }
 
     @if (State.ShowLifecycleBanner)
     {
@@ -125,7 +131,7 @@
         </div>
     }
 
-    @if (State.HasDeviceWorkspace)
+    @if (!IsCompactCard && State.HasDeviceWorkspace)
     {
         <div class="aw-remote-lifecycle-strip" data-slot="remote-worktree-strip">
             <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
@@ -192,6 +198,8 @@
         else
         {
             <AwAgentTimelineView State="@State.Session"
+                                 StreamPadding="@(IsCompactCard ? "8px 10px 14px 10px" : "12px 18px 24px 18px")"
+                                 ShowQuoteActions="@(!IsCompactCard)"
                                  MarkdownServices="@MarkdownServices"
                                  OnLinkClicked="@OnLinkClicked"
                                  OnQuoteMessage="HandleQuoteMessage"
@@ -215,6 +223,8 @@
 
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Session.Composer"
+                             IsHostVisible="@State.Session.IsHostVisible"
+                             IsCompact="@IsCompactCard"
                              OnSend="HandleComposerSend"
                              OnEnqueue="HandleComposerEnqueue"
                              OnStop="@OnStop"
@@ -233,6 +243,8 @@
 
 @code {
     public AwRemoteAgentGuiTabState State { get; set; } = new();
+
+    public bool IsCompactCard { get; set; }
 
     public MarkdownServices? MarkdownServices { get; set; }
 
@@ -295,6 +307,64 @@
 
     public void FocusComposer(global::AwAUI.UI.UIRoot? targetRoot = null) =>
         State.Session.Composer.RequestFocus(targetRoot ?? Root);
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwRemoteAgentGuiTabView next
+        && ReferenceEquals(State, next.State)
+        && IsCompactCard == next.IsCompactCard
+        && ReferenceEquals(MarkdownServices, next.MarkdownServices);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwRemoteAgentGuiTabView)other;
+        var stateChanged = !ReferenceEquals(State, next.State);
+        if (IsMounted && stateChanged)
+        {
+            State.PropertyChanged -= HandleStateChanged;
+            State.Session.PropertyChanged -= HandleStateChanged;
+            State.Session.Messages.CollectionChanged -= HandleMessagesChanged;
+        }
+
+        State = next.State;
+        IsCompactCard = next.IsCompactCard;
+        MarkdownServices = next.MarkdownServices;
+        OnJumpToParent = next.OnJumpToParent;
+        OnSwitchToHostDevice = next.OnSwitchToHostDevice;
+        OnReconnect = next.OnReconnect;
+        OnQuickPromptSelected = next.OnQuickPromptSelected;
+        OnLinkClicked = next.OnLinkClicked;
+        OnCopyMessageText = next.OnCopyMessageText;
+        OnDismissBackgroundActivity = next.OnDismissBackgroundActivity;
+        OnClearBackgroundActivities = next.OnClearBackgroundActivities;
+        OnSend = next.OnSend;
+        OnEnqueue = next.OnEnqueue;
+        OnStop = next.OnStop;
+        OnClearQueue = next.OnClearQueue;
+        OnSendQueuedNow = next.OnSendQueuedNow;
+        OnRemoveQueuedItem = next.OnRemoveQueuedItem;
+        OnMoveQueuedUp = next.OnMoveQueuedUp;
+        OnMoveQueuedDown = next.OnMoveQueuedDown;
+        OnPickAttachment = next.OnPickAttachment;
+        OnRefreshModels = next.OnRefreshModels;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnSwitchAgent = next.OnSwitchAgent;
+        OnOpenSettings = next.OnOpenSettings;
+        OnFetchBackWorkspace = next.OnFetchBackWorkspace;
+        OnRemoveWorkspace = next.OnRemoveWorkspace;
+        OnReload = next.OnReload;
+        OnEditCustomAgent = next.OnEditCustomAgent;
+        OnCreateCustomAgent = next.OnCreateCustomAgent;
+
+        if (IsMounted && stateChanged)
+        {
+            State.Session.LocalPathActionsEnabled = false;
+            SyncTeamReadOnlyState();
+            State.PropertyChanged += HandleStateChanged;
+            State.Session.PropertyChanged += HandleStateChanged;
+            State.Session.Messages.CollectionChanged += HandleMessagesChanged;
+        }
+    }
 
     protected override void OnMount()
     {

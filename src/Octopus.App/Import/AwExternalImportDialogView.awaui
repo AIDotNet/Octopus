@@ -13,6 +13,7 @@
      data-rev="@Revision"
      tabindex="0"
      @onkeydown="OnKeyDown"
+     @onpointerdown="@(e => e.StopPropagation())"
      @onclick="@(e => e.StopPropagation())">
     <div class="octo-row-between">
         <div class="octo-row-inline">
@@ -254,7 +255,7 @@
         string StatusLabel,
         BadgeVariant StatusVariant);
 
-    public string SourceName { get; set; } = "Orca";
+    public string? SourceName { get; set; }
 
     public string? SourceKind { get; set; }
 
@@ -888,9 +889,9 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private static void RunOnUiThread(Action action)
+    private void RunOnUiThread(Action action)
     {
-        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        if (EffectivePlatformServices is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
         {
             dispatcher.Post(action);
             return;

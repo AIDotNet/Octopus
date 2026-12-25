@@ -495,6 +495,128 @@ public sealed class DialogsAccountTests
     }
 
     [Fact]
+    public void AccountQrPairingView_auto_opens_localizes_and_fits_within_viewport_with_many_devices()
+    {
+        using var session = AwTestApp.Fresh();
+        var prevLang = AppLangResources.CurrentLanguage;
+        AppLangResources.SetLanguage("zh-CN");
+        try
+        {
+            var remoteDir = Path.Combine(session.Paths.DataDirectory, "remote-qr-layout-test");
+            Directory.CreateDirectory(remoteDir);
+            using var identity = DeviceIdentity.Create();
+            var peers = new PairedPeerStore(Path.Combine(remoteDir, "peers.json"));
+            for (var i = 0; i < 8; i++)
+            {
+                using var peerId = DeviceIdentity.Create();
+                peers.Add(
+                    peerId.PublicKey,
+                    new DeviceDescription($"Xiaomi Device {i + 1}", i % 2 == 0 ? DeviceKind.Phone : DeviceKind.Desktop),
+                    addresses: []);
+            }
+
+            var hello = new HelloMessage
+            {
+                Protocol = RemoteProtocol.Version,
+                MinProtocol = RemoteProtocol.Version,
+                MaxProtocol = RemoteProtocol.LatestVersion,
+                AppVersion = "2.0.0-test",
+                Capabilities = [RemoteMethods.CapabilityWorkspace],
+            };
+            var hostService = new RemoteHostService(
+                identity,
+                () => new DeviceDescription("Layout-Test-Mac", DeviceKind.Desktop),
+                peers,
+                new StubHostWorkspace(),
+                hello);
+
+            using var hostBridge = new AwRemoteHostBridge(hostService, "Layout-Test-Mac", dispatcher: session.PlatformServices.Dispatcher);
+            using var pairingBridge = new AwDevicePairingBridge(hostBridge, session.PlatformServices.Dispatcher);
+
+            // Bridge starts expired with no open pairing window; mounting the modal must auto-open it.
+            Assert.Equal(QrCodeStatus.Expired, pairingBridge.QrStatus);
+
+            string? copiedPassword = null;
+            var closed = false;
+            var view = new AwAccountQrPairingView
+            {
+                Bridge = pairingBridge,
+                RemoteHost = hostBridge,
+                OnCopyPassword = pw => copiedPassword = pw,
+                OnClose = () => closed = true,
+            };
+
+            var shell = new Div
+            {
+                Style = "position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "octo-account-qr-modal-shell",
+                        Children = [view],
+                    },
+                ],
+            };
+
+            using var handle = session.MountNode(shell, new Size(1280, 720));
+
+            // Wait synchronously without await Task.Delay to respect headless dispatcher thread affinity.
+            var deadline = Environment.TickCount64 + 3000;
+            while (view.CurrentQrStatus != QrCodeStatus.Active && Environment.TickCount64 < deadline)
+            {
+                session.PumpFrames(1);
+                Thread.Sleep(10);
+            }
+
+            session.PumpFrames(2);
+            Assert.Equal(QrCodeStatus.Active, view.CurrentQrStatus);
+            Assert.False(string.IsNullOrWhiteSpace(view.CurrentPairingPayload));
+            Assert.Equal(pairingBridge.PairingUri, view.CurrentPairingPayload);
+
+            // Status badge must be localized in Chinese ("有效"), never raw enum "Active".
+            var badge = FindBySlot(handle.Root.RootElement, "pairing-status-badge");
+            Assert.NotNull(badge);
+            var badgeText = CollectText(badge!);
+            Assert.Contains("有效", badgeText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Active", badgeText, StringComparison.Ordinal);
+
+            // Close button is rendered and copy-password works.
+            Assert.NotNull(FindBySlot(handle.Root.RootElement, "pairing-close-button"));
+            view.CopyAccessPassword();
+            session.PumpFrames(1);
+            Assert.True(view.IsPasswordCopied);
+            Assert.Equal(view.CurrentAccessPassword, copiedPassword);
+
+            // Escape closes the modal via OnClose.
+            SendKey(handle, "account-qr-pairing-view", PhysicalKey.Escape);
+            Assert.True(closed);
+
+            // With 8 paired devices inside a 720px viewport, the modal panel must stay completely inside [0, 720].
+            var panel = FindBySlot(handle.Root.RootElement, "account-qr-pairing-view");
+            Assert.NotNull(panel);
+            var bounds = panel!.GetBoundingRect();
+            Assert.True(bounds.Y >= 0, $"Modal top clipped off-screen: Y={bounds.Y}");
+            Assert.True(bounds.Y + bounds.Height <= 720.5, $"Modal bottom clipped off-screen: Bottom={bounds.Y + bounds.Height}");
+            Assert.True(bounds.Height <= 720 * 0.90, $"Modal height exceeded bounded max-height: H={bounds.Height}");
+
+            // Closing the pairing session switches to localized Chinese expired state ("已过期" / "二维码已过期").
+            pairingBridge.ClosePairingSession();
+            session.PumpFrames(2);
+            Assert.Equal(QrCodeStatus.Expired, view.CurrentQrStatus);
+            var expiredOverlay = FindBySlot(handle.Root.RootElement, "pairing-qr-expired");
+            Assert.NotNull(expiredOverlay);
+            var expiredText = CollectText(expiredOverlay!);
+            Assert.Contains("二维码已过期", expiredText, StringComparison.Ordinal);
+            Assert.DoesNotContain("QR code expired", expiredText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(prevLang);
+        }
+    }
+
+    [Fact]
     public void Prompts_and_UpdateCards_render_and_handle_actions_and_dismissal_cleanly()
     {
         using var session = AwTestApp.Fresh();

@@ -52,6 +52,13 @@
                 <text>@FleetText.T(K.FleetTasks)</text>
             </div>
             <div class="fl-grow"></div>
+            @if (!state.IsRoom)
+            {
+                <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetZoneListPanel or FleetZonePanel))" data-action="fleet-zones" title="@FleetText.T(K.FleetZonesTip)" @onclick="@(() => Toggle(new FleetZoneListPanel()))">
+                    <Icon Document="@ArcIcons.Layers" Size="13px" />
+                    <text>@FleetText.T(K.FleetZones)</text>
+                </div>
+            }
             <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetLibraryPanel))" data-action="fleet-library" @onclick="@ToggleLibrary">
                 <Icon Document="@ArcIcons.Box" Size="13px" />
                 <text>@FleetText.T(K.FleetLibrary)</text>
@@ -116,6 +123,10 @@
                             <div class="fl-plate-name">
                                 <div class="@DotClass(device)"></div>
                                 <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
+                                @if (state.ZoneConfigOf(device.Key) is { IsBuiltIn: false } roomCustomZone)
+                                {
+                                    <text class="fl-zone-pill" style="@ZonePillStyle(roomCustomZone)">@FleetText.ZoneName(roomCustomZone)</text>
+                                }
                                 @if (device.IsLocal)
                                 {
                                     <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
@@ -148,15 +159,74 @@
                 }
                 else
                 {
-                    <div class="fl-zone-label" style="@At(state.Canvas.Lab.X + 14, state.Canvas.Lab.Y + 12, state.Canvas.Lab.Width - 28)">
-                        <text class="fl-zone-name">@FleetText.T(K.FleetZoneLab)</text>
-                        <text class="fl-dim">@FleetText.T(K.FleetZoneLabShort)</text>
-                    </div>
-                    <div class="fl-zone-label" style="@At(state.Canvas.Production.X + 48, state.Canvas.Production.Y + 12, state.Canvas.Production.Width - 62)">
-                        <text class="fl-zone-name">@FleetText.T(K.FleetZoneProduction)</text>
-                        <text class="fl-dim">@FleetText.T(K.FleetZoneProductionShort)</text>
-                    </div>
-                    @foreach (var device in state.Snapshot.Devices)
+                    @foreach (var cz in state.Canvas.Zones)
+                    {
+                        var cfg = state.FindZone(cz.Id);
+                        if (cfg is null) continue;
+                        var rect = state.ZoneRectOf(cz.Id);
+                        var isHazard = cfg.Border == FleetZoneBorder.Hazard;
+                        var zoneTasks = cz.IsCollapsed ? state.TasksInZone(cz.Id) : [];
+                        var runningCount = zoneTasks.Count(static t => t.State is FleetTaskState.Running or FleetTaskState.Fetching);
+                        var failedCount = zoneTasks.Count(static t => t.State == FleetTaskState.Failed);
+                        <div @key="@($"zone {cz.Id}")"
+                             class="@Cx("fl-zone-head", ("collapsed", cz.IsCollapsed), ("selected", state.AnchorZoneId == cz.Id), ("locked", cfg.IsLocked), ("hazard", isHazard), ("paused", cfg.DispatchPaused))"
+                             data-slot="fleet-zone"
+                             data-zone="@cz.Id"
+                             style="@ZoneHeadStyle(rect, isHazard, cz.IsCollapsed)"
+                             @onpointerdown="@(e => BeginZoneMove(e, cz.Id))">
+                            @if (!isHazard && cfg.Icon is not null)
+                            {
+                                <div class="fl-zone-icon" style="@(cfg.Color is { } c ? $"color: {c};" : "")"><Icon Document="@FleetText.ZoneIcon(cfg)" Size="13px" /></div>
+                            }
+                            <text class="fl-zone-name fl-ellipsis">@FleetText.ZoneName(cfg)</text>
+                            @if (cfg.IsLocked)
+                            {
+                                <div class="fl-zone-badge-icon" title="@FleetText.T(K.FleetZoneLock)"><Icon Document="@ArcIcons.Lock" Size="11px" /></div>
+                            }
+                            @if (cfg.DispatchPaused)
+                            {
+                                <text class="fl-tag fl-tag-prod">@FleetText.T(K.FleetZonePausedTag)</text>
+                            }
+                            <div class="fl-grow"></div>
+                            @if (cz.IsCollapsed)
+                            {
+                                <text class="fl-tag">@cz.DeviceCount</text>
+                                @if (runningCount > 0)
+                                {
+                                    <text class="fl-dim fl-tone-run">@FleetText.F(K.FleetZoneCollapsedRunning, runningCount)</text>
+                                }
+                                @if (failedCount > 0)
+                                {
+                                    <text class="fl-dim fl-tone-bad">@FleetText.F(K.FleetZoneCollapsedFailed, failedCount)</text>
+                                }
+                            }
+                            else
+                            {
+                                <text class="fl-dim fl-ellipsis fl-zone-rule">@FleetText.ZoneShortRule(cfg)</text>
+                            }
+                            <div class="fl-zone-tools" @onpointerdown="@KeepClick">
+                                <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-collapse" title="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" aria-label="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" @onclick="@(() => state.ToggleZoneCollapsed(cz.Id))">
+                                    <Icon Document="@(cz.IsCollapsed ? ArcIcons.ChevronRight : ArcIcons.ChevronDown)" Size="12px" />
+                                </div>
+                                <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-edit" title="@FleetText.T(K.FleetZoneMenuEdit)" aria-label="@FleetText.T(K.FleetZoneMenuEdit)" @onclick="@(() => state.OpenZone(cz.Id))">
+                                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="11px" />
+                                </div>
+                            </div>
+                        </div>
+                        @if (!cz.IsCollapsed && !state.IsLocked && !cfg.IsLocked)
+                        {
+                            <div @key="@($"zone-resize {cz.Id}")"
+                                 class="fl-zone-resize"
+                                 data-slot="fleet-zone-resize"
+                                 data-zone="@cz.Id"
+                                 title="@FleetText.T(K.FleetZoneResizeTip)"
+                                 style="@ZoneResizeStyle(rect)"
+                                 @onpointerdown="@(e => BeginZoneResize(e, cz.Id))"
+                                 @ondblclick="@(() => state.FitZoneSize(cz.Id))">
+                            </div>
+                        }
+                    }
+                    @foreach (var device in state.Snapshot.Devices.Where(d => !state.IsInCollapsedZone(d.Key)))
                     {
                         <div @key="@device.Key"
                              @ref="@BoxRef(device.Key)"
@@ -243,10 +313,10 @@
                 </div>
             }
 
-            @if (state.Panel is { } panel && state.Drag is null)
+            @if (state.Panel is { } panel && !state.IsAnyDragging)
             {
                 <div @ref="_panel"
-                     class="@Cx("fl-panel", ("sheet", IsNarrow))"
+                     class="@Cx("fl-panel", ("sheet", IsNarrow), ("task", panel is FleetTaskPanel))"
                      data-slot="fleet-panel"
                      style="@PanelStyle(panel)"
                      @onpointerdown="@(e => e.StopPropagation())"
@@ -270,8 +340,14 @@
                         case FleetLibraryPanel library:
                             <AwFleetLibraryView State="@state" Panel="@library" Revision="@_revision" />
                             break;
+                        case FleetZonePanel zonePanel:
+                            <AwFleetZonePanelView @key="@zonePanel.ZoneId" State="@state" ZoneId="@zonePanel.ZoneId" Tab="@zonePanel.Tab" Revision="@_revision" />
+                            break;
+                        case FleetZoneListPanel:
+                            <AwFleetZoneListView State="@state" Revision="@_revision" />
+                            break;
                     }
-                    <AwFleetEntrance @key="@($"entrance {state.AnchorKey}")" Target="@_panel" Rise="8" />
+                    <AwFleetEntrance @key="@($"entrance {state.AnchorKey ?? state.AnchorZoneId}")" Target="@_panel" Rise="8" />
                 </div>
             }
 
@@ -300,7 +376,9 @@
 
 @code {
     private const double PanelWidth = 360;
+    private const double TaskPanelWidth = 480;
     private const double PanelHeight = 560;
+    private const double TaskPanelHeight = 640;
     private const double NarrowWidth = 620;
     private const float TapDistance = 4;
     private const double FlightSeconds = .24;
@@ -311,7 +389,7 @@
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(6);
 
-    private enum GestureKind { Pan, Device, Work, Task }
+    private enum GestureKind { Pan, Device, Work, Task, ZoneMove, ZoneResize, Marquee }
 
     // Grab leads from the pointer to the point of the thing that is moved, in the scene.
     private sealed record Gesture(GestureKind Kind, string? Id, Point Start, Vector2 Grab, bool Moved = false);
@@ -410,7 +488,7 @@
         }
 
         Glide(state, isOtherScene);
-        if (_isFitted && state.Drag is null) Fly(Fitted(), isOtherScene);
+        if (_isFitted && !state.IsAnyDragging) Fly(Fitted(), isOtherScene);
         if (state.Notice is { } notice && notice != _timedNotice) _ = HideNoticeAsync(state, notice);
         _timedNotice = state.Notice;
         _revision++;
@@ -508,7 +586,7 @@
         _places = places;
         var dropped = state.Drag is null ? _dragged : null;
         _dragged = state.Drag?.DeviceKey;
-        if (isJump || !FleetMotionPolicy.IsFull || state.Drag is { DeviceKey: not null })
+        if (isJump || !FleetMotionPolicy.IsFull || state.Drag is { DeviceKey: not null } || state.ZoneDrag is not null)
         {
             _glide.Stop();
             return;
@@ -641,7 +719,7 @@
 
     // ---- Menu ----
 
-    /// <summary>One menu serves every machine, on a card, on a plate or painted in the room. It is filled before it opens.</summary>
+    /// <summary>Context menu for machines, zones, or empty canvas. Filled before it opens.</summary>
     private void AimMenu(PointerEvent e)
     {
         if (!AwSidebarStyles.IsContextMenuGesture(e) || State is not { } state)
@@ -649,15 +727,36 @@
             return;
         }
 
-        if (_gesture is not null || state.Device(DeviceUnder(e) ?? state.DeviceAt(Scene(e.Position))) is not { } device)
+        if (_gesture is not null)
         {
-            // The menu does not open for a press that is already handled.
             e.PreventDefault();
             return;
         }
 
-        _menu = FleetDeviceMenu.Items(state, device);
-        Invalidate();
+        var scene = Scene(e.Position);
+        if (state.Device(DeviceUnder(e) ?? state.DeviceAt(scene)) is { } device)
+        {
+            _menu = FleetDeviceMenu.Items(state, device);
+            Invalidate();
+            return;
+        }
+
+        if (!state.IsRoom)
+        {
+            if ((ZoneUnder(e) ?? state.Canvas.ZoneIdAtPoint(scene.X, scene.Y)) is { } zid && state.FindZone(zid) is { } zone)
+            {
+                _menu = FleetZoneMenu.ForZone(state, zone);
+                Invalidate();
+                return;
+            }
+
+            _menu = FleetZoneMenu.ForCanvas(state, scene);
+            Invalidate();
+            return;
+        }
+
+        // The menu does not open for a press that is already handled.
+        e.PreventDefault();
     }
 
     private static string? DeviceUnder(PointerEvent e)
@@ -665,6 +764,16 @@
         for (var element = e.Target; element is not null && element != e.CurrentTarget; element = element.Parent)
         {
             if (element.GetAttribute("data-device") is { } key) return key;
+        }
+
+        return null;
+    }
+
+    private static string? ZoneUnder(PointerEvent e)
+    {
+        for (var element = e.Target; element is not null && element != e.CurrentTarget; element = element.Parent)
+        {
+            if (element.GetAttribute("data-zone") is { } id) return id;
         }
 
         return null;
@@ -694,11 +803,23 @@
             return;
         }
 
+        if (gesture.Kind == GestureKind.Pan && State is { IsRoom: false, IsLocked: false } && (e.Modifiers & KeyModifiers.Shift) != 0)
+        {
+            var startScene = Scene(e.Position);
+            gesture = new Gesture(GestureKind.Marquee, null, e.Position, startScene);
+        }
+
         _gesture = gesture;
         // One element gets the rest of the gesture, wherever it began.
         _view.Current?.SetPointerCapture(e.PointerId);
         _view.Current?.Focus();
     }
+
+    private void BeginZoneMove(PointerEvent e, string zoneId) =>
+        Begin(e, new Gesture(GestureKind.ZoneMove, zoneId, e.Position, Scene(e.Position)));
+
+    private void BeginZoneResize(PointerEvent e, string zoneId) =>
+        Begin(e, new Gesture(GestureKind.ZoneResize, zoneId, e.Position, Scene(e.Position)));
 
     private void BeginDevice(PointerEvent e, string key)
     {
@@ -727,13 +848,54 @@
             return;
         }
 
-        if (gesture.Kind == GestureKind.Pan || (gesture.Kind == GestureKind.Device && state.IsLocked))
+        if (gesture.Kind == GestureKind.Pan
+            || (gesture.Kind == GestureKind.Device && state.IsLocked)
+            || (gesture.Kind == GestureKind.ZoneMove && (state.IsLocked || state.FindZone(gesture.Id)?.IsLocked == true)))
         {
             _gesture = gesture with { Start = e.Position, Moved = true };
             _isFitted = false;
             // The cursor changes once.
             if (!gesture.Moved) Invalidate();
             Pan(dx, dy);
+            return;
+        }
+
+        if (gesture.Kind == GestureKind.ZoneMove)
+        {
+            var cur = Scene(e.Position);
+            if (!gesture.Moved)
+            {
+                _gesture = gesture with { Moved = true };
+                state.BeginZoneMove(gesture.Id!);
+            }
+
+            state.MoveZoneDrag(cur.X - gesture.Grab.X, cur.Y - gesture.Grab.Y);
+            return;
+        }
+
+        if (gesture.Kind == GestureKind.ZoneResize)
+        {
+            var cur = Scene(e.Position);
+            if (!gesture.Moved)
+            {
+                _gesture = gesture with { Moved = true };
+                state.BeginZoneResize(gesture.Id!);
+            }
+
+            state.ResizeZoneDrag(cur.X - gesture.Grab.X, cur.Y - gesture.Grab.Y);
+            return;
+        }
+
+        if (gesture.Kind == GestureKind.Marquee)
+        {
+            var cur = Scene(e.Position);
+            if (!gesture.Moved)
+            {
+                _gesture = gesture with { Moved = true };
+                state.BeginMarquee(gesture.Grab);
+            }
+
+            state.MoveMarquee(cur);
             return;
         }
 
@@ -759,7 +921,17 @@
         End(e);
         if (gesture.Moved)
         {
-            if (state.Drag is not null)
+            if (state.ZoneDrag is not null)
+            {
+                _isFitted = false;
+                state.CommitZoneDrag();
+            }
+            else if (state.Marquee is not null)
+            {
+                _isFitted = false;
+                state.CommitMarquee();
+            }
+            else if (state.Drag is not null)
             {
                 // The view stays where it is; it would jump under the pointer otherwise.
                 _isFitted = _isFitted && gesture.Kind != GestureKind.Device;
@@ -767,6 +939,7 @@
             }
         }
         else if (gesture.Kind == GestureKind.Device) state.OpenDevice(gesture.Id!);
+        else if (gesture.Kind == GestureKind.ZoneMove) state.OpenZone(gesture.Id!);
         else if (gesture.Kind == GestureKind.Task) state.OpenTask(gesture.Id!);
         else if (gesture.Kind == GestureKind.Work) state.OpenDispatch(null, gesture.Id);
         else if (state.Panel is not null) state.ClosePanel();
@@ -802,7 +975,7 @@
             return;
         }
 
-        if (state.Drag is not null)
+        if (state.IsAnyDragging)
         {
             _gesture = null;
             state.CancelDrag();
@@ -868,7 +1041,19 @@
 
     private string WorldTransform => FormattableString.Invariant($"translate({_camera.Viewport.X:0.##}px, {_camera.Viewport.Y:0.##}px) scale({_camera.Viewport.Zoom:0.####})");
 
-    private static string At(double x, double y, double width) => FormattableString.Invariant($"left: {x:0.##}px; top: {y:0.##}px; width: {width:0.##}px;");
+    private static string ZoneHeadStyle(FleetRect rect, bool isHazard, bool isCollapsed)
+    {
+        var padLeft = isHazard ? 48 : 12;
+        var height = isCollapsed ? rect.Height : 42;
+        return FormattableString.Invariant($"left: {rect.X:0.##}px; top: {rect.Y:0.##}px; width: {rect.Width:0.##}px; height: {height:0.##}px; padding-left: {padLeft}px;");
+    }
+
+    private static string ZoneResizeStyle(FleetRect rect) =>
+        FormattableString.Invariant($"left: {rect.Right - 14:0.##}px; top: {rect.Bottom - 14:0.##}px;");
+
+    private static string ZonePillStyle(FleetZoneConfig zone) => zone.Color is { } color
+        ? $"border-color: {color}; color: {color};"
+        : "";
 
     private string CardStyle(FleetDevice device)
     {
@@ -933,19 +1118,24 @@
             return "";
         }
 
-        var limit = Math.Min(PanelHeight, _size.Height - 24);
-        var isTall = panel is FleetDevicePanel or FleetLibraryPanel;
-        var size = FormattableString.Invariant($"width: {PanelWidth}px; {(isTall ? "height" : "max-height")}: {limit:0.##}px;");
-        if (State!.AnchorKey is not { } key || State.BoxOf(key) is not { Width: > 0 } box)
+        var isTask = panel is FleetTaskPanel;
+        var width = isTask ? Math.Min(TaskPanelWidth, Math.Max(PanelWidth, _size.Width - 24)) : PanelWidth;
+        var limit = Math.Min(isTask ? TaskPanelHeight : PanelHeight, _size.Height - 24);
+        var isTall = panel is FleetDevicePanel or FleetLibraryPanel or FleetTaskPanel or FleetZonePanel or FleetZoneListPanel;
+        var size = FormattableString.Invariant($"width: {width:0.##}px; {(isTall ? "height" : "max-height")}: {limit:0.##}px;");
+        var anchorBox = State!.AnchorKey is { } key ? State.BoxOf(key)
+            : State.AnchorZoneId is { } zid ? State.ZoneRectOf(zid)
+            : default;
+        if (anchorBox is not { Width: > 0 } box)
         {
             return size + " right: 12px; top: 12px;";
         }
 
         var (from, to) = (_camera.Viewport.ToScreen(new Vector2((float)box.X, (float)box.Y)), _camera.Viewport.ToScreen(new Vector2((float)box.Right, (float)box.Bottom)));
-        double right = to.X + 14, left = from.X - 14 - PanelWidth, middle = (from.X + to.X) / 2;
-        var x = right + PanelWidth <= _size.Width - 8 ? right
+        double right = to.X + 14, left = from.X - 14 - width, middle = (from.X + to.X) / 2;
+        var x = right + width <= _size.Width - 8 ? right
             : left >= 8 ? left
-            : middle < _size.Width / 2 ? _size.Width - PanelWidth - 8
+            : middle < _size.Width / 2 ? _size.Width - width - 8
             : 8;
         // A panel as high as its content grows away from the nearer edge.
         var y = !isTall && from.Y > _size.Height / 2
