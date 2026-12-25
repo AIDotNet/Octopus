@@ -10,9 +10,10 @@
     @* Scheme C top-right anchored popover menu: workspace navigation (Files / Changes / Branches / Sessions) + current session actions. *@
     @if (Vm.IsPopoverOpen)
     {
-        <div data-name="PopoverOverlay" class="p fill">
+        @* Over the whole page: this component is only as tall as what is in it. What places the menu lets touches through to the backdrop. *@
+        <div data-name="PopoverOverlay" class="p fill popoverOverlay">
             <Tap Name="PopoverBackdrop" Class="popoverBackdrop" Label="@L(MobileLangResourceKind.Cancel)" OnClick="@Run(Vm.ClosePopoverCommand)" Disabled="@Off(Vm.ClosePopoverCommand)" />
-            <div data-name="PopoverHost" class="p fill" style="padding: calc(env(safe-area-inset-top) + 54px) 10px 0 0;">
+            <div data-name="PopoverHost" class="p fill no-hit" style="padding: calc(env(safe-area-inset-top) + 54px) 10px 0 0;">
                 <div data-name="PopoverMenu" class="p fill sessionPopover" style="justify-self: end; align-self: start;">
                     <div class="p scroll-y" style="max-height: 520px;">
                         <div class="v" style="gap: 1px;">
