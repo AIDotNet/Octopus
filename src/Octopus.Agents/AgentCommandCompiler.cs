@@ -71,7 +71,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             args.AddRange(signals.Arguments);
         }
 
-        var model = Normalize(launch?.ModelPinned == true ? launch.Model : launch?.Model ?? profile.Model ?? request.DefaultModel);
+        var managedModel = request.AccountEnvironment is ManagedClientEnvironment client ? client.DefaultModel : null;
+        var model = Normalize(launch?.ModelPinned == true ? launch.Model : launch?.Model ?? managedModel ?? profile.Model ?? request.DefaultModel);
         var effort = Normalize(launch?.EffortPinned == true ? launch.Effort : launch?.Effort ?? profile.Effort);
         var fast = launch?.Fast ?? profile.Fast;
 
@@ -213,6 +214,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             }
         }
 
+        if (request.AccountEnvironment is ManagedClientEnvironment managedEnv) managedEnv.Apply(env, request.UnsetEnvironment);
         IReadOnlyList<string>? unsets = null;
         if (request.UnsetEnvironment is { Count: > 0 } requestedUnsets)
         {
@@ -243,6 +245,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             forced = [envName];
         }
 
+        if (request.AccountEnvironment is ManagedClientEnvironment overlay) forced = [.. overlay.Keys];
         return new AgentCommand(
             executable,
             args,

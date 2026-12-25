@@ -6,6 +6,7 @@ using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.Appearance;
 using Octopus.App.Composition;
@@ -231,6 +232,8 @@ public sealed class OctopusAwApplication : Application
 
                 if (_useLiveHost && !IsHeadlessPlatform)
                 {
+                    // A hidden start must also serve clients launched outside the workbench.
+                    if (AwAppHost.TryGetExisting<AgentTakeoverService>() is { } takeovers) _ = takeovers.StartAsync();
                     // Set process AUMID and register Windows/macOS notification delegates before any window or tray icon is created.
                     AwAppHost.TryGetExisting<ISystemNotificationService>()?.Initialize();
                 }
@@ -1186,9 +1189,46 @@ public sealed class OctopusAwApplication : Application
             ? AwAppHost.TryGetExisting<IAwDialogService>() ?? AwAppHost.TryGetExisting<AwDialogCoordinator>()
             : null);
 
-    private Func<Task<bool>>? ResolveConfirmQuitAsync() =>
-        ConfirmQuitOverride
-        ?? (Runtime?.CloseConfirmation is { } confirmation ? () => confirmation.ConfirmQuitAsync() : null);
+    internal AgentTakeoverService? TakeoversOverride { get; set; }
+
+    private Func<Task<bool>>? ResolveConfirmQuitAsync()
+    {
+        var confirm = ConfirmQuitOverride
+            ?? (Runtime?.CloseConfirmation is { } confirmation ? () => confirmation.ConfirmQuitAsync() : (Func<Task<bool>>?)null);
+        var takeovers = TakeoversOverride ?? (_useLiveHost ? AwAppHost.TryGetExisting<AgentTakeoverService>() : null);
+        if (takeovers is not { HasTakeovers: true }) return confirm;
+        return async () =>
+        {
+            if (confirm is not null && !await confirm()) return false;
+            if (ResolveClosePromptDialogs() is not { } dialogs) return false;
+            var result = await ConfirmTakeoverQuitAsync(takeovers, dialogs, IsTrayAttached);
+            if (result == "tray") RunOnUiThread(HideMainWindowToTray);
+            return result == "quit";
+        };
+    }
+
+    internal static async Task<string?> ConfirmTakeoverQuitAsync(AgentTakeoverService takeovers, IAwDialogService dialogs, bool tray)
+    {
+        var choices = new List<AwChoiceOption>();
+        if (tray) choices.Add(new AwChoiceOption("tray", AppLangResources.Get(AppLangResourceKind.TakeoverStay), IsPrimary: true));
+        choices.Add(new AwChoiceOption("restore", AppLangResources.Get(AppLangResourceKind.TakeoverRestoreQuit)));
+        choices.Add(new AwChoiceOption("quit", AppLangResources.Get(AppLangResourceKind.TakeoverQuit), IsDanger: true));
+        var agents = string.Join(", ", takeovers.Bindings.Select(b => b.AgentId));
+        var answer = await dialogs.AskChoiceAsync(AppLangResources.Get(AppLangResourceKind.TakeoverQuitTitle),
+            AppLangResources.Format(AppLangResourceKind.TakeoverQuitMessage, agents), choices);
+        if (answer != "restore") return answer;
+        var result = await takeovers.RestoreAllAsync();
+        if (result == TakeoverResult.Restored) return "quit";
+        await dialogs.ConfirmAsync(AppLangResources.Get(AppLangResourceKind.TakeoverHeading),
+            AppLangResources.Get(result switch
+            {
+                TakeoverResult.EndpointConflict => AppLangResourceKind.TakeoverEndpointConflict,
+                TakeoverResult.RestoredWithConflicts => AppLangResourceKind.TakeoverDrift,
+                _ => AppLangResourceKind.TakeoverUnavailable,
+            }),
+            AppLangResources.Get(AppLangResourceKind.TakeoverHeading));
+        return null;
+    }
 
     private void EnsureTrackedMainWindowVisible()
     {

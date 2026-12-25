@@ -25,6 +25,8 @@ public sealed class AgentDefinition
     public AgentAccountsCapability? Accounts { get; set; }
     /// <summary>How this agent consumes Octopus-managed API model providers; null when unsupported.</summary>
     public AgentProviderCapability? ProviderSupport { get; set; }
+    /// <summary>Independent of process overlays: only a built-in adapter may edit native client settings.</summary>
+    public AgentTakeoverCapability? ProviderTakeover { get; set; }
     /// <summary>Explicit upstream model vendor for the agent's native/default backend (for example anthropic, openai, google, cognition); never inferred from a model label.</summary>
     public string? ModelVendor { get; set; }
     /// <summary>How this agent runs via the Agent Client Protocol (ACP) for GUI mode; null when unsupported (terminal only).</summary>

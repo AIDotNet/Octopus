@@ -138,6 +138,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly TerminalSessionRegistry? _terminalSessionRegistry;
     private readonly ISandboxManager? _sandboxManager;
     private readonly HeadlessAcpManager? _headlessAcpManager;
+    private AgentTakeoverService? _subscribedTakeovers;
     private IItemActivityService? _subscribedActivityService;
     private HeadlessAcpManager? _subscribedHeadlessAcpManager;
     private static readonly ConcurrentDictionary<AwWorkbenchRuntime, byte> LiveRuntimes = new();
@@ -621,6 +622,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     /// <summary>Returns the live <see cref="AwAcpSessionController"/> tracked for an open AgentGui tab, if any.</summary>
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
+
+    /// <summary>Returns a snapshot of all currently open desktop <see cref="AwAcpSessionController"/> tabs.</summary>
+    internal IReadOnlyList<AwAcpSessionController> GetOpenAgentSessions() => [.. _agentSessions.Values];
 
     /// <summary>
     /// Returns desktop <see cref="AwAcpSessionController"/> instances matching <paramref name="itemId"/> or holding
@@ -1637,17 +1641,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ?? new AgentCommandCompiler(
                 (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
                 ?? FallbackShellCommandBuilder.Instance);
-        var resolvedBackend = ResolveTerminalBackendSync(def, profile, project, effectiveLaunch);
+        // The launch service owns process-scoped credentials. Never save its environment in projects.json.
         var request = new AgentCompileRequest(
             Definition: def,
             Profile: profile,
             Launch: effectiveLaunch,
             GlobalPermission: _settings.Current.Agents.DefaultPermission,
             InstalledPath: installedPath,
-            AccountEnvironment: resolvedBackend?.AccountEnv,
-            UnsetEnvironment: resolvedBackend?.UnsetEnv,
-            ModelPrefix: resolvedBackend?.ModelPrefix,
-            BackendArgs: resolvedBackend?.ExtraArgs,
             DefaultModel: _settings.Current.Agents.DefaultModel);
         var compiled = compiler.Compile(request);
         var commandLine = compiler.Preview(request);
@@ -1656,7 +1656,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
         }
 
-        var runEnv = compiled.Environment.Count > 0
+        var runEnv = ItemLaunchService is null && compiled.Environment.Count > 0
             ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
             : null;
         var termItem = new ProjectItem
@@ -7009,7 +7009,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 QuickJumpItemKind.Project,
                 Badge: isCurrentProject ? currentBadge : null,
                 Keywords: $"project {project.Name} {project.Path}",
-                Execute: () => _ = SelectProjectAsync(capturedProjectId),
+                Execute: () => SidebarState.SelectProject(capturedProjectId),
                 ColorHex: project.BackgroundHex));
 
             foreach (var session in SidebarState.GetAllSessions(project.Id))
@@ -7799,14 +7799,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         TerminalLaunch? plannedLaunch = null;
         var launchService = ItemLaunchService;
         var useLaunchService = launchService is not null
-            && (isRemote || isSsh || isSandboxed || item.Kind == ProjectItemKind.Agent);
+            && (isRemote || isSsh || isSandboxed || item.Kind == ProjectItemKind.Agent || item is { AgentId: not null, Launch.Surface: AgentSurface.Terminal });
         if (useLaunchService && launchService is not null)
         {
             try
             {
                 plannedLaunch = launchService.PlanLaunch(project, item, allowResume: true);
                 state.LaunchSpec = plannedLaunch.Spec;
-                if (plannedLaunch.McpServers is { Count: > 0 } mcpServers)
+                if (plannedLaunch.Lease is not null)
+                {
+                    // Hand the first plan to TerminalSession and mint a new lease on every restart.
+                    state.LaunchFactory = id => Interlocked.Exchange(ref plannedLaunch, null)
+                        ?? launchService.PlanLaunch(project, item, allowResume: true, leaseId: id);
+                }
+                if (plannedLaunch?.McpServers is { Count: > 0 } mcpServers)
                 {
                     foreach (var entry in mcpServers)
                     {
@@ -7823,7 +7829,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
             catch (InvalidOperationException ex)
             {
-                state.Error = ex.Message;
+                state.Error = ex is SandboxProviderGatewayException ? AppLangResources.Get(AppLangResourceKind.ProviderSandboxUnavailable) : ex.Message;
                 if (isSsh)
                 {
                     state.Connect.IsVisible = true;
@@ -7998,7 +8004,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     {
                         _ = ConfirmAndRemoveDeviceWorkspaceAsync(project, workspace);
                     }
-                });
+                },
+                onPickAttachment: tabState => _ = PickAgentAttachmentsAsync(tabState));
         }
 
         var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
@@ -8211,6 +8218,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         void OnSessionStarted(object? sender, AcpSessionStartResult started)
         {
+            // A takeover may have switched while the transport was starting.
+            if (controller.FollowsTakeover) RunOnUi(() => RefreshFollowedBackend(item.Id, controller));
             if (!_disposed && !string.IsNullOrWhiteSpace(started.SessionId))
             {
                 _projects.SetItemSessionId(item.Id, started.SessionId, isAcp: true);
@@ -9225,7 +9234,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 || AcpLaunchResolver.IsRemoteTransport(definition.Acp?.Transport),
             isTeamProviderEnforced: teamConfig is null
                 ? null
-                : project => project is not null && teamConfig.ResolveEnforcedPolicy(project)?.EnforceTeamProvider == true);
+                : project => project is not null && teamConfig.ResolveEnforcedPolicy(project)?.EnforceTeamProvider == true,
+            takeovers: AwAppHost.TryGetExisting<AgentTakeoverService>());
 
         return _engineCatalog;
     }
@@ -10225,7 +10235,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string? ResolvedBackendRef,
         string? ModelPrefix,
         IReadOnlyList<string>? ExtraArgs,
-        IReadOnlyList<string>? ForceUnsetEnv);
+        IReadOnlyList<string>? ForceUnsetEnv,
+        ProviderSessionLease? Lease = null,
+        bool FollowsTakeover = false);
 
     private static string NormalizeBackendRefForComparison(string? backendRef)
     {
@@ -10250,44 +10262,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         return string.IsNullOrWhiteSpace(resolvedBackendRef) ? null : resolvedBackendRef.Trim();
-    }
-
-    private ResolvedAgentBackendLaunch? ResolveTerminalBackendSync(
-        AgentDefinition definition,
-        AgentProfile profile,
-        Project project,
-        AgentLaunchOptions launch)
-    {
-        if (!AwAppHost.IsInitialized || AwAppHost.TryGet<IAgentBackendResolver>() is not { } backendResolver)
-        {
-            return null;
-        }
-
-        try
-        {
-            var resolved = Task.Run(() => backendResolver.ResolveAsync(
-                definition,
-                profile,
-                project,
-                launch,
-                CancellationToken.None,
-                defaultModel: _settings.Current.Agents.DefaultModel)).GetAwaiter().GetResult();
-            var badge = resolved.IsProvider || (resolved.Account is { IsDefaultOrigin: false })
-                ? resolved.DisplayName
-                : null;
-            return new ResolvedAgentBackendLaunch(
-                badge,
-                resolved.Environment,
-                resolved.UnsetEnvironment,
-                resolved.BackendRef,
-                resolved.ModelPrefix,
-                resolved.ExtraArgs,
-                ComputeDefaultAccountForceUnset(definition, resolved, launch));
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 
     private static IReadOnlyList<string>? ComputeDefaultAccountForceUnset(
@@ -10349,6 +10323,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     launch,
                     cancellationToken,
                     defaultModel: _settings.Current.Agents.DefaultModel).ConfigureAwait(false);
+                if (resolved.RequiresTerminal)
+                {
+                    throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TakeoverTerminalOnly));
+                }
                 var badge = resolved.IsProvider || (resolved.Account is { IsDefaultOrigin: false })
                     ? resolved.DisplayName
                     : null;
@@ -10359,7 +10337,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     resolved.BackendRef,
                     resolved.ModelPrefix,
                     resolved.ExtraArgs,
-                    ComputeDefaultAccountForceUnset(definition, resolved, launch));
+                    ComputeDefaultAccountForceUnset(definition, resolved, launch),
+                    resolved.Lease,
+                    resolved.FollowsTakeover);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -10395,7 +10375,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var liveItem = _projects.FindItem(item.Id) ?? item;
         var effectiveProject = _projects.FindProjectOf(item.Id) ?? _projects.Current ?? project;
         var def = _agentCatalog.Find(controller.AgentId);
-        var explicitBackendRef = controller.ConfiguredBackendRef ?? liveItem.Launch?.BackendRef;
+        var explicitBackendRef = (controller.FollowsTakeover ? null : controller.ConfiguredBackendRef) ?? liveItem.Launch?.BackendRef;
         var targetModel = !string.IsNullOrWhiteSpace(controller.ConfiguredInitialModelId)
             ? controller.ConfiguredInitialModelId
             : (!string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId)
@@ -10412,11 +10392,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             cancellationToken,
             throwOnResolverError: true).ConfigureAwait(false);
 
+        controller.SetProviderLease(resolved.Lease);
         controller.AccountEnvironment = resolved.AccountEnv;
         controller.UnsetEnvironment = resolved.UnsetEnv;
         controller.ModelPrefix = resolved.ModelPrefix;
         controller.BackendExtraArgs = resolved.ExtraArgs;
         controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = resolved.ResolvedBackendRef ?? explicitBackendRef;
 
         RunOnUi(() =>
@@ -10519,7 +10501,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         // restarts the transport instead of silently reusing the outgoing process.
         var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? projectItem?.Launch?.BackendRef;
         var backendChanged = chosenBackendRef is not null
-            && (!controller.IsConnected || !SameBackendRef(chosenBackendRef, currentRunningBackend));
+            && (controller.FollowsTakeover || !controller.IsConnected || !SameBackendRef(chosenBackendRef, currentRunningBackend));
 
         if (sameAgent && !backendChanged)
         {
@@ -10572,15 +10554,23 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var persistedBackendRef = NormalizePersistedBackendRef(chosenBackendRef, resolved.ResolvedBackendRef);
+        var persistedBackendRef = resolved.FollowsTakeover ? null : NormalizePersistedBackendRef(chosenBackendRef, resolved.ResolvedBackendRef);
 
+        controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = persistedBackendRef;
         controller.ConfiguredInitialModelId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
-        controller.AccountEnvironment = resolved.AccountEnv;
-        controller.UnsetEnvironment = resolved.UnsetEnv;
-        controller.ModelPrefix = resolved.ModelPrefix;
-        controller.BackendExtraArgs = resolved.ExtraArgs;
-        controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        var switched = sameAgent && targetDef?.ProviderSupport?.Strategy == ProviderMaterializeStrategies.Env
+            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, modelId);
+        if (!switched)
+        {
+            // The controller prepares a fresh lease immediately before starting the new process.
+            resolved.Lease?.Dispose();
+            controller.AccountEnvironment = resolved.AccountEnv;
+            controller.UnsetEnvironment = resolved.UnsetEnv;
+            controller.ModelPrefix = resolved.ModelPrefix;
+            controller.BackendExtraArgs = resolved.ExtraArgs;
+            controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        }
 
         if (sameAgent)
         {
@@ -10603,6 +10593,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     preferredBackendOverride: persistedBackendRef);
             });
 
+            if (switched) return;
             var sameAgentName = controller.DisplayTitle;
             try
             {
@@ -12060,8 +12051,32 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SyncExplorerPluginPanels();
     }
 
+    private void OnTakeoversChanged(object? sender, EventArgs e) => RunOnUi(() =>
+    {
+        foreach (var (itemId, controller) in _agentSessions) RefreshFollowedBackend(itemId, controller);
+    });
+
+    private void RefreshFollowedBackend(string itemId, AwAcpSessionController controller)
+    {
+        if (_disposed || _subscribedTakeovers is null || !controller.FollowsTakeover || !controller.IsConnected) return;
+        if (!controller.RefreshFollowedBackend(_subscribedTakeovers.Find(controller.AgentId))) return;
+        var state = controller.State;
+        var definition = _agentCatalog.Find(controller.AgentId);
+        var label = definition is null ? null
+            : AwAppHost.TryGetExisting<IAgentBackendResolver>()?.DescribeBackend(definition, controller.LaunchedBackendRef);
+        state.Composer.AccountBadgeLabel = label ?? string.Empty;
+        state.Composer.RunningBackendLabel = label ?? string.Empty;
+        state.Composer.RunningBackendRef = controller.LaunchedBackendRef ?? string.Empty;
+        if (!_previewedBackendsByTab.TryGetValue(itemId, out var previews) || !previews.ContainsKey(controller.AgentId))
+        {
+            PopulateAgentCatalogEngines(state, definition, _projects.FindItem(itemId), preferredBackendOverride: controller.LaunchedBackendRef);
+        }
+    }
+
     private void SubscribeEvents()
     {
+        _subscribedTakeovers = AwAppHost.TryGetExisting<AgentTakeoverService>();
+        _subscribedTakeovers?.Changed += OnTakeoversChanged;
         _projects.Changed += OnProjectsChanged;
         _settings.Changed += OnSettingsChanged;
         _themeService.ThemeApplied += OnThemeApplied;
@@ -12178,6 +12193,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void UnsubscribeEvents()
     {
+        _subscribedTakeovers?.Changed -= OnTakeoversChanged;
+        _subscribedTakeovers = null;
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
         _themeService.ThemeApplied -= OnThemeApplied;
@@ -12867,10 +12884,34 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        var leftOverlayMode = IsPluginMarketplaceMode
+            || SidebarState.IsPluginMarketplaceActive
+            || IsFleetMode
+            || SidebarState.IsFleetActive
+            || SidebarState.IsBotMode;
+        if (SidebarState.IsBotMode)
+        {
+            SidebarState.ExitBotMode();
+        }
+
+        if (IsPluginMarketplaceMode || SidebarState.IsPluginMarketplaceActive)
+        {
+            IsPluginMarketplaceMode = false;
+            SidebarState.IsPluginMarketplaceActive = false;
+        }
+
+        LeaveFleetMode();
+
         if (_projects.FindProjectOf(session.Id) is { } project
             && _projects.FindItem(session.Id) is { } item)
         {
             OpenProjectItem(project, item);
+        }
+
+        if (leftOverlayMode)
+        {
+            SyncActiveDockVisibility();
+            NotifyStateChanged();
         }
     }
 
@@ -16416,7 +16457,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Surface = AgentSurface.Terminal,
             Model = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId) ? null : state.Composer.SelectedModelId,
             Permission = AwAcpSessionController.NormalizePermissionMode(state.Composer.SelectedPermissionId),
-            BackendRef = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? sourceItem.Launch?.BackendRef,
+            BackendRef = controller.FollowsTakeover ? null
+                : controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? sourceItem.Launch?.BackendRef,
             Resume = !hasById && hasContinueLatest,
             SessionId = hasById ? sessionId : null,
         };
@@ -16425,17 +16467,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ?? new AgentCommandCompiler(
                 (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
                 ?? FallbackShellCommandBuilder.Instance);
-        var resolvedBackend = ResolveTerminalBackendSync(def, profile, project, launch);
         var request = new AgentCompileRequest(
             Definition: def,
             Profile: profile,
             Launch: launch,
             GlobalPermission: _settings.Current.Agents.DefaultPermission,
             InstalledPath: installedPath,
-            AccountEnvironment: resolvedBackend?.AccountEnv,
-            UnsetEnvironment: resolvedBackend?.UnsetEnv,
-            ModelPrefix: resolvedBackend?.ModelPrefix,
-            BackendArgs: resolvedBackend?.ExtraArgs,
             DefaultModel: _settings.Current.Agents.DefaultModel);
         var compiled = compiler.Compile(request);
         var commandLine = compiler.Preview(request);
@@ -16444,7 +16481,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return OpenTerminalTab(workingDir, sourceItem.WorkspaceId);
         }
 
-        var runEnv = compiled.Environment.Count > 0
+        var runEnv = ItemLaunchService is null && compiled.Environment.Count > 0
             ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
             : null;
         var termItem = new ProjectItem
@@ -16457,6 +16494,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             WorkspaceId = sourceItem.WorkspaceId,
             RunCommand = commandLine,
             RunEnvironment = runEnv,
+            Launch = launch,
+            Surface = AgentSurface.Terminal,
         };
 
         return OpenProjectItem(project, termItem);
@@ -16497,7 +16536,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Surface = AgentSurface.Gui,
                 Model = string.IsNullOrWhiteSpace(sourceState.Composer.SelectedModelId) ? null : sourceState.Composer.SelectedModelId,
                 Permission = AwAcpSessionController.NormalizePermissionMode(sourceState.Composer.SelectedPermissionId),
-                BackendRef = NormalizePersistedBackendRef(
+                BackendRef = FindAgentSession(sourceItem.Id)?.FollowsTakeover == true ? null : NormalizePersistedBackendRef(
                     string.IsNullOrWhiteSpace(sourceState.Composer.EnginePicker.SelectedBackendRef) ? null : sourceState.Composer.EnginePicker.SelectedBackendRef,
                     sourceItem.Launch?.BackendRef),
             },
@@ -16575,7 +16614,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef;
         return _previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
             && tabPreview.TryGetValue(state.AgentId, out var previewedBackend)
-            && (!controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
+            && (controller.FollowsTakeover || !controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
     }
 
     private static List<AwTimelineMessageItem> CloneTimelineMessages(

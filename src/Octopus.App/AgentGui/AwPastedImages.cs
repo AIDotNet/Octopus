@@ -91,6 +91,18 @@ internal static class AwPastedImages
         return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending).WaitAsync(cancellationToken);
     }
 
+    /// <summary>Waits until every pasted image among <paramref name="paths"/> is on disk.</summary>
+    public static Task WhenPathsSavedAsync(IReadOnlyList<string>? paths, CancellationToken cancellationToken)
+    {
+        if (paths is not { Count: > 0 } || Saving.IsEmpty)
+        {
+            return Task.CompletedTask;
+        }
+
+        var pending = paths.Select(FindSave).OfType<Task<bool>>().ToList();
+        return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending).WaitAsync(cancellationToken);
+    }
+
     private static bool Write(AwPastedImage image, string path)
     {
         try

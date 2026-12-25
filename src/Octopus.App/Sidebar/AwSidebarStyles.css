@@ -1457,7 +1457,7 @@
     justify-content: center;
     flex-shrink: 0;
     transform: rotate(0deg);
-    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .octopus-disclosure-chevron.expanded {
@@ -2120,7 +2120,6 @@
 .octopus-inset-project {
     display: flex;
     flex-direction: column;
-    gap: 1px;
 }
 
 /* A group is a card. The open one carries a hint of the group's color, which comes in as --octopus-group-tint. */
@@ -2132,7 +2131,7 @@
     border-radius: 10px;
     background-color: var(--arc-surface-muted);
     box-sizing: border-box;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease, border-color 180ms ease;
 }
 
 .octopus-inset-group.open {
@@ -2216,6 +2215,18 @@
     padding: 0 4px 5px;
 }
 
+.octopus-inset-hidden-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.octopus-inset-hidden-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding-top: 1px;
+}
+
 .octopus-inset-hidden-header {
     display: flex;
     flex-direction: row;
@@ -2289,7 +2300,7 @@
     height: 16px;
     color: var(--arc-text-muted);
     flex-shrink: 0;
-    transition: transform 160ms ease;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .octopus-inset-chevron.open {
@@ -2355,7 +2366,7 @@
 .octopus-inset-sessions {
     display: flex;
     flex-direction: column;
-    padding: 0 0 4px 16px;
+    padding: 1px 0 4px 16px;
 }
 
 .octopus-inset-sessions .octopus-panel-list-inner {

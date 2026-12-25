@@ -7,8 +7,11 @@ using AwAUI.DevTools;
 using AwAUI.Media.Desktop;
 using AwAUI.UI;
 using AwAUI.WebView.Desktop;
+using Microsoft.Extensions.DependencyInjection;
+using Octopus.Agents.Providers;
 using Octopus.App.Composition;
 using Octopus.App.Services;
+using Octopus.Platform;
 
 namespace Octopus.App;
 
@@ -16,12 +19,32 @@ internal static class Program
 {
     private const long MiB = 1024L * 1024L;
 
+    private static bool RestoreProviders()
+    {
+        try
+        {
+            using var services = new ServiceCollection().AddCurrentPlatform().BuildServiceProvider();
+            var paths = services.GetRequiredService<IAppPaths>();
+            if (!File.Exists(Path.Combine(paths.DataDirectory, "provider-gateway", "takeovers.dat"))) return true;
+            using var guard = File.Open(Path.Combine(paths.DataDirectory, AwSingleInstanceGuard.LockFileName),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return AgentTakeoverService.RestoreOfflineAsync(paths, services.GetRequiredService<ISecretStore>()).GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
-        if (UninstallHookCleanup.TryHandleCommandLine(args))
+        if (UninstallHookCleanup.IsRequested(args) || args.Contains("--restore-providers", StringComparer.Ordinal))
         {
-            return 0;
+            var restored = RestoreProviders();
+            // Existing uninstallers call --cleanup-hooks before deleting the desktop binaries.
+            if (UninstallHookCleanup.TryHandleCommandLine(args)) return 0;
+            return restored ? 0 : 1;
         }
 
         _ = AwCrashLog.Install();

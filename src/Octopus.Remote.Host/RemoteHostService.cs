@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
 
@@ -392,14 +393,16 @@ public sealed class RemoteHostService : IAsyncDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(HandshakeLimit);
-        SecureChannel channel;
+        SecureChannel? channel = null;
         try
         {
             channel = await SecureChannel.AcceptAsync(transport, _identity, _description(), new Door(this, deadline), deadline.Token).ConfigureAwait(false);
+            if (transport is CloudDesktopTransport desktop) await desktop.ActivateAsync(channel, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception e) when (e is HandshakeException or OperationCanceledException or IOException)
         {
-            await transport.DisposeAsync().ConfigureAwait(false);
+            if (channel is not null) await channel.DisposeAsync().ConfigureAwait(false);
+            else await transport.DisposeAsync().ConfigureAwait(false);
             return;
         }
         if (TeamAuthenticator is null)

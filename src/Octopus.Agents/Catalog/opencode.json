@@ -5,6 +5,7 @@
   "icon": "opencode",
   "homepage": "https://opencode.ai",
   "verified": true,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["opencode", "opencode-cli"],
     "versionArgs": ["--version"],

@@ -99,6 +99,41 @@ public sealed class MobileConversationAndVoiceFixesTests
         Assert.True(vm.IsMentionStripOpen);
     }
 
+    [Fact]
+    public void Prompt_field_select_all_and_partial_selection_are_not_collapsed_by_caret_sync()
+    {
+        using var phone = new Phone();
+        var (_, vm, _) = OpenDemoConversation(phone);
+
+        vm.PromptText = "hello world";
+        Phone.Pump();
+
+        var field = phone.Screen.Field("PromptField");
+        field.Focus();
+        field.SetSelectionRange(3, 3);
+        Phone.Pump();
+        Assert.Equal(3, vm.PromptCaretIndex);
+
+        // User-initiated Select All (SelectionStart=0, SelectionEnd=11) updates PromptCaretIndex to 11
+        // and must NOT be echoed back into SetSelectionRange(11, 11).
+        field.SelectAll();
+        Phone.Settle(100);
+        Assert.Equal(0, field.SelectionStart);
+        Assert.Equal(vm.PromptText.Length, field.SelectionEnd);
+
+        // Partial selection (e.g. long-press word select) must also remain intact.
+        field.SetSelectionRange(0, 5);
+        Phone.Settle(100);
+        Assert.Equal(0, field.SelectionStart);
+        Assert.Equal(5, field.SelectionEnd);
+
+        // Programmatic VM caret updates (such as mention/slash insertion) still move the field caret.
+        vm.PromptCaretIndex = 6;
+        Phone.Settle(100);
+        Assert.Equal(6, field.SelectionStart);
+        Assert.Equal(6, field.SelectionEnd);
+    }
+
     // ---- 2. Input bar controls (voice + draft + running), active-turn draft actions, queue edit & canceled send ----
 
     [Fact]
@@ -438,6 +473,127 @@ public sealed class MobileConversationAndVoiceFixesTests
             MobileHost.PreferReducedMotion = false;
         }
     });
+
+    [Fact]
+    public void Streaming_output_does_not_block_touch_scrolling_up_and_resumes_following_after_returning_to_bottom()
+    {
+        var (stubWorkspace, stubSession, stubConv) = CreateStubWorkspace();
+        var streamText = string.Join("\n\n", Enumerable.Range(1, 4).Select(i => $"Initial streaming paragraph {i} with enough text to wrap cleanly across the phone viewport."));
+        stubConv.Timeline.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = stubSession.Id,
+            Sequence = 1,
+            State = AcpStates.Working,
+            Entries =
+            [
+                .. Enumerable.Range(1, 14).Select(i => new AcpEntryMessage
+                {
+                    Id = $"m{i}",
+                    Kind = i % 2 == 1 ? AcpEntryKinds.User : AcpEntryKinds.Assistant,
+                    Text = $"History message {i} — line one\nHistory message {i} — line two\nHistory message {i} — line three",
+                }),
+                new AcpEntryMessage
+                {
+                    Id = "live-stream",
+                    Kind = AcpEntryKinds.Assistant,
+                    Text = streamText,
+                    IsStreaming = true,
+                },
+            ],
+        });
+
+        using var nav = new NoopNavigator();
+        using var vm = new ConversationViewModel(stubSession, stubWorkspace, nav);
+        var page = new ConversationPage { Vm = vm };
+        using var screen = new Screen(page, MobileAwApplication.PreviewWidth, MobileAwApplication.PreviewHeight);
+        try
+        {
+            Assert.True(Phone.Until(() => vm.IsLoaded));
+            var scroller = screen.Get("TimelineScroll").Scroller();
+            Assert.True(Phone.Until(() => scroller.MaxOffset.Y > 300));
+            Assert.True(page.IsPinnedToBottom);
+            Assert.True(scroller.LeftToScroll() <= 2);
+
+            long seq = 2;
+            void EmitStreamingChunk()
+            {
+                streamText += $"\n\nStreaming chunk {seq}: new output keeps arriving while the user scrolls through earlier messages.";
+                stubConv.Timeline.Apply(new AcpUpdateMessage
+                {
+                    ItemId = stubSession.Id,
+                    Sequence = seq++,
+                    State = AcpStates.Working,
+                    Upserts =
+                    [
+                        new AcpEntryMessage
+                        {
+                            Id = "live-stream",
+                            Kind = AcpEntryKinds.Assistant,
+                            Text = streamText,
+                            IsStreaming = true,
+                        },
+                    ],
+                });
+            }
+
+            // 1. Holding a finger still at the bottom freezes the viewport under the finger while chunks arrive,
+            //    and releasing without scrolling up resumes following to the new end.
+            var initialMax = scroller.MaxOffset.Y;
+            var center = screen.Get("TimelineScroll").Center();
+            var heldBefore = scroller.OffsetY;
+            screen.Touch(RawPointerEventType.Down, center);
+            EmitStreamingChunk();
+            Phone.Settle(180);
+            var maxWhileHeld = scroller.MaxOffset.Y;
+            Assert.Equal(heldBefore, scroller.OffsetY, 1.0);
+            Assert.True(page.IsPinnedToBottom);
+            screen.Touch(RawPointerEventType.Up, center);
+            Assert.True(Phone.Until(() => scroller.LeftToScroll() <= 2));
+            Assert.True(maxWhileHeld > initialMax + 10, $"Expected chunk 1 to grow content: initial={initialMax:0.0}, whileHeld={maxWhileHeld:0.0}");
+
+            // 2. Touch-dragging upward while new streaming chunks arrive every frame (triggering LayoutCompleted
+            //    after ScrollManager fires PointerCancel) must smoothly scroll up and unpin instead of snapping back.
+            var startY = center.Y - 40f;
+            screen.Touch(RawPointerEventType.Down, new Point(center.X, startY));
+            for (var step = 1; step <= 6; step++)
+            {
+                screen.Touch(RawPointerEventType.Move, new Point(center.X, startY + (step * 30f)));
+                EmitStreamingChunk();
+                Phone.Pump();
+            }
+            screen.Touch(RawPointerEventType.Up, new Point(center.X, startY + 180f));
+            Assert.True(Phone.Until(() => !scroller.IsScrolling));
+            Phone.Settle(150);
+
+            Assert.False(page.IsPinnedToBottom);
+            Assert.True(scroller.LeftToScroll() > 100, $"Expected timeline to stay scrolled up during streaming, leftToScroll={scroller.LeftToScroll():0.0}");
+            Assert.NotNull(screen.Find("ScrollToBottomButton"));
+
+            // More streaming chunks while unpinned must never yank the user back to the bottom.
+            var pinnedOffset = scroller.OffsetY;
+            EmitStreamingChunk();
+            Phone.Settle(200);
+            EmitStreamingChunk();
+            Phone.Settle(200);
+            Assert.False(page.IsPinnedToBottom);
+            Assert.Equal(pinnedOffset, scroller.OffsetY, 2.0);
+
+            // 3. Tapping ScrollToBottomButton re-pins and follows subsequent streaming output again.
+            screen.TapWhenReady("ScrollToBottomButton");
+            Assert.True(Phone.Until(() => page.IsPinnedToBottom && scroller.LeftToScroll() <= 2 && screen.Find("ScrollToBottomButton") is null));
+            EmitStreamingChunk();
+            Phone.Settle(160);
+            var maxBeforeFollow = scroller.MaxOffset.Y;
+            EmitStreamingChunk();
+            Assert.True(
+                Phone.Until(() => scroller.MaxOffset.Y > maxBeforeFollow + 20 && scroller.LeftToScroll() <= 2),
+                $"Expected follow after streaming chunk: maxBefore={maxBeforeFollow:0.0}, maxNow={scroller.MaxOffset.Y:0.0}, offset={scroller.OffsetY:0.0}, pinned={page.IsPinnedToBottom}");
+        }
+        finally
+        {
+            page.OnClosed();
+        }
+    }
 
     private static void OnScrolledUpConversation(Action<Screen, ConversationPage, ScrollController> check)
     {

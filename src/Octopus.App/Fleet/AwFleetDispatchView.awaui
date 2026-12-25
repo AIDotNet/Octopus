@@ -1,7 +1,11 @@
 @using AwAUI
 @using AwAUI.Graphics
 @using AwAUI.Platform
+@using NativeTextArea = global::AwAUI.UI.TextArea
 @using K = global::Octopus.App.Localization.AppLangResourceKind
+@using Octopus.App.AgentGui
+@using Octopus.App.Composition
+@using Octopus.App.Platform
 @using Octopus.Core.Agents
 <AwFleetPanelHead State="@State" Title="@Title" Subtitle="@(Session is null ? null : FleetText.F(K.FleetDispatchFromSession, Session.Title))" Revision="@Revision" />
 <div class="fl-panel-body" data-slot="fleet-dispatch">
@@ -24,6 +28,8 @@
     }
     @if (Device is { } device)
     {
+        var agentModels = AgentModels;
+        var selectedModel = EffectiveModel(agentModels);
         <div class="fl-row">
             <text class="fl-heading fl-grow">@FleetText.T(K.FleetDispatchWhat)</text>
             @if (!Panel.ShowsDevices)
@@ -31,7 +37,68 @@
                 <div role="button" tabindex="0" class="fl-link" data-action="fleet-other-machine" @onclick="@(() => State!.Show(Panel! with { ShowsDevices = true }))">@FleetText.T(K.FleetDispatchOtherMachine)</div>
             }
         </div>
-        <textarea class="fl-textarea" data-slot="fleet-dispatch-text" value="@_text" placeholder="@FleetText.T(Session is null ? K.FleetDispatchPlaceholder : K.FleetDispatchSessionPlaceholder)" aria-label="@FleetText.T(K.FleetDispatchWhat)" @oninput="@(e => { _text = e.Value ?? ""; Invalidate(); })" />
+        <AwComposerDropTarget Class="@Cx("fl-dispatch-box", ("drag-over", _isDragOver)).ToString()!"
+                              IsDragOver="@_isDragOver"
+                              OnDragEnter="HandleDragEnter"
+                              OnDragOver="HandleDragOver"
+                              OnDragLeave="HandleDragLeave"
+                              OnDrop="HandleDrop">
+            @if (_isDragOver)
+            {
+                <div class="fl-dispatch-drop-overlay" data-slot="fleet-dispatch-drop-overlay">
+                    <Icon Document="@ArcIcons.Paperclip" Size="15px" />
+                    <text>@FleetText.T(K.AgentGuiDropFilesHint)</text>
+                </div>
+            }
+            @if (SupportsAttachments && _attachments.Count > 0)
+            {
+                <div class="fl-dispatch-attachments" data-slot="fleet-dispatch-attachments">
+                    @foreach (var chip in _attachments)
+                    {
+                        var capturedChip = chip;
+                        <div @key="@capturedChip.Id">
+                            @if (capturedChip.HasThumbnail)
+                            {
+                                <AwAttachmentThumbnailCard Attachment="@capturedChip"
+                                                           OnRemove="RemoveAttachment"
+                                                           OnPreviewImage="OpenImagePreview" />
+                            }
+                            else
+                            {
+                                <div class="fl-dispatch-attachment-chip"
+                                     data-slot="fleet-dispatch-attachment-chip"
+                                     data-attachment-id="@capturedChip.Id"
+                                     title="@capturedChip.Tooltip">
+                                    <Icon Document="@(capturedChip.IsImage ? ArcIcons.FileImage : ArcIcons.FileText)" Size="11px" />
+                                    <text class="fl-ellipsis">@capturedChip.Label</text>
+                                    <div role="button" tabindex="0" class="fl-dispatch-chip-remove"
+                                         data-action="fleet-dispatch-attachment-remove"
+                                         aria-label="@FleetText.T(K.AccountRemove)"
+                                         @onclick="@(() => RemoveAttachment(capturedChip.Id))">
+                                        <Icon Document="@ArcIcons.X" Size="10px" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            <div class="fl-dispatch-input-host" @onkeydown="HandleInputKeyDown">
+                @BuildDispatchTextArea()
+            </div>
+            @if (SupportsAttachments)
+            {
+                <div class="fl-dispatch-toolbar" data-slot="fleet-dispatch-toolbar">
+                    <div role="button" tabindex="0" class="fl-icon-btn fl-dispatch-attach-btn"
+                         data-action="fleet-dispatch-attach"
+                         title="@FleetText.T(K.AgentGuiAttachImage)"
+                         aria-label="@FleetText.T(K.AgentGuiAttachImage)"
+                         @onclick="@(() => _ = PickAttachmentsAsync())">
+                        <Icon Document="@ArcIcons.Image" Size="14px" />
+                    </div>
+                </div>
+            }
+        </AwComposerDropTarget>
         <div class="fl-form">
             @if (Session is null)
             {
@@ -39,7 +106,14 @@
                 <AwA.Arc.Select Value="@(Project ?? "")" ValueChanged="@(v => { _projectId = v; Invalidate(); })" Options="@Projects" Size="ControlSize.Small" />
             }
             <text class="fl-dim">@FleetText.T(K.FleetAgent)</text>
-            <AwA.Arc.Select Value="@(Agent ?? "")" ValueChanged="@(v => { _agentId = v; Invalidate(); })" Options="@(device.Agents.Select(a => new SelectOption(a.Id, a.Name)).ToList())" Size="ControlSize.Small" />
+            <AwA.Arc.Select Value="@(Agent ?? "")" ValueChanged="@(v => { _agentId = v; _modelId = null; Invalidate(); })" Options="@(device.Agents.Select(a => new SelectOption(a.Id, a.Name)).ToList())" Size="ControlSize.Small" />
+            @if (agentModels.Models.Count > 0)
+            {
+                <text class="fl-dim">@FleetText.T(K.AgentGuiModelLabel)</text>
+                <div class="fl-dispatch-model" data-slot="fleet-dispatch-model">
+                    <AwA.Arc.Select Value="@selectedModel" ValueChanged="@(v => { _modelId = string.IsNullOrWhiteSpace(v) ? null : v; Invalidate(); })" Options="@BuildModelOptions(agentModels)" Size="ControlSize.Small" />
+                </div>
+            }
             @if (IsAtHome)
             {
                 <text class="fl-dim">@FleetText.T(K.FleetWorkIn)</text>
@@ -80,13 +154,23 @@
             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isSending" Disabled="@(!CanSend)" data-action="fleet-dispatch-send" OnClick="@(e => _ = SendAsync(device))">@(Policy.RequireConfirmation ? FleetText.F(K.FleetDispatchConfirmTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
         </div>
         <text class="fl-note" data-slot="fleet-dispatch-note">@FleetText.T(Note)</text>
+        <AwImageLightboxView Image="@_previewImage"
+                             LocalPathActionsEnabled="false"
+                             OnClose="CloseImagePreview" />
     }
 </div>
 
 @code {
+    private readonly Ref<Element> _inputRef = new();
+    private readonly List<AwAttachmentChip> _attachments = [];
     private string _text = "";
+    private int _caretIndex;
+    private bool _isDragOver;
+    private bool _handledPasteFromKeyDown;
+    private AwAttachmentChip? _previewImage;
     private string? _agentId;
     private string? _projectId;
+    private string? _modelId;
     private string? _permission;
     private bool _inPlace;
     private bool _isSending;
@@ -98,6 +182,8 @@
     public int Revision { get; set; }
 
     private FleetSession? Session => State!.Snapshot.Sessions.FirstOrDefault(s => s.Id == Panel!.SessionId);
+
+    private bool SupportsAttachments => Session is null;
 
     // A project that exists on one machine only cannot go along to another one.
     private string? Project => ProjectIn(State!.ProjectsFor(Target));
@@ -134,11 +220,43 @@
         : device.Agents.Any(a => a.Id == Session?.AgentId) ? Session!.AgentId
         : State!.DefaultAgentOf(device);
 
+    private FleetAgentModels AgentModels => Target is { } target && Agent is { } agent
+        ? State!.Host.ReadAgentModels(target, agent, Session?.ProjectId ?? Project)
+        : FleetAgentModels.Empty;
+
+    private string EffectiveModel(FleetAgentModels catalog) =>
+        _modelId is { Length: > 0 } id && catalog.Models.Any(m => string.Equals(m.Id, id, StringComparison.Ordinal))
+            ? id
+            : "";
+
+    private static List<SelectOption> BuildModelOptions(FleetAgentModels catalog)
+    {
+        var defaultBadge = FleetText.T(K.SettingsDefaultBadge);
+        var defaultLabel = defaultBadge;
+        if (!string.IsNullOrWhiteSpace(catalog.DefaultModel))
+        {
+            var matched = catalog.Models.FirstOrDefault(m => string.Equals(m.Id, catalog.DefaultModel, StringComparison.OrdinalIgnoreCase));
+            defaultLabel = $"{defaultBadge} ({matched?.Label ?? catalog.DefaultModel})";
+        }
+
+        List<SelectOption> options = [new("", defaultLabel)];
+        foreach (var model in catalog.Models)
+        {
+            options.Add(new(model.Id, model.Label));
+        }
+
+        return options;
+    }
+
     private List<SelectOption> Projects => [.. State!.ProjectsFor(Target).Select(static p => new SelectOption(p.Id, p.Name))];
 
     private string Title => Device is { } device ? FleetText.F(K.FleetDispatchTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchTitle);
 
-    private bool CanSend => !_isSending && !Policy.DispatchPaused && !string.IsNullOrWhiteSpace(_text) && Agent is not null && (Session ?? (object?)Project) is not null
+    private bool CanSend => !_isSending
+        && !Policy.DispatchPaused
+        && (!string.IsNullOrWhiteSpace(_text) || (SupportsAttachments && _attachments.Count > 0))
+        && Agent is not null
+        && (Session ?? (object?)Project) is not null
         && FitsFor(Agent).Any(f => f.Key == Target && f.CanTake);
 
     private static string Hint(FleetFit fit) => !fit.CanTake ? FleetWorkbenchState.ReasonText(fit.Reason)
@@ -159,14 +277,670 @@
 
     private void Pick(FleetFit fit)
     {
-        if (fit.CanTake) State!.Show(Panel! with { DeviceKey = fit.Key });
+        if (fit.CanTake)
+        {
+            _modelId = null;
+            State!.Show(Panel! with { DeviceKey = fit.Key });
+        }
+    }
+
+    private NativeTextArea BuildDispatchTextArea()
+    {
+        var input = new NativeTextArea
+        {
+            Ref = _inputRef,
+            Class = "fl-dispatch-textarea",
+            Value = _text,
+            Placeholder = FleetText.T(Session is null ? K.FleetDispatchPlaceholder : K.FleetDispatchSessionPlaceholder),
+            HighlightSpans = BuildImageTokenHighlightSpans(),
+            OnInput = HandleTextInput,
+            OnSelectionChange = HandleSelectionChange,
+            OnPaste = HandlePaste,
+        };
+        input.Attributes["data-slot"] = "fleet-dispatch-text";
+        input.Attributes["aria-label"] = FleetText.T(K.FleetDispatchWhat);
+        return input;
+    }
+
+    private void HandleTextInput(InputEvent e)
+    {
+        _text = e.Value ?? "";
+        _caretIndex = _inputRef.Current is InputElement { IsAttached: true } input
+            ? Math.Clamp(input.SelectionEnd, 0, _text.Length)
+            : _text.Length;
+        Invalidate();
+    }
+
+    private void HandleSelectionChange(TextSelectionEvent e) =>
+        _caretIndex = Math.Clamp(e.SelectionEnd, 0, _text.Length);
+
+    private void HandleInputKeyDown(KeyEvent e)
+    {
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.Key is "Enter" && (e.Modifiers & primary) != 0 && CanSend && Device is { } device)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            _ = SendAsync(device);
+            return;
+        }
+
+        var isPaste = (e.Key is "v" or "V" || e.PhysicalKey == PhysicalKey.KeyV)
+            && (e.Modifiers & primary) != 0
+            && (e.Modifiers & (KeyModifiers.Shift | KeyModifiers.Alt)) == 0;
+        if (!isPaste || !SupportsAttachments)
+        {
+            return;
+        }
+
+        _handledPasteFromKeyDown = false;
+        var intercepted = TryStartRichClipboardPaste(() =>
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+        });
+        if (!intercepted && _inputRef.Current is InputElement { IsFocused: true })
+        {
+            _handledPasteFromKeyDown = true;
+        }
+    }
+
+    private void HandlePaste(ClipboardEvent e)
+    {
+        if (_handledPasteFromKeyDown)
+        {
+            _handledPasteFromKeyDown = false;
+            return;
+        }
+
+        if (!SupportsAttachments)
+        {
+            return;
+        }
+
+        _ = TryStartRichClipboardPaste(e.PreventDefault);
+    }
+
+    private bool TryStartRichClipboardPaste(Action preventDefault)
+    {
+        var clipboard = Root?.Input.Clipboard;
+        if (clipboard is null)
+        {
+            return false;
+        }
+
+        var imageTask = AwPastedImages.ReadAsync(clipboard);
+        var filesTask = clipboard.GetFilesAsync();
+
+        var imageReady = TryGetSyncResult(imageTask, out var syncImage);
+        var filesReady = TryGetSyncResult(filesTask, out var syncFiles);
+        if (imageReady && filesReady && syncImage is null && syncFiles is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        var textTask = clipboard.GetTextAsync();
+        var textReady = TryGetSyncResult(textTask, out var syncText);
+        preventDefault();
+        if (imageReady && filesReady && textReady)
+        {
+            ApplyRichClipboardPaste(syncImage, syncFiles, syncText);
+            return true;
+        }
+
+        _ = HandleAsyncClipboardPasteAsync(imageTask, filesTask, textTask);
+        return true;
+    }
+
+    private static bool TryGetSyncResult<T>(Task<T>? task, out T? result)
+    {
+        if (task is null)
+        {
+            result = default;
+            return true;
+        }
+
+        if (!task.IsCompleted)
+        {
+            result = default;
+            return false;
+        }
+
+        result = task.IsCompletedSuccessfully ? task.Result : default;
+        return true;
+    }
+
+    private static async Task<T?> AwaitClipboardPartAsync<T>(Task<T>? task)
+    {
+        if (task is null)
+        {
+            return default;
+        }
+
+        try
+        {
+            return await task.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
+        {
+            return default;
+        }
+    }
+
+    private async Task HandleAsyncClipboardPasteAsync(
+        Task<AwPastedImage?>? imageTask,
+        Task<IReadOnlyList<StorageFile>>? filesTask,
+        Task<string?>? textTask)
+    {
+        var image = await AwaitClipboardPartAsync(imageTask).ConfigureAwait(false);
+        var files = await AwaitClipboardPartAsync(filesTask).ConfigureAwait(false);
+        var text = await AwaitClipboardPartAsync(textTask).ConfigureAwait(false);
+        if (image is null && files is not { Count: > 0 } && string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (!IsMounted || !SupportsAttachments)
+            {
+                image?.Dispose();
+                return;
+            }
+
+            if (image is not null || files is { Count: > 0 })
+            {
+                ApplyRichClipboardPaste(image, files, text);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(text))
+            {
+                InsertTextAtCaret(Clipboard.LimitLength(text));
+            }
+        });
+    }
+
+    private void ApplyRichClipboardPaste(AwPastedImage? image, IReadOnlyList<StorageFile>? files, string? rawText)
+    {
+        var filteredText = AwComposerClipboardPaste.FilterPastedText(rawText, files);
+        var hasFiles = files is { Count: > 0 };
+        if (hasFiles && (image is null || AwComposerClipboardPaste.ShouldPreferFiles(files, IsImageFilePath)))
+        {
+            image?.Dispose();
+            var fileText = AwComposerClipboardPaste.StripObjectReplacementForFilesPaste(filteredText);
+            AddPaths(files!.Select(static f => f?.Path));
+            if (!string.IsNullOrEmpty(fileText))
+            {
+                InsertTextAtCaret(fileText);
+            }
+
+            return;
+        }
+
+        if (image is not null)
+        {
+            AttachPastedImage(image, filteredText);
+        }
+    }
+
+    private void AttachPastedImage(AwPastedImage image, string? pastedText)
+    {
+        var (fullPath, saved) = AwPastedImages.Save(image);
+        var label = FleetText.F(K.AgentGuiPastedImageLabel, NextPastedImageNumber());
+        var chip = new AwAttachmentChip(
+            Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+            Label: label,
+            FullPath: fullPath,
+            IsImage: true);
+        _attachments.Add(chip);
+        InsertImageToken(label, pastedText);
+        Invalidate();
+        RestoreFocus(_caretIndex);
+        _ = RemoveUnsavedImageAsync(chip, saved);
+    }
+
+    private async Task RemoveUnsavedImageAsync(AwAttachmentChip chip, Task<bool> saved)
+    {
+        if (await saved.ConfigureAwait(false))
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (IsMounted && _attachments.Remove(chip))
+            {
+                RemoveImageToken(chip.Label);
+                Invalidate();
+            }
+        });
+    }
+
+    private int NextPastedImageNumber()
+    {
+        var max = 0;
+        for (var i = 0; i < _attachments.Count; i++)
+        {
+            var chip = _attachments[i];
+            if (!chip.IsImage || string.IsNullOrWhiteSpace(chip.Label))
+            {
+                continue;
+            }
+
+            var end = chip.Label.Length;
+            var start = end;
+            while (start > 0 && char.IsAsciiDigit(chip.Label[start - 1]))
+            {
+                start--;
+            }
+
+            if (start < end && int.TryParse(chip.Label.AsSpan(start, end - start), out var n))
+            {
+                max = Math.Max(max, n);
+            }
+        }
+
+        return max + 1;
+    }
+
+    private void InsertImageToken(string label, string? pastedText)
+    {
+        var token = "#" + label;
+        var (selStart, selEnd) = CurrentSelection();
+        var insertion = AwComposerClipboardPaste.BuildImageInsertion(_text, selStart, selEnd, token, pastedText);
+        _text = string.Concat(_text.AsSpan(0, selStart), insertion.InsertedText, _text.AsSpan(selEnd));
+        _caretIndex = insertion.CaretIndex;
+    }
+
+    private void InsertTextAtCaret(string pasted)
+    {
+        var (selStart, selEnd) = CurrentSelection();
+        _text = string.Concat(_text.AsSpan(0, selStart), pasted, _text.AsSpan(selEnd));
+        _caretIndex = selStart + pasted.Length;
+        Invalidate();
+        RestoreFocus(_caretIndex);
+    }
+
+    private (int Start, int End) CurrentSelection()
+    {
+        if (_inputRef.Current is InputElement { IsAttached: true } input)
+        {
+            var s = Math.Clamp(input.SelectionStart, 0, _text.Length);
+            var e = Math.Clamp(input.SelectionEnd, s, _text.Length);
+            return (s, e);
+        }
+
+        var pos = Math.Clamp(_caretIndex, 0, _text.Length);
+        return (pos, pos);
+    }
+
+    private void RestoreFocus(int? caret = null)
+    {
+        void Apply()
+        {
+            if (!IsMounted || _inputRef.Current is not InputElement { IsAttached: true } input)
+            {
+                return;
+            }
+
+            if (!input.IsFocused)
+            {
+                input.Focus();
+            }
+
+            if (caret is { } pos)
+            {
+                var clamped = Math.Clamp(pos, 0, input.Value.Length);
+                input.SetSelectionRange(clamped, clamped);
+                _caretIndex = clamped;
+            }
+        }
+
+        Apply();
+        Root?.RequestAfterLayout(Apply);
+    }
+
+    private async Task PickAttachmentsAsync()
+    {
+        if (!SupportsAttachments || State is not { } state)
+        {
+            return;
+        }
+
+        var paths = await state.Host.PickAttachmentsAsync(CancellationToken.None).ConfigureAwait(false);
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (IsMounted && SupportsAttachments)
+            {
+                AddPaths(paths);
+                RestoreFocus(_caretIndex);
+            }
+        });
+    }
+
+    private void AddPaths(IEnumerable<string?> paths)
+    {
+        var seen = _attachments
+            .Select(static a => a.FullPath)
+            .OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = false;
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !seen.Add(raw))
+            {
+                continue;
+            }
+
+            var label = Path.GetFileName(raw);
+            _attachments.Add(new AwAttachmentChip(
+                Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+                Label: string.IsNullOrWhiteSpace(label) ? raw : label,
+                FullPath: raw,
+                IsImage: IsImageFilePath(raw)));
+            added = true;
+        }
+
+        if (added)
+        {
+            Invalidate();
+        }
+    }
+
+    private void RemoveAttachment(string id)
+    {
+        var index = _attachments.FindIndex(a => string.Equals(a.Id, id, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return;
+        }
+
+        var removed = _attachments[index];
+        _attachments.RemoveAt(index);
+        if (removed.IsImage)
+        {
+            RemoveImageToken(removed.Label);
+        }
+
+        if (ReferenceEquals(_previewImage, removed))
+        {
+            _previewImage = null;
+        }
+
+        Invalidate();
+    }
+
+    private void RemoveImageToken(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label) || string.IsNullOrEmpty(_text))
+        {
+            return;
+        }
+
+        var token = "#" + label;
+        var idx = FindImageTokenIndex(_text, token, 0);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        var start = idx;
+        var end = idx + token.Length;
+        if (end < _text.Length && _text[end] == ' ')
+        {
+            end++;
+        }
+        else if (start > 0 && _text[start - 1] == ' ')
+        {
+            start--;
+        }
+
+        _text = string.Concat(_text.AsSpan(0, start), _text.AsSpan(end));
+        _caretIndex = Math.Clamp(start, 0, _text.Length);
+    }
+
+    private IReadOnlyList<InputHighlightSpan>? BuildImageTokenHighlightSpans()
+    {
+        if (string.IsNullOrEmpty(_text) || !_text.Contains('#', StringComparison.Ordinal) || !_attachments.Any(static a => a.IsImage))
+        {
+            return null;
+        }
+
+        List<InputHighlightSpan>? spans = null;
+        var bg = new Color(0.16f, 0.65f, 0.55f, 0.18f);
+        for (var i = 0; i < _attachments.Count; i++)
+        {
+            var chip = _attachments[i];
+            if (!chip.IsImage || string.IsNullOrWhiteSpace(chip.Label))
+            {
+                continue;
+            }
+
+            var token = "#" + chip.Label;
+            var searchFrom = 0;
+            while (searchFrom < _text.Length)
+            {
+                var idx = FindImageTokenIndex(_text, token, searchFrom);
+                if (idx < 0)
+                {
+                    break;
+                }
+
+                spans ??= [];
+                spans.Add(new InputHighlightSpan(idx, idx + token.Length, Background: bg));
+                searchFrom = idx + token.Length;
+            }
+        }
+
+        spans?.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        return spans;
+    }
+
+    private static int FindImageTokenIndex(string text, string token, int startIndex)
+    {
+        var idx = startIndex;
+        while (idx < text.Length)
+        {
+            var found = text.IndexOf(token, idx, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return -1;
+            }
+
+            var beforeOk = found == 0 || !AwComposerClipboardPaste.IsImageTokenWordChar(text[found - 1]);
+            var afterIdx = found + token.Length;
+            var afterOk = afterIdx >= text.Length || !AwComposerClipboardPaste.IsImageTokenWordChar(text[afterIdx]);
+            if (beforeOk && afterOk)
+            {
+                return found;
+            }
+
+            idx = found + 1;
+        }
+
+        return -1;
+    }
+
+    private void HandleDragEnter(DragEvent e)
+    {
+        if (!SupportsAttachments || !HasDroppableFiles(e.Data))
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.Effect = DragDropEffects.Copy;
+        _isDragOver = true;
+        Invalidate();
+    }
+
+    private void HandleDragOver(DragEvent e)
+    {
+        if (!SupportsAttachments || !HasDroppableFiles(e.Data))
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.Effect = DragDropEffects.Copy;
+        if (!_isDragOver)
+        {
+            _isDragOver = true;
+            Invalidate();
+        }
+    }
+
+    private void HandleDragLeave(DragEvent e)
+    {
+        if (_isDragOver)
+        {
+            _isDragOver = false;
+            Invalidate();
+        }
+    }
+
+    private void HandleDrop(DragEvent e)
+    {
+        var wasOver = _isDragOver;
+        _isDragOver = false;
+        if (!SupportsAttachments || e.Data is null)
+        {
+            if (wasOver) Invalidate();
+            return;
+        }
+
+        List<string> paths = [];
+        if (e.Data.Files is { Count: > 0 } files)
+        {
+            foreach (var file in files)
+            {
+                if (!string.IsNullOrWhiteSpace(file?.Path))
+                {
+                    paths.Add(file.Path);
+                }
+            }
+        }
+
+        if (e.Data.Uris is { Count: > 0 } uris)
+        {
+            foreach (var uri in uris)
+            {
+                if (uri is { IsFile: true } && !string.IsNullOrWhiteSpace(uri.LocalPath))
+                {
+                    paths.Add(uri.LocalPath);
+                }
+            }
+        }
+
+        if (paths.Count > 0)
+        {
+            e.PreventDefault();
+            e.Effect = DragDropEffects.Copy;
+            AddPaths(paths);
+            RestoreFocus(_caretIndex);
+        }
+        else if (wasOver)
+        {
+            Invalidate();
+        }
+    }
+
+    private static bool HasDroppableFiles(DataTransfer? data)
+    {
+        if (data is null)
+        {
+            return false;
+        }
+
+        if (data.Files is { Count: > 0 })
+        {
+            return true;
+        }
+
+        if (data.Uris is { Count: > 0 })
+        {
+            foreach (var uri in data.Uris)
+            {
+                if (uri is { IsFile: true } && !string.IsNullOrWhiteSpace(uri.LocalPath))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsImageFilePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var ext = Path.GetExtension(path);
+        return ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void OpenImagePreview(AwAttachmentChip chip)
+    {
+        _previewImage = chip;
+        Invalidate();
+    }
+
+    private void CloseImagePreview()
+    {
+        _previewImage = null;
+        Invalidate();
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (Root?.Host?.Dispatcher is { } hostDispatcher && !hostDispatcher.CheckAccess())
+        {
+            hostDispatcher.Post(action);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { IsAttached: true } dispatcher }
+            && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
     }
 
     private async Task SendAsync(FleetDevice device)
     {
         var state = State!;
+        var selectedModel = EffectiveModel(AgentModels);
+        var attachments = SupportsAttachments && _attachments.Count > 0
+            ? _attachments.Select(static a => a.FullPath).OfType<string>().Where(static p => !string.IsNullOrWhiteSpace(p)).ToList()
+            : null;
         var dispatch = new FleetDispatch(
-            device.Key, Session?.ProjectId ?? Project!, Agent!, EffectivePermission, _text.Trim(), Session?.Id, _inPlace && IsAtHome);
+            device.Key,
+            Session?.ProjectId ?? Project!,
+            Agent!,
+            EffectivePermission,
+            _text.Trim(),
+            Session?.Id,
+            _inPlace && IsAtHome,
+            string.IsNullOrWhiteSpace(selectedModel) ? null : selectedModel,
+            attachments is { Count: > 0 } ? attachments : null);
         _isSending = true;
         Invalidate();
         var isSent = false;

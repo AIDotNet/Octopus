@@ -236,6 +236,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private bool _hasUnflushedThinking;
     private string? _turnErrorMessage;
     private bool _turnProducedVisibleOutput;
+    private bool _showingRetryStatusText;
     private AwTimelineMessageItem? _replayUserItem;
     private string? _replayUserMessageId;
     private AwTimelineMessageItem? _replayAssistantItem;
@@ -297,6 +298,34 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     /// <summary>Invoked before background work is marked stopped because the agent process that ran it is gone.</summary>
     public Action? OnBackgroundWorkLost { get; set; }
+
+    /// <summary>
+    /// Raised on the UI thread after a batch of streaming runtime events is applied, even when the host desktop tab
+    /// is hidden/backgrounded, so attached remote mirrors stay live in real time.
+    /// </summary>
+    internal event Action? RemoteMirrorChanged;
+
+    internal string GetLiveMarkdownTextOnUi(AwTimelineMessageItem item) =>
+        ReferenceEquals(item, _activeAssistantItem) && _activeMarkdownBuffer is { Length: > 0 } buffer
+            ? buffer.ToString()
+            : item.MarkdownText;
+
+    internal string GetLiveSegmentMarkdownOnUi(AwTimelineMessageItem item, AwMarkdownSegment segment) =>
+        ReferenceEquals(item, _activeAssistantItem)
+        && ReferenceEquals(segment, item.ActiveMarkdownSegment)
+        && ActiveSegmentBacklog() is { } backlog
+            ? backlog
+            : segment.Text;
+
+    internal string GetLiveThinkingTextOnUi(AwTimelineMessageItem item) =>
+        ReferenceEquals(item, _activeAssistantItem) && _activeThinkingBuffer is { Length: > 0 } buffer
+            ? buffer.ToString()
+            : item.ThinkingText;
+
+    internal string GetLiveToolOutputOnUi(AwToolCallStep step) =>
+        _activeToolOutputBuffers.TryGetValue(step.Id, out var outBuf) && outBuf.Length > step.TerminalOutput.Length
+            ? outBuf.ToString()
+            : step.TerminalOutput;
 
     /// <summary>Latest ACP session cursor id observed on live or replayed events (for native rewind/fork).</summary>
     public string? LatestSessionCursorId
@@ -1325,6 +1354,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasUnflushedThinking = false;
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
+            _showingRetryStatusText = false;
             _uiActiveTurnEpoch = epoch;
             _state.SessionTurnCount++;
             _state.ErrorBanner = null;
@@ -2861,7 +2891,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                         {
                             assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
                             SealActiveMarkdownSegmentOnUi(assistant);
-                            assistant.AppendThought(text);
+                            if (assistant.AppendThought(text) is not null)
+                            {
+                                ClearLiveNoticeOnUi();
+                            }
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
                             AppendBounded(_activeThinkingBuffer, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
                             _hasUnflushedThinking = true;
@@ -2889,6 +2922,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                         {
                             break;
                         }
+
+                        ClearLiveNoticeOnUi();
 
                         if (assistant.ActiveMarkdownStream is { } activeStream && _state.IsHostVisible)
                         {
@@ -2996,6 +3031,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             batch.Clear();
+            RemoteMirrorChanged?.Invoke();
         }
     }
 
@@ -3013,18 +3049,38 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpImageEvent imgEvt:
+                if (!imgEvt.IsReplay)
+                {
+                    ClearLiveNoticeOnUi();
+                }
+
                 HandleGeneratedImageOnUi(imgEvt.Image);
                 break;
 
             case AcpAudioEvent audioEvt:
+                if (!audioEvt.IsReplay)
+                {
+                    ClearLiveNoticeOnUi();
+                }
+
                 HandleGeneratedAudioOnUi(audioEvt.Audio);
                 break;
 
             case AcpSessionMessageEvent msgEvt:
+                if (!msgEvt.IsReplay && !string.IsNullOrWhiteSpace(msgEvt.Message.Text))
+                {
+                    ClearLiveNoticeOnUi();
+                }
+
                 HandleSessionMessageOnUi(msgEvt.Message, msgEvt.SessionId);
                 break;
 
             case AcpSubagentUpdatedEvent subEvt:
+                if (!subEvt.IsReplay)
+                {
+                    ClearLiveNoticeOnUi();
+                }
+
                 _turnProducedVisibleOutput = true;
                 _subagents.HandleUpdate(subEvt.Update);
                 break;
@@ -3037,6 +3093,11 @@ public sealed class AwAgentTurnBridge : IDisposable
             case AcpPlanEvent planEvt:
                 if (planEvt.Entries.Count > 0)
                 {
+                    if (!planEvt.IsReplay)
+                    {
+                        ClearLiveNoticeOnUi();
+                    }
+
                     _turnProducedVisibleOutput = true;
                 }
 
@@ -3150,6 +3211,11 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpCompactionEvent compactionEvt:
+                if (!compactionEvt.IsReplay)
+                {
+                    ClearLiveNoticeOnUi();
+                }
+
                 if (compactionEvt.Update.Status == "completed") OnContextCompacted?.Invoke();
                 if (!string.IsNullOrWhiteSpace(compactionEvt.Update.Summary))
                 {
@@ -3165,22 +3231,28 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 break;
 
+            case AcpSessionNoticeClearedEvent:
+                ClearLiveNoticeOnUi();
+                break;
+
             case AcpSessionNoticeEvent noticeEvt:
                 var text = noticeEvt.Notice.FormatDisplayText();
                 if (!string.IsNullOrWhiteSpace(text))
                 {
                     if (noticeEvt.Notice.WillRetry)
                     {
+                        _showingRetryStatusText = true;
                         _state.StatusText = text;
                         if (_activeAssistantItem is { IsStreaming: true } streamingItem)
                         {
-                            streamingItem.LiveNoticeText = text;
+                            streamingItem.SetLiveNotice(text);
                         }
 
                         break;
                     }
 
                     var isError = string.Equals(noticeEvt.Notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+                    ClearLiveNoticeOnUi(restoreThinkingStatus: !isError);
                     if (isError)
                     {
                         var summary = FormatErrorBannerSummary(text);
@@ -3297,6 +3369,11 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             Interlocked.Increment(ref _droppedTrailingEventCount);
             return;
+        }
+
+        if (!toolEvt.IsReplay)
+        {
+            ClearLiveNoticeOnUi();
         }
 
         // Before the subagent tracker takes it: the agent waits for a subagent as it does for any other tool.
@@ -5721,6 +5798,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         item.CompleteSegments(turnDuration);
+        item.ClearLiveNotice();
+        _showingRetryStatusText = false;
         item.IsStreaming = false;
         if (item.WorkGroupStartedAtUtc is { } wgStart && string.IsNullOrWhiteSpace(item.WorkGroupDurationText))
         {
@@ -5770,6 +5849,21 @@ public sealed class AwAgentTurnBridge : IDisposable
         _hasUnflushedThinking = false;
         _activeToolOutputBuffers.Clear();
         _toolStartTimestamps.Clear();
+    }
+
+    private void ClearLiveNoticeOnUi(bool restoreThinkingStatus = true)
+    {
+        _activeAssistantItem?.ClearLiveNotice();
+        if (!_showingRetryStatusText)
+        {
+            return;
+        }
+
+        _showingRetryStatusText = false;
+        if (restoreThinkingStatus && _state.IsBusy)
+        {
+            _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+        }
     }
 
     private void PruneCompletedStreamsOnUi()

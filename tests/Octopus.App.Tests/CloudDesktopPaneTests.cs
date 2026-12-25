@@ -257,6 +257,36 @@ public sealed class CloudDesktopPaneTests
     }
 
     [Fact]
+    public void RemoteDesktopSurface_ReleaseSupersedesAQueuedDragMove()
+    {
+        using var session = AwTestApp.Fresh();
+        var client = new FakeDesktopClient();
+        client.Framebuffer.Resize(800, 600);
+        using var handle = session.MountNode(new RemoteDesktopSurface { Client = client }, new Size(800, 600));
+        Send(RawPointerEventType.Down, 20, PointerButtons.Left);
+        Send(RawPointerEventType.Move, 100, PointerButtons.Left);
+        Send(RawPointerEventType.Move, 200, PointerButtons.Left);
+        Send(RawPointerEventType.Up, 300, PointerButtons.None);
+        session.PumpFrames();
+        var released = client.SnapshotEvents();
+        Assert.Contains("pointer:20:1", released);
+        Assert.Equal("pointer:300:0", released[^1]);
+
+        // Give the trailing-edge timer time to fire. It must not warp the pointer back to the last drag event.
+        Thread.Sleep(50);
+        session.PumpFrames();
+        Assert.Equal(released, client.SnapshotEvents());
+
+        void Send(RawPointerEventType type, int x, PointerButtons buttons)
+        {
+            var changed = type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left;
+            var raw = new RawPointerEvent(type, PointerType.Mouse, 1, new Point(x, 50), changed, buttons, KeyModifiers.None,
+                TimeSpan.FromMilliseconds(x));
+            handle.Window.SendPointer(in raw);
+        }
+    }
+
+    [Fact]
     public void RemoteDesktopSurface_CmdPaste_SyncsLocalClipboardBeforeInjectingCtrlV_AndMapsCmdCopy()
     {
         using var session = AwTestApp.Fresh();
@@ -339,7 +369,11 @@ public sealed class CloudDesktopPaneTests
         public event Action<string?>? Disconnected { add { } remove { } }
 
         public Task ConnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SendPointerEventAsync(int x, int y, byte buttonMask, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendPointerEventAsync(int x, int y, byte buttonMask, CancellationToken cancellationToken = default)
+        {
+            lock (_events) _events.Add($"pointer:{x}:{buttonMask}");
+            return Task.CompletedTask;
+        }
 
         public Task SendKeyEventAsync(uint keySym, bool down, CancellationToken cancellationToken = default)
         {

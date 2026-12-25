@@ -41,6 +41,7 @@ public partial class ConversationPage
     private Element? _anchorEntry;
     private double _anchorEntryTop;
     private int _anchorEntryCount;
+    private bool _updatingCaretFromInput;
 
     private bool _isOptionSheetOpen;
     private string _optionSheetTitle = "";
@@ -216,21 +217,37 @@ public partial class ConversationPage
         if (!ReferenceEquals(field, ActivePrompt) || Vm.PromptCaretIndex == caret) return;
         // The field reports its caret at the end when its text is set from outside, before the wanted caret is set.
         if (field.Current is not InputElement { IsFocused: true } input || input.Value != Vm.PromptText) return;
-        Vm.PromptCaretIndex = caret;
+        _updatingCaretFromInput = true;
+        try
+        {
+            Vm.PromptCaretIndex = caret;
+        }
+        finally
+        {
+            _updatingCaretFromInput = false;
+        }
     }
 
     protected override void OnModelChanged(object? sender, string? propertyName)
     {
         base.OnModelChanged(sender, propertyName);
-        if (propertyName == nameof(ConversationViewModel.PromptCaretIndex)) UiDispatcher.Post(SyncCaret);
-        else if (propertyName == nameof(ConversationViewModel.IsExpandedComposerOpen)) UiDispatcher.Post(() => FocusPrompt(Vm.IsExpandedComposerOpen));
+        // Only push the caret back into the field for programmatic VM changes (mentions, slash commands, dictation);
+        // echoing a user-driven selection change back into SetSelectionRange collapses Select All and word selections.
+        if (propertyName == nameof(ConversationViewModel.PromptCaretIndex) && !_updatingCaretFromInput)
+        {
+            UiDispatcher.Post(SyncCaret);
+        }
+        else if (propertyName == nameof(ConversationViewModel.IsExpandedComposerOpen))
+        {
+            UiDispatcher.Post(() => FocusPrompt(Vm.IsExpandedComposerOpen));
+        }
     }
 
     private void SyncCaret() => SyncCaret(retry: true);
 
     private void SyncCaret(bool retry)
     {
-        if (ActivePrompt.Current is not InputElement input) return;
+        if (ActivePrompt.Current is not InputElement input || input.IsComposing) return;
         if (input.Value != Vm.PromptText)
         {
             // The new text reaches the field with the next build.

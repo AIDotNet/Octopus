@@ -1623,6 +1623,32 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiWorkWaiting)
         : string.Empty;
 
+    partial void OnLiveNoticeTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasLiveNotice));
+    }
+
+    public void SetLiveNotice(string? text)
+    {
+        var normalized = string.IsNullOrWhiteSpace(text) ? string.Empty : text.Trim();
+        if (string.Equals(LiveNoticeText, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        LiveNoticeText = normalized;
+    }
+
+    public void ClearLiveNotice()
+    {
+        if (string.IsNullOrEmpty(LiveNoticeText))
+        {
+            return;
+        }
+
+        LiveNoticeText = string.Empty;
+    }
+
     partial void OnWorkGroupDurationTextChanged(string value)
     {
         OnPropertyChanged(nameof(HasWorkGroupDuration));
@@ -1802,6 +1828,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             && cluster.StepCount > 0
             && ReferenceEquals(cluster.Steps[^1], thought))
         {
+            ClearLiveNotice();
             thought.AppendThought(delta);
             _isWritingReply = false;
             return thought;
@@ -1812,6 +1839,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             return null;
         }
 
+        ClearLiveNotice();
         SealActiveMarkdown();
         _activeThoughtStep?.FinishThought();
         var tail = EnsureTailWorkCluster();
@@ -1833,6 +1861,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             return null;
         }
 
+        ClearLiveNotice();
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
         SealActiveMarkdown();
@@ -1853,6 +1882,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             return;
         }
 
+        ClearLiveNotice();
         _isWritingReply = false;
         SyncLiveTicker();
     }
@@ -1909,6 +1939,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             isNew = true;
         }
 
+        ClearLiveNotice();
         var changed = isNew;
         if (!HasAnyRunningTool() && !_isWritingReply)
         {
@@ -1995,6 +2026,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         _activeMarkdownSegment = null;
         _activeCluster = null;
         _isWritingReply = false;
+        ClearLiveNotice();
         BumpSegments();
     }
 

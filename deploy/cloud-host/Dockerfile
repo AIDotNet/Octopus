@@ -10,6 +10,17 @@ ARG TARGETARCH
 ARG APP_VERSION=1.0.0
 WORKDIR /src
 
+# Install the same Microsoft MsQuic build on amd64 and arm64. The package targets Ubuntu 24.04+.
+RUN arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+        amd64) sha=f4f035c674bc36deb43714fdfc26619b7e3c9bad886d36793ecac215d474bcf9 ;; \
+        arm64) sha=12e6b588f3e61432cce4c35a18478624756e31bc9b99242efa5f506890573515 ;; \
+        *) echo "Unsupported MsQuic architecture: $arch" >&2; exit 2 ;; \
+    esac \
+    && curl -fsSL --retry 3 -o /tmp/msquic.deb \
+        "https://packages.microsoft.com/ubuntu/24.04/prod/pool/main/libm/libmsquic/libmsquic_2.6.0_${arch}.deb" \
+    && echo "$sha  /tmp/msquic.deb" | sha256sum -c -
+
 # NativeAOT prerequisites for Octopus.SignalForwarder (clang linker, strip/objcopy, zlib).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         clang \
@@ -49,7 +60,9 @@ ARG BASE_IMAGE_VERSION=2026.12.23
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
 # Base developer toolchain + .NET runtime libraries (libicu, libssl, zlib; octopus-host has zero Avalonia/Skia/fontconfig deps).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=bind,from=build,source=/tmp/msquic.deb,target=/tmp/msquic.deb \
+    apt-get update && apt-get install -y --no-install-recommends \
+        /tmp/msquic.deb \
         ca-certificates \
         curl \
         git \

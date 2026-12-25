@@ -586,45 +586,59 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
     /// encrypted channel, and starts the background ticket renewal timer (default 3 minutes before <c>expiresAt</c>).
     /// Throws <see cref="TeamAccessRevokedException"/> on 403 / <c>NotAllowed</c> so callers never auto-retry.
     /// </summary>
-    public async Task<TeamMachineSession> ConnectMachineAsync(
+    public Task<TeamMachineSession> ConnectMachineAsync(
         string teamId,
         string machineId,
         DeviceIdentity clientIdentity,
         DeviceDescription clientDescription,
         HelloMessage hello,
         Func<bool, CancellationToken, Task<TeamAuthEndpoint?>> authSupplier,
-        Func<string, CancellationToken, Task<IMessageTransport>> dialTransport,
+        Func<string, CancellationToken, Task<IMessageTransport>>? dialTransport = null,
         TimeSpan? refreshLeadTime = null,
         CancellationToken cancellationToken = default,
-        bool isSelfHosted = false)
+        bool isSelfHosted = false) =>
+        ConnectMachineCoreAsync(teamId, machineId, clientIdentity, clientDescription, hello, authSupplier, dialTransport,
+            refreshLeadTime, isSelfHosted, false, cancellationToken);
+
+    private async Task<TeamMachineSession> ConnectMachineCoreAsync(
+        string teamId,
+        string machineId,
+        DeviceIdentity clientIdentity,
+        DeviceDescription clientDescription,
+        HelloMessage hello,
+        Func<bool, CancellationToken, Task<TeamAuthEndpoint?>> authSupplier,
+        Func<string, CancellationToken, Task<IMessageTransport>>? dialTransport,
+        TimeSpan? refreshLeadTime,
+        bool isSelfHosted,
+        bool desktop,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(clientIdentity);
         ArgumentNullException.ThrowIfNull(clientDescription);
         ArgumentNullException.ThrowIfNull(hello);
         ArgumentNullException.ThrowIfNull(authSupplier);
-        ArgumentNullException.ThrowIfNull(dialTransport);
 
         var clientPublicKeyBase64 = Convert.ToBase64String(clientIdentity.PublicKey.Bytes);
         var auth = await authSupplier(false, cancellationToken).ConfigureAwait(false)
             ?? throw new TeamAccessRevokedException("not_signed_in", "Sign in to your Octopus account to connect to a team machine.", HttpStatusCode.Unauthorized);
 
+        Task<TeamConnectTicket> RequestTicketAsync(TeamAuthEndpoint source, CancellationToken ct) => isSelfHosted
+            ? RequestSelfHostedConnectTicketAsync(source.ServerBaseUrl, source.BearerToken, teamId, machineId, clientPublicKeyBase64, ct)
+            : RequestConnectTicketAsync(source.ServerBaseUrl, source.BearerToken, teamId, machineId, clientPublicKeyBase64, ct);
+
         TeamConnectTicket ticket;
         try
         {
-            ticket = isSelfHosted
-                ? await RequestSelfHostedConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false)
-                : await RequestConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false);
+            ticket = await RequestTicketAsync(auth, cancellationToken).ConfigureAwait(false);
         }
         catch (TeamApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
-            var freshAuth = await authSupplier(true, cancellationToken).ConfigureAwait(false)
+            auth = await authSupplier(true, cancellationToken).ConfigureAwait(false)
                 ?? throw new TeamAccessRevokedException(ex.ErrorCode ?? "unauthorized", ex.Message, ex.StatusCode, ex);
 
             try
             {
-                ticket = isSelfHosted
-                    ? await RequestSelfHostedConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false)
-                    : await RequestConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false);
+                ticket = await RequestTicketAsync(auth, cancellationToken).ConfigureAwait(false);
             }
             catch (TeamApiException retryEx) when (retryEx.IsAccessRevoked)
             {
@@ -638,7 +652,13 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
 
         var hostPublicKey = ParseHostPublicKey(ticket.HostPublicKey);
         var expectedHost = PeerExpectation.Paired(hostPublicKey);
-        var transport = await dialTransport(ticket.HostDeviceId, cancellationToken).ConfigureAwait(false);
+        // Injected transports own routing for both lanes. Standard team connections use the freshly authorized endpoint.
+        var endpoint = new RelayEndpoint(auth.ServerBaseUrl, auth.BearerToken);
+        var transport = dialTransport is not null
+            ? await dialTransport(ticket.HostDeviceId, cancellationToken).ConfigureAwait(false)
+            : desktop
+                ? await RelayDialer.ConnectDesktopAsync(endpoint, ticket.HostDeviceId, cancellationToken).ConfigureAwait(false)
+                : await RelayDialer.ConnectAsync(endpoint, ticket.HostDeviceId, cancellationToken).ConfigureAwait(false);
 
         RemoteHostClient client;
         try
@@ -677,6 +697,17 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
             EnforcedPolicyHash = ticket.EnforcedPolicyHash,
             ExpiresAtUnix = ticket.ExpiresAt.ToUnixTimeSeconds(),
         };
+
+        if (!isSelfHosted && !desktop)
+        {
+            // A separate encrypted connection needs its own short-lived ticket, refresh timer and revocation handling.
+            client.DesktopDialer = async ct =>
+            {
+                var session = await ConnectMachineCoreAsync(teamId, machineId, clientIdentity, clientDescription, hello,
+                    authSupplier, dialTransport, refreshLeadTime, false, true, ct).ConfigureAwait(false);
+                return (session.Client, session);
+            };
+        }
 
         return new TeamMachineSession(
             teamId: ticket.TeamId,

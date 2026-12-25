@@ -5,6 +5,7 @@
   "icon": "pi",
   "homepage": "https://github.com/badlogic/pi-mono",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["pi"],
     "versionArgs": ["--version"],

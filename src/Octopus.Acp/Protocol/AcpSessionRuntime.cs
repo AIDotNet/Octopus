@@ -65,6 +65,8 @@ public sealed record AcpModelsUpdatedEvent(AcpSessionModelState Models) : AcpRun
 public sealed record AcpTitleUpdatedEvent(string Title) : AcpRuntimeEvent;
 public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : AcpRuntimeEvent;
 public sealed record AcpSessionNoticeEvent(AcpSessionNotice Notice) : AcpRuntimeEvent;
+/// <summary>Signals that a previously active transient (<c>WillRetry</c>) notice from <c>session_info_update</c> cleared.</summary>
+public sealed record AcpSessionNoticeClearedEvent(string Key) : AcpRuntimeEvent;
 public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
 {
     public bool AfterV2Idle { get; init; }
@@ -164,7 +166,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<int> _cancelledTurnEpochs = [];
     private readonly HashSet<string> _terminalCancelRequests = [];
     private readonly Dictionary<string, (string? Kind, string? Name, bool IsBackground)> _knownToolCalls = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Fingerprint, bool WillRetry)> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
     private int _cancelScope;
     private Task? _previousPromptServerSettled;
@@ -2581,6 +2583,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (candidates.Count == 0) return;
 
         List<AcpSessionNotice>? toEmit = null;
+        List<string>? toClear = null;
         lock (_stateRevisionGate)
         {
             for (var i = 0; i < candidates.Count; i++)
@@ -2588,16 +2591,27 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 var candidate = candidates[i];
                 if (candidate.Notice is null || string.IsNullOrEmpty(candidate.Fingerprint))
                 {
-                    _sessionInfoNoticeFingerprints.Remove(candidate.Key);
+                    if (_sessionInfoNoticeFingerprints.Remove(candidate.Key, out var cleared) && cleared.WillRetry)
+                    {
+                        (toClear ??= []).Add(candidate.Key);
+                    }
                     continue;
                 }
                 if (_sessionInfoNoticeFingerprints.TryGetValue(candidate.Key, out var previous)
-                    && string.Equals(previous, candidate.Fingerprint, StringComparison.Ordinal))
+                    && string.Equals(previous.Fingerprint, candidate.Fingerprint, StringComparison.Ordinal))
                 {
                     continue;
                 }
-                _sessionInfoNoticeFingerprints[candidate.Key] = candidate.Fingerprint;
+                _sessionInfoNoticeFingerprints[candidate.Key] = (candidate.Fingerprint, candidate.Notice.WillRetry);
                 (toEmit ??= []).Add(candidate.Notice);
+            }
+        }
+
+        if (toClear is not null)
+        {
+            for (var i = 0; i < toClear.Count; i++)
+            {
+                Emit(new AcpSessionNoticeClearedEvent(toClear[i]) { SessionId = sessionId });
             }
         }
 

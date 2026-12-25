@@ -353,6 +353,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// hides the way to reconnect (#316).</summary>
     public bool ShowComposerReconnect => (IsError || HasError) && !ShowComposerStop;
     public bool ShowSpinner => IsConnecting || IsWorking;
+    public bool IsWaitingForComputer => _conversation is null && !string.IsNullOrEmpty(_busyText);
     public string? StatusDetail => _conversation is { } open ? open.StatusDetail : _busyText;
     public bool HasStatusPill => State != ConversationState.Ready || !string.IsNullOrEmpty(StatusDetail);
 
@@ -2123,6 +2124,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(IsWaiting));
         OnPropertyChanged(nameof(IsError));
         OnPropertyChanged(nameof(ShowSpinner));
+        OnPropertyChanged(nameof(IsWaitingForComputer));
         OnPropertyChanged(nameof(StatusDetail));
         OnPropertyChanged(nameof(HasStatusPill));
         OnPropertyChanged(nameof(StatusText));

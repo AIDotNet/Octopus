@@ -12,7 +12,7 @@ namespace Octopus.Agents.Providers;
 /// Persists managed model providers in <see cref="IProviderStore"/> (<c>providers.json</c>) and stores API keys
 /// exclusively in <see cref="ISecretStore"/> under <c>Octopus/providers</c>.
 /// </summary>
-public sealed class ModelProviderService : IModelProviderService
+public sealed class ModelProviderService : IModelProviderService, IDisposable
 {
     public const string SecretServiceName = "Octopus/providers";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(8);
@@ -20,12 +20,16 @@ public sealed class ModelProviderService : IModelProviderService
     private static readonly Lazy<HttpClient> SharedRemoteHttp = new(() => new HttpClient(new HttpClientHandler
     {
         UseProxy = true,
+        AllowAutoRedirect = false,
+        UseCookies = false,
     })
     { Timeout = RequestTimeout });
 
     private static readonly Lazy<HttpClient> SharedLoopbackHttp = new(() => new HttpClient(new HttpClientHandler
     {
         UseProxy = false,
+        AllowAutoRedirect = false,
+        UseCookies = false,
     })
     { Timeout = RequestTimeout });
 
@@ -35,6 +39,7 @@ public sealed class ModelProviderService : IModelProviderService
     private readonly Func<ICoWorkProviderBridge?>? _coworkAccessor;
     private readonly Func<ITeamProviderBridge?>? _teamBridgeAccessor;
     private int _migrating;
+    private readonly SemaphoreSlim _credentialGate = new(1, 1);
 
     public ModelProviderService(
         IProviderStore store,
@@ -52,6 +57,12 @@ public sealed class ModelProviderService : IModelProviderService
         _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
         _store.Changed += OnStoreChanged;
         EnsureLegacyModelEffortsMigrated();
+    }
+
+    public void Dispose()
+    {
+        _store.Changed -= OnStoreChanged;
+        _credentialGate.Dispose();
     }
 
     private void OnStoreChanged(object? sender, EventArgs e)
@@ -102,7 +113,7 @@ public sealed class ModelProviderService : IModelProviderService
 
     public IReadOnlyList<ModelProviderRecord> ListCompatibleProviders(AgentDefinition definition, bool requireRemoteTunnel = false)
     {
-        if (definition.ProviderSupport is not { Protocols.Count: > 0 } cap)
+        if (definition.ProviderSupport is not { Protocols.Count: > 0 })
         {
             return [];
         }
@@ -110,7 +121,7 @@ public sealed class ModelProviderService : IModelProviderService
         return _store.Current.Providers
             .Where(p => p.Enabled
                 && (!requireRemoteTunnel || p.AllowRemoteTunnel)
-                && cap.SupportsProtocol(p.Protocol))
+                && ManagedClientConfiguration.Supports(definition, p.Protocol))
             .Select(CloneProvider)
             .ToList();
     }
@@ -150,39 +161,47 @@ public sealed class ModelProviderService : IModelProviderService
             copy.Name = copy.Id;
         }
 
-        if (newApiKey is not null)
+        await _credentialGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            var trimmedKey = newApiKey.Trim();
-            if (trimmedKey.Length == 0)
+            if (newApiKey is not null)
             {
-                await _secrets.DeleteAsync(SecretServiceName, copy.Id, cancellationToken).ConfigureAwait(false);
+                var trimmedKey = newApiKey.Trim();
+                if (trimmedKey.Length == 0)
+                {
+                    await _secrets.DeleteAsync(SecretServiceName, copy.Id, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await _secrets.SetAsync(SecretServiceName, copy.Id, trimmedKey, cancellationToken).ConfigureAwait(false);
+                }
             }
-            else
+
+            _store.Update(doc =>
             {
-                await _secrets.SetAsync(SecretServiceName, copy.Id, trimmedKey, cancellationToken).ConfigureAwait(false);
-            }
+                if (doc.Version < ProvidersDocument.CurrentVersion)
+                {
+                    ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                    doc.Version = ProvidersDocument.CurrentVersion;
+                }
+                var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    copy.CreatedAt = doc.Providers[idx].CreatedAt;
+                    doc.Providers[idx] = copy;
+                }
+                else
+                {
+                    doc.Providers.Add(copy);
+                }
+            });
+
+            return Find(copy.Id) ?? copy;
         }
-
-        _store.Update(doc =>
+        finally
         {
-            if (doc.Version < ProvidersDocument.CurrentVersion)
-            {
-                ModelEffortInference.MigrateLegacyModelEfforts(doc);
-                doc.Version = ProvidersDocument.CurrentVersion;
-            }
-            var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.Ordinal));
-            if (idx >= 0)
-            {
-                copy.CreatedAt = doc.Providers[idx].CreatedAt;
-                doc.Providers[idx] = copy;
-            }
-            else
-            {
-                doc.Providers.Add(copy);
-            }
-        });
-
-        return Find(copy.Id) ?? copy;
+            _credentialGate.Release();
+        }
     }
 
     public async Task RemoveAsync(string providerId, CancellationToken cancellationToken = default)
@@ -225,7 +244,15 @@ public sealed class ModelProviderService : IModelProviderService
     public async Task<string?> ReadSecretAsync(string providerId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(providerId) || !_secrets.IsAvailable) return null;
-        return await _secrets.GetAsync(SecretServiceName, providerId.Trim(), cancellationToken).ConfigureAwait(false);
+        await _credentialGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await _secrets.GetAsync(SecretServiceName, providerId.Trim(), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _credentialGate.Release();
+        }
     }
 
     public async Task<ProviderTestResult> TestConnectionAsync(
@@ -376,21 +403,14 @@ public sealed class ModelProviderService : IModelProviderService
         string? apiKey,
         CancellationToken cancellationToken)
     {
-        var rawBase = string.IsNullOrWhiteSpace(record.BaseUrl)
-            ? (record.Protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey
-                ? "https://generativelanguage.googleapis.com"
-                : record.Protocol == ProviderProtocol.Anthropic
-                    ? "https://api.anthropic.com"
-                    : "https://api.openai.com/v1")
-            : record.BaseUrl.Trim().TrimEnd('/');
-
+        var rawBase = ProviderRoute.BaseUrl(record);
         if (!Uri.TryCreate(rawBase, UriKind.Absolute, out var baseUri)
             || baseUri.Scheme is not ("http" or "https"))
         {
             return (false, [], "Invalid Base URL (must start with http:// or https://).");
         }
 
-        var urls = BuildModelUrls(record.Protocol, rawBase, apiKey);
+        var urls = BuildModelUrls(record.Protocol, rawBase);
         var client = _httpClient ?? (baseUri.IsLoopback ? SharedLoopbackHttp.Value : SharedRemoteHttp.Value);
         string? lastError = null;
 
@@ -426,14 +446,13 @@ public sealed class ModelProviderService : IModelProviderService
         return (false, [], lastError ?? "Unable to reach provider endpoint.");
     }
 
-    private static IReadOnlyList<string> BuildModelUrls(ProviderProtocol protocol, string baseUrl, string? apiKey)
+    private static IReadOnlyList<string> BuildModelUrls(ProviderProtocol protocol, string baseUrl)
     {
         if (protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey)
         {
-            var suffix = !string.IsNullOrWhiteSpace(apiKey) ? $"?key={Uri.EscapeDataString(apiKey)}" : "";
             return baseUrl.EndsWith("/v1beta", StringComparison.OrdinalIgnoreCase)
-                ? [$"{baseUrl}/models{suffix}"]
-                : [$"{baseUrl}/v1beta/models{suffix}", $"{baseUrl}/models{suffix}"];
+                ? [$"{baseUrl}/models"]
+                : [$"{baseUrl}/v1beta/models", $"{baseUrl}/models"];
         }
 
         return baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
@@ -441,40 +460,8 @@ public sealed class ModelProviderService : IModelProviderService
             : [$"{baseUrl}/v1/models", $"{baseUrl}/models"];
     }
 
-    internal static void ApplyAuthHeaders(HttpRequestMessage req, ModelProviderRecord record, string? apiKey)
-    {
-        foreach (var (k, v) in record.Headers)
-        {
-            if (!string.IsNullOrWhiteSpace(k))
-            {
-                req.Headers.TryAddWithoutValidation(k, v);
-            }
-        }
-
-        if (record.Protocol == ProviderProtocol.Anthropic)
-        {
-            req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                req.Headers.TryAddWithoutValidation("x-api-key", apiKey);
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            }
-        }
-        else if (record.Protocol is ProviderProtocol.OpenAIResponses or ProviderProtocol.OpenAIChat)
-        {
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            }
-        }
-        else if (record.Protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey)
-        {
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
-            }
-        }
-    }
+    internal static void ApplyAuthHeaders(HttpRequestMessage req, ModelProviderRecord record, string? apiKey) =>
+        ProviderRoute.Authenticate(req, record, apiKey);
 
     public static IReadOnlyList<ManagedModelSpec> ParseModels(ProviderProtocol protocol, string json)
     {

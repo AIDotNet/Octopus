@@ -6,8 +6,10 @@ using AwAUI.Platform;
 using AwAUI.Render;
 using AwAUI.Text;
 using AwAUI.UI;
+using Octopus.Agents.Providers;
 using Octopus.App.Shell;
 using Octopus.App.Windows;
+using Octopus.Core.Agents;
 using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Storage;
@@ -17,6 +19,56 @@ namespace Octopus.App.Tests;
 
 public sealed class WindowClosePromptTests
 {
+    [Fact]
+    public async Task Active_takeover_warns_on_quit_but_keeps_serving_when_hidden_in_the_tray()
+    {
+        using var paths = new TempAppPaths();
+        var store = new InMemoryProviderStore();
+        var secrets = new MemorySecretStore();
+        store.Update(doc => doc.Providers.Add(new ModelProviderRecord
+        {
+            Id = "local",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:11434",
+            Models = [new ManagedModelSpec { Id = "local-model" }],
+        }));
+        var providers = new ModelProviderService(store, secrets);
+        using var gateway = new ProviderGateway(providers);
+        using var service = new AgentTakeoverService(providers, gateway, paths, secrets, new EmptyLogin(), paths.Home);
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(TakeoverResult.Applied, await service.ApplyAsync("claude", "local", cancellationToken: ct));
+        using var session = AwTestApp.Fresh();
+        session.Settings.Update(s =>
+        {
+            s.Tray.Enabled = true;
+            s.Tray.CloseAction = TrayCloseActions.Quit;
+            s.Tray.CloseToTray = false;
+        });
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            ctx.Application.TakeoversOverride = service;
+            Assert.True(ctx.Application.AttachTray(ctx.Lifetime));
+            var window = ctx.Lifetime.MainWindow ?? throw new InvalidOperationException();
+            var headless = Assert.IsType<HeadlessWindow>(ctx.MainHost.Window);
+            window.Close();
+            WaitUntil(ctx.Session, () => FindByAttr(ctx.MainHost.Root.RootElement, "data-dialog-choice", "tray") is not null);
+            Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-dialog-choice", "restore"));
+            Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-dialog-choice", "quit"));
+            ClickByAttr(headless, ctx.MainHost.Root.RootElement, "data-dialog-choice", "tray");
+            WaitUntil(ctx.Session, () => !window.IsVisible);
+            Assert.False(window.IsClosed);
+            Assert.True(service.HasTakeovers);
+            ctx.Application.TakeoversOverride = null;
+        });
+        Assert.Equal(0, exitCode);
+    }
+
+    private sealed class EmptyLogin : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
+    }
+
     [Fact]
     public void Closing_with_ask_action_opens_close_prompt_handles_cancel_minimize_and_remember()
     {

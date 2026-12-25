@@ -585,6 +585,49 @@
                 </div>
 
                 <!-- Section 3: Compatible Agents -->
+                @if (_takeovers is { } takeoverService)
+                {
+                    var clients = TakeoverClients(selected, takeoverService);
+                    @if (clients.Count > 0 || takeoverService.Unavailable)
+                    {
+                        <div class="octo-prov-section" data-slot="provider-takeover">
+                            <div class="octo-prov-section-hd">
+                                <text class="octo-prov-section-title">@AppLangResources.Get(AppLangResourceKind.TakeoverHeading)</text>
+                            </div>
+                            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.TakeoverHint)</text>
+                            @if (takeoverService.Unavailable)
+                            {
+                                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.TakeoverUnavailable)" />
+                                <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => RetryTakeovers())">
+                                    @AppLangResources.Get(AppLangResourceKind.TakeoverRetry)
+                                </AwA.Arc.Button>
+                            }
+                            @foreach (var client in clients)
+                            {
+                                var binding = takeoverService.Find(client.Id);
+                                var owns = binding?.ProviderId == selected.Id;
+                                var label = owns ? AppLangResourceKind.TakeoverRestore
+                                    : binding is null ? AppLangResourceKind.TakeoverEnable : AppLangResourceKind.TakeoverSwitch;
+                                <div @key="@client.Id" class="octo-prov-toggle-row" data-agent-id="@client.Id">
+                                    <AgentIcon AgentId="@client.Id" AgentName="@client.Name" Size="18" />
+                                    <div class="octo-prov-toggle-text">
+                                        <text class="octo-prov-toggle-title">@client.Name</text>
+                                        @if (binding is not null)
+                                        {
+                                            <text class="octo-prov-toggle-desc">@TakeoverLabel(binding)</text>
+                                        }
+                                    </div>
+                                    <AwA.Arc.Button Size="ControlSize.Small" Variant="ButtonVariant.Secondary"
+                                                    Disabled="@(TakeoverBusy || (!owns && (!selected.Enabled || takeoverService.Unavailable)))"
+                                                    data-action="provider-takeover-toggle"
+                                                    OnClick="@(_ => ChangeTakeover(client.Id, owns ? null : selected.Id))">
+                                        @AppLangResources.Get(label)
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
                 @if (totalCompat > 0)
                 {
                     <div class="octo-prov-section" data-slot="provider-section-agents">
@@ -793,6 +836,11 @@
     public ISecretStore? SecretStore { get; set; }
 
     public IModelProviderService? ModelProviderService { get; set; }
+    public AgentTakeoverService? Takeovers { get; set; }
+    private AgentTakeoverService? _takeovers;
+
+    [State]
+    private bool _takeoverBusy;
 
     public CoWorkIntegrationService? CoWorkService { get; set; }
 
@@ -981,6 +1029,12 @@
     protected override void OnMount()
     {
         _mounted = true;
+        _takeovers = AwSettingsServices.Resolve(Takeovers);
+        if (_takeovers is not null)
+        {
+            _takeovers.Changed += OnExternalStoreChanged;
+            _ = _takeovers.StartAsync();
+        }
         AwSettingsStyles.EnsureRegistered();
         AttachStoreEvents();
         AttachLayoutEvents();
@@ -1004,6 +1058,7 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        if (_takeovers is not null) _takeovers.Changed -= OnExternalStoreChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         DetachLayoutEvents();
         if (_subscribedCoWork is not null)
@@ -1306,6 +1361,58 @@
         PersistRecord(updated, newApiKey: null);
     }
 
+    private List<AgentDefinition> TakeoverClients(ModelProviderRecord record, AgentTakeoverService service)
+    {
+        var scanner = EffectiveAgentScanner;
+        return EffectiveAgentCatalog?.Definitions.Where(d => service.Find(d.Id)?.ProviderId == record.Id
+            || (AgentTakeoverService.CanTakeOver(d, record) && (scanner is not { Current.Installations.Count: > 0 }
+                || scanner.Find(d.Id) is not null || service.Find(d.Id) is not null))).ToList() ?? [];
+    }
+
+    private string TakeoverLabel(AgentTakeover binding) => AppLangResources.Format(AppLangResourceKind.TakeoverCurrent,
+        FindStoredRecord(binding.ProviderId)?.Name ?? binding.ProviderId, binding.ModelId);
+
+    private void RetryTakeovers()
+    {
+        if (_takeovers is not null) _ = _takeovers.StartAsync();
+    }
+
+    private void ChangeTakeover(string agentId, string? providerId)
+    {
+        if (_takeovers is null || TakeoverBusy) return;
+        TakeoverBusy = true;
+        ErrorBanner = StatusBanner = "";
+        var model = EffectiveSettings?.Current.Agents.ProfileOf(agentId).Model;
+        _ = ChangeTakeoverAsync(_takeovers, agentId, providerId, model);
+    }
+
+    private async Task ChangeTakeoverAsync(AgentTakeoverService service, string agentId, string? providerId, string? model)
+    {
+        var result = providerId is null
+            ? await service.RestoreAsync(agentId).ConfigureAwait(false)
+            : await service.ApplyAsync(agentId, providerId, model).ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            TakeoverBusy = false;
+            var message = AppLangResources.Get(result switch
+            {
+                TakeoverResult.Applied => AppLangResourceKind.TakeoverApplied,
+                TakeoverResult.Restored => AppLangResourceKind.TakeoverRestored,
+                TakeoverResult.RestoredWithConflicts => AppLangResourceKind.TakeoverDrift,
+                TakeoverResult.Conflict => AppLangResourceKind.TakeoverConflict,
+                TakeoverResult.EndpointConflict => AppLangResourceKind.TakeoverEndpointConflict,
+                TakeoverResult.NoModel => AppLangResourceKind.TakeoverNoModel,
+                TakeoverResult.MissingKey => AppLangResourceKind.TakeoverMissingKey,
+                TakeoverResult.Unsupported => AppLangResourceKind.TakeoverUnsupported,
+                _ => AppLangResourceKind.TakeoverUnavailable,
+            });
+            if (result is TakeoverResult.Applied or TakeoverResult.Restored) StatusBanner = message;
+            else ErrorBanner = message;
+            Revision++;
+        });
+    }
+
     public void RemoveProvider(string id)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -1313,6 +1420,12 @@
             return;
         }
 
+        if (_takeovers?.Bindings.Any(b => b.ProviderId == id) == true)
+        {
+            ConfirmDeleteId = "";
+            ErrorBanner = AppLangResources.Get(AppLangResourceKind.TakeoverRemoveBlocked);
+            return;
+        }
         var removedName = FindStoredRecord(id)?.Name ?? id;
         _probes.Remove(id);
         _hasSecretIds.Remove(id);
@@ -1450,6 +1563,11 @@
             _checkedSecretIds.Add(record.Id);
         }
 
+        if (service is global::Octopus.Agents.Providers.ModelProviderService && !string.IsNullOrWhiteSpace(newApiKey))
+        {
+            _ = SaveViaServiceAsync(service, record, newApiKey);
+            return;
+        }
         if (store is not null)
         {
             store.Update(doc =>

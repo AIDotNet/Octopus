@@ -52,15 +52,16 @@ internal sealed class FfmpegH264Encoder(TimeProvider? timeProvider = null) : IDi
         if (width <= 0 || height <= 0 || rgbaFrame.Length < width * height * 4) return null;
         if (_failures >= MaxConsecutiveFailures) return null;
 
-        var crf = _quality.Update(ToQualityLevel(qualityTier)) switch
+        // Bind CRF and the VBV ceiling to the same debounced level so jitter cannot restart ffmpeg per ACK.
+        var (crf, maxKbps) = _quality.Update(ToQualityLevel(qualityTier)) switch
         {
-            0 => 30,
-            1 => 26,
-            2 => 23,
-            _ => 20,
+            0 => (30, 750),
+            1 => (26, 1800),
+            2 => (23, 3500),
+            _ => (20, 6000),
         };
 
-        if (EnsureProcess(width, height, crf) is not { } encoder)
+        if (EnsureProcess(width, height, crf, maxKbps) is not { } encoder)
         {
             _failures++;
             return null;
@@ -115,7 +116,7 @@ internal sealed class FfmpegH264Encoder(TimeProvider? timeProvider = null) : IDi
         _ => 3,
     };
 
-    private (Stream Input, FlvH264Reader Reader)? EnsureProcess(int width, int height, int crf)
+    private (Stream Input, FlvH264Reader Reader)? EnsureProcess(int width, int height, int crf, int maxKbps)
     {
         lock (_gate)
         {
@@ -131,7 +132,7 @@ internal sealed class FfmpegH264Encoder(TimeProvider? timeProvider = null) : IDi
 
             try
             {
-                if (Process.Start(CreateStartInfo(binary, width, height, crf)) is not { } process) return null;
+                if (Process.Start(CreateStartInfo(binary, width, height, crf, maxKbps)) is not { } process) return null;
                 _process = process;
                 _reader = new FlvH264Reader(process.StandardOutput.BaseStream);
                 _width = width;
@@ -147,7 +148,7 @@ internal sealed class FfmpegH264Encoder(TimeProvider? timeProvider = null) : IDi
         }
     }
 
-    private static ProcessStartInfo CreateStartInfo(string binary, int width, int height, int crf)
+    private static ProcessStartInfo CreateStartInfo(string binary, int width, int height, int crf, int maxKbps)
     {
         string[] arguments =
         [
@@ -167,8 +168,8 @@ internal sealed class FfmpegH264Encoder(TimeProvider? timeProvider = null) : IDi
             "-keyint_min", "60",
             "-bf", "0",
             "-crf", crf.ToString(CultureInfo.InvariantCulture),
-            "-maxrate", "6000k",
-            "-bufsize", "12000k",
+            "-maxrate", maxKbps.ToString(CultureInfo.InvariantCulture) + "k",
+            "-bufsize", (maxKbps / 2).ToString(CultureInfo.InvariantCulture) + "k",
             "-x264-params", "repeat-headers=1:aud=1",
             // One picture out for every frame in, written at once. FlvH264Reader says why it is FLV.
             "-fps_mode", "passthrough",

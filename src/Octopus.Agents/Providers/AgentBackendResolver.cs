@@ -6,7 +6,7 @@ namespace Octopus.Agents.Providers;
 
 /// <summary>
 /// Unifies <see cref="IAgentAccountService"/> (official subscription accounts) and <see cref="IModelProviderService"/>
-/// (managed API providers) into a single 4-tier backend resolver (design/20-模型提供商与模型托管.md §3.2).
+/// (managed API providers), preserving whether the launch follows a takeover or pins a provider.
 /// </summary>
 public sealed class AgentBackendResolver(
     IModelProviderService providers,
@@ -14,10 +14,24 @@ public sealed class AgentBackendResolver(
     IAgentAccountService? accounts = null,
     ICoWorkProviderBridge? cowork = null,
     ITeamProviderBridge? teamBridge = null,
-    ITeamConfigService? teamConfig = null) : IAgentBackendResolver
+    ITeamConfigService? teamConfig = null,
+    ProviderGateway? gateway = null,
+    AgentTakeoverService? takeovers = null) : IAgentBackendResolver, IDisposable
 {
-    public string? ResolvePreferredBackendRef(AgentDefinition definition, AgentProfile profile, Project? project = null)
+    private readonly ProviderGateway _gateway = gateway ?? takeovers?.Gateway ?? new ProviderGateway(providers);
+
+    public void Dispose()
     {
+        if (gateway is null && takeovers is null) _gateway.Dispose();
+    }
+
+    public string? ResolvePreferredBackendRef(AgentDefinition definition, AgentProfile profile, Project? project = null) =>
+        ResolvePreferredBackendRef(definition, profile, project, takeovers?.Find(definition.Id), out _);
+
+    private string? ResolvePreferredBackendRef(
+        AgentDefinition definition, AgentProfile profile, Project? project, AgentTakeover? takeover, out bool followsTakeover)
+    {
+        followsTakeover = false;
         if (ResolveEnforcedTeamProvider(project) is (true, { } enforcedTeamId))
         {
             if (project is not null
@@ -37,7 +51,7 @@ public sealed class AgentBackendResolver(
         if (project is not null)
         {
             if (project.AgentBackends.TryGetValue(definition.Id, out var projBackend)
-                && IsUsableBackend(definition, projBackend))
+                && (IsUsableBackend(definition, projBackend) || IsIncompatibleManagedSelection(definition, projBackend)))
             {
                 return projBackend;
             }
@@ -49,9 +63,15 @@ public sealed class AgentBackendResolver(
             }
         }
 
+        if (takeover is not null)
+        {
+            followsTakeover = true;
+            return AgentBackendRefs.Provider(takeover.ProviderId);
+        }
+
         // 2. Profile-level default backend (new DefaultBackend takes precedence over legacy DefaultAccountId)
         if (!string.IsNullOrWhiteSpace(profile.DefaultBackend)
-            && IsUsableBackend(definition, profile.DefaultBackend))
+            && (IsUsableBackend(definition, profile.DefaultBackend) || IsIncompatibleManagedSelection(definition, profile.DefaultBackend)))
         {
             return profile.DefaultBackend;
         }
@@ -125,7 +145,7 @@ public sealed class AgentBackendResolver(
         {
             return null;
         }
-        var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch);
+        var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch, takeovers?.Find(definition.Id), out _);
         if (!IsUsableBackend(definition, chosenRef))
         {
             return null;
@@ -196,7 +216,8 @@ public sealed class AgentBackendResolver(
                 ?? throw new InvalidOperationException("Octopus Team session is signed out or unavailable. Check your team membership and try again.");
 
             var teamChosenModel = ChosenModel(launch, profile, defaultModel);
-            var teamMat = materializer.Materialize(definition, enforcedProvider, teamRuntime.LocalApiKey, teamChosenModel, baseUrlOverride: teamRuntime.BaseUrl);
+            var teamMat = ManagedClientConfiguration.Create(materializer, definition, enforcedProvider,
+                teamRuntime.BaseUrl, teamRuntime.LocalApiKey, teamChosenModel, true);
             return new ResolvedAgentBackend(
                 BackendRef: AgentBackendRefs.Provider(enforcedProvider.Id),
                 IsProvider: true,
@@ -235,20 +256,49 @@ public sealed class AgentBackendResolver(
                 ExtraArgs: materialized.ExtraArgs);
         }
 
-        var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch);
-
-        if (AgentBackendRefs.TryParseProvider(chosenRef, out var providerId)
-            && definition.SupportsManagedProviders)
+        if (takeovers is not null && !await takeovers.StartAsync(cancellationToken).ConfigureAwait(false)
+            && (takeovers.Find(definition.Id) is not null || takeovers.Bindings.Count == 0))
+        {
+            throw new InvalidOperationException("The local provider gateway is unavailable. Check the agent takeover settings.");
+        }
+        var entry = takeovers?.FindEntry(definition.Id);
+        var takeover = entry?.Binding;
+        var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch, takeover, out var inherited);
+        if (launch is not null && AgentBackendRefs.TryParseProvider(launch.BackendRef, out _) && !IsUsableBackend(definition, launch.BackendRef)
+            && launch.BackendRef != AgentBackendRefs.Provider(takeover?.ProviderId ?? ""))
+        {
+            throw new InvalidOperationException("Selected provider is unavailable or incompatible with this agent.");
+        }
+        if (takeover is not null && (chosenRef is null || chosenRef == AgentBackendRefs.Account(AgentAccountRecord.DefaultId)))
+        {
+            throw new InvalidOperationException("Restore the agent's native configuration before using its original login.");
+        }
+        if (AgentBackendRefs.TryParseProvider(chosenRef, out var providerId))
         {
             var provider = providers.Find(providerId);
-            if (TeamProviderIds.IsTeamProvider(providerId) && provider is not { Enabled: true })
+            if (provider is not { Enabled: true }) throw new InvalidOperationException("Selected provider is unavailable.");
+            if (inherited && provider.Protocol != takeover?.Protocol)
             {
-                throw new InvalidOperationException("Selected Octopus Team AI provider is disabled or unavailable.");
+                throw new InvalidOperationException("The provider protocol changed. Reapply the agent takeover.");
             }
-            if (provider is { Enabled: true } && definition.ProviderSupport!.SupportsProtocol(provider.Protocol))
+            if (!ManagedClientConfiguration.Supports(definition, provider.Protocol))
             {
-                string? secret;
-                string? baseUrlOverride = null;
+                if (takeover?.ProviderId == provider.Id && takeover.Protocol == provider.Protocol)
+                {
+                    return new ResolvedAgentBackend(AgentBackendRefs.Provider(provider.Id), true, provider.Name, null, provider, null, null)
+                    {
+                        RequiresTerminal = definition.ProviderTakeover?.TerminalOnly == true,
+                        FollowsTakeover = true,
+                    };
+                }
+                throw new InvalidOperationException("This agent cannot override the selected provider for a single session.");
+            }
+            var chosenModel = inherited && string.IsNullOrWhiteSpace(launch?.Model) ? takeover?.ModelId : ChosenModel(launch, profile, defaultModel);
+            ProviderSessionLease? lease = null;
+            try
+            {
+                string secret;
+                string baseUrlOverride;
                 if (TeamProviderIds.TryParse(provider.Id, out var teamId, out var teamProtocol))
                 {
                     if (teamBridge is null)
@@ -262,8 +312,9 @@ public sealed class AgentBackendResolver(
                     baseUrlOverride = runtime.BaseUrl;
                     secret = runtime.LocalApiKey;
                 }
-                else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id) && cowork is not null)
+                else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
                 {
+                    if (cowork is null) throw new InvalidOperationException("CoWork provider bridge is unavailable.");
                     var runtime = await cowork.ResolveRuntimeEndpointAsync(provider.Protocol, cancellationToken).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("CoWork is not linked or authorization expired. Re-link CoWork in Octopus account settings.");
 
@@ -272,11 +323,16 @@ public sealed class AgentBackendResolver(
                 }
                 else
                 {
-                    secret = await providers.ReadSecretAsync(provider.Id, cancellationToken).ConfigureAwait(false);
+                    if (!ProviderRoute.TryGetOrigin(provider, out var origin) || origin is null
+                        || (!origin.IsLoopback && !await providers.HasSecretAsync(provider.Id, cancellationToken).ConfigureAwait(false)))
+                    {
+                        throw new InvalidOperationException("Provider address or credential unavailable.");
+                    }
+                    lease = _gateway.Open(provider, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
+                    secret = lease.Token;
+                    baseUrlOverride = _gateway.ClientUrl(provider.Protocol);
                 }
-
-                var chosenModel = ChosenModel(launch, profile, defaultModel);
-                var mat = materializer.Materialize(definition, provider, secret, chosenModel, baseUrlOverride: baseUrlOverride);
+                var mat = ManagedClientConfiguration.Create(materializer, definition, provider, baseUrlOverride, secret, chosenModel, takeover is not null);
                 return new ResolvedAgentBackend(
                     BackendRef: AgentBackendRefs.Provider(provider.Id),
                     IsProvider: true,
@@ -286,7 +342,16 @@ public sealed class AgentBackendResolver(
                     Environment: mat.Environment,
                     UnsetEnvironment: mat.UnsetEnvironment,
                     ModelPrefix: mat.ModelPrefix,
-                    ExtraArgs: mat.ExtraArgs);
+                    ExtraArgs: mat.ExtraArgs,
+                    Lease: lease)
+                {
+                    FollowsTakeover = inherited,
+                };
+            }
+            catch
+            {
+                lease?.Dispose();
+                throw;
             }
         }
 
@@ -342,8 +407,11 @@ public sealed class AgentBackendResolver(
         AgentDefinition definition,
         AgentProfile profile,
         Project? project,
-        AgentLaunchOptions? launch)
+        AgentLaunchOptions? launch,
+        AgentTakeover? takeover,
+        out bool followsTakeover)
     {
+        followsTakeover = false;
         if (launch?.BackendPinned == true)
         {
             return !string.IsNullOrWhiteSpace(launch.BackendRef) && IsUsableBackend(definition, launch.BackendRef)
@@ -373,7 +441,7 @@ public sealed class AgentBackendResolver(
             var accRef = AgentBackendRefs.Account(launch.AccountId);
             if (IsUsableBackend(definition, accRef)) return accRef;
         }
-        return ResolvePreferredBackendRef(definition, profile, project);
+        return ResolvePreferredBackendRef(definition, profile, project, takeover, out followsTakeover);
     }
 
     /// <summary>The model a launch really uses: the launch's, else the profile's, else the global default.</summary>
@@ -488,15 +556,20 @@ public sealed class AgentBackendResolver(
             _ => null,
         };
 
+    // Keep older incompatible selections visible and fail explicitly rather than launching a different account.
+    private bool IsIncompatibleManagedSelection(AgentDefinition definition, string? backendRef) =>
+        AgentBackendRefs.TryParseProvider(backendRef, out var id) && providers.Find(id) is { Enabled: true } provider
+        && !ManagedClientConfiguration.Supports(definition, provider.Protocol);
+
     private bool IsUsableBackend(AgentDefinition definition, string? backendRef)
     {
         if (string.IsNullOrWhiteSpace(backendRef)) return false;
 
         if (AgentBackendRefs.TryParseProvider(backendRef, out var providerId))
         {
-            if (definition.ProviderSupport is not { } cap) return false;
             var provider = providers.Find(providerId);
-            return provider is { Enabled: true } && cap.SupportsProtocol(provider.Protocol);
+            return provider is { Enabled: true }
+                && (ManagedClientConfiguration.Supports(definition, provider.Protocol) || takeovers?.Find(definition.Id)?.ProviderId == providerId);
         }
 
         if (AgentBackendRefs.TryParseAccount(backendRef, out var accountId))

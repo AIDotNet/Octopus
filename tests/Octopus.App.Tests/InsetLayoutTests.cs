@@ -346,6 +346,70 @@ public sealed class InsetLayoutTests
     }
 
     [Fact]
+    public void Clicking_a_session_closes_the_device_workbench()
+    {
+        using var shell = new Workbench();
+        var secondMainTab = shell.Runtime.OpenTerminalTab();
+        Assert.NotNull(secondMainTab);
+        var mainSessionIds = shell.Main.Items.Select(static item => item.Id).ToList();
+        Assert.True(mainSessionIds.Count >= 2);
+        var activeMainSessionId = shell.Runtime.SidebarState.ActiveSessionId!;
+        var otherMainSessionId = mainSessionIds.First(id => !string.Equals(id, activeMainSessionId, StringComparison.Ordinal));
+
+        // Open the second project briefly so it has a visible session row in the sidebar too.
+        shell.Click(shell.Project(shell.Second));
+        var secondProjectTab = shell.Runtime.OpenTerminalTab();
+        Assert.NotNull(secondProjectTab);
+        var secondProjectSessionId = secondProjectTab.Id;
+        shell.Click(shell.Project(shell.Main));
+        shell.Pump(20);
+        Assert.Equal(activeMainSessionId, shell.Runtime.SidebarState.ActiveSessionId);
+
+        // 1. Clicking the already-active session of the current project leaves the device workbench.
+        shell.Click(shell.Need("inset-fleet"));
+        shell.Pump(30);
+        Assert.True(shell.Runtime.IsFleetMode);
+        Assert.True(shell.Runtime.SidebarState.IsFleetActive);
+
+        shell.Click(shell.Need(null, "data-session-row", activeMainSessionId));
+        shell.Pump(30);
+        Assert.False(shell.Runtime.IsFleetMode);
+        Assert.False(shell.Runtime.SidebarState.IsFleetActive);
+        Assert.Null(shell.Find("fleet-workbench"));
+        Assert.Equal(shell.Main.Id, shell.Runtime.CurrentProject?.Id);
+        Assert.Equal(activeMainSessionId, shell.Runtime.SidebarState.ActiveSessionId);
+        Assert.True(shell.Runtime.ActiveProjectDock?.IsProjectVisible);
+
+        // 2. Clicking another session of the current project leaves the device workbench and switches to it.
+        shell.Click(shell.Need("inset-fleet"));
+        shell.Pump(30);
+        Assert.True(shell.Runtime.IsFleetMode);
+
+        shell.Click(shell.Need(null, "data-session-row", otherMainSessionId));
+        shell.Pump(30);
+        Assert.False(shell.Runtime.IsFleetMode);
+        Assert.False(shell.Runtime.SidebarState.IsFleetActive);
+        Assert.Null(shell.Find("fleet-workbench"));
+        Assert.Equal(shell.Main.Id, shell.Runtime.CurrentProject?.Id);
+        Assert.Equal(otherMainSessionId, shell.Runtime.SidebarState.ActiveSessionId);
+        Assert.True(shell.Runtime.ActiveProjectDock?.IsProjectVisible);
+
+        // 3. Clicking a session in another project leaves the device workbench and switches project + session.
+        shell.Click(shell.Need("inset-fleet"));
+        shell.Pump(30);
+        Assert.True(shell.Runtime.IsFleetMode);
+
+        shell.Click(shell.Need(null, "data-session-row", secondProjectSessionId));
+        shell.Pump(30);
+        Assert.False(shell.Runtime.IsFleetMode);
+        Assert.False(shell.Runtime.SidebarState.IsFleetActive);
+        Assert.Null(shell.Find("fleet-workbench"));
+        Assert.Equal(shell.Second.Id, shell.Runtime.CurrentProject?.Id);
+        Assert.Equal(secondProjectSessionId, shell.Runtime.SidebarState.ActiveSessionId);
+        Assert.True(shell.Runtime.ActiveProjectDock?.IsProjectVisible);
+    }
+
+    [Fact]
     public void The_right_panel_and_the_device_menu_stay_inside_the_window()
     {
         using var shell = new Workbench();

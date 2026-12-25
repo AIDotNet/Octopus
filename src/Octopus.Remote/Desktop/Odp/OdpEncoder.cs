@@ -13,10 +13,11 @@ namespace Octopus.Remote.Desktop.Odp;
 /// </summary>
 public sealed class OdpEncoder : IDisposable
 {
-    private readonly int _maxInFlightFrames;
+    private readonly TimeProvider _time;
+    private readonly OdpFrameControl _flow;
+    private bool _useFrameAck = true;
     private readonly OdpJpegEncoder? _jpegEncoder;
     private readonly OdpTileCache _cache;
-    private readonly Lock _ackGate = new();
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly byte[] _tileRgba = new byte[OdpProtocol.TileSize * OdpProtocol.TileSize * 4];
     private readonly byte[] _tileRgb = new byte[OdpProtocol.TileSize * OdpProtocol.TileSize * 3];
@@ -32,55 +33,39 @@ public sealed class OdpEncoder : IDisposable
     private int _lastTilesY;
 
     private uint _nextFrameId;
-    private uint _lastAckedFrameId;
-    private int _inFlightFrames;
-    private int _jpegQuality = 6;
     private long _skippedUnchangedTiles;
     private int _disposed;
 
-    public OdpEncoder(int tileCacheCapacity = 2048, int maxInFlightFrames = 2, OdpJpegEncoder? jpegEncoder = null)
+    public OdpEncoder(
+        int tileCacheCapacity = 2048,
+        int maxInFlightFrames = OdpFrameControl.MaxWindow,
+        OdpJpegEncoder? jpegEncoder = null,
+        TimeProvider? timeProvider = null)
     {
         _cache = new OdpTileCache(tileCacheCapacity);
-        _maxInFlightFrames = Math.Max(1, maxInFlightFrames);
+        _time = timeProvider ?? TimeProvider.System;
+        _flow = new OdpFrameControl(maxInFlightFrames, _time);
         _jpegEncoder = jpegEncoder;
         _persistentZlib = new ZLibStream(_zlibOut, CompressionLevel.Fastest, leaveOpen: true);
     }
 
     public OdpTileCache TileCache => _cache;
-    public int JpegQuality => Volatile.Read(ref _jpegQuality);
-    public int InFlightFrames => Volatile.Read(ref _inFlightFrames);
-    public uint LastAckedFrameId => Volatile.Read(ref _lastAckedFrameId);
+    public int JpegQuality => _flow.Quality;
+    public int TargetFps => _flow.TargetFps;
+    public int FrameWindow => _flow.Window;
+    public int InFlightFrames => _useFrameAck ? _flow.Outstanding : 0;
+    public uint LastAckedFrameId => _flow.LastAcked;
     public long SkippedUnchangedTiles => Volatile.Read(ref _skippedUnchangedTiles);
+    public OdpFrameStats GetStats() => _flow.GetStats();
 
-    public bool ShouldThrottleFrame() => Volatile.Read(ref _inFlightFrames) >= _maxInFlightFrames;
+    public bool ShouldThrottleFrame() => _useFrameAck && _flow.ShouldThrottle();
 
     public void OnFrameAck(uint frameId, ushort queueDepth, uint rttMs)
     {
-        lock (_ackGate)
-        {
-            if ((int)(frameId - _lastAckedFrameId) > 0)
-            {
-                _lastAckedFrameId = frameId;
-            }
-
-            var outstanding = (int)(_nextFrameId - _lastAckedFrameId);
-            Volatile.Write(ref _inFlightFrames, Math.Max(0, outstanding));
-
-            var adaptedQuality = rttMs > 180 || queueDepth >= 3
-                ? 3
-                : rttMs > 100 || queueDepth >= 2
-                    ? 5
-                    : rttMs > 40
-                        ? 6
-                        : 8;
-            Volatile.Write(ref _jpegQuality, adaptedQuality);
-        }
+        if (_useFrameAck) _flow.Acknowledge(frameId, queueDepth, rttMs);
     }
 
-    public void SetQualityHint(byte jpegQuality)
-    {
-        Volatile.Write(ref _jpegQuality, Math.Clamp((int)jpegQuality, 1, 9));
-    }
+    public void SetQualityHint(byte jpegQuality, ushort targetFps = 0) => _flow.SetQualityHint(jpegQuality, targetFps);
 
     public void ResetCache()
     {
@@ -111,6 +96,7 @@ public sealed class OdpEncoder : IDisposable
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             _frameBuffer.ResetWrittenCount();
 
+            _useFrameAck = (caps & OdpCapabilities.FrameAck) != 0;
             var hdr = _frameBuffer.GetSpan(17 + nameLen);
             hdr[0] = (byte)OdpServerMessageType.ServerHello;
             OdpProtocol.Magic.CopyTo(hdr.Slice(1, 4));
@@ -160,12 +146,13 @@ public sealed class OdpEncoder : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            var started = _time.GetTimestamp();
             EnsureTileHashGrid(fbWidth, fbHeight);
             _frameBuffer.ResetWrittenCount();
             _seenTiles.Clear();
 
             var isFullFrame = dirtyRects.IsEmpty;
-            var frameId = AllocateFrameId();
+            var frameId = _nextFrameId + 1;
             WriteFrameBegin(_frameBuffer, frameId, flags: isFullFrame ? (ushort)1 : (ushort)0);
             var headerBytes = _frameBuffer.WrittenCount;
 
@@ -190,12 +177,10 @@ public sealed class OdpEncoder : IDisposable
             // If every tile inside over-reported dirty rects was unchanged, suppress the empty frame completely!
             if (allowSkipUnchanged && _frameBuffer.WrittenCount == headerBytes)
             {
-                ReclaimUnusedFrameId();
                 return 0;
             }
 
-            WriteFrameEnd(_frameBuffer, frameId);
-            await FlushFrameBufferAsync(output, cancellationToken).ConfigureAwait(false);
+            await SendFrameAsync(output, frameId, _time.GetElapsedTime(started), cancellationToken).ConfigureAwait(false);
             return frameId;
         }
         finally
@@ -219,7 +204,7 @@ public sealed class OdpEncoder : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            var frameId = AllocateFrameId();
+            var frameId = _nextFrameId + 1;
             _frameBuffer.ResetWrittenCount();
 
             WriteFrameBegin(_frameBuffer, frameId, flags: 0);
@@ -234,8 +219,7 @@ public sealed class OdpEncoder : IDisposable
             BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(11, 2), (ushort)Math.Clamp(srcY, 0, ushort.MaxValue));
             _frameBuffer.Advance(13);
 
-            WriteFrameEnd(_frameBuffer, frameId);
-            await FlushFrameBufferAsync(output, cancellationToken).ConfigureAwait(false);
+            await SendFrameAsync(output, frameId, TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
             return frameId;
         }
         finally
@@ -244,7 +228,7 @@ public sealed class OdpEncoder : IDisposable
         }
     }
 
-    public async ValueTask<uint> WriteH264FrameAsync(
+    public ValueTask<uint> WriteH264FrameAsync(
         Stream output,
         int x,
         int y,
@@ -252,6 +236,18 @@ public sealed class OdpEncoder : IDisposable
         int height,
         ReadOnlyMemory<byte> annexB,
         bool isKeyFrame = false,
+        CancellationToken cancellationToken = default) =>
+        WriteH264FrameAsync(output, x, y, width, height, annexB, isKeyFrame, TimeSpan.Zero, cancellationToken);
+
+    public async ValueTask<uint> WriteH264FrameAsync(
+        Stream output,
+        int x,
+        int y,
+        int width,
+        int height,
+        ReadOnlyMemory<byte> annexB,
+        bool isKeyFrame,
+        TimeSpan encodeTime,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -262,7 +258,7 @@ public sealed class OdpEncoder : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            var frameId = AllocateFrameId();
+            var frameId = _nextFrameId + 1;
             _frameBuffer.ResetWrittenCount();
 
             // The client now shows video, not the tiles sent before. A tile that returns to its old content has to be sent.
@@ -281,8 +277,7 @@ public sealed class OdpEncoder : IDisposable
             annexB.Span.CopyTo(span.Slice(14, annexB.Length));
             _frameBuffer.Advance(total);
 
-            WriteFrameEnd(_frameBuffer, frameId);
-            await FlushFrameBufferAsync(output, cancellationToken).ConfigureAwait(false);
+            await SendFrameAsync(output, frameId, encodeTime, cancellationToken).ConfigureAwait(false);
             return frameId;
         }
         finally
@@ -428,16 +423,6 @@ public sealed class OdpEncoder : IDisposable
         _lastTileValid = new byte[total];
     }
 
-    private void ReclaimUnusedFrameId()
-    {
-        lock (_ackGate)
-        {
-            _nextFrameId--;
-            var outstanding = (int)(_nextFrameId - _lastAckedFrameId);
-            Volatile.Write(ref _inFlightFrames, Math.Max(0, outstanding));
-        }
-    }
-
     private void EncodeDirtyRect(
         ReadOnlySpan<byte> fbRgba,
         int fbWidth,
@@ -521,7 +506,7 @@ public sealed class OdpEncoder : IDisposable
         var rawRgbLen = pixelCount * 3;
         if (!forceLossless && _jpegEncoder is not null && IsHighEntropyTile(tileSpan, tileW, tileH))
         {
-            var jpegQuality = MapQualityTierToPercent(Volatile.Read(ref _jpegQuality));
+            var jpegQuality = MapQualityTierToPercent(JpegQuality);
             var jpegBytes = _jpegEncoder(tileSpan, tileW, tileH, jpegQuality);
             if (jpegBytes is { Length: > 0 } && jpegBytes.Length < rawRgbLen)
             {
@@ -542,15 +527,13 @@ public sealed class OdpEncoder : IDisposable
         WriteTileLosslessZlib(_frameBuffer, tileX, tileY, tileW, tileH, storeSlot, _zlibOut.GetBuffer().AsSpan(0, compressedLen));
     }
 
-    private uint AllocateFrameId()
+    private ValueTask SendFrameAsync(Stream output, uint frameId, TimeSpan encodeTime, CancellationToken cancellationToken)
     {
-        lock (_ackGate)
-        {
-            var frameId = ++_nextFrameId;
-            var outstanding = (int)(_nextFrameId - _lastAckedFrameId);
-            Volatile.Write(ref _inFlightFrames, Math.Max(0, outstanding));
-            return frameId;
-        }
+        // Commit only non-empty frames, before the write can complete on a loopback connection and race the ACK.
+        WriteFrameEnd(_frameBuffer, frameId);
+        _nextFrameId = frameId;
+        _flow.Sent(frameId, _frameBuffer.WrittenCount, encodeTime.TotalMilliseconds);
+        return FlushFrameBufferAsync(output, cancellationToken);
     }
 
     private async ValueTask FlushFrameBufferAsync(Stream output, CancellationToken cancellationToken)

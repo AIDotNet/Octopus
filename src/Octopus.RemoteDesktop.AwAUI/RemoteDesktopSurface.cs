@@ -127,7 +127,7 @@ public sealed class RemoteDesktopSurface : Component
         UnbindClient();
         _pointerFlushTimer?.Dispose();
         _pointerFlushTimer = null;
-        Volatile.Write(ref _pointerFlushArmed, 0);
+        _pointerFlushArmed = 0;
         _resizeTimer?.Dispose();
         _resizeTimer = null;
         _bitmap?.Dispose();
@@ -260,6 +260,7 @@ public sealed class RemoteDesktopSurface : Component
         if (Client is not { } rfb) return;
         var x = (int)_cursorX;
         var y = (int)_cursorY;
+        RememberPointerPosition(x, y);
         await rfb.SendPointerEventAsync(x, y, button).ConfigureAwait(false);
         await rfb.SendPointerEventAsync(x, y, 0).ConfigureAwait(false);
     }
@@ -297,6 +298,8 @@ public sealed class RemoteDesktopSurface : Component
         _subscribedClient.ServerClipboardImageReceived -= OnRfbClipboardImage;
         _subscribedClient.AudioPacketReceived -= OnRfbAudioPacket;
         _subscribedClient = null;
+        _pendingMoveX = _lastSentMoveX = _lastSentMoveY = -1;
+        _buttonMask = 0;
     }
 
     private void OnRfbFrameUpdated() => PostInvalidateSurface();
@@ -399,7 +402,7 @@ public sealed class RemoteDesktopSurface : Component
         if (rfb is null) return;
 
         var fb = rfb.Framebuffer;
-        if (fb.TryCopyDirtyRect(
+        if (fb.Version != _bitmapVersion && fb.TryCopyDirtyRect(
                 ref _bitmapVersion,
                 ref _bitmapSizeVersion,
                 _ensureBitmapSizeAction,
@@ -512,52 +515,55 @@ public sealed class RemoteDesktopSurface : Component
         return ((int)MathF.Round(nx * (fbW - 1)), (int)MathF.Round(ny * (fbH - 1)));
     }
 
+    private void RememberPointerPosition(int x, int y)
+    {
+        // Button and wheel events carry their own coordinates. A deferred hover must never move back after one.
+        _pendingMoveX = -1;
+        _lastSentMoveX = x;
+        _lastSentMoveY = y;
+        _lastPointerMoveSentMs = Environment.TickCount64;
+    }
+
     private void SendPointerMoveThrottled(IDesktopClient rfb, int rx, int ry)
     {
-        if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
-        var now = Environment.TickCount64;
-        var elapsed = now - _lastPointerMoveSentMs;
+        if (rx == _lastSentMoveX && ry == _lastSentMoveY)
+        {
+            _pendingMoveX = -1;
+            return;
+        }
+
+        var elapsed = Environment.TickCount64 - _lastPointerMoveSentMs;
         if (elapsed >= PointerMoveMinIntervalMs)
         {
-            _lastPointerMoveSentMs = now;
-            _lastSentMoveX = rx;
-            _lastSentMoveY = ry;
-            Volatile.Write(ref _pendingMoveX, -1);
+            RememberPointerPosition(rx, ry);
             _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
             return;
         }
 
-        // Trailing-edge coalesce: remember the latest coordinates and flush once the 16ms window expires.
-        Volatile.Write(ref _pendingMoveX, rx);
-        Volatile.Write(ref _pendingMoveY, ry);
-        if (Interlocked.Exchange(ref _pointerFlushArmed, 1) == 0)
+        // Read coordinates and button state together on the UI thread, even for the trailing edge.
+        _pendingMoveX = rx;
+        _pendingMoveY = ry;
+        if (_pointerFlushArmed != 0) return;
+        _pointerFlushArmed = 1;
+        var delay = (int)Math.Max(1, PointerMoveMinIntervalMs - elapsed);
+        if (_pointerFlushTimer is null)
         {
-            var delay = (int)Math.Max(1, PointerMoveMinIntervalMs - elapsed);
-            if (_pointerFlushTimer is null)
-            {
-                _pointerFlushTimer = new Timer(static state => ((RemoteDesktopSurface)state!).FlushPendingPointerMove(), this, delay, Timeout.Infinite);
-            }
-            else
-            {
-                _pointerFlushTimer.Change(delay, Timeout.Infinite);
-            }
+            var flush = FlushPendingPointerMove;
+            _pointerFlushTimer = new Timer(_ => PostToUi(flush), null, delay, Timeout.Infinite);
+        }
+        else
+        {
+            _pointerFlushTimer.Change(delay, Timeout.Infinite);
         }
     }
 
     private void FlushPendingPointerMove()
     {
-        Volatile.Write(ref _pointerFlushArmed, 0);
-        var rx = Volatile.Read(ref _pendingMoveX);
-        var ry = Volatile.Read(ref _pendingMoveY);
-        if (rx < 0 || ry < 0) return;
-        if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
-        if (_subscribedClient is not { } rfb) return;
-
-        _lastPointerMoveSentMs = Environment.TickCount64;
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
-        Volatile.Write(ref _pendingMoveX, -1);
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        _pointerFlushArmed = 0;
+        if (_pendingMoveX >= 0 && _subscribedClient is { } client)
+        {
+            SendPointerMoveThrottled(client, _pendingMoveX, _pendingMoveY);
+        }
     }
 
     private void OnSurfacePointerDown(PointerEvent e)
@@ -584,9 +590,7 @@ public sealed class RemoteDesktopSurface : Component
         _cursorY = ry;
         _cursorInitialized = true;
         _buttonMask |= ToRfbButtonBit(e.Button);
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
-        _lastPointerMoveSentMs = Environment.TickCount64;
+        RememberPointerPosition(rx, ry);
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
         _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
         e.PreventDefault();
@@ -613,8 +617,8 @@ public sealed class RemoteDesktopSurface : Component
             _cursorX = Math.Clamp(_cursorX + (dx * 1.6f), 0f, fbW - 1);
             _cursorY = Math.Clamp(_cursorY + (dy * 1.6f), 0f, fbH - 1);
             _cursorInitialized = true;
-            SendPointerMoveThrottled(rfb, (int)_cursorX, (int)_cursorY);
             PostInvalidateSurface();
+            SendPointerMoveThrottled(rfb, (int)_cursorX, (int)_cursorY);
             e.PreventDefault();
             e.StopPropagation();
             return;
@@ -649,8 +653,9 @@ public sealed class RemoteDesktopSurface : Component
 
         var (rx, ry) = MapToRemote(e.Position);
         _buttonMask = (byte)(_buttonMask & ~ToRfbButtonBit(e.Button));
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
+        _cursorX = rx;
+        _cursorY = ry;
+        RememberPointerPosition(rx, ry);
         _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
         e.PreventDefault();
         e.StopPropagation();
@@ -660,6 +665,7 @@ public sealed class RemoteDesktopSurface : Component
     {
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
         _trackpadActive = false;
+        _pendingMoveX = -1;
         if (_buttonMask != 0 && Client is { } rfb)
         {
             _buttonMask = 0;
@@ -695,6 +701,7 @@ public sealed class RemoteDesktopSurface : Component
     private async Task SendWheelAtAsync(int x, int y, byte wheelBit, int count)
     {
         if (Client is not { } rfb) return;
+        RememberPointerPosition(x, y);
         for (var i = 0; i < count; i++)
         {
             await rfb.SendPointerEventAsync(x, y, (byte)(_buttonMask | wheelBit)).ConfigureAwait(false);

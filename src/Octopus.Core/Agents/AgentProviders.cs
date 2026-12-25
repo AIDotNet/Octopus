@@ -261,3 +261,11 @@ public static class AgentBackendRefs
         return false;
     }
 }
+
+public sealed class AgentTakeoverCapability
+{
+    public List<string> Protocols { get; set; } = [];
+    // Some ACP servers require an interactive vendor login even when the CLI uses a native custom provider.
+    public bool TerminalOnly { get; set; }
+    public bool Supports(ProviderProtocol protocol) => Protocols.Contains(ProviderProtocolNames.ToConfigName(protocol), StringComparer.OrdinalIgnoreCase);
+}

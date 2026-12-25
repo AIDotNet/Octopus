@@ -3,7 +3,7 @@
 @using AwAUI.Platform
 @using K = global::Octopus.App.Localization.AppLangResourceKind
 @* The top of every floating panel: where Back leads, what it is about, and Close. *@
-<div class="fl-panel-head">
+<div class="fl-panel-head" data-slot="fleet-panel-head">
     @if (State!.Panel?.Back is { } back)
     {
         <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-panel-back" aria-label="@FleetText.T(K.FleetBack)" title="@FleetText.T(K.FleetBack)" @onclick="@(() => State.Show(back))"><Icon Document="@ArcIcons.ArrowLeft" Size="13px" /></div>

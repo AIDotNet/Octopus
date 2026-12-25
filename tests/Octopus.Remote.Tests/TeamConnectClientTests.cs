@@ -379,6 +379,58 @@ public sealed class TeamConnectClientTests
     }
 
     [Fact]
+    public async Task TeamDesktop_RequiresANewTicket_AndDoesNotReuseTheOperatorConnectionAfterADowngrade()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var host = DeviceIdentity.Create();
+        using var device = DeviceIdentity.Create();
+        using var authenticator = new HostTeamAuthenticator(host.Id, "team");
+        authenticator.RegisterPublicKey("kid", Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+        var hello = new HelloMessage { Capabilities = [RemoteMethods.CapabilityWorkspace] };
+        await using var service = new RemoteHostService(host, () => new DeviceDescription("Cloud", DeviceKind.Cloud),
+            new PairedPeerStore(null), new StubHostWorkspace(), hello)
+        {
+            TeamAuthenticator = authenticator,
+        };
+
+        var calls = 0;
+        using var http = new HttpClient(new InlineHttpHandler(_ =>
+        {
+            var version = Interlocked.Increment(ref calls);
+            var level = version == 1 ? "operator" : "viewer";
+            var expires = DateTimeOffset.UtcNow.AddMinutes(10);
+            var ticket = SignHostTicket(key, "kid", host.Id, device.PublicKey, "team", "member", "Alice", level,
+                version == 1 ? ["cloud.machine.connect", "cloud.machine.shell"] : ["cloud.machine.connect"], version, expires);
+            var json = $$"""
+                {
+                  "teamId":"team", "machineId":"machine", "hostDeviceId":"{{host.Id}}",
+                  "hostPublicKey":"{{Convert.ToBase64String(host.PublicKey.Bytes)}}", "hostAccessTicket":"{{ticket}}",
+                  "authVersion":{{version}}, "accessLevel":"{{level}}", "expiresAt":"{{expires:O}}"
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }));
+        using var api = new TeamConnectClient(http);
+        var serving = new List<Task>();
+        await using var session = await api.ConnectMachineAsync("team", "machine", device, new DeviceDescription("Test", DeviceKind.Desktop),
+            hello, (_, _) => Task.FromResult<TeamAuthEndpoint?>(new TeamAuthEndpoint(new Uri("https://team.example.invalid"), "test")),
+            (_, _) =>
+            {
+                var (a, b) = InMemoryTransport.CreatePair();
+                serving.Add(service.ServeAsync(b, cancellationToken: ct));
+                return Task.FromResult<IMessageTransport>(a);
+            }, cancellationToken: ct).WaitAsync(Limit, ct);
+
+        var denied = await Assert.ThrowsAsync<RemoteException>(() => session.Client.AttachDesktopAsync(cancellationToken: ct).WaitAsync(Limit, ct));
+        Assert.Equal(RemoteMethods.NotAllowed, denied.Code);
+        Assert.Equal(2, Volatile.Read(ref calls));
+        Assert.Equal(2, serving.Count);
+        await serving[1].WaitAsync(Limit, ct);
+        Assert.False(session.Client.Completion.IsCompleted);
+    }
+
+    [Fact]
     public async Task TeamConnectClient_Initial403_ThrowsTeamAccessRevokedException_AndConnectionsMarksRevokedWithoutRetry()
     {
         var ct = TestContext.Current.CancellationToken;

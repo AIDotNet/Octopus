@@ -60,7 +60,8 @@ public sealed class TerminalLaunchPlanner(
         var shell = ResolveShell(shellPath);
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
-        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(command, shell, commandLine);
+        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(command, shell, commandLine,
+            protectShellEnvironmentValues: command.Environment.Values.Any(static value => value.Contains("oct-local-", StringComparison.Ordinal)));
         // Re-apply the target folder inside the login/interactive shell so /etc/profile (Git Bash), $PROFILE
         // (PowerShell), ~/.bashrc / ~/.zshrc, or packaged shell launchers cannot leave the agent in C:\Users\...
         wrappedCommandLine = commandBuilder.WrapWorkingDirectory(wrappedCommandLine, shell.Kind, resolvedDirectory);
@@ -82,7 +83,7 @@ public sealed class TerminalLaunchPlanner(
         var builtEnv = new Dictionary<string, string>(environment.Build(command.Environment), comparer);
         var unsets = new List<string>(command.UnsetEnvironment ?? []);
         var shellSetEnv = new Dictionary<string, string>(comparer);
-        var useProtectedEnvironmentReferences = protectShellEnvironmentValues && shell.Kind == ShellKind.Posix;
+        var useProtectedEnvironmentReferences = protectShellEnvironmentValues && shell.Kind != ShellKind.Cmd;
         var protectedShellSetEnv = useProtectedEnvironmentReferences ? new List<(string Name, string ValueVariable)>() : null;
         var protectedShellSetIndex = useProtectedEnvironmentReferences ? new Dictionary<string, int>(comparer) : null;
         var reservedShellTargetNames = new HashSet<string>(command.ForceEnvironment ?? [], comparer);
@@ -179,7 +180,7 @@ public sealed class TerminalLaunchPlanner(
         if (unsets.Count > 0 || shellSetEnv.Count > 0 || protectedShellSetEnv?.Count > 0)
         {
             commandLine = protectedShellSetEnv is not null
-                ? WrapProtectedPosixEnvironment(commandLine, unsets, protectedShellSetEnv)
+                ? WrapProtectedEnvironment(shell.Kind, commandLine, unsets, protectedShellSetEnv)
                 : commandBuilder.WrapEnvironment(
                     commandLine,
                     shell.Kind,
@@ -192,7 +193,8 @@ public sealed class TerminalLaunchPlanner(
         {
             if (protectedShellSetEnv is null || protectedShellSetIndex is null)
             {
-                shellSetEnv[name] = value;
+                // cmd.exe runs with /d and inherits the final environment directly. Never copy a local credential into argv.
+                if (shell.Kind != ShellKind.Cmd || !value.Contains("oct-local-", StringComparison.Ordinal)) shellSetEnv[name] = value;
                 return;
             }
             if (!IsValidPosixEnvName(name))
@@ -220,7 +222,8 @@ public sealed class TerminalLaunchPlanner(
         }
     }
 
-    private static string WrapProtectedPosixEnvironment(
+    private string WrapProtectedEnvironment(
+        ShellKind kind,
         string commandLine,
         IReadOnlyList<string> unsetVariables,
         IReadOnlyList<(string Name, string ValueVariable)> setVariables)
@@ -230,6 +233,16 @@ public sealed class TerminalLaunchPlanner(
             .Where(variable => IsValidPosixEnvName(variable.Name) && IsValidPosixEnvName(variable.ValueVariable))
             .ToList();
         var builder = new StringBuilder();
+        if (kind is ShellKind.Fish or ShellKind.PowerShell)
+        {
+            foreach (var (name, variable) in sets)
+            {
+                builder.Append(kind == ShellKind.Fish
+                    ? $"set -gx {name} \"${variable}\"; set -e {variable}; "
+                    : $"$env:{name} = $env:{variable}; Remove-Item Env:{variable} -ErrorAction SilentlyContinue; ");
+            }
+            return commandBuilder.WrapEnvironment(builder.Append(commandLine).ToString(), kind, unsets, null);
+        }
         if (unsets.Count > 0)
         {
             builder.Append("unset");

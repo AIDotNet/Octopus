@@ -42,10 +42,29 @@ public sealed partial class HeadlessHostWorkspace
         }
     }
 
-    /// <summary>Makes the devices that still show a closed conversation of the item attach to the one there is now.</summary>
-    private void ResyncLeftBehind(string itemId)
+    private Dictionary<WatchedAttachment, int>? SnapshotLeftBehindResyncCounts(string itemId)
     {
-        foreach (var watcher in LeftBehind(itemId)) watcher.Resync();
+        var watchers = LeftBehind(itemId);
+        if (watchers.Count == 0) return null;
+        var counts = new Dictionary<WatchedAttachment, int>(watchers.Count);
+        foreach (var watcher in watchers) counts[watcher] = watcher.ResyncCount;
+        return counts;
+    }
+
+    /// <summary>Makes the devices that still show a closed conversation of the item attach to the one there is now.</summary>
+    private void ResyncLeftBehind(string itemId, Dictionary<WatchedAttachment, int>? previousCounts = null)
+    {
+        foreach (var watcher in LeftBehind(itemId))
+        {
+            if (previousCounts is not null
+                && previousCounts.TryGetValue(watcher, out var before)
+                && watcher.ResyncCount > before)
+            {
+                continue;
+            }
+
+            watcher.Resync();
+        }
     }
 
     // Propagate desktop-originated activity changes (GUI & terminal sessions, plus bot chats) to connected remote
@@ -108,12 +127,26 @@ public sealed partial class HeadlessHostWorkspace
     private sealed class WatchedAttachment(HeadlessHostWorkspace owner, HeadlessAcpConversation conversation, Action<AcpUpdateMessage> updated, IAcpAttachment inner)
         : IAcpAttachment
     {
+        private int _resyncCount;
+        private int _sawTurn;
+
         public HeadlessAcpConversation Conversation => conversation;
         /// <summary>The desktop app started a turn since the conversation closed.</summary>
-        public bool SawTurn { get; set; }
+        public bool SawTurn
+        {
+            get => Volatile.Read(ref _sawTurn) != 0;
+            set => Volatile.Write(ref _sawTurn, value ? 1 : 0);
+        }
+
+        public int ResyncCount => Volatile.Read(ref _resyncCount);
         public AcpSnapshotMessage Snapshot => inner.Snapshot;
 
-        public void Resync() => updated(new AcpUpdateMessage { ItemId = conversation.ItemId, Resync = true });
+        public void Resync()
+        {
+            Volatile.Write(ref _sawTurn, 0);
+            Interlocked.Increment(ref _resyncCount);
+            updated(new AcpUpdateMessage { ItemId = conversation.ItemId, Resync = true });
+        }
 
         public void Dispose()
         {

@@ -99,6 +99,29 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 
 </details>
 
+### Model providers and agent takeover
+
+Add a provider and enable its models in **Settings → Model providers**. The two modes work together:
+
+- **Session only:** choose a compatible provider in the launcher or a conversation. Octopus uses process overrides or isolated configuration, leaving the native settings alone. Explicit sessions override project settings, which override takeover. Enforced team policy always wins.
+- **Take over:** choose an agent on the provider page. This edits its native settings, so launches outside Octopus also use the new default. Switch from the other provider’s page or restore the original settings. Restore skips fields changed outside Octopus. Upgrading or importing a provider never opts you in.
+
+**Following the default is different from picking a provider.** If you switch takeover from A to B, external clients and sessions following the default move to B. Sessions and projects explicitly set to A stay on A. Closing one session does not end takeover. Restoring native settings revokes the takeover credentials: reconnect following sessions or restart the external CLI. Explicit sessions keep working.
+
+When the protocol stays the same, existing HTTP streams finish on the original provider and new requests go to the new one. Persistent sockets must reconnect. Restart the client to load new defaults if the protocol changes or the new provider does not support the current model.
+
+Some clients have additional constraints:
+
+- **Claude Code** reloads native settings while running. Managed sessions always use an isolated configuration directory, even with the general isolation option off, so a later takeover cannot replace session credentials.
+- **Gemini CLI** managed sessions select API key authentication independently of the native login. The external CLI loads the user’s `.gemini/.env` only in trusted workspaces. Octopus never grants trust on your behalf. Takeover temporarily enables Gemini’s `advanced.ignoreLocalEnv` so a generic project `.env` cannot hide the managed configuration. Restoring the agent restores that setting, too. Explicit shell variables and project-specific `.gemini/.env` files can still take precedence.
+- **Cline** runs in the terminal during takeover. Cline 3.0.77 requires a separate login for ACP and does not use its terminal provider there. Restore the native account to use ACP again.
+- **OpenCode** also sends title and other auxiliary requests through the gateway, preferring an enabled fast model. **OpenClaw** temporarily suspends the original default model’s fallback list so a failed request cannot retry on a previous provider. Restoring the agent restores the list.
+- **DeepSeek Harness** uses the shared `cordis.patch.yml` in its home directory, plus a separate ACP selection. **CodeBuddy** looks up providers by model ID. Takeover temporarily replaces any entry with the same ID and restores it when you disconnect.
+
+Ordinary managed requests pass through a loopback gateway without protocol conversion or request logs. Clients receive local credentials only; keep their configuration files private. The local gateway is not exposed to containers. Run agents that use it outside the sandbox.
+
+The gateway stays available in the tray. If you quit, managed clients need Octopus to start again. Restore native settings before downgrading or uninstalling. If the UI cannot open, stop Octopus and run the desktop executable with `--restore-providers` for offline recovery. If the agent’s API address was changed to another endpoint, revert that change before restoring credentials so the original key cannot be sent to another service.
+
 ### Multi-Agent Collaboration & Fleet Workbench
 - **Cross-Project & Cross-Device Collab (`octopus-collab`)**:
   - Mention active sessions, agents, or authorized remote devices with `@` across projects and machines.

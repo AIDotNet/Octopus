@@ -1094,6 +1094,107 @@ public sealed class LiveAcpSessionTests
         Assert.False(state.HasErrorBanner);
         Assert.DoesNotContain(state.Messages, m => m.Kind == AwTimelineItemKind.Error);
         Assert.Equal("Recovered reply.", state.Messages[1].MarkdownText);
+        Assert.False(state.Messages[1].HasLiveNotice);
+        Assert.Equal(string.Empty, state.Messages[1].LiveNoticeText);
+    }
+
+    [Fact]
+    public async Task Retrying_live_notice_clears_as_soon_as_turn_recovers_while_streaming()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        var promptGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            return promptGate.Task;
+        };
+
+        var sendTask = controller.SendPromptAsync("inspect files", cancellationToken: ct);
+        var assistant = state.Messages[1];
+        Assert.True(assistant.IsStreaming);
+
+        var thinkingStatus = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+
+        // 1. Retrying error appears live and clears when a thought delta arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 1/5",
+            Description = "stream disconnected before completion: idle timeout waiting for SSE",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+        Assert.Contains("Reconnecting... 1/5", assistant.LiveNoticeText, StringComparison.Ordinal);
+        Assert.Contains("Reconnecting... 1/5", state.StatusText, StringComparison.Ordinal);
+
+        transport.Emit(new AcpTextDeltaEvent("reasoning", "Checking fallback behavior", "r-1"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(string.Empty, assistant.LiveNoticeText);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 2. Retrying error clears when a tool call update arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 2/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = "tc-recover",
+            Title = "Run command",
+            Status = "in_progress",
+        }));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 3. Retrying error clears when an explicit AcpSessionNoticeClearedEvent arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 3/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpSessionNoticeClearedEvent("codex.error"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 4. Retrying error clears when assistant prose resumes.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 4/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpTextDeltaEvent("message", "All good now.", "m-recover"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        promptGate.SetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await sendTask;
+
+        Assert.False(assistant.IsStreaming);
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal("All good now.", assistant.MarkdownText);
     }
 
     [Fact]

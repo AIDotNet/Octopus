@@ -5,6 +5,7 @@
   "icon": "openclaw",
   "homepage": "https://openclaw.ai",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat"] },
   "detect": {
     "executables": ["openclaw"],
     "versionArgs": ["--version"],

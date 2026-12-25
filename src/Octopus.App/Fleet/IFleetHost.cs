@@ -29,6 +29,12 @@ public interface IFleetHost
 
     Task<string?> DispatchAsync(FleetDispatch dispatch, CancellationToken cancellationToken);
 
+    /// <summary>Models that can be chosen for <paramref name="agentId"/> on <paramref name="deviceKey"/>.</summary>
+    FleetAgentModels ReadAgentModels(string deviceKey, string agentId, string? projectId = null);
+
+    /// <summary>Opens the system file picker for task attachments and returns the selected local paths.</summary>
+    Task<IReadOnlyList<string>> PickAttachmentsAsync(CancellationToken cancellationToken);
+
     Task<string?> FetchWorkAsync(FleetTask task);
 
     Task<string?> MergeWorkAsync(FleetTask task);

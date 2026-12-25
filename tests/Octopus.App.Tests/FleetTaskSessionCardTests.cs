@@ -86,10 +86,10 @@ public sealed class FleetTaskSessionCardTests
             Assert.NotNull(tabView);
             Assert.Equal("true", tabView.GetAttribute("data-compact"));
 
-            // Compact card strips IDE header, TOC, engine picker, enhance button, and composer footer.
+            // Compact card strips IDE header, TOC, enhance button, and composer footer, while keeping the model picker.
             Assert.Null(FindFirst(embeddedHost, "data-slot", "agent-header-capsule"));
             Assert.Null(FindFirst(embeddedHost, "data-slot", "prompt-toc-float"));
-            Assert.Null(FindFirst(embeddedHost, "data-slot", "composer-engine-capsule"));
+            Assert.NotNull(FindFirst(embeddedHost, "data-slot", "composer-engine-capsule"));
             Assert.Null(FindFirst(embeddedHost, "data-slot", "composer-footer-metrics"));
             Assert.Null(FindFirst(embeddedHost, "data-slot", "composer-enhance-prompt-btn"));
             Assert.Null(FindFirst(root, "data-slot", "fleet-output"));
@@ -158,7 +158,7 @@ public sealed class FleetTaskSessionCardTests
             var composer = FindFirst(root, "data-slot", "agent-composer-view");
             Assert.NotNull(composer);
             Assert.Equal("true", composer.GetAttribute("data-compact"));
-            Assert.Null(FindFirst(composer, "data-slot", "composer-engine-capsule"));
+            Assert.NotNull(FindFirst(composer, "data-slot", "composer-engine-capsule"));
             Assert.Null(FindFirst(composer, "data-slot", "composer-footer-metrics"));
         }
         finally

@@ -270,7 +270,7 @@ internal static class HostProviderSettingsHelper
         if (catalog is not null)
         {
             var compatible = catalog.Definitions
-                .Where(d => d.ProviderSupport?.SupportsProtocol(record.Protocol) == true)
+                .Where(d => ManagedClientConfiguration.Supports(d, record.Protocol))
                 .ToList();
             foreach (var requested in requestedAgents)
             {

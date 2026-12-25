@@ -67,6 +67,24 @@ internal sealed class FakeFleetHost : IFleetHost
         return Done("dispatch");
     }
 
+    public Func<string, string, FleetAgentModels>? AgentModelsFactory { get; set; }
+
+    public IReadOnlyList<string> PickedAttachments { get; set; } = [];
+
+    public FleetAgentModels ReadAgentModels(string deviceKey, string agentId, string? projectId = null) =>
+        AgentModelsFactory?.Invoke(deviceKey, agentId) ?? agentId switch
+        {
+            "claude" => new FleetAgentModels([new("claude-sonnet-4-6", "Claude Sonnet 4.6"), new("claude-opus-4-6", "Claude Opus 4.6")], "claude-sonnet-4-6"),
+            "codex" => new FleetAgentModels([new("gpt-5.4", "GPT-5.4"), new("gpt-5.4-mini", "GPT-5.4 Mini")], "gpt-5.4"),
+            _ => FleetAgentModels.Empty,
+        };
+
+    public Task<IReadOnlyList<string>> PickAttachmentsAsync(CancellationToken cancellationToken)
+    {
+        Calls.Add("pick-attachments");
+        return System.Threading.Tasks.Task.FromResult(PickedAttachments);
+    }
+
     public Task<string?> FetchWorkAsync(FleetTask task) => Done("fetch " + task.Id);
 
     public Task<string?> MergeWorkAsync(FleetTask task) => Done("merge " + task.Id);

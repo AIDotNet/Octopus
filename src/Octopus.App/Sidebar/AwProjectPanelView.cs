@@ -497,6 +497,8 @@ public sealed class AwProjectPanelView : Component
                     IsExpanded = state.IsWorkspaceExpanded(ws.Id),
                     DraggingSessionId = _isDraggingSession ? _draggingSessionId : null,
                     ShouldSuppressClick = _suppressClickCallback,
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
                 });
             }
         }

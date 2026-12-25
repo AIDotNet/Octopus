@@ -10,7 +10,7 @@
         <AssemblyName>Octopus.Mobile.iOS</AssemblyName>
         <ApplicationId>com.aidotnet.octopus.mobile</ApplicationId>
         <ApplicationTitle>Octopus</ApplicationTitle>
-        <ApplicationVersion>21</ApplicationVersion>
+        <ApplicationVersion>22</ApplicationVersion>
         <ApplicationDisplayVersion>2.0.0</ApplicationDisplayVersion>
         <AppleAppManifest>Info.plist</AppleAppManifest>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

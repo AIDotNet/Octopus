@@ -19,6 +19,7 @@ public sealed class PinnedScroll(double tolerance = 36)
     private bool _hadOverflow;
     private bool _isTouched;
     private bool _followDeferred;
+    private bool _inProgrammaticJump;
 
     /// <summary>Whether the list follows its end.</summary>
     public bool IsPinned { get; private set; } = true;
@@ -47,6 +48,9 @@ public sealed class PinnedScroll(double tolerance = 36)
         _scroll = element?.ScrollController;
         _root = element?.Root;
         if (_scroll is null || _root is null) return;
+        _lastOffset = _scroll.OffsetY;
+        _lastMax = _scroll.MaxOffset.Y;
+        _hadOverflow = _lastMax > 1;
         _scroll.Scrolled += OnScrolled;
         _scroll.ScrollEnd += OnScrollEnd;
         _root.LayoutCompleted += OnLayoutCompleted;
@@ -66,12 +70,14 @@ public sealed class PinnedScroll(double tolerance = 36)
         _hadOverflow = false;
         _isTouched = false;
         _followDeferred = false;
+        _inProgrammaticJump = false;
     }
 
     /// <summary>To the end, and stay there.</summary>
     public void ToEnd()
     {
         _glide.Stop();
+        _isTouched = false;
         _followDeferred = false;
         SetPinned(true);
         JumpToEnd();
@@ -123,7 +129,28 @@ public sealed class PinnedScroll(double tolerance = 36)
     public void OnPointerCancel(PointerEvent e)
     {
         _isTouched = false;
+        // When ScrollManager starts a touch drag it sends PointerCancel while setting scroll.IsScrolling = true,
+        // so ResumeDeferredFollow() stays deferred until the drag and any fling inertia finish in OnScrollEnd.
         ResumeDeferredFollow();
+    }
+
+    private bool IsUserInteracting()
+    {
+        if (_isTouched && _root?.Input.HasActivePointers != true)
+        {
+            _isTouched = false;
+        }
+
+        // Match desktop's IsUserHoldingTimeline(): never jump while a finger is down or while ScrollController
+        // owns an active drag, touch fling inertia, bounce-back, or wheel/trackpad gesture.
+        return _isTouched || (_scroll is { IsScrolling: true } && !_glide.IsRunning);
+    }
+
+    private void ResumeDeferredFollow()
+    {
+        if (!_followDeferred || IsUserInteracting() || _glide.IsRunning) return;
+        _followDeferred = false;
+        if (IsPinned) Follow();
     }
 
     /// <summary>A mouse wheel or a scrollbar takes over as well; those do not touch the list first.</summary>
@@ -146,31 +173,43 @@ public sealed class PinnedScroll(double tolerance = 36)
 
     private void JumpToEnd()
     {
-        if (_scroll is not { } scroll || !IsPinned || _isTouched || _glide.IsRunning) return;
+        if (_scroll is not { } scroll || !IsPinned || _glide.IsRunning) return;
+        if (IsUserInteracting())
+        {
+            _followDeferred = true;
+            return;
+        }
+
+        _followDeferred = false;
         var end = scroll.MaxOffset.Y;
-        if (Math.Abs(end - scroll.OffsetY) > 0.5) scroll.JumpTo(scroll.OffsetX, end);
+        if (Math.Abs(end - scroll.OffsetY) > 0.5)
+        {
+            _inProgrammaticJump = true;
+            try
+            {
+                scroll.JumpTo(scroll.OffsetX, end);
+            }
+            finally
+            {
+                _inProgrammaticJump = false;
+            }
+        }
+
         _lastOffset = scroll.OffsetY;
         _lastMax = end;
-        _followDeferred = false;
     }
 
-    private void Follow()
-    {
-        if (_scroll is not { } scroll || !IsPinned || _isTouched || scroll.IsScrolling || _glide.IsRunning) return;
-        var end = scroll.MaxOffset.Y;
-        if (Math.Abs(end - scroll.OffsetY) > 0.5) scroll.JumpTo(scroll.OffsetX, end);
-        _lastOffset = scroll.OffsetY;
-        _lastMax = end;
-        _followDeferred = false;
-    }
+    private void Follow() => JumpToEnd();
 
-    private void OnScrollEnd() => ResumeDeferredFollow();
-
-    private void ResumeDeferredFollow()
+    private bool IsUserUpwardScroll(double offset, double max)
     {
-        if (!_followDeferred || _scroll is not { } scroll || _isTouched || scroll.IsScrolling || _glide.IsRunning) return;
-        _followDeferred = false;
-        if (IsPinned) Follow();
+        // A list that got shorter pushes the offset up by itself; that is not the person scrolling.
+        var pushed = Math.Max(0, _lastMax - max);
+        var delta = offset - _lastOffset;
+        if (delta >= -(pushed + 1) || max - offset <= 1) return false;
+        // Bouncing back from bottom rubber-band overscroll into the bottom tolerance zone is not scrolling up.
+        if (_lastOffset > _lastMax + 0.5 && max - offset <= tolerance) return false;
+        return true;
     }
 
     private void OnLayoutCompleted(UIRoot root)
@@ -179,14 +218,23 @@ public sealed class PinnedScroll(double tolerance = 36)
         var max = scroll.MaxOffset.Y;
         var offset = scroll.OffsetY;
         var pushed = Math.Max(0, _lastMax - max);
-        var movedUp = offset < _lastOffset - pushed - 0.5 && max - offset > 1;
+        var movedUp = offset < _lastOffset - pushed - 0.5 && max - offset > 1
+            && !(_lastOffset > _lastMax + 0.5 && max - offset <= tolerance);
         var hasOverflow = max > 1;
         if (IsPinned)
         {
             // LayoutCompleted runs before ScrollManager.EndFrame raises Scrolled. Touch drags cancel the pointer once
             // scroll takes over (clearing _isTouched while scroll.IsScrolling becomes true), and non-smooth wheels or
             // programmatic jumps move offset up before EndFrame: never snap back to the end over a user scroll.
-            if (scroll.IsScrolling || _isTouched)
+            if (!_glide.IsRunning && IsUserUpwardScroll(offset, max))
+            {
+                _lastOffset = offset;
+                _lastMax = max;
+                _followDeferred = false;
+                SetPinned(false);
+                ScrolledUp?.Invoke();
+            }
+            else if (IsUserInteracting())
             {
                 if (!movedUp && max > _lastMax + 0.5) _followDeferred = true;
             }
@@ -195,7 +243,7 @@ public sealed class PinnedScroll(double tolerance = 36)
                 Follow();
             }
         }
-        else if (!hasOverflow)
+        else if (!hasOverflow && !IsUserInteracting())
         {
             SetPinned(true);
         }
@@ -220,14 +268,14 @@ public sealed class PinnedScroll(double tolerance = 36)
         var pushed = Math.Max(0, _lastMax - max);
         var wasPinned = IsPinned;
         Scrolled?.Invoke();
-        if (_glide.IsRunning)
+        if (_glide.IsRunning || _inProgrammaticJump)
         {
             _lastOffset = offset;
             _lastMax = max;
             return;
         }
 
-        if (delta < -(pushed + 1) && max - offset > 1)
+        if (IsUserUpwardScroll(offset, max))
         {
             _lastOffset = offset;
             _lastMax = max;
@@ -248,6 +296,26 @@ public sealed class PinnedScroll(double tolerance = 36)
             _lastOffset = wasPinned && delta < -pushed ? Math.Min(_lastOffset - pushed, max) : offset;
             _lastMax = max;
         }
+    }
+
+    private void OnScrollEnd()
+    {
+        if (_scroll is not { } scroll || _glide.IsRunning || _inProgrammaticJump) return;
+        var offset = scroll.OffsetY;
+        var max = scroll.MaxOffset.Y;
+        if (IsPinned && IsUserUpwardScroll(offset, max))
+        {
+            _lastOffset = offset;
+            _lastMax = max;
+            _followDeferred = false;
+            SetPinned(false);
+            ScrolledUp?.Invoke();
+            return;
+        }
+
+        _lastOffset = offset;
+        _lastMax = max;
+        ResumeDeferredFollow();
     }
 
     private void SetPinned(bool pinned)

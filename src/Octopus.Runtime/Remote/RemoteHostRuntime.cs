@@ -46,6 +46,7 @@ public sealed class RemoteHostRuntime : IDisposable
     private readonly bool _ownsConnectivity;
     private RemoteHostService? _service;
     private RelayHostLink? _relayLink;
+    public CloudDesktopIngress? DesktopIngress { get; set; }
     // The relay and the account the link was made for: another address or another account means another link.
     private (Uri Url, string AccountId)? _relayLinkFor;
     private int _monitorsStarted;
@@ -415,6 +416,7 @@ public sealed class RemoteHostRuntime : IDisposable
         var link = new RelayHostLink((fresh, cancellationToken) => _relay!.GetAsync(fresh, cancellationToken), service.Identity, () => DeviceName, transport => service.ServeAsync(transport))
         {
             Features = RelayFeatures,
+            DesktopIngress = DesktopIngress,
         };
         link.Changed += OnRelayChanged;
         link.Diagnostic += OnRelayDiagnostic;

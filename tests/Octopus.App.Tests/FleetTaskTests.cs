@@ -90,6 +90,25 @@ public sealed class FleetTaskTests
     }
 
     [Fact]
+    public async Task Task_dispatch_forwards_model_and_attachments_to_local_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var app = await App.StartAsync(ct);
+        var imagePath = Path.Combine(app.Directory, "shot.png");
+        await File.WriteAllBytesAsync(imagePath, [0x89, 0x50, 0x4E, 0x47], ct);
+
+        Assert.Null(await app.Runtime.DispatchAsync(
+            new FleetDispatch(DeviceKeys.Local, app.Project.Id, "claude", PermissionModes.Default, "Check screenshot", null, InPlace: true, ModelId: "claude-opus-4-6", Attachments: [imagePath]),
+            ct));
+
+        var item = Assert.Single(app.Tasks);
+        Assert.Equal("claude-opus-4-6", item.Launch?.Model);
+        Assert.True(item.Launch?.ModelPinned);
+        WaitUntil(() => app.Task?.State == FleetTaskState.Finished, ct);
+        Assert.Contains(app.Agents.LastSession!.Prompts, static p => p.Contains("Check screenshot", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Task_that_cannot_start_leaves_nothing_behind()
     {
         var ct = TestContext.Current.CancellationToken;

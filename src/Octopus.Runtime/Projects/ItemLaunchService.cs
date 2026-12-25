@@ -17,6 +17,9 @@ using Octopus.Terminal;
 
 namespace Octopus.App.Services;
 
+internal sealed class SandboxProviderGatewayException() : InvalidOperationException(
+    "Sandboxed agents cannot reach the local provider gateway. Start the agent outside the sandbox.");
+
 public sealed class ItemLaunchService(
     ISettingsStore settings,
     IAgentCatalog catalog,
@@ -108,7 +111,7 @@ public sealed class ItemLaunchService(
         var sandboxProfile = sandboxes?.IsSandboxed(project, workspace) == true
             ? sandboxes.ResolveProfile(project, workspace)
             : null;
-        if (item.Kind != ProjectItemKind.Agent)
+        if (item.Kind != ProjectItemKind.Agent && item is not { AgentId: not null, Launch.Surface: AgentSurface.Terminal })
         {
             if (!string.IsNullOrWhiteSpace(item.RunCommand))
             {
@@ -214,6 +217,7 @@ public sealed class ItemLaunchService(
             SessionId = sessionId,
             Env = item.Launch?.Env,
         };
+        ProviderSessionLease? providerLease = null;
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
@@ -251,6 +255,14 @@ public sealed class ItemLaunchService(
             {
                 throw new InvalidOperationException("Team policy requires using an enabled team AI provider, and personal/BYOK fallback is disabled.");
             }
+            // The sandbox has its own loopback and home directory. Neither a rewritten host URL nor
+            // a host-only native config is a secure bridge; don't start the client with its image defaults.
+            if (sandboxProfile is not null && (resolved.Lease is not null || resolved is { IsProvider: true, Environment: null }))
+            {
+                resolved.Lease?.Dispose();
+                throw new SandboxProviderGatewayException();
+            }
+            providerLease = resolved.Lease;
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
@@ -319,7 +331,16 @@ public sealed class ItemLaunchService(
             DefaultAccountEnvironment: defaultAccountEnvironment,
             DefaultAccountDirectory: defaultAccountDirectory,
             DefaultModel: current.Agents.DefaultModel);
-        var command = compiler.Compile(request);
+        AgentCommand command;
+        try
+        {
+            command = compiler.Compile(request);
+        }
+        catch
+        {
+            providerLease?.Dispose();
+            throw;
+        }
         if (sandboxProfile is not null)
         {
             var containerShell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
@@ -343,7 +364,7 @@ public sealed class ItemLaunchService(
                 sandboxProfile.MountPolicy.ContainerWorkdir,
                 containerEnv,
                 resolvedAccountId,
-                resolvedBackendRef));
+                resolvedBackendRef), providerLease);
         }
         // The signal channel (design/plugins/11-补充能力.md §1): status line, hooks and notify reach Octopus through
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
@@ -499,7 +520,8 @@ public sealed class ItemLaunchService(
                     AccountId = resolvedAccountId,
                     BackendRef = resolvedBackendRef,
                 };
-                return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease), attachedMcpEntries);
+                return new TerminalLaunch(conditionalSpec,
+                    CombineLeases(providerLease, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease)), attachedMcpEntries);
             }
 
             if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
@@ -529,7 +551,7 @@ public sealed class ItemLaunchService(
                 BackendRef = resolvedBackendRef,
             };
             var combinedLease = CombineLeases(useLease ? collab?.Lease : null, pluginMcpAttachment?.Lease);
-            return new TerminalLaunch(spec, combinedLease, attachedMcpEntries);
+            return new TerminalLaunch(spec, CombineLeases(providerLease, combinedLease), attachedMcpEntries);
         }
         catch
         {
@@ -537,6 +559,7 @@ public sealed class ItemLaunchService(
             {
                 collab?.Lease?.Dispose();
             }
+            providerLease?.Dispose();
             pluginMcpAttachment?.Lease?.Dispose();
             throw;
         }

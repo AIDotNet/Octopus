@@ -99,6 +99,7 @@ internal sealed class RelayControlMessage
     public string? Signature { get; set; }
     public string? DeviceId { get; set; }
     public string? Tunnel { get; set; }
+    public string? DesktopInvitation { get; set; }
     /// <summary>What a host offers besides being reached by paired devices (<see cref="RelayHostFeatures"/>); in "register" and "features".</summary>
     public List<string>? Features { get; set; }
     public string? Platform { get; set; }
@@ -152,17 +153,23 @@ public static class RelayHostFeatures
     public const string Quic = "quic";
     /// <summary>Host supports WebRTC P2P ICE UDP upgrade and live transport migration.</summary>
     public const string P2p = "p2p";
+    public const string DesktopDirect = "desktop-direct-v1";
     /// <summary>Host has opted in to accepting remote update triggers from the web console.</summary>
     public const string RemoteUpdate = "remote-update";
 }
 
 internal sealed class RelayOpenTunnel
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DesktopDirect { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DesktopPins { get; set; }
     public string HostDeviceId { get; set; } = "";
 }
 
 internal sealed class RelayOpenedTunnel
 {
+    public DesktopOffer? Desktop { get; set; }
     public string? Tunnel { get; set; }
     public string? Status { get; set; }
     public string? MachineId { get; set; }
@@ -375,33 +382,41 @@ internal static class RelaySockets
     internal static readonly SslApplicationProtocol QuicRelayAlpn = new("octopus-relay-v2");
     private static readonly TimeSpan QuicTunnelConnectTimeout = TimeSpan.FromSeconds(3);
     internal static readonly QuicTlsFailureCache QuicTlsFailures = new();
+    private static readonly QuicTlsFailureCache NodeUdpFailures = new();
     internal static Action<string>? QuicTlsDiagnostic { get; set; }
     internal static Func<Uri, string, string, string, CancellationToken, Task<IMessageTransport?>>? QuicTunnelDialer { get; set; }
 
     internal static bool IsQuicAvailable => QuicMessageTransport.IsSupported || QuicTunnelDialer is not null;
+
+    public static Task<IMessageTransport?> TryConnectQuicTunnelAsync(
+        Uri quicEndpoint, string tunnelId, string role, string token, CancellationToken cancellationToken) =>
+        TryConnectQuicTunnelAsync(quicEndpoint, tunnelId, role, token, null, cancellationToken);
 
     public static async Task<IMessageTransport?> TryConnectQuicTunnelAsync(
         Uri quicEndpoint,
         string tunnelId,
         string role,
         string token,
+        DesktopNodePins? pins,
         CancellationToken cancellationToken)
     {
-        if (QuicTlsFailures.ShouldSkip(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback))
+        if (pins is null ? QuicTlsFailures.ShouldSkip(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback)
+            : NodeUdpFailures.ShouldSkip(quicEndpoint, null))
         {
             return null;
         }
-        if (QuicTunnelDialer is { } dialer)
+        if (pins is null && QuicTunnelDialer is { } dialer)
         {
             return await TryConnectWithNegativeCacheAsync(
                 quicEndpoint,
-                ct => dialer(quicEndpoint, tunnelId, role, token, ct),
+                ct => dialer(quicEndpoint, tunnelId, role, token, ct), false,
                 cancellationToken).ConfigureAwait(false);
         }
         if (!QuicMessageTransport.IsSupported) return null;
         if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
         {
-            return await TryConnectQuicTunnelOnSupportedPlatformAsync(quicEndpoint, tunnelId, role, token, cancellationToken).ConfigureAwait(false);
+            return await TryConnectQuicTunnelOnSupportedPlatformAsync(quicEndpoint, tunnelId, role, token, pins, cancellationToken)
+                .ConfigureAwait(false);
         }
         return null;
     }
@@ -414,10 +429,11 @@ internal static class RelaySockets
         string tunnelId,
         string role,
         string token,
+        DesktopNodePins? pins,
         CancellationToken cancellationToken) =>
         TryConnectWithNegativeCacheAsync(
             quicEndpoint,
-            ct => TryConnectQuicTunnelCoreAsync(quicEndpoint, tunnelId, role, token, ct),
+            ct => TryConnectQuicTunnelCoreAsync(quicEndpoint, tunnelId, role, token, pins, ct), pins is not null,
             cancellationToken);
 
     internal static bool IsTlsVerificationFailure(Exception exception)
@@ -517,6 +533,7 @@ internal static class RelaySockets
     private static async Task<IMessageTransport?> TryConnectWithNegativeCacheAsync(
         Uri quicEndpoint,
         Func<CancellationToken, Task<IMessageTransport?>> connect,
+        bool pinned,
         CancellationToken cancellationToken)
     {
         try
@@ -532,6 +549,8 @@ internal static class RelaySockets
             if (cancellationToken.IsCancellationRequested) throw;
             if (IsTlsVerificationFailure(e))
             {
+                // A fresh signed-in tunnel may already have new pins; never cache a pin failure by endpoint.
+                if (pinned) return null;
                 var endpointKey = QuicTlsFailureCache.NormalizeEndpointKey(quicEndpoint);
                 var category = ClassifyTlsFailure(e);
                 var diagnostic = $"QUIC relay TLS verification failed for {endpointKey}; falling back to WebSocket for {(int)QuicTlsFailures.Ttl.TotalMinutes}m (category: {category}).";
@@ -539,9 +558,16 @@ internal static class RelaySockets
                 Trace.TraceWarning(diagnostic);
                 QuicTlsDiagnostic?.Invoke(diagnostic);
             }
-            else if (e is OperationCanceledException or System.Net.Sockets.SocketException)
+            else if (e is OperationCanceledException or System.Net.Sockets.SocketException
+                || ((OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                    && e is QuicException { QuicError: QuicError.ConnectionTimeout or QuicError.ConnectionIdle or QuicError.ConnectionRefused }))
             {
                 var endpointKey = QuicTlsFailureCache.NormalizeEndpointKey(quicEndpoint);
+                if (pinned)
+                {
+                    NodeUdpFailures.RecordFailure(quicEndpoint, null, "Node UDP unavailable.");
+                    return null;
+                }
                 var diagnostic = $"QUIC relay timed out or UDP unreachable for {endpointKey}; falling back to WebSocket for {(int)QuicTlsFailures.Ttl.TotalMinutes}m.";
                 QuicTlsFailures.RecordFailure(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback, diagnostic);
                 Trace.TraceWarning(diagnostic);
@@ -553,18 +579,19 @@ internal static class RelaySockets
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("windows")]
     [SupportedOSPlatform("macos")]
-    internal static QuicClientConnectionOptions CreateQuicTunnelOptions(Uri quicEndpoint)
+    internal static QuicClientConnectionOptions CreateQuicTunnelOptions(Uri quicEndpoint, DesktopNodePins? pins = null)
     {
         ArgumentNullException.ThrowIfNull(quicEndpoint);
         var sslOptions = new SslClientAuthenticationOptions
         {
             ApplicationProtocols = [QuicRelayAlpn],
-            TargetHost = quicEndpoint.Host,
+            TargetHost = quicEndpoint.IdnHost,
         };
-        RelayHttp.ConfigureQuic(sslOptions);
+        if (pins is null) RelayHttp.ConfigureQuic(sslOptions);
+        else pins.Configure(sslOptions);
         return new QuicClientConnectionOptions
         {
-            RemoteEndPoint = new DnsEndPoint(quicEndpoint.Host, quicEndpoint.Port),
+            RemoteEndPoint = new DnsEndPoint(quicEndpoint.IdnHost, quicEndpoint.Port),
             DefaultStreamErrorCode = 0x0A,
             DefaultCloseErrorCode = 0x0B,
             MaxInboundBidirectionalStreams = 4,
@@ -582,26 +609,26 @@ internal static class RelaySockets
         string tunnelId,
         string role,
         string token,
+        DesktopNodePins? pins,
         CancellationToken cancellationToken)
     {
         if (!QuicConnection.IsSupported) return null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(QuicTunnelConnectTimeout);
+        var desktop = role == "desktop";
+        var timeout = desktop ? TimeSpan.FromMilliseconds(1200) : QuicTunnelConnectTimeout;
+        limit.CancelAfter(timeout);
 
-        var options = CreateQuicTunnelOptions(quicEndpoint);
-        var connection = await QuicConnection.ConnectAsync(options, limit.Token).ConfigureAwait(false);
+        var options = CreateQuicTunnelOptions(quicEndpoint, pins);
+        var connection = desktop
+            ? await ConnectDesktopAsync(options, timeout, limit.Token).ConfigureAwait(false)
+            : await QuicConnection.ConnectAsync(options, limit.Token).ConfigureAwait(false);
 
         QuicStream? stream = null;
         try
         {
+            if (pins is { Verified: false }) throw new AuthenticationException("The desktop node identity was not verified.");
             stream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, limit.Token).ConfigureAwait(false);
-            var joinBytes = JsonSerializer.SerializeToUtf8Bytes(
-                new RelayQuicJoinRequest { Tunnel = tunnelId, Role = role, Token = token },
-                RelayJsonContext.Default.RelayQuicJoinRequest);
-            await WriteFramedAsync(stream, joinBytes, limit.Token).ConfigureAwait(false);
-
-            var replyBytes = await ReadFramedAsync(stream, 4096, limit.Token).ConfigureAwait(false);
-            var reply = replyBytes is { Length: > 0 } ? JsonSerializer.Deserialize(replyBytes, RelayJsonContext.Default.RelayQuicJoinResponse) : null;
+            var reply = await JoinStreamAsync(stream, tunnelId, role, token, limit.Token).ConfigureAwait(false);
             if (reply is { Ok: true })
             {
                 return new FramedStreamTransport(stream, asyncOwner: connection);
@@ -611,6 +638,8 @@ internal static class RelaySockets
             await connection.DisposeAsync().ConfigureAwait(false);
             throw reply?.Error switch
             {
+                "unauthorized" or "forbidden" when role == "desktop" => new RelayException(RelayFailure.Rejected, "Desktop route refused."),
+                _ when role == "desktop" => new RelayException(RelayFailure.Unreachable, "Desktop route unavailable."),
                 "unauthorized" or "forbidden" => new RelayException(RelayFailure.Unauthorized, "The relay does not accept the access token."),
                 "not_found" or "conflict" => new RelayException(RelayFailure.HostOffline, "The connection through the relay is no longer there."),
                 _ => new RelayException(RelayFailure.Protocol, $"The relay refused the QUIC tunnel ({reply?.Error ?? "unknown"})."),
@@ -620,13 +649,52 @@ internal static class RelaySockets
         {
             throw;
         }
-        catch (Exception e) when (e is QuicException or IOException or JsonException or OperationCanceledException)
+        catch (Exception e) when (e is QuicException or IOException or JsonException or OperationCanceledException or AuthenticationException)
         {
             if (stream is not null) { try { await stream.DisposeAsync().ConfigureAwait(false); } catch { } }
             try { await connection.DisposeAsync().ConfigureAwait(false); } catch { }
-            if (cancellationToken.IsCancellationRequested) throw;
+            // Let the outer policy cache UDP timeouts from the stream/join phase too, not just connect failures.
+            if (e is not JsonException || cancellationToken.IsCancellationRequested) throw;
             return null;
         }
+
+        static async Task<QuicConnection> ConnectDesktopAsync(QuicClientConnectionOptions options, TimeSpan timeout, CancellationToken token)
+        {
+            // MsQuic can spend seconds draining a cancelled handshake on silent UDP paths. Stop waiting
+            // at the deadline, before the one-use ticket is sent, and close any late connection separately.
+            options.HandshakeTimeout = timeout;
+            var handshake = QuicConnection.ConnectAsync(options, token).AsTask();
+            try { return await handshake.WaitAsync(token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                _ = CloseLateHandshakeAsync(handshake);
+                throw;
+            }
+        }
+
+        static async Task CloseLateHandshakeAsync(Task<QuicConnection> pending)
+        {
+            try
+            {
+                var late = await pending.ConfigureAwait(false);
+                await late.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is OperationCanceledException or IOException or AuthenticationException or System.Net.Sockets.SocketException)
+            {
+                // The cancelled dial normally finishes with an error rather than a connection to release.
+            }
+        }
+    }
+
+    internal static async Task<RelayQuicJoinResponse?> JoinStreamAsync(
+        Stream stream, string tunnelId, string role, string token, CancellationToken cancellationToken)
+    {
+        var joinBytes = JsonSerializer.SerializeToUtf8Bytes(
+            new RelayQuicJoinRequest { Tunnel = tunnelId, Role = role, Token = token }, RelayJsonContext.Default.RelayQuicJoinRequest);
+        try { await WriteFramedAsync(stream, joinBytes, cancellationToken).ConfigureAwait(false); }
+        finally { Array.Clear(joinBytes); }
+        var reply = await ReadFramedAsync(stream, 4096, cancellationToken).ConfigureAwait(false);
+        return reply is { Length: > 0 } ? JsonSerializer.Deserialize(reply, RelayJsonContext.Default.RelayQuicJoinResponse) : null;
     }
 
     private static async Task WriteFramedAsync(Stream stream, byte[] payload, CancellationToken cancellationToken)
@@ -714,19 +782,27 @@ public static class RelayDialer
     public static Task<IMessageTransport> ConnectAsync(RelayEndpoint relay, string hostDeviceId, CancellationToken cancellationToken = default) =>
         ConnectAsync(relay, hostDeviceId, onWaking: null, cancellationToken);
 
-    public static async Task<IMessageTransport> ConnectAsync(
-        RelayEndpoint relay,
-        string hostDeviceId,
-        Action<CloudWakeProgress>? onWaking,
-        CancellationToken cancellationToken = default)
+    public static Task<IMessageTransport> ConnectAsync(
+        RelayEndpoint relay, string hostDeviceId, Action<CloudWakeProgress>? onWaking, CancellationToken cancellationToken = default) =>
+        ConnectCoreAsync(relay, hostDeviceId, onWaking, false, cancellationToken);
+
+    public static Task<IMessageTransport> ConnectDesktopAsync(
+        RelayEndpoint relay, string hostDeviceId, CancellationToken cancellationToken = default) =>
+        ConnectCoreAsync(relay, hostDeviceId, null, true, cancellationToken);
+
+    private static async Task<IMessageTransport> ConnectCoreAsync(
+        RelayEndpoint relay, string hostDeviceId, Action<CloudWakeProgress>? onWaking, bool desktop, CancellationToken cancellationToken)
     {
+        var requestDirect = desktop && (relay.Url.Scheme == Uri.UriSchemeHttps || relay.Url.IsLoopback);
+        DesktopOffer? offer;
         var wakeDeadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(60);
         string tunnel;
         while (true)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, relay.Http("v1/tunnels"));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", relay.Token);
-            request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new RelayOpenTunnel { HostDeviceId = hostDeviceId }, RelayJsonContext.Default.RelayOpenTunnel))
+            var open = new RelayOpenTunnel { HostDeviceId = hostDeviceId, DesktopDirect = requestDirect, DesktopPins = requestDirect };
+            request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(open, RelayJsonContext.Default.RelayOpenTunnel))
             {
                 Headers = { ContentType = new MediaTypeHeaderValue("application/json") },
             };
@@ -772,6 +848,13 @@ public static class RelayDialer
                     continue;
                 }
 
+                offer = requestDirect ? body?.Desktop : null;
+                // Still negotiate "relay" with the host, but never import a trust anchor from a redirected origin.
+                var origin = response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Authority);
+                if (offer is not null && origin != relay.Url.GetLeftPart(UriPartial.Authority))
+                {
+                    offer = new DesktopOffer();
+                }
                 tunnel = response.StatusCode switch
                 {
                     HttpStatusCode.Created when RelaySockets.IsTunnelId(body?.Tunnel) => body!.Tunnel!,
@@ -787,6 +870,12 @@ public static class RelayDialer
                 break;
             }
         }
+        var transport = await JoinDeviceTunnelAsync(relay, tunnel, cancellationToken).ConfigureAwait(false);
+        return offer is null ? transport : new CloudDesktopTransport(transport, ct => CloudDesktopTransport.DialNodeAsync(offer, tunnel, ct));
+    }
+
+    private static async Task<IMessageTransport> JoinDeviceTunnelAsync(RelayEndpoint relay, string tunnel, CancellationToken cancellationToken)
+    {
         if (RelaySockets.IsQuicAvailable)
         {
             var info = await RelayCapabilitiesCache.GetAsync(relay.Url, cancellationToken).ConfigureAwait(false);
@@ -892,6 +981,14 @@ public sealed class RelayHostLink : IAsyncDisposable
 
     /// <summary>What this host offers besides paired devices (<see cref="RelayHostFeatures"/>), asked at every registration.</summary>
     public Func<IReadOnlyList<string>>? Features { get; init; }
+    public CloudDesktopIngress? DesktopIngress { get; init; }
+
+    private List<string>? AdvertisedFeatures()
+    {
+        var features = Features?.Invoke();
+        if (DesktopIngress is not null) return [.. features ?? [], RelayHostFeatures.DesktopDirect];
+        return features is { Count: > 0 } ? [.. features] : null;
+    }
 
     /// <summary>
     /// Tells the relay what <see cref="Features"/> says now, when online (at registration it is told anyway). A relay
@@ -901,7 +998,7 @@ public sealed class RelayHostLink : IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
-        var message = new RelayControlMessage { Type = "features", Features = [.. Features?.Invoke() ?? []] };
+        var message = new RelayControlMessage { Type = "features", Features = AdvertisedFeatures() ?? [] };
         var acquired = false;
         try
         {
@@ -1133,7 +1230,7 @@ public sealed class RelayHostLink : IAsyncDisposable
                     {
                         if (message.Type == "connect" && RelaySockets.IsTunnelId(message.Tunnel))
                         {
-                            _ = MeetAsync(message.Tunnel!);
+                            _ = MeetAsync(message.Tunnel!, message.DesktopInvitation);
                         }
                         else if (message.Type == "device-removed" && !string.IsNullOrWhiteSpace(message.DeviceId))
                         {
@@ -1245,7 +1342,7 @@ public sealed class RelayHostLink : IAsyncDisposable
             PublicKey = Convert.ToBase64String(_identity.PublicKey.Bytes),
             Name = _name(),
             Signature = Convert.ToBase64String(_identity.Sign(RelaySockets.RegistrationHash(nonce))),
-            Features = Features?.Invoke() is { Count: > 0 } features ? [.. features] : null,
+            Features = AdvertisedFeatures(),
             Platform = RelayClientInfo.Platform,
             AppVersion = RelayClientInfo.AppVersion,
         };
@@ -1262,7 +1359,7 @@ public sealed class RelayHostLink : IAsyncDisposable
     }
 
     // A device waits in the tunnel: this host comes to its other end and serves it like any device that connects.
-    private async Task MeetAsync(string tunnel)
+    private async Task MeetAsync(string tunnel, string? invitation)
     {
         try
         {
@@ -1270,6 +1367,7 @@ public sealed class RelayHostLink : IAsyncDisposable
             limit.CancelAfter(TimeSpan.FromSeconds(15));
             if (await _endpoint(false, limit.Token).ConfigureAwait(false) is not { } relay) return;
             var transport = await JoinHostTunnelAsync(relay, tunnel, limit.Token).ConfigureAwait(false);
+            if (invitation is not null) transport = new CloudDesktopTransport(transport, DesktopIngress, invitation);
             _serving[transport] = true;
             try
             {
@@ -1308,7 +1406,8 @@ public sealed class RelayHostLink : IAsyncDisposable
         IMessageTransport? transport = null;
         if (RelaySockets.IsQuicAvailable)
         {
-            var info = ServerInfo ?? await RelayCapabilitiesCache.GetAsync(relay.Url, cancellationToken).ConfigureAwait(false);
+            // A standing host socket can outlive a listener change. Reuse the per-origin TTL, not a stale registration snapshot.
+            var info = await RelayCapabilitiesCache.GetAsync(relay.Url, cancellationToken).ConfigureAwait(false);
             if (info?.TryGetQuicUri() is { } quicUri)
             {
                 transport = await RelaySockets.TryConnectQuicTunnelAsync(quicUri, tunnel, "host", relay.Token, cancellationToken).ConfigureAwait(false);

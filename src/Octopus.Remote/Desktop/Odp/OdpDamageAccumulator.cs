@@ -24,6 +24,24 @@ public sealed class OdpDamageAccumulator
     public void Add(int x, int y, int width, int height)
     {
         if (IsFullFrame || width <= 0 || height <= 0) return;
+        // Animation and scrolling repeatedly damage the same strip while ACKs are pending. Merge consecutive
+        // overlapping regions only when the bounding box is cheaper than walking both rectangles separately.
+        if (_count > 0)
+        {
+            ref var last = ref _rects[_count - 1];
+            var left = Math.Min(last.X, x);
+            var top = Math.Min(last.Y, y);
+            var right = Math.Max(last.X + last.W, x + width);
+            var bottom = Math.Max(last.Y + last.H, y + height);
+            var w = right - left;
+            var h = bottom - top;
+            if (w <= last.W + width && h <= last.H + height && (long)w * h <= ((long)last.W * last.H) + ((long)width * height))
+            {
+                last = (left, top, w, h);
+                return;
+            }
+        }
+
         if (_count == MaxRects)
         {
             _rects[0] = Union(_rects.AsSpan());

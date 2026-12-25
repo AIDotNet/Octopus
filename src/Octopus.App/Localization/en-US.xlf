@@ -3919,5 +3919,32 @@
     <unit id="FleetZoneBatchRunCmdBtn"><segment><source>Run on {0} SSH host(s)</source></segment></unit>
     <unit id="FleetZoneBatchCommandSent"><segment><source>Running command on {0} SSH host(s) in "{1}"</source></segment></unit>
     <unit id="FleetZoneBatchNoSsh"><segment><source>No idle online SSH hosts in this zone.</source></segment></unit>
+    <unit id="TakeoverHeading"><segment><source>Agent takeover</source></segment></unit>
+    <unit id="TakeoverHint"><segment><source>Changes the agent’s own settings, including for launches outside Octopus. Keep Octopus running in the tray.</source></segment></unit>
+    <unit id="TakeoverEnable"><segment><source>Take over</source></segment></unit>
+    <unit id="TakeoverRestore"><segment><source>Restore</source></segment></unit>
+    <unit id="TakeoverSwitch"><segment><source>Switch here</source></segment></unit>
+    <unit id="TakeoverRestoreAll"><segment><source>Restore all agents</source></segment></unit>
+    <unit id="TakeoverFollow"><segment><source>Follow default · {0} (managed)</source></segment></unit>
+    <unit id="TakeoverCurrent"><segment><source>Managed by {0} · {1}</source></segment></unit>
+    <unit id="TakeoverApplied"><segment><source>Agent configuration updated. Restart the agent to load its new defaults.</source></segment></unit>
+    <unit id="TakeoverRestored"><segment><source>Restored native configuration. Restart the agent to apply it.</source></segment></unit>
+    <unit id="TakeoverReconnect"><segment><source>This provider route has ended. Reconnect the session to load the current settings.</source></segment></unit>
+    <unit id="TakeoverDrift"><segment><source>Restored managed fields except those changed outside Octopus. Check the agent settings.</source></segment></unit>
+    <unit id="TakeoverConflict"><segment><source>Native settings changed outside Octopus. Restore them before switching.</source></segment></unit>
+    <unit id="TakeoverEndpointConflict"><segment><source>The agent’s API address changed. Octopus kept the encrypted backup without restoring credentials. Revert the address change and try again.</source></segment></unit>
+    <unit id="ProviderSandboxUnavailable"><segment><source>Sandboxed agents cannot reach the local provider gateway. Start the agent outside the sandbox.</source></segment></unit>
+    <unit id="TakeoverNoModel"><segment><source>Enable a compatible model before taking over this agent.</source></segment></unit>
+    <unit id="TakeoverMissingKey"><segment><source>Save the provider API key first.</source></segment></unit>
+    <unit id="TakeoverUnavailable"><segment><source>Check the local gateway port, keychain and native configuration permissions. No direct connection was attempted.</source></segment></unit>
+    <unit id="TakeoverUnsupported"><segment><source>This agent version or protocol cannot be managed. Check the agent configuration or upgrade it.</source></segment></unit>
+    <unit id="TakeoverRemoveBlocked"><segment><source>Restore this provider’s agents before deleting it.</source></segment></unit>
+    <unit id="TakeoverQuitTitle"><segment><source>Quit and stop the model gateway?</source></segment></unit>
+    <unit id="TakeoverQuitMessage"><segment><source>Managed agents ({0}) will be unable to make model requests until Octopus starts again. You can keep Octopus running in the tray or restore their original settings.</source></segment></unit>
+    <unit id="TakeoverStay"><segment><source>Keep running in tray</source></segment></unit>
+    <unit id="TakeoverRestoreQuit"><segment><source>Restore agents and quit</source></segment></unit>
+    <unit id="TakeoverQuit"><segment><source>Quit anyway</source></segment></unit>
+    <unit id="TakeoverRetry"><segment><source>Retry</source></segment></unit>
+    <unit id="TakeoverTerminalOnly"><segment><source>This agent’s ACP mode does not use the managed provider. Start it in the terminal.</source></segment></unit>
   </file>
 </xliff>

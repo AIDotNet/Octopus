@@ -16,11 +16,14 @@ public sealed class ConversationSharedWithDesktopTests
         var page = fixture.Page;
 
         Assert.True(Phone.Until(() => page.StatusDetail == "电脑正在使用，结束后自动载入"), "the page says why: " + page.StatusDetail);
+        Assert.True(page.IsWaitingForComputer);
         Assert.False(page.HasError);
         Assert.True(page.ShowInitialLoading);
+        Assert.Null(fixture.Phone.Screen.Find("SlowRetryButton"));
 
         fixture.Workspace.UsedByDesktop = false;
         Assert.True(Phone.Until(() => page.IsLoaded && page.Entries.Count == 3, 10_000), "it opens without a tap");
+        Assert.False(page.IsWaitingForComputer);
         Assert.False(page.HasError);
     }
 

@@ -44,6 +44,7 @@ using Octopus.Plugins.Security;
 using Octopus.Plugins.Usage;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -94,6 +95,11 @@ internal static class AwAppRegistration
             new JsonProviderStore(sp.GetRequiredService<IAppPaths>(), JsonProviderStore.DefaultWriteDelay)));
         services.Replace(ServiceDescriptor.Singleton<ISandboxStore>(static sp =>
             new JsonSandboxStore(sp.GetRequiredService<IAppPaths>(), JsonSandboxStore.DefaultWriteDelay)));
+
+        services.Replace(ServiceDescriptor.Singleton(static sp => new AgentTakeoverService(
+            sp.GetRequiredService<IModelProviderService>(), sp.GetRequiredService<ProviderGateway>(),
+            sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<ILoginEnvironment>(),
+            sp.GetService<UserHome>()?.Path)));
 
         // Custom agent & skill discovery service (uses registered UserHome so tests stay isolated from real ~/).
         services.TryAddSingleton(static sp => new AgentCustomizationService(sp.GetService<UserHome>()?.Path));
@@ -272,17 +278,24 @@ internal static class AwAppRegistration
 
         // Wrap HeadlessSessionHost so collaboration MCP tools see already-open desktop AwAcpSessionController
         // tabs without spawning a duplicate headless ACP subprocess for the same ProjectItem, and wire
-        // HeadlessHostWorkspace.SessionHostResolver lazily so remote handoff never adds cold-startup cost (#470).
+        // HeadlessHostWorkspace.SessionHostResolver + DesktopConversationHostResolver lazily so remote devices
+        // share open desktop GUI conversations directly without adding cold-startup cost (#470).
+        services.AddSingleton<IDesktopConversationHost>(static sp => new AwDesktopConversationHost(
+            () => sp.GetService<AwWorkbenchRuntime>(),
+            sp.GetService<IProjectService>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher));
         services.Replace(ServiceDescriptor.Singleton<IHostWorkspaceRuntime>(static sp =>
         {
             var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
             workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
+            workspace.DesktopConversationHostResolver = () => sp.GetService<IDesktopConversationHost>();
             return workspace;
         }));
         services.Replace(ServiceDescriptor.Singleton<IRuntimeSessionHost>(static sp =>
         {
             var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
             workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
+            workspace.DesktopConversationHostResolver = () => sp.GetService<IDesktopConversationHost>();
             var headlessHost = new HeadlessSessionHost(
                 sp.GetRequiredService<HeadlessAcpManager>(),
                 sp.GetRequiredService<IAgentScanner>(),

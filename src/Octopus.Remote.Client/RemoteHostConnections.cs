@@ -97,21 +97,28 @@ public partial class RemoteHostConnections : IDisposable
     /// <summary>Optional controller-side reverse LLM API proxy handler attached automatically to every connected host.</summary>
     public RemoteLlmProxyHandler? LlmProxy { get; set; }
 
-    private async Task<IMessageTransport> DialAsync(Uri address, CancellationToken cancellationToken)
+    private Task<IMessageTransport> DialAsync(Uri address, CancellationToken cancellationToken) =>
+        DialAsync(address, false, cancellationToken);
+
+    private async Task<IMessageTransport> DialAsync(Uri address, bool desktop, CancellationToken cancellationToken)
     {
         if (address.Scheme != RelayScheme) return await Transports.ConnectAsync(address, cancellationToken).ConfigureAwait(false);
         if (_relay is null) throw new IOException("No relay is set up on this computer.");
         var relay = await _relay.GetAsync(false, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer is not signed in to a relay.");
         try
         {
-            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
+            return await ConnectAsync(relay).ConfigureAwait(false);
         }
         catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
         {
             // The token may only have run out a moment ago: once more with one made anew. Refused again, this computer is signed out.
             relay = await _relay.GetAsync(true, relay.Token, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer was signed out of the relay. Sign in again in the settings.", e);
-            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
+            return await ConnectAsync(relay).ConfigureAwait(false);
         }
+
+        Task<IMessageTransport> ConnectAsync(RelayEndpoint endpoint) => desktop
+            ? RelayDialer.ConnectDesktopAsync(endpoint, address.Host, cancellationToken)
+            : RelayDialer.ConnectAsync(endpoint, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken);
     }
 
     /// <summary>The address of a host through the relay this computer uses.</summary>
@@ -1105,6 +1112,21 @@ public partial class RemoteHostConnections : IDisposable
     private bool Adopt(string hostId, Link link, RemoteHostClient client, bool throughRelay = false, Uri? endpoint = null,
         RemoteHostClient? replacing = null, LanLink? lan = null)
     {
+        // Cloud hosts may identify themselves as desktops on the wire. Account pairing also identifies them.
+        if (throughRelay && !link.IsEphemeralTeam && client.TeamAuth is null
+            && (client.HostDescription.Kind == DeviceKind.Cloud || Hosts.Find(hostId)?.Via == PairedVia.Account))
+        {
+            client.DesktopDialer = async ct =>
+            {
+                var identity = await _identity().ConfigureAwait(false);
+                var address = RelayAddress(hostId);
+                var transport = await (Dial == DialAsync ? DialAsync(address, true, ct) : Dial(address, ct)).ConfigureAwait(false);
+                var lane = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(client.Host),
+                    _hello, cancellationToken: ct).ConfigureAwait(false);
+                return (lane, lane);
+            };
+        }
+
         long initialGeneration;
         var initialTcs = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)

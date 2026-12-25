@@ -86,7 +86,7 @@
                     }
                     @if (Vm.ShowInitialLoading)
                     {
-                        <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Conversation" RetryCommand="@Vm.ReloadCommand" StatusText="@Vm.LoadingHeadline" Name="LoadingView" />
+                        <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Conversation" RetryCommand="@(Vm.IsWaitingForComputer ? null : Vm.ReloadCommand)" StatusText="@Vm.LoadingHeadline" Name="LoadingView" />
                     }
                     @if (Vm.IsEmpty)
                     {

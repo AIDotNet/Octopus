@@ -21,9 +21,44 @@ public sealed partial class AwWorkbenchRuntime
 
     private static string NewTaskBranch(string agentId) => $"session/{agentId.ToLowerInvariant()}-{Guid.NewGuid().ToString("N")[..6]}";
 
-    private static string FirstLine(string text)
+    private static string? NormalizeModelId(string? modelId) =>
+        string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
+
+    private static List<AwAttachmentChip> ToFleetAttachmentChips(IReadOnlyList<string>? paths)
+    {
+        if (paths is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var chips = new List<AwAttachmentChip>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            var label = Path.GetFileName(path);
+            chips.Add(new AwAttachmentChip(
+                Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+                Label: string.IsNullOrWhiteSpace(label) ? path : label,
+                FullPath: path,
+                IsImage: IsImageAttachmentPath(path)));
+        }
+
+        return chips;
+    }
+
+    private static string FirstLine(string text, IReadOnlyList<string>? attachments = null)
     {
         var line = text.Trim().Split('\n', 2)[0].Trim();
+        if (line.Length == 0 && attachments is { Count: > 0 })
+        {
+            var first = Path.GetFileName(attachments[0]);
+            line = string.IsNullOrWhiteSpace(first) ? attachments[0] : first;
+        }
+
         return line.Length > 60 ? line[..60] + "…" : line;
     }
 
@@ -56,16 +91,22 @@ public sealed partial class AwWorkbenchRuntime
             }
         }
 
+        var modelId = NormalizeModelId(dispatch.ModelId);
         var item = new ProjectItem
         {
             Kind = ProjectItemKind.Agent,
             AgentId = dispatch.AgentId,
-            Title = FirstLine(dispatch.Text),
+            Title = FirstLine(dispatch.Text, dispatch.Attachments),
             Surface = AgentSurface.Gui,
             TabClosed = true,
             WorkspaceId = worktree?.Id,
             WorkingDirectory = worktree?.Path,
-            Launch = new AgentLaunchOptions { Permission = dispatch.Permission },
+            Launch = new AgentLaunchOptions
+            {
+                Permission = dispatch.Permission,
+                Model = modelId,
+                ModelPinned = modelId is not null,
+            },
         };
         await ChangeProjectsAsync(() =>
         {
@@ -76,9 +117,10 @@ public sealed partial class AwWorkbenchRuntime
         string? error = null;
         try
         {
+            await AwPastedImages.WhenPathsSavedAsync(dispatch.Attachments, cancellationToken).ConfigureAwait(false);
             var text = worktree is null ? dispatch.Text : dispatch.Text + HeadlessCollabHandler.DescribeWorktree(worktree);
             var isTaken = sessions.GetOrCreateConversationTarget(project, item) is { } target
-                && await target.DeliverPromptAsync(text, attachments: null, opId: null, dispatch.Permission, CancellationToken.None).ConfigureAwait(false);
+                && await target.DeliverPromptAsync(text, attachments: dispatch.Attachments, opId: null, dispatch.Permission, CancellationToken.None).ConfigureAwait(false);
             if (!isTaken) error = AppLangResources.Get(AppLangResourceKind.FleetDispatchNotStarted);
         }
         catch (Exception e) when (e is RemoteException or IOException or InvalidOperationException)
@@ -125,17 +167,33 @@ public sealed partial class AwWorkbenchRuntime
                     new CreateWorkspaceMessage { ProjectId = remoteId, BranchName = NewTaskBranch(dispatch.AgentId), IsDelegated = true }, cancellationToken).ConfigureAwait(false);
             }
 
+            var modelId = NormalizeModelId(dispatch.ModelId);
             item = await bridge.CreateItemAsync(
                 project,
                 dispatch.AgentId,
-                new AgentLaunchOptions { Permission = dispatch.Permission, Surface = AgentSurface.Gui },
+                new AgentLaunchOptions
+                {
+                    Permission = dispatch.Permission,
+                    Model = modelId,
+                    ModelPinned = modelId is not null,
+                    Surface = AgentSurface.Gui,
+                },
                 worktree?.Id,
-                FirstLine(dispatch.Text),
+                FirstLine(dispatch.Text, dispatch.Attachments),
                 activate: false,
                 cancellationToken).ConfigureAwait(false) ?? throw new IOException(AppLangResources.Get(AppLangResourceKind.FleetReasonOffline));
             await ChangeProjectsAsync(() => _settings.Update(s => s.Fleet.AddSentTask(item.Id))).ConfigureAwait(false);
+            List<string>? uploadedAttachments = null;
+            if (dispatch.Attachments is { Count: > 0 })
+            {
+                var endpoint = new Octopus.App.AgentGui.Live.AwRemoteConversationEndpoint(
+                    client, item.Id, static _ => Task.CompletedTask, static _ => Task.CompletedTask);
+                var uploaded = await endpoint.UploadAttachmentsAsync(ToFleetAttachmentChips(dispatch.Attachments), cancellationToken).ConfigureAwait(false);
+                if (uploaded.Count > 0) uploadedAttachments = uploaded;
+            }
+
             // Not cancellable: from here on the agent may already be at work.
-            await client.SendPromptAsync(item.Id, dispatch.Text, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            await client.SendPromptAsync(item.Id, dispatch.Text, uploadedAttachments, CancellationToken.None).ConfigureAwait(false);
             ActivityService?.ReportRemote(item.Id, ItemActivity.Working);
             return null;
         }

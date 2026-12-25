@@ -12,7 +12,10 @@ using Octopus.App.AgentGui.Live;
 using Octopus.App.AgentLauncher;
 using Octopus.App.Composition;
 using Octopus.App.Runtime;
+using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Platform;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Security;
@@ -23,6 +26,34 @@ namespace Octopus.App.Tests;
 
 public sealed class Issue450BackendSelectionTests
 {
+    [Fact]
+    public async Task Sandbox_launch_rejects_host_only_provider_routes_but_keeps_native_accounts_available()
+    {
+        using var env = new IsolatedBackendEnv();
+        try
+        {
+            await env.ConfigureHostAsync(new RecordingCodexTransportFactory(), TestContext.Current.CancellationToken);
+            var service = AwAppHost.Get<IItemLaunchService>();
+            var profile = new SandboxProfile { Id = "isolated", Name = "Docker", ProviderKind = SandboxProviderKind.Docker };
+            AwAppHost.Get<ISandboxStore>().Update(settings => settings.Profiles.Add(profile));
+            var project = new Project { Path = env.Root, Sandbox = new ProjectSandboxConfig { Enabled = true, ProfileId = profile.Id } };
+            var item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "codex",
+                Launch = new AgentLaunchOptions { BackendRef = AgentBackendRefs.Provider("hd2y-sub2api") },
+            };
+            Assert.Throws<SandboxProviderGatewayException>(() => service.PlanLaunch(project, item));
+            item.Launch = new AgentLaunchOptions { BackendRef = AgentBackendRefs.Account(AgentAccountRecord.DefaultId) };
+            using var native = service.PlanLaunch(project, item);
+            Assert.DoesNotContain(ProviderMaterializer.ProviderKeyEnvName, native.Spec.Environment.Keys);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
     [Fact]
     public async Task StartAsync_enforces_configured_initial_model_and_effort_and_updates_effort_header()
     {
@@ -138,7 +169,7 @@ public sealed class Issue450BackendSelectionTests
 
             var firstStart = transportFactory.StartRequests[0];
             Assert.NotNull(firstStart.AccountEnvironment);
-            Assert.Equal("sk-hd2y-secret", firstStart.AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName]);
+            Assert.StartsWith("oct-local-", firstStart.AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName], StringComparison.Ordinal);
             Assert.Contains("hd2y-sub2api", firstStart.AccountEnvironment["CODEX_HOME"], StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("cowork", firstStart.AccountEnvironment["CODEX_HOME"], StringComparison.OrdinalIgnoreCase);
 
@@ -150,6 +181,73 @@ public sealed class Issue450BackendSelectionTests
             Assert.Equal("gpt-5.6-sol", state.Composer.SelectedModelId);
             Assert.Equal("5.6 Sol", state.Composer.EnginePicker.PreviewEffortModelLabel);
             Assert.Equal(tabId, pane.Id);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Following_tabs_and_forks_track_switches_and_reconnect_to_defaults_while_an_explicit_same_provider_stays_pinned()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedBackendEnv();
+        var factory = new RecordingCodexTransportFactory();
+        try
+        {
+            await env.ConfigureHostAsync(factory, ct);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            var projectDir = Directory.CreateDirectory(Path.Combine(env.Root, "repo"));
+            await runtime.AddProjectAsync(projectDir.FullName, "Repo", activate: true, ct);
+            var service = AwAppHost.Get<AgentTakeoverService>();
+            var providers = AwAppHost.Get<IModelProviderService>();
+            await providers.SaveAsync(new ModelProviderRecord
+            {
+                Id = "next",
+                Name = "Next",
+                BaseUrl = "http://127.0.0.1:50102/v1",
+                Protocol = ProviderProtocol.OpenAIResponses,
+                Models = [new ManagedModelSpec { Id = "gpt-5.4-mini" }],
+            }, cancellationToken: ct);
+            const string first = "provider:hd2y-sub2api";
+            Assert.Equal(TakeoverResult.Applied, await service.ApplyAsync("codex", "hd2y-sub2api", cancellationToken: ct));
+            var tab = runtime.OpenAgentTab("codex");
+            Assert.NotNull(tab);
+            var following = runtime.FindAgentSession(tab.Id);
+            Assert.NotNull(following);
+            await WaitUntilAsync(() => following.LaunchedBackendRef == first, ct);
+            var project = runtime.Projects.Single(p => p.Items.Any(item => item.Id == tab.Id));
+            var source = project.Items.Single(item => item.Id == tab.Id);
+            var fork = runtime.ForkAgentSession(project, source, following.State);
+            Assert.NotNull(fork);
+            var forked = runtime.FindAgentSession(fork.Id);
+            Assert.NotNull(forked);
+            var other = runtime.OpenAgentTab("codex");
+            Assert.NotNull(other);
+            var pinned = runtime.FindAgentSession(other.Id);
+            Assert.NotNull(pinned);
+            await WaitUntilAsync(() => forked.LaunchedBackendRef == first && pinned.LaunchedBackendRef == first, ct);
+            runtime.PreviewEngineInPicker(other.Id, "codex", first);
+            await runtime.SwitchAgentOnTabAsync(other.Id, "codex", "gpt-5.4-mini", ct);
+            await following.RefreshModelsAsync(ct);
+            Assert.True(following.FollowsTakeover);
+            Assert.True(forked.FollowsTakeover);
+            Assert.False(pinned.FollowsTakeover);
+            Assert.Equal(TakeoverResult.Applied, await service.ApplyAsync("codex", "next", cancellationToken: ct));
+            await WaitUntilAsync(() => following.State.Composer.RunningBackendRef == "provider:next", ct);
+            Assert.Equal("provider:next", forked.LaunchedBackendRef);
+            Assert.Equal(first, pinned.LaunchedBackendRef);
+            Assert.Equal(TakeoverResult.Restored, await service.RestoreAsync("codex", ct));
+            await WaitUntilAsync(() => following.LaunchedBackendRef is null, ct);
+            Assert.NotNull(forked.State.ErrorBanner);
+            Assert.Equal(first, pinned.State.Composer.RunningBackendRef);
+            await following.RefreshModelsAsync(ct);
+            Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIResponses), following.LaunchedBackendRef);
+            Assert.Equal("octopus-local-cowork-key", following.AccountEnvironment?[ProviderMaterializer.ProviderKeyEnvName]);
+            await pinned.RefreshModelsAsync(ct);
+            Assert.Equal(first, pinned.LaunchedBackendRef);
         }
         finally
         {
@@ -189,7 +287,7 @@ public sealed class Issue450BackendSelectionTests
             await runtime.SwitchAgentOnTabAsync(tabId, "codex", "gpt-5.6-sol", ct);
 
             Assert.Equal(2, transportFactory.StartRequests.Count);
-            Assert.Equal("sk-hd2y-secret", transportFactory.StartRequests[1].AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName]);
+            Assert.StartsWith("oct-local-", transportFactory.StartRequests[1].AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName], StringComparison.Ordinal);
             Assert.Equal(AgentBackendRefs.Provider("hd2y-sub2api"), state.Composer.RunningBackendRef);
             Assert.Equal("gpt-5.6-sol", state.Composer.SelectedModelId);
 
@@ -258,9 +356,9 @@ public sealed class Issue450BackendSelectionTests
 
             Assert.True(sent);
             Assert.Equal(2, transportFactory.StartRequests.Count);
-            Assert.Equal("sk-hd2y-secret", transportFactory.StartRequests[1].AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName]);
+            Assert.StartsWith("oct-local-", transportFactory.StartRequests[1].AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName], StringComparison.Ordinal);
             var promptRun = Assert.Single(transportFactory.PromptRuns);
-            Assert.Equal("sk-hd2y-secret", promptRun.ProviderKey);
+            Assert.Equal(transportFactory.StartRequests[1].AccountEnvironment![ProviderMaterializer.ProviderKeyEnvName], promptRun.ProviderKey);
             Assert.Equal("hi", promptRun.Prompt);
         }
         finally
@@ -315,6 +413,53 @@ public sealed class Issue450BackendSelectionTests
         Assert.NotNull(switched);
         Assert.Equal("codex", switched!.Value.EngineId);
         Assert.Equal("gpt-5.6-sol", switched.Value.ModelId);
+    }
+
+    [Fact]
+    public async Task LaunchPanel_offers_only_terminal_for_a_managed_Cline_but_keeps_ACP_for_native_logins()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        var store = new InMemoryProviderStore();
+        var secrets = new MemorySecretStore();
+        using var providers = new ModelProviderService(store, secrets);
+        using var gateway = new ProviderGateway(providers);
+        using var service = new AgentTakeoverService(providers, gateway, paths, secrets, new EmptyLogin(), paths.Home);
+        await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "local",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "http://127.0.0.1:11434/v1",
+            Models = [new ManagedModelSpec { Id = "local-model" }],
+        }, cancellationToken: ct);
+        Assert.Equal(TakeoverResult.Applied, await service.ApplyAsync("cline", "local", cancellationToken: ct));
+        using var session = AwTestApp.Fresh();
+        AwAgentLaunchSpec? launched = null;
+        var panel = new AwAgentLaunchPanel
+        {
+            SelectedAgentId = "cline",
+            AgentCatalog = new AgentCatalog(session.Paths),
+            SettingsStore = session.Settings,
+            ProviderStore = store,
+            ProviderService = providers,
+            Takeovers = service,
+            OnLaunchSpecRequested = spec => launched = spec,
+        };
+        using var mounted = session.MountNode(panel, new Size(460, 720));
+        Assert.False(panel.SupportsAcp);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-action", "launch-gui"));
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-action", "launch-terminal"));
+        panel.LaunchSurface(AgentSurface.Gui);
+        Assert.Equal(AgentSurface.Terminal, launched?.Surface);
+        Assert.Null(launched?.BackendRef);
+        Assert.Equal(TakeoverResult.Restored, await service.RestoreAsync("cline", ct));
+        Assert.True(panel.SupportsAcp);
+    }
+
+    private sealed class EmptyLogin : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
     }
 
     [Fact]
@@ -477,7 +622,6 @@ public sealed class Issue450BackendSelectionTests
             var providerService = new ModelProviderService(providerStore, secrets);
             var materializer = new ProviderMaterializer(Paths, Paths.Home);
             var cowork = new FakeCoWorkBridge();
-            var backendResolver = new AgentBackendResolver(providerService, materializer, cowork: cowork);
 
             await providerService.SaveAsync(new ModelProviderRecord
             {
@@ -518,7 +662,11 @@ public sealed class Issue450BackendSelectionTests
                 services.Replace(ServiceDescriptor.Singleton(providerService));
                 services.Replace(ServiceDescriptor.Singleton(materializer));
                 services.Replace(ServiceDescriptor.Singleton<ICoWorkProviderBridge>(cowork));
-                services.Replace(ServiceDescriptor.Singleton<IAgentBackendResolver>(backendResolver));
+                services.Replace(ServiceDescriptor.Singleton<IModelProviderService>(providerService));
+                services.Replace(ServiceDescriptor.Singleton<ILoginEnvironment>(new EmptyLogin()));
+                services.Replace(ServiceDescriptor.Singleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
+                    providerService, materializer, cowork: cowork, gateway: sp.GetRequiredService<ProviderGateway>(),
+                    takeovers: sp.GetRequiredService<AgentTakeoverService>())));
                 services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(transportFactory));
                 services.Replace(ServiceDescriptor.Singleton(new UserHome(Paths.Home)));
                 services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(Paths.Home)));

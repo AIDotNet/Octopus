@@ -1,353 +1,1330 @@
 @using global::System.Diagnostics
-@using global::System.Text
+@using global::AwAUI.Platform
+@using global::AwAUI.Svg
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Mcp
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
 @using global::Octopus.Core.Mcp
 @using global::Octopus.Storage
 
-<div class="octo-settings-page" data-slot="settings-mcp-page" data-lang="@LangVersion" data-rev="@Revision" data-server-count="@_servers.Count">
-    <!-- Header matching 08-05-settings-mcp.dark.png -->
-    <div class="octo-settings-page-header">
-        <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
-            <text class="octo-settings-title">@AwSettingsText.Bi("MCP 服务管理", "MCP Server Management")</text>
-            <text class="octo-settings-subtitle">
-                @AwSettingsText.Bi("统一注册 stdio / HTTP MCP 服务，测试连接与调试工具，并自动注入到已分配的 ACP 与终端智能体。", "Register stdio / HTTP MCP servers, test connections, and inject them into assigned ACP and terminal agents.")
-            </text>
+@{
+    var isZh = AwSettingsText.IsChinese;
+    var selected = ResolveSelectedRecord();
+    var effectiveMode = ResolveRightPaneMode(selected);
+    var effectiveDrill = IsDrilledIn || _records.Count == 0 || effectiveMode != "detail";
+    var workbenchClass = IsNarrowMode
+        ? (effectiveDrill ? "octo-mcp-workbench narrow drill" : "octo-mcp-workbench narrow")
+        : "octo-mcp-workbench";
+
+    var filtered = _records.Where(r => AwMcpWorkbenchLogic.MatchesFilter(r, SearchQuery, TransportFilter)).ToList();
+    var attentionGroup = filtered.Where(r => AwMcpWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), _probingServerIds.Contains(r.Id))).ToList();
+    var enabledGroup = filtered.Where(r => r.Enabled && !AwMcpWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), _probingServerIds.Contains(r.Id))).ToList();
+    var disabledGroup = filtered.Where(r => !r.Enabled).ToList();
+}
+
+<div class="@workbenchClass"
+     @ref="_workbenchRef"
+     data-slot="settings-mcp-page"
+     data-lang="@LangVersion"
+     data-rev="@Revision"
+     data-server-count="@_servers.Count"
+     data-selected-server="@(selected?.Id ?? "")"
+     data-pane-mode="@effectiveMode"
+     data-narrow="@IsNarrowMode">
+
+    <!-- Left Pane: Master Server List + Search + Built-in Collab Strip -->
+    <div class="octo-mcp-left" data-slot="mcp-left-pane">
+        <div class="octo-mcp-left-header">
+            <div class="octo-prov-left-title-row">
+                <text class="octo-prov-left-title">@AwSettingsText.Bi("MCP 服务", "MCP Servers")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "mcp-import", ["title"] = AwSettingsText.Bi("导入 JSON 或本机工具配置", "Import JSON or Local Tool Configs") })"
+                                OnClick="OnOpenImportView">
+                    <Icon Document="@ArcIcons.Download" Size="14px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                Disabled="@(!CanTestAnyServer)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "mcp-test-all", ["title"] = AwSettingsText.Bi("测试全部已启用服务", "Test All Enabled") })"
+                                OnClick="OnTestAllServers">
+                    <Icon Document="@ArcIcons.Zap" Size="14px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "mcp-add", ["title"] = AwSettingsText.Bi("添加 MCP 服务", "Add MCP Server") })"
+                                OnClick="OnOpenCatalogView">
+                    <Icon Document="@ArcIcons.Plus" Size="14px" />
+                </AwA.Arc.Button>
+            </div>
+
+            <AwA.Arc.SearchField Value="@SearchQuery"
+                                 ValueChanged="@(v => SearchQuery = v)"
+                                 Placeholder="@AwSettingsText.Bi("搜索已注册服务…", "Search servers…")"
+                                 Size="ControlSize.Small" />
+
+            @if (_records.Count > 0)
+            {
+                <div class="octo-mcp-filter-pills" data-slot="mcp-transport-filter">
+                    @foreach (var opt in TransportFilterOptions)
+                    {
+                        var capturedOpt = opt;
+                        var active = string.Equals(TransportFilter, capturedOpt.Key, StringComparison.OrdinalIgnoreCase);
+                        <div @key="@capturedOpt.Key"
+                             class="@(active ? "octo-mcp-pill active" : "octo-mcp-pill")"
+                             @onclick="@(() => TransportFilter = capturedOpt.Key)">
+                            <text>@capturedOpt.Label</text>
+                        </div>
+                    }
+                </div>
+            }
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnOpenNewForm">
-            <span>@AwSettingsText.Bi("新增 MCP 服务", "Add MCP Server")</span>
-        </AwA.Arc.Button>
-    </div>
 
-    <!-- Local MCP Security Notice Alert matching 08-05 -->
-    <AwA.Arc.Alert Tone="AlertTone.Warning"
-                   Title="@AwSettingsText.Bi("本地 MCP 安全提示", "Local MCP Security Notice")"
-                   Description="@AwSettingsText.Bi("stdio 类型的 MCP 服务会在本机启动可执行程序，等同于本地代码执行；请仅添加你信任的命令或远程端点。", "stdio MCP servers run local executables on your computer, equivalent to local code execution. Only add commands or endpoints you trust.")" />
+        <div class="octo-prov-list" data-slot="mcp-server-list">
+            @{
+                var groups = new (string Slot, string Title, List<McpServerRecord> Items)[]
+                {
+                    ("mcp-group-attention", AwSettingsText.Bi("需处理", "Needs Attention"), attentionGroup),
+                    ("mcp-group-enabled", AwSettingsText.Bi("已启用", "Enabled"), enabledGroup),
+                    ("mcp-group-disabled", AwSettingsText.Bi("已停用", "Disabled"), disabledGroup),
+                };
+            }
+            @foreach (var group in groups)
+            {
+                @if (group.Items.Count > 0)
+                {
+                    <text @key="@group.Slot" class="octo-prov-group-label" data-slot="@group.Slot">@group.Title</text>
+                    @foreach (var rec in group.Items)
+                    {
+                        var capturedId = rec.Id;
+                        var isSelected = effectiveMode == "detail" && string.Equals(capturedId, selected?.Id, StringComparison.Ordinal);
+                        var recProbe = GetProbe(capturedId);
+                        var isProbingRec = _probingServerIds.Contains(capturedId);
+                        var status = AwMcpWorkbenchLogic.ComputeStatus(rec, recProbe, isProbingRec);
+                        var statusToken = StatusToken(status);
+                        var connector = AwMcpWorkbenchLogic.ResolveConnectorApp(rec);
+                        var itemClass = isSelected
+                            ? (rec.Enabled ? "octo-prov-item selected" : "octo-prov-item selected disabled")
+                            : (rec.Enabled ? "octo-prov-item" : "octo-prov-item disabled");
+                        var transportTag = TransportShortLabel(rec.Transport);
+                        var isProjectScoped = string.Equals(McpScopes.Normalize(rec.Scope), McpScopes.Project, StringComparison.Ordinal);
 
-    <!-- Built-in Octopus Collab Bus Card matching 08-05 -->
-    <div class="octo-settings-card-muted">
-        <div class="octo-row-between">
-            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
-                <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("内置：Octopus 协作总线 (octopus-collab)", "Built-in: Octopus Collab Bus (octopus-collab)")</text>
-                <text class="octo-settings-subtitle">
-                    @AwSettingsText.Bi("允许不同智能体互相委派任务、读取进度与协商（工具：list_peers, delegate_task, send_message, reply_thread, read_session, await_events, cancel_task）。", "Lets agents delegate tasks, inspect progress, and negotiate across sessions (list_peers, delegate_task, send_message, reply_thread, read_session, await_events, cancel_task).")
+                        <div @key="@capturedId"
+                             class="@itemClass"
+                             data-slot="mcp-server-row"
+                             data-server-id="@capturedId"
+                             data-status="@statusToken"
+                             @onclick="@(() => SelectServer(capturedId, drillIn: true))">
+                            <div class="octo-prov-item-fade" style="flex-shrink: 0;">
+                                @if (connector is not null)
+                                {
+                                    <ConnectorIconView AppId="@connector.Id" Size="24" CornerRadius="6" IconPadding="4" FallbackText="@connector.BadgeText" />
+                                }
+                                else
+                                {
+                                    <div class="octo-mcp-icon-tile" style="width: 24px; height: 24px;">
+                                        <Icon Document="@ResolveServerIcon(rec)" Size="13px" />
+                                    </div>
+                                }
+                            </div>
+                            <div class="octo-prov-item-body">
+                                <div class="octo-row-inline" style="gap: 5px; min-width: 0;">
+                                    <text class="octo-prov-item-name octo-prov-item-fade">@rec.Name</text>
+                                    <span class="octo-mcp-tag">@transportTag</span>
+                                    @if (isProjectScoped)
+                                    {
+                                        <span class="octo-mcp-tag">@AwSettingsText.Bi("项目", "Proj")</span>
+                                    }
+                                </div>
+                                <div class="@($"octo-prov-stat {statusToken}")" data-slot="mcp-server-status" data-status="@statusToken">
+                                    <div class="octo-prov-stat-dot" />
+                                    <text>@StatusLabel(status, recProbe)</text>
+                                </div>
+                            </div>
+                            @if (recProbe is { Result.Status: McpServerStatus.Connected, Result.Tools.Count: > 0 })
+                            {
+                                <text class="octo-prov-item-count" title="@AwSettingsText.Bi("已发现工具数", "Discovered tools")">@recProbe.Result.Tools.Count</text>
+                            }
+                        </div>
+                    }
+                }
+            }
+
+            @if (filtered.Count == 0)
+            {
+                <div class="octo-col" style="align-items: center; gap: 8px; padding: 28px 12px; text-align: center;">
+                    <text class="octo-settings-row-desc">
+                        @(_records.Count > 0
+                            ? AwSettingsText.Bi("没有匹配的 MCP 服务", "No matching MCP servers")
+                            : AwSettingsText.Bi("尚未注册自定义 MCP 服务", "No custom MCP servers yet"))
+                    </text>
+                    @if (_records.Count == 0 && effectiveMode != "catalog")
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenCatalogView">
+                            <Icon Document="@ArcIcons.Plus" Size="12px" />
+                            <span>@AwSettingsText.Bi("浏览模板目录", "Browse Catalog")</span>
+                        </AwA.Arc.Button>
+                    }
+                    else if (_records.Count == 0)
+                    {
+                        <text class="octo-settings-row-desc" style="opacity: 0.78;">
+                            @AwSettingsText.Bi("从右侧选择模板、连接器或导入配置", "Pick a template, connector, or import on the right")
+                        </text>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { SearchQuery = ""; TransportFilter = "all"; })">
+                            <span>@AwSettingsText.Bi("清空筛选", "Clear Filters")</span>
+                        </AwA.Arc.Button>
+                    }
+                </div>
+            }
+        </div>
+
+        <!-- Bottom Built-in Strip: Octopus Collab Bus -->
+        <div class="@(effectiveMode == "collab" ? "octo-mcp-collab-strip selected" : "octo-mcp-collab-strip")"
+             data-slot="mcp-collab-strip"
+             @onclick="OnSelectCollabView">
+            <div class="octo-mcp-icon-tile accent" style="width: 26px; height: 26px;">
+                <Icon Document="@ArcIcons.Share2" Size="13px" />
+            </div>
+            <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                <div class="octo-row-inline" style="gap: 5px;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                        @AwSettingsText.Bi("内置协作总线", "Built-in Collab Bus")
+                    </text>
+                </div>
+                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    @AwSettingsText.Bi("octopus-collab · 7 工具", "octopus-collab · 7 tools")
                 </text>
             </div>
-            <AwA.Arc.Switch Checked="@CollabBusEnabled" CheckedChanged="OnCollabBusToggled" />
-        </div>
-    </div>
-
-    <!-- Quick-add built-in templates matching 08-05 -->
-    <div class="octo-col" style="gap: 6px;">
-        <text class="octo-settings-section-label">@AwSettingsText.Bi("一键添加常用模板", "Quick-Add Common Templates")</text>
-        <div class="octo-wrap-row">
-            @foreach (var tpl in McpTemplateCatalog.BuiltIn)
-            {
-                var captured = tpl;
-                <AwA.Arc.Button @key="@captured.Id"
-                                Variant="ButtonVariant.Secondary"
-                                Size="ControlSize.Small"
-                                OnClick="@(_ => OpenFromTemplate(captured))">
-                    @captured.Title
-                </AwA.Arc.Button>
-            }
-        </div>
-    </div>
-
-    <!-- Reuse Bots remote connectors matching 08-05 -->
-    <div class="octo-col" style="gap: 6px;">
-        <text class="octo-settings-section-label">@AwSettingsText.Bi("复用 Bots 远程连接器目录", "Reuse Bots Remote Connectors")</text>
-        <div class="octo-wrap-row">
-            @foreach (var conn in ConnectorTemplates)
-            {
-                var captured = conn;
-                <AwA.Arc.Button @key="@captured.Id"
-                                Variant="ButtonVariant.Ghost"
-                                Size="ControlSize.Small"
-                                OnClick="@(_ => OpenFromTemplate(captured))">
-                    @captured.Title
-                </AwA.Arc.Button>
-            }
-        </div>
-    </div>
-
-    @if (!string.IsNullOrWhiteSpace(ValidationError))
-    {
-        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
-    }
-
-    <!-- Add / Edit Form -->
-    @if (IsAdding)
-    {
-        <div class="octo-settings-card-muted" style="border-color: var(--arc-accent);" data-slot="mcp-editor-card">
-            <div class="octo-row-inline">
-                <div style="flex: 1; min-width: 0;">
-                    <AwA.Arc.Input Value="@NewName" ValueChanged="@(v => NewName = v)" Placeholder="e.g. company-docs" Size="ControlSize.Small" />
-                </div>
-                <div style="width: 180px;">
-                    <AwA.Arc.Select Value="@NewTransport" ValueChanged="@(v => NewTransport = v)" Options="@TransportOptions" Size="ControlSize.Small" />
-                </div>
+            <div @onclick="@(e => e.StopPropagation())">
+                <AwA.Arc.Switch Checked="@CollabBusEnabled" CheckedChanged="OnCollabBusToggled" />
             </div>
+        </div>
+    </div>
 
-            @if (NewTransport == McpTransportKinds.Stdio)
-            {
-                <div class="octo-row-inline">
-                    <div style="width: 180px;">
-                        <AwA.Arc.Input Value="@NewCommand" ValueChanged="@(v => NewCommand = v)" Placeholder="npx / uvx / node" Size="ControlSize.Small" />
-                    </div>
-                    <div style="flex: 1; min-width: 0;">
-                        <AwA.Arc.Input Value="@NewArgsText" ValueChanged="@(v => NewArgsText = v)" Placeholder="-y @@modelcontextprotocol/server-filesystem ." Size="ControlSize.Small" />
-                    </div>
-                </div>
-                <AwA.Arc.Textarea Value="@NewEnvText" ValueChanged="@(v => NewEnvText = v)" Rows="2" Placeholder="KEY=VALUE (one per line)" />
-            }
-            else
-            {
-                <AwA.Arc.Input Value="@NewEndpoint" ValueChanged="@(v => NewEndpoint = v)" Placeholder="https://mcp.example.com/mcp" Size="ControlSize.Small" />
-                <AwA.Arc.Textarea Value="@NewHeadersText" ValueChanged="@(v => NewHeadersText = v)" Rows="2" Placeholder="Authorization: Bearer ... (one per line)" />
-            }
-
-            <div class="octo-row-inline">
-                <div style="width: 160px;">
-                    <AwA.Arc.Select Value="@NewScope" ValueChanged="@(v => NewScope = v)" Options="@ScopeOptions" Size="ControlSize.Small" />
-                </div>
-                @if (NewScope == McpScopes.Project)
-                {
-                    <div style="flex: 1; min-width: 0;">
-                        <AwA.Arc.Input Value="@NewProjectPath" ValueChanged="@(v => NewProjectPath = v)" Placeholder="/path/to/project" Size="ControlSize.Small" />
-                    </div>
-                }
-                <div style="width: 180px;">
-                    <AwA.Arc.Select Value="@NewAssignMode" ValueChanged="@(v => NewAssignMode = v)" Options="@AssignModeOptions" Size="ControlSize.Small" />
-                </div>
-            </div>
-
-            @if (NewAssignMode == McpAssignModes.Selected)
-            {
-                <div class="octo-col" style="gap: 6px;" data-slot="mcp-agent-assignment-checklist">
-                    <div class="octo-row-between">
-                        <text class="octo-settings-section-label">
-                            @AwSettingsText.Bi($"选择注入目标智能体（已选 {_assignedAgentIds.Count}）", $"Assign to Specific Agents ({_assignedAgentIds.Count} selected)")
-                        </text>
-                        <div class="octo-row-inline" style="gap: 4px;">
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSelectAllAgents">
-                                @AwSettingsText.Bi("全选", "Select All")
+    <!-- Right Pane: Discover Catalog / Import / Built-in Collab / Selected Server Detail -->
+    <div class="octo-mcp-right" data-slot="mcp-right-pane">
+        @if (effectiveMode == "catalog")
+        {
+            <div class="octo-mcp-right-scroll" data-slot="@(_records.Count == 0 ? "mcp-empty-state" : "mcp-catalog-view")">
+                <div class="octo-mcp-catalog-body">
+                    <div class="octo-row-between" style="flex-wrap: wrap; gap: 10px;">
+                        <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 200px;">
+                            @if (IsNarrowMode && _records.Count > 0)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { RightPaneMode = "detail"; IsDrilledIn = false; })">
+                                    <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
+                                </AwA.Arc.Button>
+                            }
+                            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                                <text class="octo-settings-title">@AwSettingsText.Bi("添加与发现 MCP 服务", "Add & Discover MCP Servers")</text>
+                                <text class="octo-settings-subtitle">
+                                    @AwSettingsText.Bi("统一管理本地 stdio 与远程 HTTP/SSE 服务，自动注入到 ACP 图形界面及支持的终端智能体。", "Manage local stdio and remote HTTP/SSE MCP servers and inject them into ACP and supported CLI agents.")
+                                </text>
+                            </div>
+                        </div>
+                        @if (_records.Count > 0 && selected is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { RightPaneMode = "detail"; })">
+                                <span>@AwSettingsText.Bi("返回服务详情", "Back to Server")</span>
                             </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnClearAllAgents">
-                                @AwSettingsText.Bi("清空", "Clear")
-                            </AwA.Arc.Button>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(ValidationError))
+                    {
+                        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+                    {
+                        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+                    }
+
+                    <!-- Quick Action Cards: Custom / Paste JSON / Scan Local Tools -->
+                    <div class="octo-mcp-action-grid" data-slot="mcp-quick-actions">
+                        <div class="octo-mcp-action-card" data-action="mcp-create-custom" @onclick="OnCreateCustomServer">
+                            <div class="octo-mcp-icon-tile accent" style="width: 32px; height: 32px;">
+                                <Icon Document="@ArcIcons.Plus" Size="15px" />
+                            </div>
+                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("自定义 MCP 服务", "Custom MCP Server")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("手动配置 stdio 或 HTTP/SSE 服务", "Configure stdio or HTTP/SSE server")</text>
+                            </div>
+                        </div>
+
+                        <div class="octo-mcp-action-card" data-action="mcp-open-paste-json" @onclick="@(() => OpenImportMode("json"))">
+                            <div class="octo-mcp-icon-tile" style="width: 32px; height: 32px;">
+                                <Icon Document="@ArcIcons.Code" Size="15px" />
+                            </div>
+                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("粘贴 JSON 配置", "Paste JSON Config")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("兼容 Claude / Cursor / VS Code / OpenCode 格式", "Supports Claude, Cursor, VS Code & OpenCode JSON")</text>
+                            </div>
+                        </div>
+
+                        <div class="octo-mcp-action-card" data-action="mcp-open-scan-tools" @onclick="@(() => OpenImportMode("scan"))">
+                            <div class="octo-mcp-icon-tile" style="width: 32px; height: 32px;">
+                                <Icon Document="@ArcIcons.Download" Size="15px" />
+                            </div>
+                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("从本机工具导入", "Import from Local Tools")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("自动扫描 Cursor、Claude、Codex、VS Code 等", "Auto-scan Cursor, Claude, Codex, VS Code & more")</text>
+                            </div>
                         </div>
                     </div>
-                    <div class="octo-settings-checklist" style="max-height: 160px; overflow-y: auto;">
-                        @foreach (var ag in AvailableAgentChoices)
+
+                    <!-- Section 1: Built-in Local stdio Templates -->
+                    <div class="octo-col" style="gap: 10px;" data-slot="mcp-local-templates">
+                        <div class="octo-row-between">
+                            <div class="octo-col" style="gap: 2px;">
+                                <text style="font-size: var(--arc-type-base); font-weight: 600;">@AwSettingsText.Bi("常用本地工具模板", "Popular Local MCP Templates")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("通过 npx / uvx 在本机按需运行，一键添加到你的服务列表。", "Run locally on demand via npx / uvx — add with one click.")</text>
+                            </div>
+                        </div>
+
+                        <div class="octo-mcp-card-grid">
+                            @foreach (var tpl in McpTemplateCatalog.BuiltIn)
+                            {
+                                var capturedTpl = tpl;
+                                var added = IsTemplateAlreadyAdded(capturedTpl.Id, capturedTpl.Name);
+                                var runtimeLabel = string.IsNullOrWhiteSpace(capturedTpl.Command) ? "stdio" : capturedTpl.Command;
+                                <div @key="@capturedTpl.Id" class="octo-mcp-catalog-card" data-slot="mcp-template-card" data-template-id="@capturedTpl.Id">
+                                    <div class="octo-mcp-icon-tile" style="width: 32px; height: 32px;">
+                                        <Icon Document="@ResolveTemplateIcon(capturedTpl.Id)" Size="16px" />
+                                    </div>
+                                    <div class="octo-mcp-catalog-card-info">
+                                        <div class="octo-row-inline" style="gap: 6px;">
+                                            <text style="font-size: var(--arc-type-sm); font-weight: 600;">@capturedTpl.Title</text>
+                                            <span class="octo-mcp-tag">@runtimeLabel</span>
+                                        </div>
+                                        <text class="octo-settings-row-desc">@AwMcpWorkbenchLogic.TemplateDescription(capturedTpl.Id, isZh, capturedTpl.Description)</text>
+                                    </div>
+                                    <AwA.Arc.Button Variant="@(added ? ButtonVariant.Ghost : ButtonVariant.Secondary)"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => AddFromBuiltInTemplate(capturedTpl))">
+                                        @if (added)
+                                        {
+                                            <Icon Document="@ArcIcons.Check" Size="12px" />
+                                            <span>@AwSettingsText.Bi("已添加", "Added")</span>
+                                        }
+                                        else
+                                        {
+                                            <span>@AwSettingsText.Bi("添加", "Add")</span>
+                                        }
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Section 2: Remote MCP Connectors Catalog (with real Brand Icons + Category Filter + Search) -->
+                    @{
+                        var filteredConnectors = GetFilteredConnectors(isZh);
+                    }
+                    <div class="octo-col" style="gap: 10px;" data-slot="mcp-remote-connectors">
+                        <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+                            <div class="octo-col" style="gap: 2px;">
+                                <text style="font-size: var(--arc-type-base); font-weight: 600;">@AwSettingsText.Bi("官方远程 MCP 连接器", "Official Remote MCP Connectors")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("直连云端官方 MCP 端点，免本地依赖，添加后可配置 Token 或变量。", "Connect directly to official cloud MCP endpoints with zero local runtime setup.")</text>
+                            </div>
+                            <div style="width: 220px;">
+                                <AwA.Arc.SearchField Value="@CatalogSearchQuery"
+                                                     ValueChanged="@(v => CatalogSearchQuery = v)"
+                                                     Placeholder="@AwSettingsText.Bi("搜索连接器…", "Search connectors…")"
+                                                     Size="ControlSize.Small" />
+                            </div>
+                        </div>
+
+                        <div class="octo-mcp-filter-pills" data-slot="mcp-connector-categories">
+                            @foreach (var cat in AvailableConnectorCategories)
+                            {
+                                var capturedCat = cat;
+                                var active = string.Equals(CatalogCategoryId, capturedCat.Id, StringComparison.OrdinalIgnoreCase);
+                                <div @key="@capturedCat.Id"
+                                     class="@(active ? "octo-mcp-pill active" : "octo-mcp-pill")"
+                                     @onclick="@(() => CatalogCategoryId = capturedCat.Id)">
+                                    <text>@(isZh ? capturedCat.NameZh : capturedCat.NameEn)</text>
+                                </div>
+                            }
+                        </div>
+
+                        @if (filteredConnectors.Count == 0)
                         {
-                            var capturedAg = ag;
-                            var isChecked = _assignedAgentIds.Contains(capturedAg.Id);
-                            <div @key="@capturedAg.Id" style="padding: 2px 4px;">
-                                <AwA.Arc.Checkbox Checked="@isChecked"
-                                                  CheckedChanged="@(v => ToggleAssignedAgent(capturedAg.Id, v))"
-                                                  Label="@($"{capturedAg.Name} ({capturedAg.Id})")" />
+                            <div class="octo-settings-empty" style="padding: 18px;">
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("没有找到匹配的远程连接器", "No matching remote connectors")</text>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="octo-mcp-card-grid">
+                                @foreach (var app in filteredConnectors)
+                                {
+                                    var capturedApp = app;
+                                    var added = IsConnectorAlreadyAdded(capturedApp);
+                                    var authLabel = AwMcpWorkbenchLogic.AuthModeLabel(capturedApp.AuthMode, isZh);
+                                    var authBadgeVariant = string.Equals(capturedApp.AuthMode, "none", StringComparison.OrdinalIgnoreCase)
+                                        ? BadgeVariant.Success
+                                        : BadgeVariant.Outline;
+                                    <div @key="@capturedApp.Id" class="octo-mcp-catalog-card" data-slot="mcp-connector-card" data-connector-id="@capturedApp.Id">
+                                        <ConnectorIconView AppId="@capturedApp.Id" Size="32" CornerRadius="8" IconPadding="5" FallbackText="@capturedApp.BadgeText" />
+                                        <div class="octo-mcp-catalog-card-info">
+                                            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">@capturedApp.DisplayName(isZh)</text>
+                                                <AwA.Arc.Badge Variant="@authBadgeVariant">@authLabel</AwA.Arc.Badge>
+                                            </div>
+                                            <text class="octo-settings-row-desc">@(isZh ? capturedApp.DescriptionZh : capturedApp.DescriptionEn)</text>
+                                        </div>
+                                        <AwA.Arc.Button Variant="@(added ? ButtonVariant.Ghost : ButtonVariant.Secondary)"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => AddFromConnector(capturedApp))">
+                                            @if (added)
+                                            {
+                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                <span>@AwSettingsText.Bi("已添加", "Added")</span>
+                                            }
+                                            else
+                                            {
+                                                <span>@AwSettingsText.Bi("添加", "Add")</span>
+                                            }
+                                        </AwA.Arc.Button>
+                                    </div>
+                                }
                             </div>
                         }
                     </div>
                 </div>
-            }
-
-            <div class="octo-row-between">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowJsonPreview = !ShowJsonPreview)">
-                    <Icon Document="@ArcIcons.Code" Size="12px" />
-                    <span>@AwSettingsText.Bi("JSON 预览", "JSON Preview")</span>
-                </AwA.Arc.Button>
-                <div class="octo-row-inline">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseForm())">
-                        @AppLangResources.Get(AppLangResourceKind.Cancel)
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveForm">
-                        @AppLangResources.Get(AppLangResourceKind.Save)
-                    </AwA.Arc.Button>
-                </div>
             </div>
-
-            @if (ShowJsonPreview)
-            {
-                <div class="octo-settings-card" style="padding: 8px 10px;">
-                    <text class="octo-settings-mono" style="white-space: pre-wrap;">@BuildDraftJsonPreview()</text>
-                </div>
-            }
-        </div>
-    }
-
-    <!-- Registered Servers matching 08-05 -->
-    <div class="octo-col" style="gap: 8px;">
-        <text class="octo-settings-section-label">@AwSettingsText.Bi("已注册的 MCP 服务", "Registered MCP Servers")</text>
-        @if (_servers.Count == 0)
-        {
-            <text class="octo-settings-subtitle" data-slot="mcp-empty-state">
-                @AwSettingsText.Bi("尚未添加自定义 MCP 服务，可从上方模板一键添加或点击「新增 MCP 服务」。", "No custom MCP servers registered yet. Add one from a template above or click 'Add MCP Server'.")
-            </text>
         }
-        else
+        else if (effectiveMode == "import")
         {
-            @foreach (var item in _servers)
-            {
-                var captured = item;
-                var expanded = string.Equals(ExpandedServerId, captured.Id, StringComparison.Ordinal);
-                var isProbing = _probingServerIds.Contains(captured.Id);
-                _probeStates.TryGetValue(captured.Id, out var probe);
-                <div @key="@captured.Id" class="octo-settings-card-muted" data-slot="mcp-server-row" data-server-id="@captured.Id">
-                    <div class="octo-row-between">
-                        <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
-                            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
-                                <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.Name</text>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Transport</AwA.Arc.Badge>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.ScopeLabel</AwA.Arc.Badge>
-                                @if (!string.IsNullOrWhiteSpace(captured.AssignSummary))
-                                {
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.AssignSummary</AwA.Arc.Badge>
-                                }
-                                @if (probe is not null)
-                                {
-                                    <AwA.Arc.Badge Variant="@ProbeBadgeVariant(probe.Result.Status)">
-                                        @ProbeBadgeText(probe)
-                                    </AwA.Arc.Badge>
-                                }
-                            </div>
-                            <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Endpoint</text>
+            <div class="octo-mcp-right-scroll" data-slot="mcp-import-view">
+                <div class="octo-mcp-catalog-body" style="gap: 14px;">
+                    <div class="octo-row-between" style="flex-wrap: wrap; gap: 10px;">
+                        <div class="octo-row-inline" style="gap: 8px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCloseImportView">
+                                <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+                                <span>@AwSettingsText.Bi("返回", "Back")</span>
+                            </AwA.Arc.Button>
+                            <div class="octo-settings-vsep" />
+                            <text style="font-size: 15px; font-weight: 600;">@AwSettingsText.Bi("导入 MCP 服务", "Import MCP Servers")</text>
                         </div>
-                        <div class="octo-settings-row-control" style="gap: 6px;">
-                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                            Size="ControlSize.Small"
-                                            IsLoading="@isProbing"
-                                            Disabled="@isProbing"
-                                            OnClick="@(_ => OnTestConnection(captured.Id))">
-                                <Icon Document="@ArcIcons.Zap" Size="12px" />
-                                <span>@AwSettingsText.Bi("测试连接", "Test")</span>
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => EditServer(captured.Id))">
-                                @AwSettingsText.Bi("编辑", "Edit")
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpandServer(captured.Id))">
-                                <Icon Document="@ArcIcons.Code" Size="13px" />
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveServer(captured.Id))">
-                                <Icon Document="@ArcIcons.Trash2" Size="13px" />
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleServer(captured.Id, v))" />
-                        </div>
+                        <AwA.Arc.SegmentedControl Value="@ImportTab"
+                                                  ValueChanged="OnImportTabChanged"
+                                                  Options="@ImportTabOptions"
+                                                  Size="ControlSize.Small" />
                     </div>
 
-                    @if (probe is not null && !string.IsNullOrWhiteSpace(probe.Result.Message))
+                    @if (!string.IsNullOrWhiteSpace(ValidationError))
                     {
-                        <text class="octo-settings-row-desc">
-                            @(string.IsNullOrWhiteSpace(probe.Result.ServerName)
-                                ? probe.Result.Message
-                                : $"{probe.Result.ServerName} {probe.Result.ServerVersion} · {probe.Result.Message}")
-                        </text>
+                        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
                     }
 
-                    @if (expanded)
+                    @if (ImportTab == "scan")
                     {
-                        <div class="octo-col" style="gap: 10px; border-top: 1px solid var(--arc-border-subtle); padding-top: 10px;" data-slot="mcp-server-inspector">
-                            <!-- Live Tool Debugger -->
-                            <div class="octo-settings-card" style="gap: 8px; padding: 10px 12px;" data-slot="mcp-tool-debugger">
-                                <div class="octo-row-between">
-                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">
-                                        @AwSettingsText.Bi("工具调试器 (tools/call)", "Tool Debugger (tools/call)")
+                        <div class="octo-settings-card" style="gap: 10px;">
+                            <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+                                <div class="octo-col" style="gap: 2px;">
+                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("本机已安装的 AI 工具配置", "Detected Local AI Tool Configs")</text>
+                                    <text class="octo-settings-row-desc">
+                                        @AwSettingsText.Bi("只读扫描 Claude Desktop、Claude Code、Cursor、Windsurf、VS Code、Gemini CLI、OpenCode 与 Codex CLI。", "Read-only scan of Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Gemini CLI, OpenCode, and Codex CLI.")
                                     </text>
-                                    @if (probe is null || probe.Result.Tools.Count == 0)
+                                </div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RunLocalDiscovery())">
+                                    <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                                    <span>@AwSettingsText.Bi("重新扫描", "Rescan")</span>
+                                </AwA.Arc.Button>
+                            </div>
+
+                            @if (_discoveredServers.Count == 0)
+                            {
+                                <div class="octo-settings-empty" style="padding: 20px;">
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("未在本机常见工具目录中发现可导入的 MCP 配置，可切换到「粘贴 JSON」手动导入。", "No MCP servers found in common local tool configs. Switch to 'Paste JSON' to import a snippet.")</text>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="octo-col" style="gap: 6px;">
+                                    @for (var i = 0; i < _discoveredServers.Count; i++)
+                                    {
+                                        var idx = i;
+                                        var disc = _discoveredServers[idx];
+                                        var exists = IsNameAlreadyRegistered(disc.Record.Name);
+                                        var checkedState = _selectedDiscoveryIndices.Contains(idx);
+                                        var endpointSummary = AwMcpWorkbenchLogic.FormatEndpointSummary(disc.Record);
+                                        <div @key="@($"{disc.SourceId}:{disc.Record.Name}:{idx}")"
+                                             class="octo-settings-card-muted"
+                                             style="padding: 9px 11px; gap: 4px;">
+                                            <div class="octo-row-between" style="gap: 8px;">
+                                                <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0;">
+                                                    <AwA.Arc.Checkbox Checked="@checkedState"
+                                                                      CheckedChanged="@(v => ToggleDiscoverySelection(idx, v))"
+                                                                      Label="@disc.Record.Name" />
+                                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@disc.SourceLabel</AwA.Arc.Badge>
+                                                    <span class="octo-mcp-tag">@TransportShortLabel(disc.Record.Transport)</span>
+                                                    @if (exists)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwSettingsText.Bi("同名已存在", "Already exists")</AwA.Arc.Badge>
+                                                    }
+                                                </div>
+                                            </div>
+                                            <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-secondary); padding-left: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                @endpointSummary
+                                            </text>
+                                        </div>
+                                    }
+                                </div>
+
+                                <div class="octo-row-between" style="padding-top: 4px;">
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSelectAllNewDiscoveries">
+                                            <span>@AwSettingsText.Bi("全选新服务", "Select All New")</span>
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _selectedDiscoveryIndices.Clear(); Revision++; })">
+                                            <span>@AwSettingsText.Bi("清空选择", "Clear")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    Disabled="@(_selectedDiscoveryIndices.Count == 0)"
+                                                    Rest="@(new AttributeDictionary { ["data-action"] = "mcp-confirm-import-discovered" })"
+                                                    OnClick="OnConfirmImportDiscovered">
+                                        <span>@AwSettingsText.Bi($"导入所选 ({_selectedDiscoveryIndices.Count})", $"Import Selected ({_selectedDiscoveryIndices.Count})")</span>
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        var parsePreview = string.IsNullOrWhiteSpace(PasteJsonText)
+                            ? null
+                            : McpConfigImporter.ParseJson(PasteJsonText);
+
+                        <div class="octo-settings-card" style="gap: 10px;">
+                            <div class="octo-col" style="gap: 3px;">
+                                <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("粘贴任意标准 MCP JSON 片段", "Paste Any Standard MCP JSON Snippet")</text>
+                                <text class="octo-settings-row-desc">
+                                    @AwSettingsText.Bi("支持 { \"mcpServers\": { ... } }、VS Code { \"servers\": { ... } }、OpenCode { \"mcp\": { ... } } 或单个服务对象（允许注释和尾逗号）。", "Supports { \"mcpServers\": { ... } }, VS Code { \"servers\": ... }, OpenCode { \"mcp\": ... }, or a single server object.")
+                                </text>
+                            </div>
+
+                            <AwA.Arc.Textarea Value="@PasteJsonText"
+                                              ValueChanged="@(v => PasteJsonText = v)"
+                                              Rows="9"
+                                              Placeholder="@PasteJsonPlaceholder" />
+
+                            @if (parsePreview is not null)
+                            {
+                                @if (!string.IsNullOrWhiteSpace(parsePreview.Error))
+                                {
+                                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@parsePreview.Error" />
+                                }
+                                else
+                                {
+                                    @if (parsePreview.Warnings.Count > 0)
+                                    {
+                                        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@string.Join(" ", parsePreview.Warnings)" />
+                                    }
+
+                                    <div class="octo-col" style="gap: 6px;" data-slot="mcp-json-import-preview">
+                                        <text class="octo-settings-section-label">
+                                            @AwSettingsText.Bi($"已解析 {parsePreview.Servers.Count} 个 MCP 服务", $"Parsed {parsePreview.Servers.Count} MCP server(s)")
+                                        </text>
+                                        @foreach (var srv in parsePreview.Servers)
+                                        {
+                                            var exists = IsNameAlreadyRegistered(srv.Name);
+                                            <div @key="@srv.Id" class="octo-settings-card-muted" style="padding: 8px 10px; gap: 3px;">
+                                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@srv.Name</text>
+                                                    <span class="octo-mcp-tag">@TransportShortLabel(srv.Transport)</span>
+                                                    @if (srv.Env.Count > 0)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi($"{srv.Env.Count} 环境变量", $"{srv.Env.Count} env")</AwA.Arc.Badge>
+                                                    }
+                                                    @if (srv.Headers.Count > 0)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi($"{srv.Headers.Count} 请求头", $"{srv.Headers.Count} headers")</AwA.Arc.Badge>
+                                                    }
+                                                    @if (exists)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwSettingsText.Bi("将自动重命名避免冲突", "Will auto-rename")</AwA.Arc.Badge>
+                                                    }
+                                                </div>
+                                                <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                    @AwMcpWorkbenchLogic.FormatEndpointSummary(srv)
+                                                </text>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            }
+
+                            <div class="octo-row-between">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => PasteJsonText = "")">
+                                    <span>@AwSettingsText.Bi("清空", "Clear")</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Small"
+                                                Disabled="@(parsePreview is null || !string.IsNullOrWhiteSpace(parsePreview.Error) || parsePreview.Servers.Count == 0)"
+                                                Rest="@(new AttributeDictionary { ["data-action"] = "mcp-confirm-import-json" })"
+                                                OnClick="OnConfirmImportJson">
+                                    <span>@AwSettingsText.Bi($"导入 {(parsePreview?.Servers.Count ?? 0)} 个服务", $"Import {(parsePreview?.Servers.Count ?? 0)} Server(s)")</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+        else if (effectiveMode == "collab")
+        {
+            <div class="octo-mcp-right-scroll" data-slot="mcp-collab-detail">
+                <div class="octo-mcp-catalog-body" style="gap: 16px;">
+                    <div class="octo-prov-detail-hd" style="padding-bottom: 4px;">
+                        @if (IsNarrowMode)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsDrilledIn = false)">
+                                <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
+                            </AwA.Arc.Button>
+                        }
+                        <div class="octo-mcp-icon-tile accent" style="width: 32px; height: 32px;">
+                            <Icon Document="@ArcIcons.Share2" Size="16px" />
+                        </div>
+                        <div class="octo-prov-detail-title-col">
+                            <div class="octo-row-inline" style="gap: 8px;">
+                                <text class="octo-prov-detail-title">@AwSettingsText.Bi("Octopus 协作总线", "Octopus Collab Bus")</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("内置", "Built-in")</AwA.Arc.Badge>
+                            </div>
+                            <text class="octo-settings-row-desc">octopus-collab</text>
+                        </div>
+                        <AwA.Arc.Switch Checked="@CollabBusEnabled" CheckedChanged="OnCollabBusToggled" />
+                    </div>
+
+                    <text class="octo-settings-subtitle">
+                        @AwSettingsText.Bi("允许同一工作台内的多个智能体会话互相发现、委派任务、读取进度与协商结果，无需任何外部配置。", "Lets multiple agent sessions in your workbench discover peers, delegate tasks, read progress, and coordinate across sessions with zero external setup.")
+                    </text>
+
+                    <div class="octo-settings-list-card">
+                        @foreach (var tool in BuiltInCollabTools)
+                        {
+                            <div @key="@tool.Name" class="octo-settings-row" style="min-height: 38px;">
+                                <div class="octo-settings-row-info">
+                                    <text class="octo-settings-mono" style="font-weight: 600; font-size: 12px;">@tool.Name</text>
+                                    <text class="octo-settings-row-desc">@(isZh ? tool.DescZh : tool.DescEn)</text>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+        else if (selected is not null)
+        {
+            var probe = GetProbe(selected.Id);
+            var isProbingSelected = _probingServerIds.Contains(selected.Id);
+            var status = AwMcpWorkbenchLogic.ComputeStatus(selected, probe, isProbingSelected);
+            var statusToken = StatusToken(status);
+            var connector = AwMcpWorkbenchLogic.ResolveConnectorApp(selected);
+            var toolCount = probe?.Result.Tools.Count ?? 0;
+
+            <div class="octo-agents-detail-pane" data-slot="mcp-server-detail" data-server-id="@selected.Id">
+                <!-- Detail Header -->
+                <div class="octo-agents-detail-header">
+                    @if (IsNarrowMode)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-back" })"
+                                        OnClick="@(_ => IsDrilledIn = false)">
+                            <Icon Document="@ArcIcons.ArrowLeft" Size="15px" />
+                        </AwA.Arc.Button>
+                    }
+                    @if (connector is not null)
+                    {
+                        <ConnectorIconView AppId="@connector.Id" Size="30" CornerRadius="8" IconPadding="5" FallbackText="@connector.BadgeText" />
+                    }
+                    else
+                    {
+                        <div class="octo-mcp-icon-tile" style="width: 30px; height: 30px;">
+                            <Icon Document="@ResolveServerIcon(selected)" Size="16px" />
+                        </div>
+                    }
+                    <div class="octo-prov-detail-title-col">
+                        <text class="octo-prov-detail-title">@selected.Name</text>
+                        <div class="@($"octo-prov-stat {statusToken}")" data-slot="mcp-detail-status" data-status="@statusToken">
+                            <div class="octo-prov-stat-dot" />
+                            <text>@DetailStatusLine(status, probe)</text>
+                        </div>
+                    </div>
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@isProbingSelected"
+                                        Disabled="@(isProbingSelected || !selected.Enabled)"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-test-selected" })"
+                                        OnClick="@(_ => OnTestConnection(selected.Id))">
+                            <Icon Document="@ArcIcons.Zap" Size="12px" />
+                            <span>@AwSettingsText.Bi("测试连接", "Test")</span>
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-copy-json", ["title"] = AwSettingsText.Bi("复制标准 mcpServers JSON", "Copy Standard mcpServers JSON") })"
+                                        OnClick="@(_ => OnCopyServerJson(selected))">
+                            <Icon Document="@ArcIcons.Copy" Size="14px" />
+                        </AwA.Arc.Button>
+                        @if (string.Equals(ConfirmDeleteId, selected.Id, StringComparison.Ordinal))
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "mcp-confirm-delete" })"
+                                            OnClick="@(_ => RemoveServer(selected.Id))">
+                                <span>@AwSettingsText.Bi("确认删除", "Confirm Delete")</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => ConfirmDeleteId = "")">
+                                <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+                            </AwA.Arc.Button>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "mcp-delete", ["title"] = AwSettingsText.Bi("删除", "Delete") })"
+                                            OnClick="@(_ => ConfirmDeleteId = selected.Id)">
+                                <Icon Document="@ArcIcons.Trash2" Size="14px" />
+                            </AwA.Arc.Button>
+                        }
+                        <AwA.Arc.Switch Checked="@selected.Enabled" CheckedChanged="@(v => ToggleServer(selected.Id, v))" />
+                    </div>
+                </div>
+
+                <!-- Detail Sub-Tabs -->
+                <div class="octo-agents-detail-tabs" data-slot="mcp-detail-tabs">
+                    <div class="@(DetailTab == "config" ? "octo-agents-detail-tab active" : "octo-agents-detail-tab")"
+                         data-tab="config"
+                         @onclick="@(() => SwitchDetailTab("config", selected))">
+                        <text>@AwSettingsText.Bi("配置", "Configuration")</text>
+                    </div>
+                    <div class="@(DetailTab == "tools" ? "octo-agents-detail-tab active" : "octo-agents-detail-tab")"
+                         data-tab="tools"
+                         @onclick="@(() => SwitchDetailTab("tools", selected))">
+                        <text>@(toolCount > 0 ? AwSettingsText.Bi($"工具调试 ({toolCount})", $"Tools ({toolCount})") : AwSettingsText.Bi("工具调试", "Tools & Debug"))</text>
+                    </div>
+                    <div class="@(DetailTab == "json" ? "octo-agents-detail-tab active" : "octo-agents-detail-tab")"
+                         data-tab="json"
+                         @onclick="@(() => SwitchDetailTab("json", selected))">
+                        <text>JSON</text>
+                    </div>
+                </div>
+
+                <!-- Detail Tab Body -->
+                <div class="octo-mcp-right-scroll">
+                    <div class="octo-mcp-detail-body">
+                        @if (status == McpHealthStatus.NeedsConfig)
+                        {
+                            <div style="margin-bottom: 10px;" data-slot="mcp-needs-config-alert">
+                                <AwA.Arc.Alert Tone="AlertTone.Warning"
+                                               Title="@(connector?.UrlVariable is { } uv
+                                                   ? AwSettingsText.Bi($"还差一步：请填写下方的「{uv.LabelZh}」后再测试连接。", $"One step left: fill in \"{uv.LabelEn}\" below before testing.")
+                                                   : AwSettingsText.Bi("请补充命令或端点地址以完成配置。", "Fill in the command or endpoint URL to finish setup."))" />
+                            </div>
+                        }
+                        else if (status == McpHealthStatus.Failed && !string.IsNullOrWhiteSpace(probe?.Result.Message))
+                        {
+                            <div style="margin-bottom: 10px;" data-slot="mcp-probe-error-alert">
+                                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@probe!.Result.Message" />
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(ValidationError))
+                        {
+                            <div style="margin-bottom: 10px;">
+                                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(StatusBanner))
+                        {
+                            <div style="margin-bottom: 10px;">
+                                <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+                            </div>
+                        }
+
+                        @if (DetailTab == "config")
+                        {
+                            <!-- Section 1: Connection & Auth -->
+                            <div class="octo-prov-section" style="border-top-width: 0; padding-top: 2px;" data-slot="mcp-section-connection">
+                                <div class="octo-prov-section-hd">
+                                    <text class="octo-prov-section-title">@AwSettingsText.Bi("连接配置", "Connection")</text>
+                                    <div style="flex: 1;" />
+                                    @if (connector is not null && !string.IsNullOrWhiteSpace(connector.TokenUrl))
                                     {
                                         <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                                         Size="ControlSize.Small"
-                                                        IsLoading="@isProbing"
-                                                        Disabled="@isProbing"
-                                                        OnClick="@(_ => OnTestConnection(captured.Id))">
-                                            @AwSettingsText.Bi("探测工具列表", "Discover Tools")
+                                                        OnClick="@(_ => OpenUrl(connector.TokenUrl!))">
+                                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                                            <span>@AwSettingsText.Bi("获取密钥 / Token", "Get Key / Token")</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                    @if (IsEditDirty)
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => LoadRecordIntoDraft(selected))">
+                                            <span>@AwSettingsText.Bi("还原", "Revert")</span>
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-save-config" })"
+                                                        OnClick="@(_ => CommitDraftEdits(selected.Id))">
+                                            <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
                                         </AwA.Arc.Button>
                                     }
                                 </div>
 
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("服务名称", "Server Name")</text>
+                                    <div class="octo-prov-field-control">
+                                        <div class="octo-prov-field-grow">
+                                            <AwA.Arc.Input Value="@EditName"
+                                                           ValueChanged="OnEditNameChanged"
+                                                           Placeholder="e.g. company-docs"
+                                                           Size="ControlSize.Small" />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("备注说明", "Description")</text>
+                                    <div class="octo-prov-field-control">
+                                        <div class="octo-prov-field-grow">
+                                            <AwA.Arc.Input Value="@EditDescription"
+                                                           ValueChanged="OnEditDescriptionChanged"
+                                                           Placeholder="@AwSettingsText.Bi("可选：说明用途方便辨认", "Optional short description")"
+                                                           Size="ControlSize.Small" />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("传输方式", "Transport")</text>
+                                    <div class="octo-prov-field-control">
+                                        <AwA.Arc.SegmentedControl Value="@EditTransport"
+                                                                  ValueChanged="OnEditTransportChanged"
+                                                                  Options="@TransportSegmentOptions"
+                                                                  Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+
+                                @if (EditTransport == McpTransportKinds.Stdio)
+                                {
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">@AwSettingsText.Bi("启动命令", "Command")</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.Input Value="@EditCommand"
+                                                               ValueChanged="OnEditCommandChanged"
+                                                               Placeholder="npx / uvx / node / /path/to/binary"
+                                                               Size="ControlSize.Small" />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">@AwSettingsText.Bi("命令参数", "Arguments")</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.Input Value="@EditArgsText"
+                                                               ValueChanged="OnEditArgsChanged"
+                                                               Placeholder="-y @@modelcontextprotocol/server-filesystem ."
+                                                               Size="ControlSize.Small" />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="octo-mcp-security-note" style="margin-top: 4px;">
+                                        <Icon Document="@ArcIcons.Shield" Size="13px" />
+                                        <text>@AwSettingsText.Bi("stdio 服务会在本机启动可执行程序（等同本地代码执行），请仅使用你信任的命令或包。", "stdio servers run local executables on this computer; only configure commands and packages you trust.")</text>
+                                    </div>
+                                }
+                                else
+                                {
+                                    @if (connector?.UrlVariable is { } urlVar)
+                                    {
+                                        <div class="octo-prov-field-row">
+                                            <text class="octo-prov-field-label">@(isZh ? urlVar.LabelZh : urlVar.LabelEn)</text>
+                                            <div class="octo-prov-field-control">
+                                                <div class="octo-prov-field-grow">
+                                                    @if (urlVar.Choices is { Count: > 0 })
+                                                    {
+                                                        var varOptions = urlVar.Choices.Select(static c => new SelectOption(c, c)).ToList();
+                                                        <AwA.Arc.Select Value="@EditUrlVariable"
+                                                                        ValueChanged="@(v => OnEditUrlVariableChanged(connector, v))"
+                                                                        Options="@varOptions"
+                                                                        Size="ControlSize.Small" />
+                                                    }
+                                                    else if (string.Equals(connector.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase))
+                                                    {
+                                                        <AwA.Arc.PasswordField Value="@EditUrlVariable"
+                                                                               ValueChanged="@(v => OnEditUrlVariableChanged(connector, v))"
+                                                                               Placeholder="@urlVar.Placeholder"
+                                                                               Size="ControlSize.Small" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <AwA.Arc.Input Value="@EditUrlVariable"
+                                                                       ValueChanged="@(v => OnEditUrlVariableChanged(connector, v))"
+                                                                       Placeholder="@urlVar.Placeholder"
+                                                                       Size="ControlSize.Small" />
+                                                    }
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">@AwSettingsText.Bi("端点地址", "Endpoint URL")</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.Input Value="@EditEndpoint"
+                                                               ValueChanged="OnEditEndpointChanged"
+                                                               Placeholder="https://mcp.example.com/mcp"
+                                                               Size="ControlSize.Small" />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">Bearer Token</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.PasswordField Value="@EditBearerToken"
+                                                                       ValueChanged="OnEditBearerTokenChanged"
+                                                                       Placeholder="@AwSettingsText.Bi("可选：自动写入 Authorization: Bearer 请求头", "Optional: synced with Authorization: Bearer header")"
+                                                                       Size="ControlSize.Small" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+
+                            <!-- Section 2: Structured Env Vars or HTTP Headers -->
+                            <div class="octo-prov-section" data-slot="mcp-section-kv">
+                                <div class="octo-prov-section-hd">
+                                    <text class="octo-prov-section-title">
+                                        @(EditTransport == McpTransportKinds.Stdio
+                                            ? AwSettingsText.Bi("环境变量", "Environment Variables")
+                                            : AwSettingsText.Bi("HTTP 请求头", "HTTP Headers"))
+                                    </text>
+                                    <div style="flex: 1;" />
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="OnAddKvRow">
+                                        <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                        <span>@(EditTransport == McpTransportKinds.Stdio ? AwSettingsText.Bi("添加变量", "Add Variable") : AwSettingsText.Bi("添加请求头", "Add Header"))</span>
+                                    </AwA.Arc.Button>
+                                </div>
+
+                                @{
+                                    var activeRows = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+                                }
+                                @if (activeRows.Count == 0)
+                                {
+                                    <text class="octo-settings-row-desc" style="padding: 2px 0;">
+                                        @(EditTransport == McpTransportKinds.Stdio
+                                            ? AwSettingsText.Bi("未配置环境变量。点击「添加变量」传递 API Key 或运行参数。", "No environment variables configured.")
+                                            : AwSettingsText.Bi("未配置额外请求头。可在上方填写 Bearer Token 或点击「添加请求头」。", "No custom HTTP headers configured."))
+                                    </text>
+                                }
+                                else
+                                {
+                                    <div class="octo-col" style="gap: 6px;">
+                                        @for (var idx = 0; idx < activeRows.Count; idx++)
+                                        {
+                                            var rowIdx = idx;
+                                            var row = activeRows[rowIdx];
+                                            var isSecret = McpConfigImporter.IsSensitiveKey(row.Key);
+                                            <div @key="@row.RowId" class="octo-mcp-kv-row">
+                                                <div style="width: 190px; flex-shrink: 0;">
+                                                    <AwA.Arc.Input Value="@row.Key"
+                                                                   ValueChanged="@(v => OnUpdateKvRowKey(rowIdx, v))"
+                                                                   Placeholder="@(EditTransport == McpTransportKinds.Stdio ? "KEY" : "Header-Name")"
+                                                                   Size="ControlSize.Small" />
+                                                </div>
+                                                <div style="flex: 1; min-width: 0;">
+                                                    @if (isSecret && !row.Revealed)
+                                                    {
+                                                        <AwA.Arc.PasswordField Value="@row.Value"
+                                                                               ValueChanged="@(v => OnUpdateKvRowValue(rowIdx, v))"
+                                                                               Placeholder="@AwSettingsText.Bi("敏感值（将存入系统密钥库）", "Secret value (stored in OS keychain)")"
+                                                                               Size="ControlSize.Small" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <AwA.Arc.Input Value="@row.Value"
+                                                                       ValueChanged="@(v => OnUpdateKvRowValue(rowIdx, v))"
+                                                                       Placeholder="@AwSettingsText.Bi("值", "Value")"
+                                                                       Size="ControlSize.Small" />
+                                                    }
+                                                </div>
+                                                @if (isSecret)
+                                                {
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small"
+                                                                    OnClick="@(_ => OnToggleKvReveal(rowIdx))">
+                                                        <span>@(row.Revealed ? AwSettingsText.Bi("隐藏", "Hide") : AwSettingsText.Bi("显示", "Show"))</span>
+                                                    </AwA.Arc.Button>
+                                                }
+                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                Size="ControlSize.Small"
+                                                                OnClick="@(_ => OnRemoveKvRow(rowIdx))">
+                                                    <Icon Document="@ArcIcons.X" Size="13px" />
+                                                </AwA.Arc.Button>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+
+                                <div class="octo-row-inline" style="gap: 6px; padding-top: 2px;">
+                                    <Icon Document="@ArcIcons.ShieldCheck" Size="12px" />
+                                    <text class="octo-settings-row-desc">
+                                        @AwSettingsText.Bi("Token / Key / Secret / Authorization 等敏感字段会自动加密存入系统密钥库，不会以明文保存在 settings.json。", "Sensitive values (Token, Key, Secret, Authorization) are stored in the OS keychain instead of plaintext in settings.json.")
+                                    </text>
+                                </div>
+                            </div>
+
+                            <!-- Section 3: Scope & Agent Injection -->
+                            <div class="octo-prov-section" data-slot="mcp-section-scope">
+                                <div class="octo-prov-section-hd">
+                                    <text class="octo-prov-section-title">@AwSettingsText.Bi("作用域与智能体注入", "Scope & Agent Injection")</text>
+                                </div>
+
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("生效范围", "Scope")</text>
+                                    <div class="octo-prov-field-control">
+                                        <AwA.Arc.SegmentedControl Value="@EditScope"
+                                                                  ValueChanged="OnEditScopeChanged"
+                                                                  Options="@ScopeSegmentOptions"
+                                                                  Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+
+                                @if (EditScope == McpScopes.Project)
+                                {
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">@AwSettingsText.Bi("项目目录", "Project Path")</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.Input Value="@EditProjectPath"
+                                                               ValueChanged="OnEditProjectPathChanged"
+                                                               Placeholder="/path/to/project"
+                                                               Size="ControlSize.Small" />
+                                            </div>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnBrowseProjectFolder">
+                                                <Icon Document="@ArcIcons.FolderOpen" Size="12px" />
+                                                <span>@AwSettingsText.Bi("浏览", "Browse")</span>
+                                            </AwA.Arc.Button>
+                                        </div>
+                                    </div>
+                                }
+
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("目标智能体", "Target Agents")</text>
+                                    <div class="octo-prov-field-control">
+                                        <AwA.Arc.SegmentedControl Value="@EditAssignMode"
+                                                                  ValueChanged="OnEditAssignModeChanged"
+                                                                  Options="@AssignModeSegmentOptions"
+                                                                  Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+
+                                @if (EditAssignMode == McpAssignModes.Selected)
+                                {
+                                    var agentChoices = FilteredAgentChoices;
+                                    <div class="octo-col" style="gap: 8px; padding-top: 4px;" data-slot="mcp-agent-assignment-checklist">
+                                        <div class="octo-row-between" style="flex-wrap: wrap; gap: 6px;">
+                                            <div style="width: 210px;">
+                                                <AwA.Arc.SearchField Value="@AgentSearchQuery"
+                                                                     ValueChanged="@(v => AgentSearchQuery = v)"
+                                                                     Placeholder="@AwSettingsText.Bi("筛选智能体…", "Filter agents…")"
+                                                                     Size="ControlSize.Small" />
+                                            </div>
+                                            <div class="octo-row-inline" style="gap: 4px;">
+                                                <text class="octo-settings-row-desc" style="margin-right: 4px;">
+                                                    @AwSettingsText.Bi($"已选 {_assignedAgentIds.Count}", $"{_assignedAgentIds.Count} selected")
+                                                </text>
+                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSelectInstalledAgents">
+                                                    <span>@AwSettingsText.Bi("仅已安装", "Installed")</span>
+                                                </AwA.Arc.Button>
+                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSelectAllAgents">
+                                                    <span>@AwSettingsText.Bi("全选", "All")</span>
+                                                </AwA.Arc.Button>
+                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnClearAllAgents">
+                                                    <span>@AwSettingsText.Bi("清空", "Clear")</span>
+                                                </AwA.Arc.Button>
+                                            </div>
+                                        </div>
+
+                                        <div class="octo-mcp-agent-grid">
+                                            @foreach (var ag in agentChoices)
+                                            {
+                                                var capturedAg = ag;
+                                                var isChecked = _assignedAgentIds.Contains(capturedAg.Id);
+                                                <div @key="@capturedAg.Id" class="octo-mcp-agent-cell">
+                                                    <AwA.Arc.Checkbox Checked="@isChecked"
+                                                                      CheckedChanged="@(v => ToggleAssignedAgent(capturedAg.Id, v))"
+                                                                      Label="@capturedAg.Name" />
+                                                    @if (capturedAg.SupportsCli)
+                                                    {
+                                                        <span class="octo-mcp-tag">CLI</span>
+                                                    }
+                                                    @if (capturedAg.SupportsAcp)
+                                                    {
+                                                        <span class="octo-mcp-tag">ACP</span>
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+
+                                <text class="octo-settings-row-desc" style="padding-top: 2px;">
+                                    @AwSettingsText.Bi("ACP 图形界面智能体均支持自动注入；终端 CLI 模式目前支持 Claude Code、Codex 与 OpenCode。", "All ACP GUI agents receive MCP servers automatically; terminal CLI injection currently supports Claude Code, Codex, and OpenCode.")
+                                </text>
+                            </div>
+
+                            @if (IsEditDirty)
+                            {
+                                <div class="octo-row-between" style="padding-top: 10px; border-top: 1px solid var(--arc-border-subtle);">
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("有未保存的修改", "You have unsaved changes")</text>
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => LoadRecordIntoDraft(selected))">
+                                            <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => CommitDraftEdits(selected.Id))">
+                                            <span>@AwSettingsText.Bi("保存配置", "Save Changes")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        else if (DetailTab == "tools")
+                        {
+                            <div class="octo-col" style="gap: 12px;" data-slot="mcp-tool-debugger">
                                 @if (probe is { Result.Tools.Count: > 0 } liveProbe)
                                 {
-                                    var toolOptions = liveProbe.Result.Tools
-                                        .Select(static t => new SelectOption(t.Name, t.Name))
-                                        .ToList();
-                                    var selectedToolName = ResolveSelectedTool(captured.Id, liveProbe.Result.Tools);
+                                    var filteredTools = string.IsNullOrWhiteSpace(ToolSearchQuery)
+                                        ? liveProbe.Result.Tools
+                                        : liveProbe.Result.Tools.Where(t =>
+                                            t.Name.Contains(ToolSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)
+                                            || t.Description.Contains(ToolSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+                                    var selectedToolName = ResolveSelectedTool(selected.Id, liveProbe.Result.Tools);
                                     var selectedToolInfo = liveProbe.Result.Tools.FirstOrDefault(t => string.Equals(t.Name, selectedToolName, StringComparison.Ordinal));
-                                    var isCalling = _callingToolServerIds.Contains(captured.Id);
-                                    _toolCallResults.TryGetValue(captured.Id, out var callRes);
+                                    var isCalling = _callingToolServerIds.Contains(selected.Id);
+                                    _toolCallResults.TryGetValue(selected.Id, out var callRes);
 
-                                    <div class="octo-row-inline" style="gap: 8px;">
-                                        <div style="flex: 1; min-width: 0;">
-                                            <AwA.Arc.Select Value="@selectedToolName"
-                                                            ValueChanged="@(v => OnSelectTool(captured.Id, v))"
-                                                            Options="@toolOptions"
-                                                            Size="ControlSize.Small" />
+                                    <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+                                        <text class="octo-settings-row-desc">
+                                            @AwSettingsText.Bi($"已发现 {liveProbe.Result.Tools.Count} 个工具 · 耗时 {liveProbe.ElapsedMs}ms", $"{liveProbe.Result.Tools.Count} tools discovered · {liveProbe.ElapsedMs}ms")
+                                        </text>
+                                        <div class="octo-row-inline" style="gap: 6px;">
+                                            @if (liveProbe.Result.Tools.Count > 5)
+                                            {
+                                                <div style="width: 190px;">
+                                                    <AwA.Arc.SearchField Value="@ToolSearchQuery"
+                                                                         ValueChanged="@(v => ToolSearchQuery = v)"
+                                                                         Placeholder="@AwSettingsText.Bi("搜索工具…", "Filter tools…")"
+                                                                         Size="ControlSize.Small" />
+                                                </div>
+                                            }
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                            Size="ControlSize.Small"
+                                                            IsLoading="@isProbingSelected"
+                                                            Disabled="@isProbingSelected"
+                                                            OnClick="@(_ => OnTestConnection(selected.Id))">
+                                                <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                                                <span>@AwSettingsText.Bi("重新探测", "Refresh")</span>
+                                            </AwA.Arc.Button>
                                         </div>
-                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                                        Size="ControlSize.Small"
-                                                        IsLoading="@isCalling"
-                                                        Disabled="@isCalling"
-                                                        OnClick="@(_ => OnCallTool(captured.Id, selectedToolName))">
-                                            <Icon Document="@ArcIcons.Play" Size="12px" />
-                                            <span>@AwSettingsText.Bi("调用工具", "Call Tool")</span>
-                                        </AwA.Arc.Button>
+                                    </div>
+
+                                    <div class="octo-mcp-tool-list">
+                                        @foreach (var tool in filteredTools)
+                                        {
+                                            var capturedTool = tool;
+                                            var activeTool = string.Equals(capturedTool.Name, selectedToolName, StringComparison.Ordinal);
+                                            <div @key="@capturedTool.Name"
+                                                 class="@(activeTool ? "octo-mcp-tool-chip selected" : "octo-mcp-tool-chip")"
+                                                 @onclick="@(() => OnSelectTool(selected.Id, capturedTool))">
+                                                <text>@capturedTool.Name</text>
+                                            </div>
+                                        }
                                     </div>
 
                                     @if (selectedToolInfo is not null)
                                     {
-                                        @if (!string.IsNullOrWhiteSpace(selectedToolInfo.Description))
-                                        {
-                                            <text class="octo-settings-row-desc">@selectedToolInfo.Description</text>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(selectedToolInfo.InputSchemaJson))
-                                        {
-                                            <div class="octo-settings-pre" style="max-height: 110px;">@selectedToolInfo.InputSchemaJson</div>
-                                        }
-                                    }
-
-                                    <div class="octo-col" style="gap: 4px;">
-                                        <text class="octo-settings-section-label">@AwSettingsText.Bi("参数 JSON", "Arguments JSON")</text>
-                                        <AwA.Arc.Textarea Value="@GetToolArgs(captured.Id)"
-                                                          ValueChanged="@(v => SetToolArgs(captured.Id, v))"
-                                                          Rows="3"
-                                                          Placeholder="{}" />
-                                    </div>
-
-                                    @if (callRes is not null)
-                                    {
-                                        <div class="octo-col" style="gap: 6px;">
-                                            <div class="octo-row-inline" style="gap: 6px;">
-                                                <AwA.Arc.Badge Variant="@(callRes.Succeeded ? BadgeVariant.Success : BadgeVariant.Danger)">
-                                                    @(callRes.Succeeded ? AwSettingsText.Bi("调用成功", "Succeeded") : AwSettingsText.Bi("调用失败", "Failed"))
-                                                </AwA.Arc.Badge>
-                                                @if (!string.IsNullOrWhiteSpace(callRes.Error))
-                                                {
-                                                    <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@callRes.Error</text>
-                                                }
+                                        <div class="octo-settings-card" style="gap: 10px;">
+                                            <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+                                                <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                                    <text class="octo-settings-mono" style="font-size: 13px; font-weight: 600;">@selectedToolInfo.Name</text>
+                                                    @if (!string.IsNullOrWhiteSpace(selectedToolInfo.Description))
+                                                    {
+                                                        <text class="octo-settings-row-desc">@selectedToolInfo.Description</text>
+                                                    }
+                                                </div>
+                                                <div class="octo-row-inline" style="gap: 6px;">
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small"
+                                                                    OnClick="@(_ => ShowToolSchema = !ShowToolSchema)">
+                                                        <Icon Document="@ArcIcons.Code" Size="12px" />
+                                                        <span>@(ShowToolSchema ? AwSettingsText.Bi("隐藏 Schema", "Hide Schema") : "Schema")</span>
+                                                    </AwA.Arc.Button>
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                                    Size="ControlSize.Small"
+                                                                    IsLoading="@isCalling"
+                                                                    Disabled="@isCalling"
+                                                                    OnClick="@(_ => OnCallTool(selected.Id, selectedToolInfo.Name))">
+                                                        <Icon Document="@ArcIcons.Play" Size="12px" />
+                                                        <span>@AwSettingsText.Bi("调用工具", "Run Tool")</span>
+                                                    </AwA.Arc.Button>
+                                                </div>
                                             </div>
-                                            @if (!string.IsNullOrWhiteSpace(callRes.ResponseJson))
+
+                                            @if (ShowToolSchema && !string.IsNullOrWhiteSpace(selectedToolInfo.InputSchemaJson))
                                             {
-                                                <div class="octo-settings-pre" style="max-height: 180px;">@callRes.ResponseJson</div>
+                                                <div class="octo-settings-pre" style="max-height: 150px;">@selectedToolInfo.InputSchemaJson</div>
+                                            }
+
+                                            <div class="octo-col" style="gap: 4px;">
+                                                <div class="octo-row-between">
+                                                    <text class="octo-settings-section-label">@AwSettingsText.Bi("调用参数 (JSON)", "Arguments (JSON)")</text>
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small"
+                                                                    OnClick="@(_ => ResetToolSampleArgs(selected.Id, selectedToolInfo))">
+                                                        <Icon Document="@ArcIcons.RotateCcw" Size="11px" />
+                                                        <span>@AwSettingsText.Bi("填充示例", "Fill Sample")</span>
+                                                    </AwA.Arc.Button>
+                                                </div>
+                                                <AwA.Arc.Textarea Value="@GetToolArgs(selected.Id, selectedToolInfo)"
+                                                                  ValueChanged="@(v => SetToolArgs(selected.Id, v))"
+                                                                  Rows="4"
+                                                                  Placeholder="{}" />
+                                            </div>
+
+                                            @if (callRes is not null)
+                                            {
+                                                <div class="octo-col" style="gap: 6px; border-top: 1px solid var(--arc-border-subtle); padding-top: 10px;">
+                                                    <div class="octo-row-between">
+                                                        <div class="octo-row-inline" style="gap: 6px;">
+                                                            <AwA.Arc.Badge Variant="@(callRes.Succeeded ? BadgeVariant.Success : BadgeVariant.Danger)">
+                                                                @(callRes.Succeeded ? AwSettingsText.Bi("调用成功", "Succeeded") : AwSettingsText.Bi("调用失败", "Failed"))
+                                                            </AwA.Arc.Badge>
+                                                            @if (!string.IsNullOrWhiteSpace(callRes.Error))
+                                                            {
+                                                                <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@callRes.Error</text>
+                                                            }
+                                                        </div>
+                                                        @if (!string.IsNullOrWhiteSpace(callRes.ResponseJson))
+                                                        {
+                                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                            Size="ControlSize.Small"
+                                                                            OnClick="@(_ => CopyToClipboard(callRes.ResponseJson, AwSettingsText.Bi("已复制工具返回结果", "Copied tool response")))">
+                                                                <Icon Document="@ArcIcons.Copy" Size="12px" />
+                                                                <span>@AwSettingsText.Bi("复制", "Copy")</span>
+                                                            </AwA.Arc.Button>
+                                                        }
+                                                    </div>
+                                                    @if (!string.IsNullOrWhiteSpace(callRes.ResponseJson))
+                                                    {
+                                                        <div class="octo-settings-pre" style="max-height: 240px;">@callRes.ResponseJson</div>
+                                                    }
+                                                </div>
                                             }
                                         </div>
                                     }
                                 }
                                 else
                                 {
+                                    <div class="octo-settings-empty-card" style="padding: 28px 20px;">
+                                        <div class="octo-settings-empty-icon-circle">
+                                            <Icon Document="@ArcIcons.Zap" Size="18px" />
+                                        </div>
+                                        <text style="font-size: 14px; font-weight: 600;">
+                                            @AwSettingsText.Bi("探测并在线调试 MCP 工具", "Discover & Debug MCP Tools")
+                                        </text>
+                                        <text class="octo-settings-row-desc" style="max-width: 380px;">
+                                            @AwSettingsText.Bi("建立连接并拉取该服务暴露的所有 tools/list，随后可直接填写参数并试运行 tools/call。", "Connect to this server to fetch tools/list, inspect input schemas, and test tools/call directly.")
+                                        </text>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        IsLoading="@isProbingSelected"
+                                                        Disabled="@(isProbingSelected || !selected.Enabled)"
+                                                        OnClick="@(_ => OnTestConnection(selected.Id))">
+                                            <Icon Document="@ArcIcons.Zap" Size="12px" />
+                                            <span>@AwSettingsText.Bi("立即探测工具列表", "Discover Tools Now")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else if (DetailTab == "json")
+                        {
+                            <div class="octo-col" style="gap: 10px;" data-slot="mcp-json-editor">
+                                <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
                                     <text class="octo-settings-row-desc">
-                                        @AwSettingsText.Bi("点击「测试连接」以探测该 MCP 服务提供的工具并在此直接调用调试。", "Click 'Test' to probe available tools from this MCP server and invoke them directly here.")
+                                        @AwSettingsText.Bi("标准 mcpServers JSON 格式，可直接复制到其他工具，或在下方编辑后应用。", "Standard mcpServers JSON — copy to other tools or edit directly and apply.")
+                                    </text>
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => ToggleMaskJsonSecrets(selected))">
+                                            <span>@(MaskJsonSecrets ? AwSettingsText.Bi("显示明文密钥", "Show Secrets") : AwSettingsText.Bi("遮蔽密钥", "Mask Secrets"))</span>
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => OnCopyServerJson(selected))">
+                                            <Icon Document="@ArcIcons.Copy" Size="12px" />
+                                            <span>@AwSettingsText.Bi("复制 JSON", "Copy JSON")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+
+                                <AwA.Arc.Textarea Value="@EditRawJson"
+                                                  ValueChanged="@(v => EditRawJson = v)"
+                                                  Rows="12"
+                                                  Placeholder="{}" />
+
+                                <div class="octo-row-between">
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => RefreshRawJsonEditor(selected))">
+                                        <Icon Document="@ArcIcons.RotateCcw" Size="12px" />
+                                        <span>@AwSettingsText.Bi("重新生成", "Reset")</span>
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    Disabled="@MaskJsonSecrets"
+                                                    Rest="@(new AttributeDictionary { ["data-action"] = "mcp-apply-json" })"
+                                                    OnClick="@(_ => OnApplyRawJson(selected.Id))">
+                                        <span>@AwSettingsText.Bi("应用 JSON 更改", "Apply JSON")</span>
+                                    </AwA.Arc.Button>
+                                </div>
+                                @if (MaskJsonSecrets)
+                                {
+                                    <text class="octo-settings-row-desc">
+                                        @AwSettingsText.Bi("为防止误覆盖脱敏值，编辑并应用 JSON 前请先点击「显示明文密钥」。", "Click 'Show Secrets' before applying JSON edits to avoid overwriting masked values.")
                                     </text>
                                 }
                             </div>
-
-                            <!-- Config JSON Snapshot -->
-                            <div class="octo-settings-card" style="padding: 8px 10px;">
-                                <text class="octo-settings-mono" style="white-space: pre-wrap;">@BuildRecordJsonPreview(captured)</text>
-                            </div>
-                        </div>
-                    }
+                        }
+                    </div>
                 </div>
-            }
+            </div>
         }
     </div>
 </div>
@@ -362,15 +1339,41 @@
         bool Enabled,
         string AssignSummary = "");
 
-    private sealed record ProbeSnapshot(McpProbeResult Result, long ElapsedMs);
+    private sealed record FilterPillOption(string Key, string Label);
 
-    private sealed record AgentChoice(string Id, string Name);
+    private sealed record CollabToolSpec(string Name, string DescZh, string DescEn);
+
+    private static readonly IReadOnlyList<CollabToolSpec> BuiltInCollabTools =
+    [
+        new("list_peers", "列出当前工作台内活跃的协作智能体会话及状态。", "List active peer agent sessions and their live status."),
+        new("delegate_task", "将子任务委派给指定智能体并在后台并行执行。", "Delegate a scoped task to another agent session."),
+        new("send_message", "向目标智能体会话发送跨会话消息与上下文。", "Send a direct message to a peer session."),
+        new("reply_thread", "在同一协作线程中回复或补充结果。", "Reply within an existing collaboration thread."),
+        new("read_session", "只读查看目标会话的近期输出与进展。", "Inspect recent output and progress from a peer session."),
+        new("await_events", "等待委派任务或同伴消息事件到达。", "Wait for delegated task completion or peer events."),
+        new("cancel_task", "中止已委派但不再需要的协作任务。", "Cancel an in-flight delegated task."),
+    ];
+
+    private const string PasteJsonPlaceholder = """
+    {
+      "mcpServers": {
+        "filesystem": {
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+        }
+      }
+    }
+    """;
 
     public ISettingsStore? Settings { get; set; }
 
     public IMcpClient? McpClient { get; set; }
 
     public IAgentCatalog? AgentCatalog { get; set; }
+
+    public IAgentScanner? AgentScanner { get; set; }
+
+    public string? ProjectRoot { get; set; }
 
     [State]
     private int _langVersion;
@@ -379,62 +1382,118 @@
     private bool _collabBusEnabled = true;
 
     [State]
-    private bool _isAdding;
+    private string _selectedServerId = "";
 
     [State]
-    private string _editingServerId = "";
+    private string _rightPaneMode = "detail";
 
     [State]
-    private string _newName = "";
+    private string _detailTab = "config";
 
     [State]
-    private string _newTransport = McpTransportKinds.Stdio;
+    private string _searchQuery = "";
 
     [State]
-    private string _newCommand = "";
+    private string _transportFilter = "all";
 
     [State]
-    private string _newArgsText = "";
+    private string _catalogCategoryId = "all";
 
     [State]
-    private string _newEndpoint = "";
+    private string _catalogSearchQuery = "";
 
     [State]
-    private string _newEnvText = "";
+    private string _importTab = "scan";
 
     [State]
-    private string _newHeadersText = "";
+    private string _pasteJsonText = "";
 
     [State]
-    private string _newScope = McpScopes.Global;
+    private string _editName = "";
 
     [State]
-    private string _newProjectPath = "";
+    private string _editDescription = "";
 
     [State]
-    private string _newAssignMode = McpAssignModes.All;
+    private string _editTransport = McpTransportKinds.Stdio;
 
     [State]
-    private bool _showJsonPreview;
+    private string _editCommand = "";
 
     [State]
-    private string _expandedServerId = "";
+    private string _editArgsText = "";
+
+    [State]
+    private string _editEndpoint = "";
+
+    [State]
+    private string _editUrlVariable = "";
+
+    [State]
+    private string _editBearerToken = "";
+
+    [State]
+    private string _editScope = McpScopes.Global;
+
+    [State]
+    private string _editProjectPath = "";
+
+    [State]
+    private string _editAssignMode = McpAssignModes.All;
+
+    [State]
+    private bool _isEditDirty;
+
+    [State]
+    private string _agentSearchQuery = "";
+
+    [State]
+    private string _toolSearchQuery = "";
+
+    [State]
+    private bool _showToolSchema;
+
+    [State]
+    private string _editRawJson = "";
+
+    [State]
+    private bool _maskJsonSecrets = true;
+
+    [State]
+    private string _confirmDeleteId = "";
 
     [State]
     private string _validationError = "";
 
     [State]
+    private string _statusBanner = "";
+
+    [State]
+    private bool _isNarrowMode;
+
+    [State]
+    private bool _isDrilledIn;
+
+    [State]
     private int _revision;
 
+    private readonly Ref<Element> _workbenchRef = new();
+    private UIRoot? _subscribedRoot;
+    private readonly List<McpServerRecord> _records = [];
     private readonly List<McpServerRow> _servers = [];
+    private readonly List<McpKvRow> _editEnvRows = [];
+    private readonly List<McpKvRow> _editHeaderRows = [];
     private readonly HashSet<string> _assignedAgentIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _probingServerIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _callingToolServerIds = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ProbeSnapshot> _probeStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, McpProbeSnapshot> _probeStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _selectedToolByServer = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _toolArgsByServer = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpToolCallResult> _toolCallResults = new(StringComparer.Ordinal);
     private readonly Dictionary<string, McpServerRecord> _inMemoryRecords = new(StringComparer.Ordinal);
+    private readonly List<McpDiscoveredServer> _discoveredServers = [];
+    private readonly HashSet<int> _selectedDiscoveryIndices = [];
+    private string _loadedDraftServerId = "";
     private ISettingsStore? _subscribedSettings;
     private CancellationTokenSource? _opCts;
     private bool _mounted;
@@ -443,53 +1502,75 @@
 
     public int ServerCount => _servers.Count;
 
+    public bool NarrowLayoutActive => IsNarrowMode;
+
+    public string ActiveRightPaneMode => ResolveRightPaneMode(ResolveSelectedRecord());
+
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
     private IMcpClient? EffectiveMcpClient => AwSettingsServices.Resolve(McpClient);
 
     private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
 
-    private IReadOnlyList<AgentChoice> AvailableAgentChoices
-    {
-        get
-        {
-            if (EffectiveAgentCatalog is { } catalog)
-            {
-                return [.. catalog.Definitions.Select(static a => new AgentChoice(a.Id, a.Name))];
-            }
+    private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
 
-            return
-            [
-                new("claude-code", "Claude Code"),
-                new("codex", "Codex CLI"),
-                new("gemini-cli", "Gemini CLI"),
-                new("opencode", "OpenCode"),
-                new("cursor", "Cursor Agent"),
-            ];
-        }
-    }
+    private bool CanTestAnyServer => _records.Any(static r => r.Enabled) && _probingServerIds.Count == 0;
 
-    private static IReadOnlyList<McpTemplateDefinition> ConnectorTemplates { get; } =
-        [.. McpTemplateCatalog.AllWithBotConnectors().Where(static t => t.Id.StartsWith("connector:", StringComparison.Ordinal))];
+    private static IReadOnlyList<ConnectorAppDefinition> RemoteConnectors { get; } =
+        [.. BotCatalog.ConnectorApps.Where(static a => !string.IsNullOrWhiteSpace(a.McpUrl))];
 
-    private static readonly IReadOnlyList<SelectOption> TransportOptions =
+    private static IReadOnlyList<ConnectorCategoryDefinition> AvailableConnectorCategories { get; } =
+        BuildAvailableConnectorCategories();
+
+    private IReadOnlyList<FilterPillOption> TransportFilterOptions =>
+    [
+        new("all", AwSettingsText.Bi("全部", "All")),
+        new(McpTransportKinds.Stdio, AwSettingsText.Bi("本地 stdio", "Local")),
+        new("remote", AwSettingsText.Bi("远程 HTTP", "Remote")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> TransportSegmentOptions =>
     [
         new(McpTransportKinds.Stdio, "stdio"),
         new(McpTransportKinds.Http, "Streamable HTTP"),
         new(McpTransportKinds.Sse, "SSE"),
     ];
 
-    private IReadOnlyList<SelectOption> ScopeOptions =>
+    private IReadOnlyList<SegmentedOption> ScopeSegmentOptions =>
     [
         new(McpScopes.Global, AwSettingsText.Bi("全局生效", "Global")),
         new(McpScopes.Project, AwSettingsText.Bi("仅指定项目", "Project Only")),
     ];
 
-    private IReadOnlyList<SelectOption> AssignModeOptions =>
+    private IReadOnlyList<SegmentedOption> AssignModeSegmentOptions =>
     [
-        new(McpAssignModes.All, AwSettingsText.Bi("注入全部智能体", "All Agents")),
-        new(McpAssignModes.Selected, AwSettingsText.Bi("仅指定智能体", "Selected Agents")),
+        new(McpAssignModes.All, AwSettingsText.Bi("全部智能体", "All Agents")),
+        new(McpAssignModes.Selected, AwSettingsText.Bi("指定智能体", "Selected")),
     ];
+
+    private IReadOnlyList<SegmentedOption> ImportTabOptions =>
+    [
+        new("scan", AwSettingsText.Bi("扫描本机工具", "Scan Local Tools")),
+        new("json", AwSettingsText.Bi("粘贴 JSON", "Paste JSON")),
+    ];
+
+    private IReadOnlyList<McpAgentTargetOption> AllAgentChoices =>
+        AwMcpWorkbenchLogic.BuildAgentChoices(EffectiveAgentCatalog, EffectiveAgentScanner);
+
+    private IReadOnlyList<McpAgentTargetOption> FilteredAgentChoices
+    {
+        get
+        {
+            var all = AllAgentChoices;
+            if (string.IsNullOrWhiteSpace(AgentSearchQuery))
+            {
+                return all;
+            }
+
+            var q = AgentSearchQuery.Trim();
+            return [.. all.Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || a.Id.Contains(q, StringComparison.OrdinalIgnoreCase))];
+        }
+    }
 
     protected override void OnMount()
     {
@@ -504,11 +1585,13 @@
 
         ReloadServers();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        AttachRootLayout();
     }
 
     protected override void OnUnmount()
     {
         _mounted = false;
+        DetachRootLayout();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedSettings is not null)
         {
@@ -526,13 +1609,47 @@
 
     public void ReloadServers()
     {
+        _records.Clear();
         _servers.Clear();
         if (EffectiveSettings is { Current.Agents: { } ag })
         {
             CollabBusEnabled = ag.Collab.Enabled;
             foreach (var srv in ag.McpServers)
             {
+                _records.Add(srv.Clone());
                 _servers.Add(ToRow(srv));
+            }
+        }
+        else
+        {
+            foreach (var srv in _inMemoryRecords.Values)
+            {
+                _records.Add(srv.Clone());
+                _servers.Add(ToRow(srv));
+            }
+        }
+
+        if (_records.Count == 0)
+        {
+            SelectedServerId = "";
+            _loadedDraftServerId = "";
+            if (RightPaneMode == "detail")
+            {
+                RightPaneMode = "catalog";
+            }
+        }
+        else
+        {
+            var current = _records.FirstOrDefault(r => string.Equals(r.Id, SelectedServerId, StringComparison.Ordinal));
+            if (current is null)
+            {
+                current = _records[0];
+                SelectedServerId = current.Id;
+            }
+
+            if (!IsEditDirty || !string.Equals(_loadedDraftServerId, current.Id, StringComparison.Ordinal))
+            {
+                LoadRecordIntoDraft(current);
             }
         }
 
@@ -551,71 +1668,29 @@
 
         ValidationError = "";
         var normalizedTransport = McpTransportKinds.Normalize(transport);
-        var assignMode = McpAssignModes.Normalize(NewAssignMode);
         var record = new McpServerRecord
         {
-            Id = string.IsNullOrWhiteSpace(EditingServerId) ? Guid.NewGuid().ToString("N")[..12] : EditingServerId,
+            Id = Guid.NewGuid().ToString("N")[..12],
             Name = trimmedName,
             Transport = normalizedTransport,
-            Scope = McpScopes.Normalize(NewScope),
-            ProjectPath = string.Equals(NewScope, McpScopes.Project, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(NewProjectPath)
-                ? NewProjectPath.Trim()
-                : null,
+            Scope = McpScopes.Global,
             Enabled = true,
-            AssignMode = assignMode,
-            AssignedAgentIds = string.Equals(assignMode, McpAssignModes.Selected, StringComparison.Ordinal)
-                ? [.. _assignedAgentIds.OrderBy(static id => id, StringComparer.OrdinalIgnoreCase)]
-                : [],
-            Env = ParseEnvLines(NewEnvText),
-            Headers = ParseHeaderLines(NewHeadersText),
+            AssignMode = McpAssignModes.All,
         };
 
         if (string.Equals(normalizedTransport, McpTransportKinds.Stdio, StringComparison.Ordinal))
         {
-            var tokens = trimmedEndpoint.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            record.Command = tokens.Length > 0 ? tokens[0] : trimmedEndpoint;
-            record.Args = tokens.Length > 1 ? [.. tokens.Skip(1)] : [];
+            var tokens = AwMcpWorkbenchLogic.SplitCommandArgs(trimmedEndpoint);
+            record.Command = tokens.Count > 0 ? tokens[0] : trimmedEndpoint;
+            record.Args = tokens.Count > 1 ? [.. tokens.Skip(1)] : [];
         }
         else
         {
             record.Url = trimmedEndpoint;
         }
 
-        if (EffectiveSettings is { } store)
-        {
-            store.Update(s =>
-            {
-                var idx = s.Agents.McpServers.FindIndex(m => string.Equals(m.Id, record.Id, StringComparison.Ordinal));
-                if (idx >= 0)
-                {
-                    record.Enabled = s.Agents.McpServers[idx].Enabled;
-                    s.Agents.McpServers[idx] = record;
-                }
-                else
-                {
-                    s.Agents.McpServers.Add(record);
-                }
-            });
-            ReloadServers();
-        }
-        else
-        {
-            _inMemoryRecords[record.Id] = record;
-            var row = ToRow(record);
-            var idx = _servers.FindIndex(s => string.Equals(s.Id, row.Id, StringComparison.Ordinal));
-            if (idx >= 0)
-            {
-                _servers[idx] = row;
-            }
-            else
-            {
-                _servers.Add(row);
-            }
-
-            Revision++;
-        }
-
-        CloseForm();
+        PersistRecord(record);
+        SelectServer(record.Id, drillIn: true);
         return true;
     }
 
@@ -640,12 +1715,7 @@
             mem.Enabled = enabled;
         }
 
-        var idx = _servers.FindIndex(s => string.Equals(s.Id, id, StringComparison.Ordinal));
-        if (idx >= 0)
-        {
-            _servers[idx] = _servers[idx] with { Enabled = enabled };
-            Revision++;
-        }
+        ReloadServers();
     }
 
     public void RemoveServer(string id)
@@ -655,20 +1725,206 @@
         _selectedToolByServer.Remove(id);
         _toolArgsByServer.Remove(id);
         _inMemoryRecords.Remove(id);
+        ConfirmDeleteId = "";
 
-        if (string.Equals(ExpandedServerId, id, StringComparison.Ordinal))
+        if (string.Equals(SelectedServerId, id, StringComparison.Ordinal))
         {
-            ExpandedServerId = "";
+            SelectedServerId = "";
+            _loadedDraftServerId = "";
+            IsEditDirty = false;
         }
 
         if (EffectiveSettings is { } store)
         {
             store.Update(s => s.Agents.McpServers.RemoveAll(m => string.Equals(m.Id, id, StringComparison.Ordinal)));
-            ReloadServers();
-            return;
         }
 
-        _servers.RemoveAll(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+        ReloadServers();
+        if (_records.Count == 0)
+        {
+            RightPaneMode = "catalog";
+            IsDrilledIn = false;
+        }
+    }
+
+    public int ImportFromJsonText(string rawJson)
+    {
+        var parsed = McpConfigImporter.ParseJson(rawJson);
+        if (!string.IsNullOrWhiteSpace(parsed.Error) || parsed.Servers.Count == 0)
+        {
+            ValidationError = parsed.Error ?? AwSettingsText.Bi("未解析到可导入的 MCP 服务。", "No MCP servers found to import.");
+            return 0;
+        }
+
+        return ImportRecords(parsed.Servers);
+    }
+
+    private void PersistRecord(McpServerRecord record)
+    {
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s =>
+            {
+                var idx = s.Agents.McpServers.FindIndex(m => string.Equals(m.Id, record.Id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    s.Agents.McpServers[idx] = record.Clone();
+                }
+                else
+                {
+                    s.Agents.McpServers.Add(record.Clone());
+                }
+            });
+        }
+        else
+        {
+            _inMemoryRecords[record.Id] = record.Clone();
+        }
+
+        ReloadServers();
+    }
+
+    private int ImportRecords(IEnumerable<McpServerRecord> incoming)
+    {
+        var added = new List<McpServerRecord>();
+        var currentSnapshot = _records.Select(static r => r.Clone()).ToList();
+
+        foreach (var item in incoming)
+        {
+            var copy = item.Clone();
+            copy.Id = Guid.NewGuid().ToString("N")[..12];
+            copy.Name = AwMcpWorkbenchLogic.EnsureUniqueName(copy.Name, currentSnapshot);
+            currentSnapshot.Add(copy);
+            added.Add(copy);
+        }
+
+        if (added.Count == 0)
+        {
+            return 0;
+        }
+
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s =>
+            {
+                foreach (var rec in added)
+                {
+                    s.Agents.McpServers.Add(rec.Clone());
+                }
+            });
+        }
+        else
+        {
+            foreach (var rec in added)
+            {
+                _inMemoryRecords[rec.Id] = rec.Clone();
+            }
+        }
+
+        ReloadServers();
+        var first = added[0];
+        SelectServer(first.Id, drillIn: true);
+        StatusBanner = AwSettingsText.Bi($"已成功导入 {added.Count} 个 MCP 服务。", $"Imported {added.Count} MCP server(s).");
+        ValidationError = "";
+        return added.Count;
+    }
+
+    private McpServerRecord? ResolveSelectedRecord()
+    {
+        if (_records.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SelectedServerId))
+        {
+            var found = _records.FirstOrDefault(r => string.Equals(r.Id, SelectedServerId, StringComparison.Ordinal));
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return _records[0];
+    }
+
+    private string ResolveRightPaneMode(McpServerRecord? selected)
+    {
+        if (RightPaneMode is "catalog" or "import" or "collab")
+        {
+            return RightPaneMode;
+        }
+
+        return selected is null ? "catalog" : "detail";
+    }
+
+    private void SelectServer(string id, bool drillIn)
+    {
+        SelectedServerId = id;
+        RightPaneMode = "detail";
+        DetailTab = "config";
+        ConfirmDeleteId = "";
+        ValidationError = "";
+        StatusBanner = "";
+        if (drillIn)
+        {
+            IsDrilledIn = true;
+        }
+
+        var rec = _records.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.Ordinal));
+        if (rec is not null)
+        {
+            LoadRecordIntoDraft(rec);
+        }
+
+        Revision++;
+    }
+
+    private void LoadRecordIntoDraft(McpServerRecord rec)
+    {
+        _loadedDraftServerId = rec.Id;
+        EditName = rec.Name;
+        EditDescription = rec.Description ?? "";
+        EditTransport = McpTransportKinds.Normalize(rec.Transport);
+        EditCommand = rec.Command ?? "";
+        EditArgsText = AwMcpWorkbenchLogic.JoinCommandArgs(rec.Args);
+        EditEndpoint = rec.Url ?? "";
+        var connector = AwMcpWorkbenchLogic.ResolveConnectorApp(rec);
+        EditUrlVariable = connector is not null
+            ? AwMcpWorkbenchLogic.ExtractUrlVariableValue(connector, rec.Url)
+            : "";
+        EditBearerToken = AwMcpWorkbenchLogic.ExtractBearerToken(rec.Headers);
+        EditScope = McpScopes.Normalize(rec.Scope);
+        EditProjectPath = rec.ProjectPath ?? ProjectRoot ?? "";
+        EditAssignMode = McpAssignModes.Normalize(rec.AssignMode);
+
+        _editEnvRows.Clear();
+        _editEnvRows.AddRange(AwMcpWorkbenchLogic.ToKvRows(rec.Env));
+        _editHeaderRows.Clear();
+        _editHeaderRows.AddRange(AwMcpWorkbenchLogic.ToKvRows(rec.Headers));
+
+        _assignedAgentIds.Clear();
+        foreach (var agId in rec.AssignedAgentIds)
+        {
+            _assignedAgentIds.Add(agId);
+        }
+
+        IsEditDirty = false;
+        RefreshRawJsonEditor(rec);
+    }
+
+    private void RefreshRawJsonEditor(McpServerRecord rec) =>
+        EditRawJson = McpConfigImporter.ExportToStandardJson(rec, maskSecrets: MaskJsonSecrets);
+
+    private void SwitchDetailTab(string tab, McpServerRecord rec)
+    {
+        DetailTab = tab;
+        ValidationError = "";
+        if (tab == "json")
+        {
+            RefreshRawJsonEditor(rec);
+        }
+
         Revision++;
     }
 
@@ -678,69 +1934,347 @@
         EffectiveSettings?.Update(s => s.Agents.Collab.Enabled = enabled);
     }
 
-    private void OnOpenNewForm(global::AwAUI.UI.PointerEvent _)
+    private void OnSelectCollabView()
     {
-        EditingServerId = "";
-        NewName = "";
-        NewTransport = McpTransportKinds.Stdio;
-        NewCommand = "";
-        NewArgsText = "";
-        NewEndpoint = "";
-        NewEnvText = "";
-        NewHeadersText = "";
-        NewScope = McpScopes.Global;
-        NewProjectPath = "";
-        NewAssignMode = McpAssignModes.All;
-        _assignedAgentIds.Clear();
+        RightPaneMode = "collab";
+        IsDrilledIn = true;
         ValidationError = "";
-        IsAdding = true;
+        StatusBanner = "";
+        Revision++;
     }
 
-    private void OpenFromTemplate(McpTemplateDefinition tpl)
+    private void OnOpenCatalogView(PointerEvent _)
     {
-        EditingServerId = "";
-        NewName = tpl.Name;
-        NewTransport = McpTransportKinds.Normalize(tpl.Transport);
-        NewCommand = tpl.Command ?? "";
-        NewArgsText = tpl.Args is { Length: > 0 } ? string.Join(' ', tpl.Args) : "";
-        NewEndpoint = tpl.Url ?? "";
-        NewEnvText = "";
-        NewHeadersText = "";
-        NewScope = McpScopes.Global;
-        NewProjectPath = "";
-        NewAssignMode = McpAssignModes.All;
-        _assignedAgentIds.Clear();
+        RightPaneMode = "catalog";
+        IsDrilledIn = true;
         ValidationError = "";
-        IsAdding = true;
+        StatusBanner = "";
+        Revision++;
     }
 
-    private void EditServer(string id)
+    private void OnOpenImportView(PointerEvent _) => OpenImportMode("scan");
+
+    private void OpenImportMode(string tab)
     {
-        var rec = FindRecord(id);
-        if (rec is null)
+        ImportTab = tab;
+        RightPaneMode = "import";
+        IsDrilledIn = true;
+        ValidationError = "";
+        StatusBanner = "";
+        if (tab == "scan")
+        {
+            RunLocalDiscovery();
+        }
+
+        Revision++;
+    }
+
+    private void OnImportTabChanged(string tab)
+    {
+        ImportTab = tab;
+        ValidationError = "";
+        if (tab == "scan" && _discoveredServers.Count == 0)
+        {
+            RunLocalDiscovery();
+        }
+
+        Revision++;
+    }
+
+    private void OnCloseImportView(PointerEvent _)
+    {
+        RightPaneMode = _records.Count > 0 ? "detail" : "catalog";
+        ValidationError = "";
+        Revision++;
+    }
+
+    private void RunLocalDiscovery()
+    {
+        _discoveredServers.Clear();
+        _selectedDiscoveryIndices.Clear();
+        var found = McpConfigImporter.DiscoverLocalConfigs(projectRoot: ProjectRoot);
+        _discoveredServers.AddRange(found);
+        SelectAllUniqueNewDiscoveries();
+        Revision++;
+    }
+
+    private void SelectAllUniqueNewDiscoveries()
+    {
+        _selectedDiscoveryIndices.Clear();
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < _discoveredServers.Count; i++)
+        {
+            var rawName = _discoveredServers[i].Record.Name;
+            var norm = BotCatalog.NormalizeMcpServerName(rawName, "");
+            if (!IsNameAlreadyRegistered(rawName) && (string.IsNullOrEmpty(norm) || seenNames.Add(norm)))
+            {
+                _selectedDiscoveryIndices.Add(i);
+            }
+        }
+    }
+
+    private void ToggleDiscoverySelection(int index, bool selected)
+    {
+        if (selected)
+        {
+            _selectedDiscoveryIndices.Add(index);
+        }
+        else
+        {
+            _selectedDiscoveryIndices.Remove(index);
+        }
+
+        Revision++;
+    }
+
+    private void OnSelectAllNewDiscoveries(PointerEvent _)
+    {
+        SelectAllUniqueNewDiscoveries();
+        Revision++;
+    }
+
+    private void OnConfirmImportDiscovered(PointerEvent _)
+    {
+        var chosen = _selectedDiscoveryIndices
+            .Where(i => i >= 0 && i < _discoveredServers.Count)
+            .OrderBy(static i => i)
+            .Select(i => _discoveredServers[i].Record)
+            .ToList();
+        if (chosen.Count == 0)
         {
             return;
         }
 
-        EditingServerId = rec.Id;
-        NewName = rec.Name;
-        NewTransport = McpTransportKinds.Normalize(rec.Transport);
-        NewCommand = rec.Command ?? "";
-        NewArgsText = rec.Args.Count > 0 ? string.Join(' ', rec.Args) : "";
-        NewEndpoint = rec.Url ?? "";
-        NewEnvText = string.Join('\n', rec.Env.Select(static kv => $"{kv.Key}={kv.Value}"));
-        NewHeadersText = string.Join('\n', rec.Headers.Select(static kv => $"{kv.Key}: {kv.Value}"));
-        NewScope = McpScopes.Normalize(rec.Scope);
-        NewProjectPath = rec.ProjectPath ?? "";
-        NewAssignMode = McpAssignModes.Normalize(rec.AssignMode);
-        _assignedAgentIds.Clear();
-        foreach (var agId in rec.AssignedAgentIds)
+        ImportRecords(chosen);
+    }
+
+    private void OnConfirmImportJson(PointerEvent _)
+    {
+        if (ImportFromJsonText(PasteJsonText) > 0)
         {
-            _assignedAgentIds.Add(agId);
+            PasteJsonText = "";
+        }
+    }
+
+    private void OnCreateCustomServer()
+    {
+        var rec = new McpServerRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = AwMcpWorkbenchLogic.EnsureUniqueName("my-mcp", _records),
+            Transport = McpTransportKinds.Stdio,
+            Command = "npx",
+            Args = ["-y"],
+            Scope = McpScopes.Global,
+            Enabled = true,
+            AssignMode = McpAssignModes.All,
+        };
+        PersistRecord(rec);
+        SelectServer(rec.Id, drillIn: true);
+    }
+
+    private void AddFromBuiltInTemplate(McpTemplateDefinition tpl)
+    {
+        var existing = _records.FirstOrDefault(r =>
+            string.Equals(r.SourceTemplateId, tpl.Id, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(BotCatalog.NormalizeMcpServerName(r.Name, ""), tpl.Name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            SelectServer(existing.Id, drillIn: true);
+            return;
         }
 
-        ValidationError = "";
-        IsAdding = true;
+        var rec = McpTemplateCatalog.Instantiate(tpl);
+        rec.Name = AwMcpWorkbenchLogic.EnsureUniqueName(rec.Name, _records);
+        PersistRecord(rec);
+        SelectServer(rec.Id, drillIn: true);
+        StatusBanner = AwSettingsText.Bi($"已添加 {tpl.Title}，点击右上角「测试连接」即可验证。", $"Added {tpl.Title}. Click 'Test' to verify.");
+    }
+
+    private void AddFromConnector(ConnectorAppDefinition app)
+    {
+        var sourceId = $"connector:{app.Id}";
+        var existing = _records.FirstOrDefault(r =>
+            string.Equals(r.SourceTemplateId, sourceId, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            SelectServer(existing.Id, drillIn: true);
+            return;
+        }
+
+        var rec = AwMcpWorkbenchLogic.InstantiateFromConnector(app);
+        rec.Name = AwMcpWorkbenchLogic.EnsureUniqueName(rec.Name, _records);
+        PersistRecord(rec);
+        SelectServer(rec.Id, drillIn: true);
+
+        if (AwMcpWorkbenchLogic.HasIncompleteConfig(rec))
+        {
+            StatusBanner = AwSettingsText.Bi(
+                $"已添加 {app.DisplayName(true)}，请补充必填参数后保存并测试。",
+                $"Added {app.DisplayName(false)}. Fill in the required fields below, then save & test.");
+        }
+        else if (string.Equals(app.AuthMode, "bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            StatusBanner = AwSettingsText.Bi(
+                $"已添加 {app.DisplayName(true)}，如需鉴权请在下方粘贴 Bearer Token。",
+                $"Added {app.DisplayName(false)}. Paste your Bearer Token below if required.");
+        }
+        else
+        {
+            StatusBanner = AwSettingsText.Bi(
+                $"已添加 {app.DisplayName(true)}，可直接点击「测试连接」探索工具。",
+                $"Added {app.DisplayName(false)}. Click 'Test' to discover tools.");
+        }
+    }
+
+    private void OnEditNameChanged(string v)
+    {
+        EditName = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditDescriptionChanged(string v)
+    {
+        EditDescription = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditTransportChanged(string v)
+    {
+        EditTransport = McpTransportKinds.Normalize(v);
+        IsEditDirty = true;
+    }
+
+    private void OnEditCommandChanged(string v)
+    {
+        EditCommand = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditArgsChanged(string v)
+    {
+        EditArgsText = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditEndpointChanged(string v)
+    {
+        EditEndpoint = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditUrlVariableChanged(ConnectorAppDefinition connector, string v)
+    {
+        EditUrlVariable = v;
+        EditEndpoint = AwMcpWorkbenchLogic.ApplyUrlVariableValue(connector, v);
+        IsEditDirty = true;
+    }
+
+    private void OnEditBearerTokenChanged(string v)
+    {
+        EditBearerToken = v;
+        var updated = AwMcpWorkbenchLogic.SetBearerTokenRow(_editHeaderRows, v);
+        _editHeaderRows.Clear();
+        _editHeaderRows.AddRange(updated);
+        IsEditDirty = true;
+        Revision++;
+    }
+
+    private void OnEditScopeChanged(string v)
+    {
+        EditScope = McpScopes.Normalize(v);
+        if (EditScope == McpScopes.Project && string.IsNullOrWhiteSpace(EditProjectPath) && !string.IsNullOrWhiteSpace(ProjectRoot))
+        {
+            EditProjectPath = ProjectRoot;
+        }
+
+        IsEditDirty = true;
+    }
+
+    private void OnEditProjectPathChanged(string v)
+    {
+        EditProjectPath = v;
+        IsEditDirty = true;
+    }
+
+    private void OnEditAssignModeChanged(string v)
+    {
+        EditAssignMode = McpAssignModes.Normalize(v);
+        IsEditDirty = true;
+    }
+
+    private void OnAddKvRow(PointerEvent _)
+    {
+        var list = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+        list.Add(new McpKvRow(Guid.NewGuid().ToString("N")[..8], "", "", Revealed: true));
+        IsEditDirty = true;
+        Revision++;
+    }
+
+    private void OnUpdateKvRowKey(int index, string key)
+    {
+        var list = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+        if (index < 0 || index >= list.Count)
+        {
+            return;
+        }
+
+        var row = list[index];
+        var shouldMask = McpConfigImporter.IsSensitiveKey(key) && !McpConfigImporter.IsSensitiveKey(row.Key);
+        list[index] = row with { Key = key, Revealed = shouldMask ? false : row.Revealed };
+        IsEditDirty = true;
+        Revision++;
+    }
+
+    private void OnUpdateKvRowValue(int index, string value)
+    {
+        var list = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+        if (index < 0 || index >= list.Count)
+        {
+            return;
+        }
+
+        var row = list[index];
+        list[index] = row with { Value = value };
+        if (EditTransport != McpTransportKinds.Stdio
+            && string.Equals(row.Key.Trim(), "Authorization", StringComparison.OrdinalIgnoreCase))
+        {
+            EditBearerToken = AwMcpWorkbenchLogic.ExtractBearerToken(AwMcpWorkbenchLogic.FromKvRows(_editHeaderRows));
+        }
+
+        IsEditDirty = true;
+        Revision++;
+    }
+
+    private void OnToggleKvReveal(int index)
+    {
+        var list = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+        if (index < 0 || index >= list.Count)
+        {
+            return;
+        }
+
+        list[index] = list[index] with { Revealed = !list[index].Revealed };
+        Revision++;
+    }
+
+    private void OnRemoveKvRow(int index)
+    {
+        var list = EditTransport == McpTransportKinds.Stdio ? _editEnvRows : _editHeaderRows;
+        if (index < 0 || index >= list.Count)
+        {
+            return;
+        }
+
+        var removed = list[index];
+        list.RemoveAt(index);
+        if (EditTransport != McpTransportKinds.Stdio
+            && string.Equals(removed.Key.Trim(), "Authorization", StringComparison.OrdinalIgnoreCase))
+        {
+            EditBearerToken = "";
+        }
+
+        IsEditDirty = true;
         Revision++;
     }
 
@@ -755,50 +2289,208 @@
             _assignedAgentIds.Remove(agentId);
         }
 
+        IsEditDirty = true;
         Revision++;
     }
 
-    private void OnSelectAllAgents(global::AwAUI.UI.PointerEvent _)
+    private void OnSelectInstalledAgents(PointerEvent _)
     {
-        foreach (var ag in AvailableAgentChoices)
+        _assignedAgentIds.Clear();
+        foreach (var ag in AllAgentChoices.Where(static a => a.IsInstalled))
         {
             _assignedAgentIds.Add(ag.Id);
         }
 
+        IsEditDirty = true;
         Revision++;
     }
 
-    private void OnClearAllAgents(global::AwAUI.UI.PointerEvent _)
+    private void OnSelectAllAgents(PointerEvent _)
     {
-        _assignedAgentIds.Clear();
+        foreach (var ag in AllAgentChoices)
+        {
+            _assignedAgentIds.Add(ag.Id);
+        }
+
+        IsEditDirty = true;
         Revision++;
     }
 
-    private void CloseForm()
+    private void OnClearAllAgents(PointerEvent _)
     {
-        IsAdding = false;
-        EditingServerId = "";
-        NewName = "";
-        NewCommand = "";
-        NewArgsText = "";
-        NewEndpoint = "";
-        NewEnvText = "";
-        NewHeadersText = "";
         _assignedAgentIds.Clear();
+        IsEditDirty = true;
+        Revision++;
+    }
+
+    private void CommitDraftEdits(string serverId)
+    {
+        var existing = FindRecord(serverId);
+        if (existing is null)
+        {
+            return;
+        }
+
+        var trimmedName = EditName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            ValidationError = AwSettingsText.Bi("服务名称不能为空。", "Server name is required.");
+            return;
+        }
+
+        var transport = McpTransportKinds.Normalize(EditTransport);
+        if (transport == McpTransportKinds.Stdio && string.IsNullOrWhiteSpace(EditCommand))
+        {
+            ValidationError = AwSettingsText.Bi("请填写 stdio 启动命令（如 npx / uvx）。", "Command is required for stdio MCP servers.");
+            return;
+        }
+
+        if (transport != McpTransportKinds.Stdio && string.IsNullOrWhiteSpace(EditEndpoint))
+        {
+            ValidationError = AwSettingsText.Bi("请填写 HTTP / SSE 端点 URL。", "Endpoint URL is required for HTTP/SSE MCP servers.");
+            return;
+        }
+
         ValidationError = "";
+        var updated = existing.Clone();
+        updated.Name = trimmedName;
+        updated.Description = string.IsNullOrWhiteSpace(EditDescription) ? null : EditDescription.Trim();
+        updated.Transport = transport;
+        updated.Scope = McpScopes.Normalize(EditScope);
+        updated.ProjectPath = updated.Scope == McpScopes.Project && !string.IsNullOrWhiteSpace(EditProjectPath)
+            ? EditProjectPath.Trim()
+            : null;
+        updated.AssignMode = McpAssignModes.Normalize(EditAssignMode);
+        updated.AssignedAgentIds = updated.AssignMode == McpAssignModes.Selected
+            ? [.. _assignedAgentIds.OrderBy(static id => id, StringComparer.OrdinalIgnoreCase)]
+            : [];
+
+        if (transport == McpTransportKinds.Stdio)
+        {
+            updated.Command = EditCommand.Trim();
+            updated.Args = AwMcpWorkbenchLogic.SplitCommandArgs(EditArgsText);
+            updated.Env = AwMcpWorkbenchLogic.FromKvRows(_editEnvRows);
+        }
+        else
+        {
+            updated.Url = EditEndpoint.Trim();
+            updated.Headers = AwMcpWorkbenchLogic.FromKvRows(_editHeaderRows);
+        }
+
+        IsEditDirty = false;
+        PersistRecord(updated);
+        LoadRecordIntoDraft(updated);
+        StatusBanner = AwSettingsText.Bi("配置已保存。", "Configuration saved.");
     }
 
-    private void OnSaveForm(global::AwAUI.UI.PointerEvent _)
+    private void ToggleMaskJsonSecrets(McpServerRecord rec)
     {
-        var endpoint = NewTransport == McpTransportKinds.Stdio
-            ? $"{NewCommand.Trim()} {NewArgsText.Trim()}".Trim()
-            : NewEndpoint.Trim();
-        AddServer(NewName, NewTransport, endpoint);
+        MaskJsonSecrets = !MaskJsonSecrets;
+        RefreshRawJsonEditor(rec);
     }
 
-    private void ToggleExpandServer(string id)
+    private void OnApplyRawJson(string serverId)
     {
-        ExpandedServerId = string.Equals(ExpandedServerId, id, StringComparison.Ordinal) ? "" : id;
+        var existing = FindRecord(serverId);
+        if (existing is null)
+        {
+            return;
+        }
+
+        var parsed = McpConfigImporter.ParseJson(EditRawJson, fallbackSingleName: existing.Name);
+        if (!string.IsNullOrWhiteSpace(parsed.Error) || parsed.Servers.Count == 0)
+        {
+            ValidationError = parsed.Error ?? AwSettingsText.Bi("JSON 格式无效。", "Invalid MCP server JSON.");
+            return;
+        }
+
+        var incoming = parsed.Servers[0];
+        var updated = existing.Clone();
+        updated.Name = incoming.Name;
+        updated.Transport = incoming.Transport;
+        updated.Command = incoming.Command;
+        updated.Args = [.. incoming.Args];
+        updated.Env = new Dictionary<string, string>(incoming.Env, StringComparer.Ordinal);
+        updated.Url = incoming.Url;
+        updated.Headers = new Dictionary<string, string>(incoming.Headers, StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(incoming.Description))
+        {
+            updated.Description = incoming.Description;
+        }
+
+        ValidationError = "";
+        PersistRecord(updated);
+        LoadRecordIntoDraft(updated);
+        StatusBanner = AwSettingsText.Bi("已从 JSON 更新服务配置。", "Updated server configuration from JSON.");
+    }
+
+    private void OnCopyServerJson(McpServerRecord rec)
+    {
+        var json = McpConfigImporter.ExportToStandardJson(rec, maskSecrets: false);
+        CopyToClipboard(json, AwSettingsText.Bi($"已复制「{rec.Name}」的标准 JSON 配置。", $"Copied standard JSON for '{rec.Name}'."));
+    }
+
+    private void OnBrowseProjectFolder(PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { } platform)
+        {
+            return;
+        }
+
+        _ = BrowseProjectFolderAsync(platform);
+    }
+
+    private async Task BrowseProjectFolderAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwSettingsText.Bi("选择项目目录", "Select Project Folder"),
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(folder?.Path))
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        EditProjectPath = folder.Path;
+                        IsEditDirty = true;
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ValidationError = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnTestAllServers(PointerEvent e)
+    {
+        var client = EffectiveMcpClient;
+        if (client is null)
+        {
+            ValidationError = AwSettingsText.Bi("当前环境未初始化 MCP 客户端，无法测试连接。", "MCP client is unavailable in this environment.");
+            return;
+        }
+
+        foreach (var rec in _records.Where(static r => r.Enabled))
+        {
+            if (!_probingServerIds.Contains(rec.Id))
+            {
+                _probingServerIds.Add(rec.Id);
+                _ = ProbeServerAsync(client, rec.Clone());
+            }
+        }
+
+        Revision++;
     }
 
     private void OnTestConnection(string id)
@@ -806,6 +2498,15 @@
         if (_probingServerIds.Contains(id))
         {
             return;
+        }
+
+        if (IsEditDirty && string.Equals(_loadedDraftServerId, id, StringComparison.Ordinal))
+        {
+            CommitDraftEdits(id);
+            if (!string.IsNullOrWhiteSpace(ValidationError))
+            {
+                return;
+            }
         }
 
         var record = FindRecord(id);
@@ -823,6 +2524,7 @@
 
         _probingServerIds.Add(id);
         ValidationError = "";
+        StatusBanner = "";
         Revision++;
         _ = ProbeServerAsync(client, record.Clone());
     }
@@ -855,15 +2557,11 @@
             }
 
             _probingServerIds.Remove(record.Id);
-            _probeStates[record.Id] = new ProbeSnapshot(result, elapsed);
-            if (result.Tools.Count > 0)
+            _probeStates[record.Id] = new McpProbeSnapshot(result, elapsed);
+            if (result.Tools.Count > 0 && !_selectedToolByServer.ContainsKey(record.Id))
             {
-                if (!_selectedToolByServer.ContainsKey(record.Id))
-                {
-                    _selectedToolByServer[record.Id] = result.Tools[0].Name;
-                }
-
-                ExpandedServerId = record.Id;
+                _selectedToolByServer[record.Id] = result.Tools[0].Name;
+                _toolArgsByServer[record.Id] = McpConfigImporter.BuildSampleArgumentsJson(result.Tools[0].InputSchemaJson);
             }
 
             Revision++;
@@ -881,14 +2579,29 @@
         return tools.Count > 0 ? tools[0].Name : "";
     }
 
-    private void OnSelectTool(string serverId, string toolName)
+    private void OnSelectTool(string serverId, McpToolInfo tool)
     {
-        _selectedToolByServer[serverId] = toolName;
+        _selectedToolByServer[serverId] = tool.Name;
+        _toolArgsByServer[serverId] = McpConfigImporter.BuildSampleArgumentsJson(tool.InputSchemaJson);
+        _toolCallResults.Remove(serverId);
         Revision++;
     }
 
-    private string GetToolArgs(string serverId) =>
-        _toolArgsByServer.TryGetValue(serverId, out var raw) ? raw : "{}";
+    private void ResetToolSampleArgs(string serverId, McpToolInfo tool)
+    {
+        _toolArgsByServer[serverId] = McpConfigImporter.BuildSampleArgumentsJson(tool.InputSchemaJson);
+        Revision++;
+    }
+
+    private string GetToolArgs(string serverId, McpToolInfo? tool)
+    {
+        if (_toolArgsByServer.TryGetValue(serverId, out var raw))
+        {
+            return raw;
+        }
+
+        return tool is not null ? McpConfigImporter.BuildSampleArgumentsJson(tool.InputSchemaJson) : "{}";
+    }
 
     private void SetToolArgs(string serverId, string value)
     {
@@ -910,12 +2623,7 @@
             return;
         }
 
-        var args = GetToolArgs(serverId);
-        if (string.IsNullOrWhiteSpace(args))
-        {
-            args = "{}";
-        }
-
+        var args = _toolArgsByServer.TryGetValue(serverId, out var raw) && !string.IsNullOrWhiteSpace(raw) ? raw : "{}";
         _callingToolServerIds.Add(serverId);
         Revision++;
         _ = CallToolAsync(client, record.Clone(), toolName, args);
@@ -951,6 +2659,9 @@
         });
     }
 
+    private McpProbeSnapshot? GetProbe(string serverId) =>
+        _probeStates.TryGetValue(serverId, out var snap) ? snap : null;
+
     private McpServerRecord? FindRecord(string id)
     {
         var rec = EffectiveSettings?.Current.Agents.McpServers.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.Ordinal));
@@ -962,23 +2673,190 @@
         return _inMemoryRecords.TryGetValue(id, out var mem) ? mem : null;
     }
 
-    private static BadgeVariant ProbeBadgeVariant(McpServerStatus status) => status switch
+    private bool IsNameAlreadyRegistered(string name)
     {
-        McpServerStatus.Connected => BadgeVariant.Success,
-        McpServerStatus.Disabled => BadgeVariant.Warning,
-        McpServerStatus.Failed => BadgeVariant.Danger,
-        _ => BadgeVariant.Secondary,
+        var norm = BotCatalog.NormalizeMcpServerName(name, "");
+        return !string.IsNullOrEmpty(norm)
+            && _records.Any(r => string.Equals(BotCatalog.NormalizeMcpServerName(r.Name, ""), norm, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool IsTemplateAlreadyAdded(string templateId, string templateName) =>
+        _records.Any(r =>
+            string.Equals(r.SourceTemplateId, templateId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(BotCatalog.NormalizeMcpServerName(r.Name, ""), templateName, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsConnectorAlreadyAdded(ConnectorAppDefinition app)
+    {
+        var sourceId = $"connector:{app.Id}";
+        return _records.Any(r =>
+            string.Equals(r.SourceTemplateId, sourceId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(BotCatalog.NormalizeMcpServerName(r.Name, ""), BotCatalog.NormalizeMcpServerName(app.Id, ""), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private IReadOnlyList<ConnectorAppDefinition> GetFilteredConnectors(bool isZh) =>
+    [
+        .. RemoteConnectors.Where(c =>
+            (string.Equals(CatalogCategoryId, "all", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.CategoryId, CatalogCategoryId, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrWhiteSpace(CatalogSearchQuery)
+                || c.Name.Contains(CatalogSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase)
+                || (c.NameZh?.Contains(CatalogSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase) ?? false)
+                || (isZh ? c.DescriptionZh : c.DescriptionEn).Contains(CatalogSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase))),
+    ];
+
+    private static IReadOnlyList<ConnectorCategoryDefinition> BuildAvailableConnectorCategories()
+    {
+        var usedCats = new HashSet<string>(
+            RemoteConnectors.Select(static c => c.CategoryId),
+            StringComparer.OrdinalIgnoreCase);
+        return
+        [
+            .. BotCatalog.ConnectorCategories.Where(c =>
+                string.Equals(c.Id, "all", StringComparison.OrdinalIgnoreCase)
+                || usedCats.Contains(c.Id)),
+        ];
+    }
+
+    private static SvgDocument ResolveTemplateIcon(string templateId) => templateId.ToLowerInvariant() switch
+    {
+        "filesystem" => ArcIcons.Folder,
+        "fetch" => ArcIcons.Globe,
+        "git" => ArcIcons.GitBranch,
+        "memory" => ArcIcons.Layers,
+        "playwright" => ArcIcons.Monitor,
+        "sequential-thinking" => ArcIcons.Sparkles,
+        _ => ArcIcons.Terminal,
     };
 
-    private static string ProbeBadgeText(ProbeSnapshot probe) => probe.Result.Status switch
+    private static SvgDocument ResolveServerIcon(McpServerRecord rec)
     {
-        McpServerStatus.Connected => AwSettingsText.Bi(
-            $"已连接 · {probe.ElapsedMs}ms · {probe.Result.Tools.Count} 工具",
-            $"Connected · {probe.ElapsedMs}ms · {probe.Result.Tools.Count} tools"),
-        McpServerStatus.Disabled => AwSettingsText.Bi($"已停用 · {probe.ElapsedMs}ms", $"Disabled · {probe.ElapsedMs}ms"),
-        McpServerStatus.Failed => AwSettingsText.Bi($"失败 · {probe.ElapsedMs}ms", $"Failed · {probe.ElapsedMs}ms"),
-        _ => AwSettingsText.Bi("未探测", "Unknown"),
+        var tpl = AwMcpWorkbenchLogic.ResolveBuiltInTemplate(rec);
+        if (tpl is not null)
+        {
+            return ResolveTemplateIcon(tpl.Id);
+        }
+
+        return McpTransportKinds.Normalize(rec.Transport) == McpTransportKinds.Stdio
+            ? ArcIcons.Terminal
+            : ArcIcons.Globe;
+    }
+
+    private static string TransportShortLabel(string? transport) => McpTransportKinds.Normalize(transport) switch
+    {
+        McpTransportKinds.Http => "HTTP",
+        McpTransportKinds.Sse => "SSE",
+        _ => "stdio",
     };
+
+    private static string StatusToken(McpHealthStatus status) => status switch
+    {
+        McpHealthStatus.Connected => "ok",
+        McpHealthStatus.Failed => "fail",
+        McpHealthStatus.NeedsConfig => "nokey",
+        McpHealthStatus.Testing => "testing",
+        McpHealthStatus.Disabled => "off",
+        _ => "idle",
+    };
+
+    private static string StatusLabel(McpHealthStatus status, McpProbeSnapshot? probe) => status switch
+    {
+        McpHealthStatus.Connected when probe is not null => AwSettingsText.Bi(
+            $"已连接 · {probe.ElapsedMs}ms",
+            $"Connected · {probe.ElapsedMs}ms"),
+        McpHealthStatus.Testing => AwSettingsText.Bi("正在探测…", "Testing…"),
+        McpHealthStatus.Failed => AwSettingsText.Bi("连接失败", "Failed"),
+        McpHealthStatus.NeedsConfig => AwSettingsText.Bi("需完善配置", "Needs Setup"),
+        McpHealthStatus.Disabled => AwSettingsText.Bi("已停用", "Disabled"),
+        _ => AwSettingsText.Bi("未测试", "Not tested"),
+    };
+
+    private static string DetailStatusLine(McpHealthStatus status, McpProbeSnapshot? probe)
+    {
+        if (status == McpHealthStatus.Connected && probe is not null)
+        {
+            var serverMeta = !string.IsNullOrWhiteSpace(probe.Result.ServerName)
+                ? $" · {probe.Result.ServerName} {probe.Result.ServerVersion}".TrimEnd()
+                : "";
+            return AwSettingsText.Bi(
+                $"已连接 · {probe.ElapsedMs}ms · {probe.Result.Tools.Count} 工具{serverMeta}",
+                $"Connected · {probe.ElapsedMs}ms · {probe.Result.Tools.Count} tools{serverMeta}");
+        }
+
+        return StatusLabel(status, probe);
+    }
+
+    private void CopyToClipboard(string text, string feedback)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(text);
+        }
+
+        StatusBanner = feedback;
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void AttachRootLayout()
+    {
+        DetachRootLayout();
+        if (Root is { } root)
+        {
+            _subscribedRoot = root;
+            _subscribedRoot.LayoutCompleted += OnRootLayoutCompleted;
+            UpdateNarrowModeFromBounds();
+        }
+    }
+
+    private void DetachRootLayout()
+    {
+        if (_subscribedRoot is not null)
+        {
+            _subscribedRoot.LayoutCompleted -= OnRootLayoutCompleted;
+            _subscribedRoot = null;
+        }
+    }
+
+    private void OnRootLayoutCompleted(UIRoot _)
+    {
+        if (_mounted)
+        {
+            UpdateNarrowModeFromBounds();
+        }
+    }
+
+    private void UpdateNarrowModeFromBounds()
+    {
+        var width = _workbenchRef.Current is { IsAttached: true } wb
+            ? wb.GetBoundingRect().Width
+            : 0.0;
+        if (width <= 0.0)
+        {
+            width = Root?.ViewportSize.Width ?? 0.0;
+        }
+
+        if (width <= 0.0)
+        {
+            return;
+        }
+
+        var narrow = width <= AwMcpWorkbenchLogic.NarrowBreakpointWidth;
+        if (narrow != IsNarrowMode)
+        {
+            IsNarrowMode = narrow;
+            if (!narrow)
+            {
+                IsDrilledIn = false;
+            }
+        }
+    }
 
     private void OnSettingsChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>
@@ -991,91 +2869,10 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private string BuildDraftJsonPreview()
-    {
-        var sb = new StringBuilder(160);
-        var name = string.IsNullOrWhiteSpace(NewName) ? "my-mcp" : NewName.Trim();
-        sb.Append("{\n  \"").Append(name).Append("\": {\n");
-        sb.Append("    \"transport\": \"").Append(NewTransport).Append("\",\n");
-        if (NewTransport == McpTransportKinds.Stdio)
-        {
-            sb.Append("    \"command\": \"").Append(NewCommand.Trim()).Append("\",\n");
-            sb.Append("    \"args\": \"").Append(NewArgsText.Trim()).Append("\"\n");
-        }
-        else
-        {
-            sb.Append("    \"url\": \"").Append(NewEndpoint.Trim()).Append("\"\n");
-        }
-
-        sb.Append("  }\n}");
-        return sb.ToString();
-    }
-
-    private static string BuildRecordJsonPreview(McpServerRow row)
-    {
-        var sb = new StringBuilder(160);
-        sb.Append("{\n  \"").Append(row.Name).Append("\": {\n");
-        sb.Append("    \"transport\": \"").Append(row.Transport).Append("\",\n");
-        sb.Append("    \"endpoint\": \"").Append(row.Endpoint).Append("\",\n");
-        sb.Append("    \"enabled\": ").Append(row.Enabled ? "true" : "false").Append('\n');
-        sb.Append("  }\n}");
-        return sb.ToString();
-    }
-
-    private static Dictionary<string, string> ParseEnvLines(string raw)
-    {
-        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return dict;
-        }
-
-        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var idx = line.IndexOf('=');
-            if (idx > 0)
-            {
-                dict[line[..idx].Trim()] = line[(idx + 1)..].Trim();
-            }
-        }
-
-        return dict;
-    }
-
-    private static Dictionary<string, string> ParseHeaderLines(string raw)
-    {
-        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return dict;
-        }
-
-        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var idx = line.IndexOf(':');
-            if (idx > 0)
-            {
-                dict[line[..idx].Trim()] = line[(idx + 1)..].Trim();
-            }
-        }
-
-        return dict;
-    }
-
     private static McpServerRow ToRow(McpServerRecord srv)
     {
         var transport = McpTransportKinds.Normalize(srv.Transport);
-        string endpoint;
-        if (string.Equals(transport, McpTransportKinds.Stdio, StringComparison.Ordinal))
-        {
-            var cmd = srv.Command ?? "";
-            endpoint = srv.Args.Count > 0 ? $"{cmd} {string.Join(' ', srv.Args)}".Trim() : cmd;
-        }
-        else
-        {
-            endpoint = srv.Url ?? "";
-        }
-
+        var endpoint = AwMcpWorkbenchLogic.FormatEndpointSummary(srv);
         var scopeLabel = string.Equals(McpScopes.Normalize(srv.Scope), McpScopes.Project, StringComparison.Ordinal)
             ? AwSettingsText.Bi("项目", "Project")
             : AwSettingsText.Bi("全局", "Global");

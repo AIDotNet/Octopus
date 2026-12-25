@@ -228,8 +228,8 @@ public sealed class ProvidersWorkbenchTests
         });
 
         // 2. Per-row model editing persists immediately without wiping other model metadata.
-        page.ToggleModelEnabled(created.Id, "deepseek-chat", false);
-        page.UpdateModelTier(created.Id, "deepseek-reasoner", ModelSlotTier.Balanced);
+        page.ToggleModelEnabled(created.Id, "deepseek-flash", false);
+        page.UpdateModelTier(created.Id, "deepseek-v4-pro", ModelSlotTier.Balanced);
         Assert.True(page.AddModel(created.Id, "deepseek-v4", "DeepSeek V4", ModelSlotTier.Flagship));
         page.UpdateProviderFlag(created.Id, r => r.IsolateConfigDir = false);
         session.PumpFrames(2);
@@ -237,8 +237,8 @@ public sealed class ProvidersWorkbenchTests
         var updated = Assert.Single(providerStore.Current.Providers);
         Assert.False(updated.IsolateConfigDir);
         Assert.Equal(3, updated.Models.Count);
-        Assert.Equal(ModelSlotTier.Balanced, updated.Models.First(m => m.Id == "deepseek-reasoner").Tier);
-        Assert.False(updated.Models.First(m => m.Id == "deepseek-chat").Enabled);
+        Assert.Equal(ModelSlotTier.Balanced, updated.Models.First(m => m.Id == "deepseek-v4-pro").Tier);
+        Assert.False(updated.Models.First(m => m.Id == "deepseek-flash").Enabled);
         Assert.Equal("DeepSeek V4", updated.Models.First(m => m.Id == "deepseek-v4").DisplayName);
         Assert.Equal(ModelSlotTier.Flagship, updated.Models.First(m => m.Id == "deepseek-v4").Tier);
 

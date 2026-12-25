@@ -47,6 +47,12 @@ public sealed class AwSmoothCollapse : Component
     /// <summary>Transition duration (defaults to <c>200ms</c> matching Avalonia <c>SmoothCollapse</c>).</summary>
     public TimeSpan Duration { get; set; } = DefaultDuration;
 
+    /// <summary>
+    /// Optional subtle vertical slide distance in pixels applied to the inner content while animating
+    /// (<c>-SlideOffset -&gt; 0</c> on expand, <c>0 -&gt; -SlideOffset</c> on collapse). Cleared once settled.
+    /// </summary>
+    public double SlideOffset { get; set; }
+
     /// <summary>Optional additional CSS classes on the outer clip container.</summary>
     public string? Class { get; set; }
 
@@ -55,6 +61,12 @@ public sealed class AwSmoothCollapse : Component
 
     /// <summary>Optional <c>data-slot</c> attribute on the outer clip container.</summary>
     public string? DataSlot { get; set; }
+
+    /// <summary>
+    /// Optional callback invoked when the collapse container's animated height changes or settles
+    /// (<c>isAnimating = true</c> while a tween is active, <c>false</c> when settled or snapped).
+    /// </summary>
+    public Action<AwSmoothCollapse, bool>? OnHeightChanged { get; set; }
 
     /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
     public UIClock? ClockOverride { get; set; }
@@ -111,6 +123,7 @@ public sealed class AwSmoothCollapse : Component
 
     protected override void OnUnmount()
     {
+        var wasAnimating = IsAnimating;
         _generation++;
         CancelTimer();
         IsAnimating = false;
@@ -119,6 +132,11 @@ public sealed class AwSmoothCollapse : Component
         {
             _progress = 0.0;
         }
+
+        if (wasAnimating)
+        {
+            OnHeightChanged?.Invoke(this, false);
+        }
     }
 
     protected override Node Build()
@@ -126,12 +144,14 @@ public sealed class AwSmoothCollapse : Component
         EnsureInitialized();
         var p = Math.Clamp(_progress, 0.0, 1.0);
         var opacity = ComputeOpacity(p);
+        var isSettledOpen = !IsAnimating && IsExpanded && p > 0.001;
+        var overflowStyle = isSettledOpen ? "overflow:visible;" : "overflow:hidden;";
         var heightStyle = IsAnimating
             ? FormattableString.Invariant($"height:{Math.Max(0.0, _measuredHeight * p):0.##}px;")
             : (p <= 0.001 && !IsExpanded ? "height:0px;" : "height:auto;");
         var pointerStyle = IsExpanded ? "pointer-events:auto;" : "pointer-events:none;";
         var baseStyle = FormattableString.Invariant(
-            $"overflow:hidden;box-sizing:border-box;opacity:{opacity:0.###};{heightStyle}{pointerStyle}");
+            $"{overflowStyle}box-sizing:border-box;opacity:{opacity:0.###};{heightStyle}{pointerStyle}");
         var fullStyle = string.IsNullOrWhiteSpace(Style) ? baseStyle : $"{baseStyle}{Style}";
 
         var outer = new Div
@@ -160,10 +180,15 @@ public sealed class AwSmoothCollapse : Component
                 innerChildren.Add(contentNode);
             }
 
+            var innerStyle = IsAnimating && SlideOffset > 0.0
+                ? FormattableString.Invariant(
+                    $"display:flex;flex-direction:column;width:100%;transform:translateY({-(SlideOffset * (1.0 - p)):0.##}px);")
+                : "display:flex;flex-direction:column;width:100%;";
+
             outer.Children.Add(new Div
             {
                 Ref = _innerRef,
-                Style = "display:flex;flex-direction:column;width:100%;",
+                Style = innerStyle,
                 Children = innerChildren,
             });
         }
@@ -197,9 +222,11 @@ public sealed class AwSmoothCollapse : Component
         Child = o.Child;
         LazyContent = o.LazyContent;
         Duration = o.Duration;
+        SlideOffset = o.SlideOffset;
         Class = o.Class;
         Style = o.Style;
         DataSlot = o.DataSlot;
+        OnHeightChanged = o.OnHeightChanged;
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;
 
@@ -240,6 +267,7 @@ public sealed class AwSmoothCollapse : Component
             IsAnimating = true;
             _progress = 0.0;
             ApplyCurrentStyles();
+            OnHeightChanged?.Invoke(this, true);
             return;
         }
 
@@ -280,9 +308,13 @@ public sealed class AwSmoothCollapse : Component
             return;
         }
 
-        _animDuration = Duration;
+        // Scale mid-flight reversals gently so quick double-clicks stay crisp while full 0<->1 keeps exact Duration.
+        _animDuration = delta < 0.999
+            ? TimeSpan.FromMilliseconds(Math.Max(90.0, Duration.TotalMilliseconds * Math.Sqrt(delta)))
+            : Duration;
         IsAnimating = true;
         ApplyCurrentStyles();
+        OnHeightChanged?.Invoke(this, true);
         ScheduleTick(clock, generation);
     }
 
@@ -295,6 +327,15 @@ public sealed class AwSmoothCollapse : Component
             if (!IsMounted || generation != _generation || !IsAnimating)
             {
                 return;
+            }
+
+            if (IsExpanded)
+            {
+                var currentHeight = _innerRef.Current?.GetBoundingRect().Height ?? 0.0;
+                if (currentHeight > 0.0)
+                {
+                    _measuredHeight = currentHeight;
+                }
             }
 
             var elapsed = clock.Now - _animStart;
@@ -311,6 +352,7 @@ public sealed class AwSmoothCollapse : Component
             else
             {
                 ApplyCurrentStyles();
+                OnHeightChanged?.Invoke(this, true);
                 ScheduleTick(clock, generation);
             }
         });
@@ -321,6 +363,7 @@ public sealed class AwSmoothCollapse : Component
         _progress = target;
         IsAnimating = false;
         ApplyCurrentStyles();
+        OnHeightChanged?.Invoke(this, false);
         Invalidate();
     }
 
@@ -332,6 +375,7 @@ public sealed class AwSmoothCollapse : Component
         _progress = target;
         IsAnimating = false;
         ApplyCurrentStyles();
+        OnHeightChanged?.Invoke(this, false);
         if (IsMounted)
         {
             Invalidate();
@@ -347,6 +391,8 @@ public sealed class AwSmoothCollapse : Component
 
         var p = Math.Clamp(_progress, 0.0, 1.0);
         var opacity = ComputeOpacity(p);
+        var isSettledOpen = !IsAnimating && IsExpanded && p > 0.001;
+        outer.SetStyleOverride("overflow", isSettledOpen ? "visible" : "hidden");
         outer.SetStyleOverride("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
         outer.SetStyleOverride("pointer-events", IsExpanded ? "auto" : "none");
 
@@ -361,6 +407,18 @@ public sealed class AwSmoothCollapse : Component
         else
         {
             outer.SetStyleOverride("height", "auto");
+        }
+
+        if (_innerRef.Current is { } inner)
+        {
+            if (IsAnimating && SlideOffset > 0.0)
+            {
+                inner.SetStyleOverride("transform", FormattableString.Invariant($"translateY({-(SlideOffset * (1.0 - p)):0.##}px)"));
+            }
+            else
+            {
+                inner.SetStyleOverride("transform", null);
+            }
         }
     }
 

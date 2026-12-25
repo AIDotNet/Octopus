@@ -94,6 +94,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             _http = new HttpClient(new SocketsHttpHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+                AllowAutoRedirect = false,
+                UseCookies = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             })
             {

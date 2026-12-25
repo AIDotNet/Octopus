@@ -857,7 +857,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         Action<string>? onCopyMessageText = null,
         Action<string>? onLinkClicked = null,
         Action<AwRemoteAgentGuiTabState>? onFetchBackWorkspace = null,
-        Action? onRemoveWorkspace = null)
+        Action? onRemoveWorkspace = null,
+        Action<AwAgentGuiTabState>? onPickAttachment = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(item);
@@ -941,6 +942,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             OnRefreshModels = () => { _ = RefreshRemoteModelsAsync(sessionEntry); },
             OnEngineTabSelected = engineId => PreviewRemoteEngineInPicker(sessionEntry, engineId),
             OnSwitchAgent = (engineId, modelId) => { _ = SwitchRemoteAgentAsync(sessionEntry, engineId, modelId); },
+            OnPickAttachment = onPickAttachment is null ? null : () => onPickAttachment(remoteState.Session),
         };
 
         var view = CreateRemoteView();

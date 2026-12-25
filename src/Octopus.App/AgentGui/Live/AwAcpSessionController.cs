@@ -8,6 +8,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.Agents.Providers;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
@@ -58,6 +59,37 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private readonly Dictionary<string, DiscoveredCustomization> _discoveredCustomAgents = new(StringComparer.OrdinalIgnoreCase);
 
     private IAwAgentTransport? _transport;
+    private ProviderSessionLease? _providerLease;
+
+    // Keep the user's choice separate from the effective provider. Reconnects and forks must not
+    // accidentally turn a following session into an explicit selection of the last active route.
+    internal bool FollowsTakeover { get; set; }
+
+    internal bool RefreshFollowedBackend(AgentTakeover? binding)
+    {
+        if (!FollowsTakeover || !IsConnected || LaunchedBackendRef is null) return false;
+        var providerId = _providerLease is { } lease ? lease.CurrentProviderId : binding?.ProviderId;
+        var backend = providerId is null ? null : AgentBackendRefs.Provider(providerId);
+        if (backend == LaunchedBackendRef) return false;
+        ConfiguredBackendRef = backend;
+        LaunchedBackendRef = backend;
+        if (backend is null) State.ErrorBanner = AppLangResources.Get(AppLangResourceKind.TakeoverReconnect);
+        return true;
+    }
+
+    internal void SetProviderLease(ProviderSessionLease? lease) => Interlocked.Exchange(ref _providerLease, lease)?.Dispose();
+
+    internal bool TrySwitchProvider(ProviderSessionLease? next, IReadOnlyDictionary<string, string>? environment, string? backend, string? model)
+    {
+        if (IsBusy || !IsConnected || next is null || _providerLease is null || AccountEnvironment is null || environment is null
+            || string.IsNullOrEmpty(model) || model != ActiveModelId || !_providerLease.TrySwitchTo(next, AccountEnvironment, environment))
+        {
+            return false;
+        }
+        next.Dispose();
+        LaunchedBackendRef = backend;
+        return true;
+    }
     private Action<AcpRuntimeEvent>? _transportEventHandler;
     private Task<AcpSessionStartResult>? _connectTask;
     private AcpSessionStartResult? _lastStartResult;
@@ -284,6 +316,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>True after the background ACP transport was automatically disconnected due to inactivity while preserving session history (#431).</summary>
     public bool IsIdleSuspended => Volatile.Read(ref _isIdleSuspended);
 
+    internal bool IsDisposed => _disposed;
+
+    /// <summary>
+    /// Raised when this controller releases its live transport (idle suspension, handoff, or disposal) so any
+    /// attached remote mirror can instruct remote peers to re-attach via headless recovery.
+    /// </summary>
+    internal event EventHandler? RemoteMirrorDetached;
+
     /// <summary>When true, prevents automatic idle suspension for this session (#431).</summary>
     public bool KeepAlivePinned
     {
@@ -395,7 +435,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return false;
             }
 
-            return tray.HasRunning;
+            // Exclude CollabSessions (which mirrors other live sessions, not this controller's own work).
+            return tray.HasBackgroundWork
+                || tray.WorkflowTasks.Any(static t => t.IsInProgress);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException or NullReferenceException)
         {
@@ -456,6 +498,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (suspended)
         {
+            RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
             PostOnUi(() =>
             {
                 if (_disposed)
@@ -593,6 +636,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _idleGate.Release();
         }
 
+        RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
         PostOnUi(() =>
         {
             if (_disposed)
@@ -3233,6 +3277,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         _disposed = true;
+        RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
         State.Composer.PropertyChanged -= HandleComposerPropertyChanged;
         State.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _settings?.Changed -= HandleSettingsChanged;
@@ -4992,6 +5037,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private async Task DisposeTransportAsync()
     {
         ClearBuiltInAutoApprovePredicate();
+        SetProviderLease(null);
         var transport = Interlocked.Exchange(ref _transport, null);
         var handler = Interlocked.Exchange(ref _transportEventHandler, null);
         if (transport is null)

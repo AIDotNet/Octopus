@@ -56,6 +56,13 @@ public sealed record FleetSession(string Id, string Title, string? AgentId, stri
 /// <param name="QuotaLeft">Percent; null when unknown.</param>
 public sealed record FleetAgent(string Id, string Name, double? QuotaLeft);
 
+public sealed record FleetModelOption(string Id, string Label);
+
+public sealed record FleetAgentModels(IReadOnlyList<FleetModelOption> Models, string? DefaultModel = null)
+{
+    public static readonly FleetAgentModels Empty = new([]);
+}
+
 /// <param name="LocalProjectId">The project of this computer that holds the same repository.</param>
 public sealed record FleetProject(string Id, string Name, string Path, int Worktrees, int Sessions, string? LocalProjectId);
 
@@ -110,7 +117,18 @@ public sealed record FleetApproval(string Id, string Title, string Detail, strin
 /// <param name="ProjectId">A project of this computer, or one of the machine itself.</param>
 /// <param name="SessionId">The session the work is handed over from; null for a new task.</param>
 /// <param name="InPlace">Works in the folder of the project instead of a new worktree. Only where the project already is.</param>
-public sealed record FleetDispatch(string DeviceKey, string ProjectId, string AgentId, string Permission, string Text, string? SessionId, bool InPlace = false);
+/// <param name="ModelId">Optional model id override; null follows the agent's default.</param>
+/// <param name="Attachments">Optional local file or image paths attached to the task prompt.</param>
+public sealed record FleetDispatch(
+    string DeviceKey,
+    string ProjectId,
+    string AgentId,
+    string Permission,
+    string Text,
+    string? SessionId,
+    bool InPlace = false,
+    string? ModelId = null,
+    IReadOnlyList<string>? Attachments = null);
 
 /// <summary>What a command on an SSH host gave back.</summary>
 /// <param name="ExitCode">Null when it did not run to its end.</param>

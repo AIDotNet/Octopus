@@ -381,8 +381,6 @@
                     </Tooltip>
                 }
 
-                @if (!IsCompact)
-                {
                 <!-- Unified Split Engine/Model + Account Badge + Permission + Inline Effort Capsule -->
                 <div class="@(IsEnginePickerOpen ? "aw-split-model-capsule open" : "aw-split-model-capsule")"
                      data-slot="composer-engine-capsule">
@@ -392,12 +390,12 @@
                                   data-slot="composer-model-trigger"
                                   title="@State.SelectedModelLabel">
                                 <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="13" />
-                                <text style="max-width: 190px; overflow: hidden; text-overflow: ellipsis;">
+                                <text style="@(IsCompact ? "max-width: 145px; overflow: hidden; text-overflow: ellipsis;" : "max-width: 190px; overflow: hidden; text-overflow: ellipsis;")">
                                     @(State.ShowModelSelector && !string.IsNullOrWhiteSpace(State.SelectedModelLabel)
                                         ? State.SelectedModelLabel
                                         : State.AgentName)
                                 </text>
-                                @if (State.HasEffectiveCapsuleBadge)
+                                @if (!IsCompact && State.HasEffectiveCapsuleBadge)
                                 {
                                     <span class="aw-composer-account-badge"
                                           data-slot="composer-account-badge"
@@ -467,6 +465,8 @@
                     }
                 </div>
 
+                @if (!IsCompact)
+                {
                 <!-- Compact Mode / Custom Agent Chip ([Layers 模式 v]) -->
                 @if (State.ShowAgentPicker)
                 {

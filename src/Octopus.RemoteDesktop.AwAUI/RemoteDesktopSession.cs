@@ -38,6 +38,8 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
     public string SessionId => _stream.SessionId;
     public string Protocol => _client.ProtocolName;
     public bool ChromeRunning => _stream.ChromeRunning;
+    public bool IsDedicated => _stream.IsDedicated;
+    public bool IsDirect => _stream.IsDirect;
 
     public static async Task<RemoteDesktopSession> AttachAsync(
         RemoteHostClient hostClient,
@@ -59,7 +61,7 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
             cancellationToken,
             preferredProtocol).ConfigureAwait(false);
 
-        Func<TimeSpan?> rttProvider = () => hostClient.Connection.LastRtt;
+        Func<TimeSpan?> rttProvider = () => stream.LastRtt;
         var isOdp = string.Equals(stream.Protocol, "odp2", StringComparison.OrdinalIgnoreCase);
         IOdpVideoDecoder? ownedDecoder = null;
         var effectiveVideoDecoder = videoDecoder;
@@ -79,6 +81,7 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
                     VideoDecoder = effectiveVideoDecoder,
                     TileCacheCapacity = tileCacheCapacity,
                     RttProvider = rttProvider,
+                    ProbeRttAsync = stream.PingAsync,
                     EnableAudio = true,
                 })
             : new RfbClient(

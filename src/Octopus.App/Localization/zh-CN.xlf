@@ -3924,5 +3924,32 @@
     <unit id="FleetZoneBatchRunCmdBtn"><segment><source>Run on {0} SSH host(s)</source><target state="translated">在 {0} 台 SSH 主机执行</target></segment></unit>
     <unit id="FleetZoneBatchCommandSent"><segment><source>Running command on {0} SSH host(s) in "{1}"</source><target state="translated">正在「{1}」的 {0} 台 SSH 主机执行命令</target></segment></unit>
     <unit id="FleetZoneBatchNoSsh"><segment><source>No idle online SSH hosts in this zone.</source><target state="translated">该区域内没有空闲的在线 SSH 主机。</target></segment></unit>
+    <unit id="TakeoverHeading"><segment><source>Agent takeover</source><target state="translated">智能体接管</target></segment></unit>
+    <unit id="TakeoverHint"><segment><source>Changes the agent’s own settings, including for launches outside Octopus. Keep Octopus running in the tray.</source><target state="translated">直接修改智能体原生配置，外部终端启动时也会生效。请保持 Octopus 在托盘运行。</target></segment></unit>
+    <unit id="TakeoverEnable"><segment><source>Take over</source><target state="translated">一键接管</target></segment></unit>
+    <unit id="TakeoverRestore"><segment><source>Restore</source><target state="translated">解除接管</target></segment></unit>
+    <unit id="TakeoverSwitch"><segment><source>Switch here</source><target state="translated">切换到此提供商</target></segment></unit>
+    <unit id="TakeoverRestoreAll"><segment><source>Restore all agents</source><target state="translated">解除全部接管</target></segment></unit>
+    <unit id="TakeoverFollow"><segment><source>Follow default · {0} (managed)</source><target state="translated">跟随默认 · {0}（已接管）</target></segment></unit>
+    <unit id="TakeoverCurrent"><segment><source>Managed by {0} · {1}</source><target state="translated">已由「{0}」接管 · {1}</target></segment></unit>
+    <unit id="TakeoverApplied"><segment><source>Agent configuration updated. Restart the agent to load its new defaults.</source><target state="translated">已更新智能体配置。重启智能体即可使用新的默认配置。</target></segment></unit>
+    <unit id="TakeoverRestored"><segment><source>Restored native configuration. Restart the agent to apply it.</source><target state="translated">已恢复原生配置，重启智能体后生效。</target></segment></unit>
+    <unit id="TakeoverReconnect"><segment><source>This provider route has ended. Reconnect the session to load the current settings.</source><target state="translated">此会话的接管已失效，请重新连接以加载当前配置。</target></segment></unit>
+    <unit id="TakeoverDrift"><segment><source>Restored managed fields except those changed outside Octopus. Check the agent settings.</source><target state="translated">已解除接管，跳过了外部修改的字段。请检查智能体配置。</target></segment></unit>
+    <unit id="TakeoverConflict"><segment><source>Native settings changed outside Octopus. Restore them before switching.</source><target state="translated">原生配置已被外部修改，请先解除接管再切换。</target></segment></unit>
+    <unit id="TakeoverEndpointConflict"><segment><source>The agent’s API address changed. Octopus kept the encrypted backup without restoring credentials. Revert the address change and try again.</source><target state="translated">智能体的 API 地址已被修改。为保护原有密钥，Octopus 已保留加密备份，未写回密钥。请撤销地址修改后重试。</target></segment></unit>
+    <unit id="ProviderSandboxUnavailable"><segment><source>Sandboxed agents cannot reach the local provider gateway. Start the agent outside the sandbox.</source><target state="translated">沙盒内的智能体无法访问本机提供商网关。请在沙盒外启动智能体。</target></segment></unit>
+    <unit id="TakeoverNoModel"><segment><source>Enable a compatible model before taking over this agent.</source><target state="translated">请先启用一个兼容模型，再接管该智能体。</target></segment></unit>
+    <unit id="TakeoverMissingKey"><segment><source>Save the provider API key first.</source><target state="translated">请先保存提供商的 API Key。</target></segment></unit>
+    <unit id="TakeoverUnavailable"><segment><source>Check the local gateway port, keychain and native configuration permissions. No direct connection was attempted.</source><target state="translated">请检查本地网关端口、密钥库及原生配置文件权限。未尝试直连。</target></segment></unit>
+    <unit id="TakeoverUnsupported"><segment><source>This agent version or protocol cannot be managed. Check the agent configuration or upgrade it.</source><target state="translated">当前版本或协议无法接管，请检查智能体配置或升级智能体。</target></segment></unit>
+    <unit id="TakeoverRemoveBlocked"><segment><source>Restore this provider’s agents before deleting it.</source><target state="translated">请先解除该提供商接管的智能体，再删除提供商。</target></segment></unit>
+    <unit id="TakeoverQuitTitle"><segment><source>Quit and stop the model gateway?</source><target state="translated">退出并停止模型网关？</target></segment></unit>
+    <unit id="TakeoverQuitMessage"><segment><source>Managed agents ({0}) will be unable to make model requests until Octopus starts again. You can keep Octopus running in the tray or restore their original settings.</source><target state="translated">已接管的智能体（{0}）将暂时无法发起模型请求，直到再次启动 Octopus。你可以保留后台运行，或先恢复原生配置。</target></segment></unit>
+    <unit id="TakeoverStay"><segment><source>Keep running in tray</source><target state="translated">留在托盘运行</target></segment></unit>
+    <unit id="TakeoverRestoreQuit"><segment><source>Restore agents and quit</source><target state="translated">解除接管并退出</target></segment></unit>
+    <unit id="TakeoverQuit"><segment><source>Quit anyway</source><target state="translated">仍然退出</target></segment></unit>
+    <unit id="TakeoverRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="TakeoverTerminalOnly"><segment><source>This agent’s ACP mode does not use the managed provider. Start it in the terminal.</source><target state="translated">此智能体的 ACP 模式不使用接管配置，请在终端中启动。</target></segment></unit>
   </file>
 </xliff>

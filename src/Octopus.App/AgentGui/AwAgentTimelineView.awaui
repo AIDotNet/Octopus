@@ -1087,6 +1087,7 @@
         if (e.PropertyName is nameof(AwTimelineMessageItem.MarkdownText)
             or nameof(AwTimelineMessageItem.ThinkingText)
             or nameof(AwTimelineMessageItem.LiveStatusText)
+            or nameof(AwTimelineMessageItem.LiveNoticeText)
             or nameof(AwTimelineMessageItem.SegmentsVersion)
             or nameof(AwTimelineMessageItem.IsStreaming)
             or nameof(AwTimelineMessageItem.CompactionNotice)

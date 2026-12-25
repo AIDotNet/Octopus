@@ -23,8 +23,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private const int ZPixmap = 2;
     private const int DamageReportRawRectangles = 0;
     private const ulong AllPlanes = ~0UL;
-    private const int MaxCaptureFps = 60;
-    private const int FrameIntervalMs = 1000 / MaxCaptureFps;
     private const int IpcPrivate = 0;
     private const int IpcCreate0600 = 0x200 | 0x180; // IPC_CREAT | 0600
     private const int IpcRmid = 0;
@@ -56,7 +54,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private byte[] _framebuffer = [];
     private OdpEncoder? _encoder;
     private FfmpegH264Encoder? _h264Encoder;
-    private bool _h264Enabled;
     private int _consecutiveMotionFrames;
     private bool _needsIdleLosslessRefinement;
     private long _lastH264FrameTickMs;
@@ -206,17 +203,16 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             var hello = await OdpProtocol.ReadClientHelloAsync(inputStream, ct).ConfigureAwait(false);
 
             var cacheCapacity = Math.Clamp((int)hello.TileCacheCapacity, OdpTileCache.MinCapacity, OdpTileCache.MaxCapacity);
-            _encoder = new OdpEncoder(cacheCapacity, maxInFlightFrames: 2);
+            _encoder = new OdpEncoder(cacheCapacity);
 
             var serverCaps = OdpCapabilities.TileCache
                 | OdpCapabilities.ZlibTile
-                | OdpCapabilities.FrameAck
+                | (hello.Capabilities & OdpCapabilities.FrameAck)
                 | OdpCapabilities.RichClipboard
                 | OdpCapabilities.DynamicResize;
 
             if ((hello.Capabilities & OdpCapabilities.H264Stream) != 0 && FfmpegH264Encoder.IsAvailable)
             {
-                _h264Enabled = true;
                 _h264Encoder = new FfmpegH264Encoder();
                 serverCaps |= OdpCapabilities.H264Stream;
             }
@@ -297,10 +293,10 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
             if (damage.HasDamage)
             {
-                // RDP FrameAck end-to-end backpressure: hold off encoding when client already has >=2 frames in flight.
-                if (!damage.IsFullFrame && encoder.ShouldThrottleFrame())
+                // Keep draining damage, including resizes, without capturing or encoding stale pixels.
+                if (encoder.ShouldThrottleFrame())
                 {
-                    await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+                    await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -317,53 +313,32 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 {
                     // Everything pending lies outside the screen.
                     damage.Clear();
-                    await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+                    await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                var (capX, capY, capW, capH) = capture;
-                var captured = CaptureRegionToFramebuffer(capX, capY, capW, capH, w, h);
-                if (captured)
+                var dirtyAreaRatio = (double)(capture.W * capture.H) / Math.Max(1, w * h);
+                _consecutiveMotionFrames = !damage.IsFullFrame && _h264Encoder is not null && dirtyAreaRatio >= 0.30
+                    ? _consecutiveMotionFrames + 1 : 0;
+                var video = _consecutiveMotionFrames >= 2 ? _h264Encoder : null;
+                // Select the capture region first. A video frame needs the entire screen, not two successive X11 reads.
+                var (capX, capY, capW, capH) = video is null ? capture : (0, 0, w, h);
+                if (CaptureRegionToFramebuffer(capX, capY, capW, capH, w, h))
                 {
                     var sentH264 = false;
-                    var dirtyAreaRatio = (double)(capW * capH) / Math.Max(1, w * h);
-                    if (!damage.IsFullFrame && _h264Enabled && _h264Encoder is not null && dirtyAreaRatio >= 0.30)
+                    if (video is not null)
                     {
-                        _consecutiveMotionFrames++;
-                        if (_consecutiveMotionFrames >= 2)
+                        var started = Stopwatch.GetTimestamp();
+                        var encodedUnit = await video.EncodeFrameAsync(
+                            _framebuffer.AsMemory(0, neededBytes), w, h, encoder.JpegQuality, ct).ConfigureAwait(false);
+                        if (encodedUnit is { } unit && unit.AnnexB.Length > 0)
                         {
-                            // Ensure full-screen framebuffer is fresh for inter-frame H.264 encoding.
-                            if (capW < w || capH < h)
-                            {
-                                _ = CaptureRegionToFramebuffer(0, 0, w, h, w, h);
-                            }
-
-                            var encodedUnit = await _h264Encoder.EncodeFrameAsync(
-                                _framebuffer.AsMemory(0, neededBytes),
-                                w,
-                                h,
-                                encoder.JpegQuality,
-                                ct).ConfigureAwait(false);
-                            if (encodedUnit is { } unit && unit.AnnexB.Length > 0)
-                            {
-                                await encoder.WriteH264FrameAsync(
-                                    _outputStream,
-                                    0,
-                                    0,
-                                    w,
-                                    h,
-                                    unit.AnnexB,
-                                    unit.IsKeyFrame,
-                                    ct).ConfigureAwait(false);
-                                _lastH264FrameTickMs = Environment.TickCount64;
-                                _needsIdleLosslessRefinement = true;
-                                sentH264 = true;
-                            }
+                            await encoder.WriteH264FrameAsync(
+                                _outputStream, 0, 0, w, h, unit.AnnexB, unit.IsKeyFrame, Stopwatch.GetElapsedTime(started), ct).ConfigureAwait(false);
+                            _lastH264FrameTickMs = Environment.TickCount64;
+                            _needsIdleLosslessRefinement = true;
+                            sentH264 = true;
                         }
-                    }
-                    else
-                    {
-                        _consecutiveMotionFrames = 0;
                     }
 
                     if (!sentH264)
@@ -386,7 +361,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 && !encoder.ShouldThrottleFrame())
             {
                 // MS-RDPEGFX Progressive-style idle lossless refinement: sharpen text to 100% lossless clarity once motion settles.
-                _needsIdleLosslessRefinement = false;
                 _consecutiveMotionFrames = 0;
                 var w = _width;
                 var h = _height;
@@ -401,18 +375,18 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                         ReadOnlyMemory<(int X, int Y, int W, int H)>.Empty,
                         forceLossless: true,
                         ct).ConfigureAwait(false);
+                    _needsIdleLosslessRefinement = false;
                 }
             }
 
-            await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+            await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
         }
     }
 
-    private static Task WaitRemainingFrameBudgetAsync(long frameStartTs, CancellationToken ct)
+    private static Task WaitRemainingFrameBudgetAsync(long frameStartTs, int targetFps, CancellationToken ct)
     {
-        var elapsedMs = (int)Stopwatch.GetElapsedTime(frameStartTs).TotalMilliseconds;
-        var remainingMs = FrameIntervalMs - elapsedMs;
-        return remainingMs > 1 ? Task.Delay(remainingMs, ct) : Task.CompletedTask;
+        var remainingMs = (1000d / targetFps) - Stopwatch.GetElapsedTime(frameStartTs).TotalMilliseconds;
+        return remainingMs > 0 ? Task.Delay((int)Math.Ceiling(remainingMs), ct) : Task.CompletedTask;
     }
 
     private unsafe void DrainDamageEventsLocked(OdpDamageAccumulator damage)
@@ -719,7 +693,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 case OdpClientMessageType.QualityHint:
                 {
                     await input.ReadExactlyAsync(scratch.AsMemory(0, 3), ct).ConfigureAwait(false);
-                    _encoder?.SetQualityHint(scratch[0]);
+                    _encoder?.SetQualityHint(scratch[0], BinaryPrimitives.ReadUInt16LittleEndian(scratch.AsSpan(1, 2)));
                     break;
                 }
                 default:

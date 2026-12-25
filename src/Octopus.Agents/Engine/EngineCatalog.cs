@@ -48,6 +48,7 @@ public sealed class EngineCatalog : IEngineCatalog
     private readonly IAgentScanner _scanner;
     private readonly Func<AgentSettings> _settings;
     private readonly IModelProviderService _providers;
+    private readonly AgentTakeoverService? _takeovers;
     private readonly IAgentCommandCompiler _compiler;
     private readonly IModelDiscovery? _discovery;
     private readonly Func<AgentDefinition, IReadOnlyList<AgentAccountRecord>>? _accounts;
@@ -70,12 +71,14 @@ public sealed class EngineCatalog : IEngineCatalog
         IModelDiscovery? discovery = null,
         Func<AgentDefinition, IReadOnlyList<AgentAccountRecord>>? accounts = null,
         Func<AgentDefinition, AgentInstallation?, AgentSettings, bool>? canRunInSession = null,
-        Func<Octopus.Core.Projects.Project?, bool>? isTeamProviderEnforced = null)
+        Func<Octopus.Core.Projects.Project?, bool>? isTeamProviderEnforced = null,
+        AgentTakeoverService? takeovers = null)
     {
         _catalog = catalog;
         _scanner = scanner;
         _settings = settings;
         _providers = providers;
+        _takeovers = takeovers;
         _compiler = compiler;
         _discovery = discovery;
         _accounts = accounts;
@@ -155,7 +158,17 @@ public sealed class EngineCatalog : IEngineCatalog
             ? _providers.ListCompatibleProviders(definition, requireRemoteTunnel: context.IsRemoteHost)
             : [];
         var accounts = !context.IsRemoteHost && definition.Accounts is not null && _accounts is not null ? _accounts(definition) : [];
-        return EngineRules.BuildBackends(accounts, providers, context.IsRemoteHost);
+        var backends = EngineRules.BuildBackends(accounts, providers, context.IsRemoteHost);
+        if (context.IsRemoteHost || _takeovers?.Find(definition.Id) is not { } binding) return backends;
+        var result = backends.Where(b => b.Kind != EngineBackendKind.Account || (b.BackendRef.Length > 0
+            && b.BackendRef != AgentBackendRefs.Account(AgentAccountRecord.DefaultId))).ToList();
+        var reference = AgentBackendRefs.Provider(binding.ProviderId);
+        if (result.All(b => b.BackendRef != reference))
+        {
+            result.Insert(0, new EngineBackend(reference, _providers.Find(binding.ProviderId)?.Name ?? binding.ProviderId,
+                ProviderProtocolNames.DisplayLabel(binding.Protocol), EngineBackendKind.Provider));
+        }
+        return result;
     }
 
     public IReadOnlyList<EngineModel> ListModels(AgentDefinition definition, string? backendRef, EngineContext context)

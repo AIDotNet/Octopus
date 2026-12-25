@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
@@ -22,13 +23,19 @@ public sealed class AwInsetSidebarView : Component
     private readonly Ref<Element> _scrollHostRef = new();
     private readonly ScrollController _scroll = new();
     private readonly AwProjectDragController _drag;
+    private readonly HashSet<AwSmoothCollapse> _animatingGroupCollapses = [];
+    private readonly Action<AwSmoothCollapse, bool> _onGroupCollapseHeightChanged;
     private bool _showHidden;
     private Element? _heldHeader;
     private double _heldHeaderTop;
+    private double _heldScrollY;
+    private bool _heldScrollInitialized;
+    private bool _holdLayoutScheduled;
 
     public AwInsetSidebarView()
     {
         _drag = new AwProjectDragController(() => State, _rootRef, _entriesRef, Invalidate);
+        _onGroupCollapseHeightChanged = OnGroupCollapseHeightChanged;
     }
 
     public AwSidebarState? State { get; set; }
@@ -37,6 +44,12 @@ public sealed class AwInsetSidebarView : Component
     public AwWindowChromeController? Chrome { get; set; }
 
     public Action<AwTeamCloudMachine>? OnActivateTeamMachine { get; set; }
+
+    /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
 
     public bool IsDraggingProject => _drag.IsDragging;
 
@@ -52,6 +65,10 @@ public sealed class AwInsetSidebarView : Component
     {
         State?.Changed -= OnStateChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        _animatingGroupCollapses.Clear();
+        _heldHeader = null;
+        _heldScrollInitialized = false;
+        _holdLayoutScheduled = false;
         _drag.Reset();
     }
 
@@ -93,24 +110,66 @@ public sealed class AwInsetSidebarView : Component
             root.Attributes["data-dragging-project"] = dragged;
         }
 
-        if (_heldHeader is not null)
+        if (_heldHeader is not null && !_holdLayoutScheduled && Root is { } uiRoot)
         {
-            Root?.RequestAfterLayout(HoldClickedHeader);
+            _holdLayoutScheduled = true;
+            uiRoot.RequestAfterLayout(HoldClickedHeader);
         }
 
         return root;
     }
 
+    private void OnGroupCollapseHeightChanged(AwSmoothCollapse collapse, bool isAnimating)
+    {
+        if (isAnimating)
+        {
+            _animatingGroupCollapses.Add(collapse);
+        }
+        else
+        {
+            _animatingGroupCollapses.Remove(collapse);
+        }
+
+        if (_heldHeader is not null && !_holdLayoutScheduled && Root is { } uiRoot)
+        {
+            _holdLayoutScheduled = true;
+            uiRoot.RequestAfterLayout(HoldClickedHeader);
+        }
+    }
+
     /// <summary>
     /// Opening a group folds the one that was open. When that one was above, the clicked header would move away from the
-    /// pointer, perhaps out of view, so the list scrolls by as much as the header moved.
+    /// pointer, perhaps out of view, so the list scrolls by as much as the header moved (tracking every frame while animated).
     /// </summary>
     private void HoldClickedHeader()
     {
-        if (_heldHeader is { } header)
+        _holdLayoutScheduled = false;
+        if (_heldHeader is not { } header)
+        {
+            return;
+        }
+
+        if (_heldScrollInitialized && Math.Abs(_scroll.OffsetY - _heldScrollY) > 1.5)
+        {
+            // User scrolled manually while the collapse was in flight; stop holding the header.
+            _heldHeader = null;
+            _heldScrollInitialized = false;
+            return;
+        }
+
+        var delta = header.GetBoundingRect().Top - _heldHeaderTop;
+        if (Math.Abs(delta) > 0.25)
+        {
+            _scroll.JumpTo(_scroll.OffsetX, _scroll.OffsetY + delta);
+        }
+
+        _heldScrollY = _scroll.OffsetY;
+        _heldScrollInitialized = true;
+
+        if (_animatingGroupCollapses.Count == 0)
         {
             _heldHeader = null;
-            _scroll.JumpTo(_scroll.OffsetX, _scroll.OffsetY + header.GetBoundingRect().Top - _heldHeaderTop);
+            _heldScrollInitialized = false;
         }
     }
 
@@ -327,19 +386,32 @@ public sealed class AwInsetSidebarView : Component
         };
     }
 
+    private static bool MatchesFilter(AwSidebarState state, AwProjectChipItem project)
+    {
+        if (!state.IsFiltering)
+        {
+            return true;
+        }
+
+        if (state.GetFilteredSessions(project.Id).Count > 0)
+        {
+            return true;
+        }
+
+        return state.StatusFilter == SessionStatusFilter.All
+            && project.Name.Contains(state.FilterQuery.Trim(), StringComparison.CurrentCultureIgnoreCase);
+    }
+
     /// <summary>
     /// Adds a group as a card. Only one card is open at a time; a folded one shows the icons of its projects and whether one
     /// of them needs attention. <paramref name="group"/> is null for the projects without a group.
     /// </summary>
     private void AddGroup(NodeList entries, AwSidebarState state, AwProjectGroupItem? group, IReadOnlyList<AwProjectChipItem> projects)
     {
-        var members = new NodeList();
-        foreach (var project in projects)
-        {
-            AddProject(members, state, project);
-        }
-
-        if (members.Count == 0)
+        var visibleProjects = state.IsFiltering
+            ? projects.Where(p => MatchesFilter(state, p)).ToList()
+            : projects;
+        if (visibleProjects.Count == 0)
         {
             return;
         }
@@ -393,6 +465,7 @@ public sealed class AwInsetSidebarView : Component
                 {
                     _heldHeader = clicked;
                     _heldHeaderTop = clicked.GetBoundingRect().Top;
+                    _heldScrollInitialized = false;
                 }
             },
             Children = headerChildren,
@@ -425,12 +498,29 @@ public sealed class AwInsetSidebarView : Component
                         BuildItems = () => AwProjectGroupView.BuildGroupContextMenuItems(state, group),
                         Child = header,
                     },
+                new AwSmoothCollapse
+                {
+                    Key = $"inset-group-collapse-{group?.Id ?? "ungrouped"}",
+                    IsExpanded = isOpen,
+                    LazyMount = true,
+                    SlideOffset = 4.0,
+                    DataSlot = "inset-group-collapse",
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
+                    OnHeightChanged = _onGroupCollapseHeightChanged,
+                    LazyContent = () =>
+                    {
+                        var members = new NodeList();
+                        foreach (var project in visibleProjects)
+                        {
+                            AddProject(members, state, project);
+                        }
+
+                        return new Div { Class = "octopus-inset-group-body", Children = members };
+                    },
+                },
             ],
         };
-        if (isOpen)
-        {
-            section.Children.Add(new Div { Class = "octopus-inset-group-body", Children = members });
-        }
 
         section.Attributes["data-rail-slot-kind"] = group is null ? "ungrouped" : "group";
         section.Attributes["data-rail-slot-id"] = group?.Id ?? string.Empty;
@@ -526,24 +616,33 @@ public sealed class AwInsetSidebarView : Component
                 BuildItems = () => BuildProjectMenuItems(state, project),
                 Child = BuildProjectRow(state, project, isOpen),
             },
-        };
-        if (isOpen)
-        {
-            children.Add(new Div
+            new AwSmoothCollapse
             {
-                Class = "octopus-inset-sessions",
-                Children =
-                [
-                    new AwProjectPanelView
-                    {
-                        State = state,
-                        EmbeddedProjectId = project.Id,
-                        HostScrollController = _scroll,
-                        HostScrollRef = _scrollHostRef,
-                    },
-                ],
-            });
-        }
+                Key = $"inset-project-collapse-{project.Id}",
+                IsExpanded = isOpen,
+                LazyMount = true,
+                SlideOffset = 4.0,
+                DataSlot = "inset-project-collapse",
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                LazyContent = () => new Div
+                {
+                    Class = "octopus-inset-sessions",
+                    Children =
+                    [
+                        new AwProjectPanelView
+                        {
+                            State = state,
+                            EmbeddedProjectId = project.Id,
+                            HostScrollController = _scroll,
+                            HostScrollRef = _scrollHostRef,
+                            ClockOverride = ClockOverride,
+                            MotionLevelOverride = MotionLevelOverride,
+                        },
+                    ],
+                },
+            },
+        };
 
         entries.Add(new Div
         {
@@ -760,14 +859,35 @@ public sealed class AwInsetSidebarView : Component
             Children = headerChildren,
         };
         header.Attributes["data-slot"] = "inset-hidden-projects";
-        entries.Add(header);
-        if (_showHidden)
+        entries.Add(new Div
         {
-            foreach (var project in hidden)
-            {
-                AddProject(entries, state, project);
-            }
-        }
+            Key = "inset-hidden-group",
+            Class = "octopus-inset-hidden-group",
+            Children =
+            [
+                header,
+                new AwSmoothCollapse
+                {
+                    Key = "inset-hidden-collapse",
+                    IsExpanded = _showHidden,
+                    LazyMount = true,
+                    SlideOffset = 4.0,
+                    DataSlot = "inset-hidden-collapse",
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
+                    LazyContent = () =>
+                    {
+                        var hiddenProjects = new NodeList();
+                        foreach (var project in hidden)
+                        {
+                            AddProject(hiddenProjects, state, project);
+                        }
+
+                        return new Div { Class = "octopus-inset-hidden-body", Children = hiddenProjects };
+                    },
+                },
+            ],
+        });
     }
 
     private static Div BuildEmpty(AwSidebarState state, bool hasNoProjects)
@@ -929,7 +1049,9 @@ public sealed class AwInsetSidebarView : Component
         other is AwInsetSidebarView o
         && ReferenceEquals(o.State, State)
         && ReferenceEquals(o.Chrome, Chrome)
-        && Equals(o.OnActivateTeamMachine, OnActivateTeamMachine);
+        && Equals(o.OnActivateTeamMachine, OnActivateTeamMachine)
+        && ReferenceEquals(o.ClockOverride, ClockOverride)
+        && ReferenceEquals(o.MotionLevelOverride, MotionLevelOverride);
 
     protected override void AdoptProps(Component other)
     {
@@ -948,5 +1070,7 @@ public sealed class AwInsetSidebarView : Component
 
         Chrome = o.Chrome;
         OnActivateTeamMachine = o.OnActivateTeamMachine;
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
     }
 }

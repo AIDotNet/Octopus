@@ -77,13 +77,17 @@ public static class AgentsServiceCollectionExtensions
             sp.GetRequiredService<IModelProviderService>(),
             budgetGuard: sp.GetService<IUsageBudgetGuard>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
+        services.AddSingleton<ProviderGateway>();
+        services.AddSingleton<AgentTakeoverService>();
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),
             sp.GetRequiredService<ProviderMaterializer>(),
             sp.GetService<IAgentAccountService>(),
             sp.GetService<ICoWorkProviderBridge>(),
             sp.GetService<ITeamProviderBridge>(),
-            sp.GetService<Octopus.Core.Projects.ITeamConfigService>()));
+            sp.GetService<Octopus.Core.Projects.ITeamConfigService>(),
+            sp.GetRequiredService<ProviderGateway>(),
+            sp.GetRequiredService<AgentTakeoverService>()));
         services.AddSingleton<AgentKeySetupService>();
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),

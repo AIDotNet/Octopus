@@ -595,8 +595,8 @@ public sealed class ProvidersTests : IDisposable
             new AgentProfile(),
             launch: new AgentLaunchOptions { BackendRef = AgentBackendRefs.Provider(custom.Id) });
         Assert.Equal(custom.Id, resolved.Provider!.Id);
-        Assert.Equal("https://gateway.example", resolved.Environment!["ANTHROPIC_BASE_URL"]);
-        Assert.Equal("sk-custom", resolved.Environment["ANTHROPIC_AUTH_TOKEN"]);
+        Assert.StartsWith("http://127.0.0.1:", resolved.Environment!["ANTHROPIC_BASE_URL"], StringComparison.Ordinal);
+        Assert.StartsWith("oct-local-", resolved.Environment["ANTHROPIC_AUTH_TOKEN"], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -841,7 +841,7 @@ public sealed class ProvidersTests : IDisposable
             using var doc = JsonDocument.Parse(text);
             var oct = doc.RootElement.GetProperty("providers").GetProperty("octopus");
             Assert.Equal("openai-completions", oct.GetProperty("api").GetString());
-            Assert.Equal("$OCTOPUS_PROVIDER_KEY", oct.GetProperty("apiKey").GetString());
+            Assert.Equal("OCTOPUS_PROVIDER_KEY", oct.GetProperty("apiKey").GetString());
             Assert.Equal("https://gw.example/v1", oct.GetProperty("baseUrl").GetString());
         }
 
@@ -1452,8 +1452,41 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-opus-5-5", ProviderProtocol.Anthropic));
         Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-sonnet-5-5", ProviderProtocol.Anthropic));
         Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-haiku-5-5", ProviderProtocol.Anthropic));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("claude-fable-5-2", ProviderProtocol.Anthropic));
         Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("claude-opus-5-5[1m]", ProviderProtocol.Anthropic));
         Assert.Equal(["low", "medium", "high", "xhigh", "max"], ModelEffortInference.InferEfforts("claude-opus-5-5[1m]", ProviderProtocol.Anthropic));
+    }
+
+    [Fact]
+    public void Provider_presets_and_inference_cover_current_generation_models()
+    {
+        var openAi = Assert.Single(ProviderPresets.All, p => p.Id == "openai-official");
+        Assert.Contains(openAi.DefaultModels, m => m.Id == "gpt-6.3-astra");
+        Assert.Contains(openAi.DefaultModels, m => m.Id == "gpt-6.2-sol");
+        Assert.Contains(openAi.DefaultModels, m => m.Id == "gpt-6-luna");
+
+        var google = Assert.Single(ProviderPresets.All, p => p.Id == "google-ai-studio");
+        Assert.Equal(["gemini-4-carbon", "gemini-4-neon", "gemini-helium"], google.DefaultModels.Select(m => m.Id));
+
+        var zhipu = Assert.Single(ProviderPresets.All, p => p.Id == "zhipu-anthropic");
+        Assert.Equal(["glm-5.4", "glm-5.3", "glm-5.3-flash"], zhipu.DefaultModels.Select(m => m.Id));
+
+        var kimi = Assert.Single(ProviderPresets.All, p => p.Id == "kimi-anthropic");
+        Assert.Contains(kimi.DefaultModels, m => m.Id == "kimi-k3.1-pro");
+
+        var minimax = Assert.Single(ProviderPresets.All, p => p.Id == "minimax-anthropic");
+        Assert.Contains(minimax.DefaultModels, m => m.Id == "MiniMax-M4");
+
+        var qwen = Assert.Single(ProviderPresets.All, p => p.Id == "dashscope-qwen");
+        Assert.Contains(qwen.DefaultModels, m => m.Id == "qwen4-max");
+
+        Assert.Equal(["low", "medium", "high", "xhigh"], ModelEffortInference.InferEfforts("gemini-helium", ProviderProtocol.Gemini));
+        Assert.Equal(["low", "medium", "high", "xhigh"], ModelEffortInference.InferEfforts("grok-4.7", ProviderProtocol.OpenAIChat));
+        Assert.Equal(500_000, ModelEffortInference.InferContextWindow("grok-4.7", ProviderProtocol.OpenAIChat));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("kimi-k3.1-pro", ProviderProtocol.Anthropic));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("glm-5.4", ProviderProtocol.Anthropic));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("deepseek-v4-pro", ProviderProtocol.OpenAIChat));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("qwen4-max", ProviderProtocol.OpenAIChat));
     }
 
     [Fact]

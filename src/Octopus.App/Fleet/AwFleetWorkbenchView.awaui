@@ -316,12 +316,13 @@
             @if (state.Panel is { } panel && !state.IsAnyDragging)
             {
                 <div @ref="_panel"
-                     class="@Cx("fl-panel", ("sheet", IsNarrow), ("task", panel is FleetTaskPanel))"
+                     class="@Cx("fl-panel", ("sheet", IsNarrow), ("task", panel is FleetTaskPanel), ("dragging", _panelDrag is { Moved: true }))"
                      data-slot="fleet-panel"
                      style="@PanelStyle(panel)"
-                     @onpointerdown="@(e => e.StopPropagation())"
-                     @onpointermove="@(e => e.StopPropagation())"
-                     @onpointerup="@(e => e.StopPropagation())"
+                     @onpointerdown="@OnPanelPointerDown"
+                     @onpointermove="@OnPanelPointerMove"
+                     @onpointerup="@OnPanelPointerUp"
+                     @onpointercancel="@OnPanelPointerCancel"
                      @onwheel="@(e => e.StopPropagation())">
                     @switch (panel)
                     {
@@ -347,7 +348,7 @@
                             <AwFleetZoneListView State="@state" Revision="@_revision" />
                             break;
                     }
-                    <AwFleetEntrance @key="@($"entrance {state.AnchorKey ?? state.AnchorZoneId}")" Target="@_panel" Rise="8" />
+                    <AwFleetEntrance @key="@($"entrance {PanelIdentity(panel)}")" Target="@_panel" Rise="8" />
                 </div>
             }
 
@@ -394,6 +395,17 @@
     // Grab leads from the pointer to the point of the thing that is moved, in the scene.
     private sealed record Gesture(GestureKind Kind, string? Id, Point Start, Vector2 Grab, bool Moved = false);
 
+    private sealed record PanelDrag(
+        long PointerId,
+        Point StartPointer,
+        double StartLeft,
+        double StartTop,
+        double Width,
+        double Height,
+        double CurrentLeft,
+        double CurrentTop,
+        bool Moved = false);
+
     private readonly Ref<Element> _view = new();
     private readonly Ref<Element> _world = new();
     private readonly Ref<Element> _panel = new();
@@ -413,6 +425,9 @@
     private bool _isFitted = true;
     private bool _wasRoom;
     private Gesture? _gesture;
+    private PanelDrag? _panelDrag;
+    private (double Left, double Top)? _panelPosition;
+    private string? _panelPositionKey;
     private IReadOnlyList<ArcMenuItem> _menu = [];
     private int _revision;
     private CancellationTokenSource? _polling;
@@ -489,6 +504,13 @@
 
         Glide(state, isOtherScene);
         if (_isFitted && !state.IsAnyDragging) Fly(Fitted(), isOtherScene);
+        if (PanelIdentity(state.Panel) != _panelPositionKey)
+        {
+            CancelPanelDrag();
+            _panelPosition = null;
+            _panelPositionKey = PanelIdentity(state.Panel);
+        }
+
         if (state.Notice is { } notice && notice != _timedNotice) _ = HideNoticeAsync(state, notice);
         _timedNotice = state.Notice;
         _revision++;
@@ -975,7 +997,11 @@
             return;
         }
 
-        if (state.IsAnyDragging)
+        if (_panelDrag is not null)
+        {
+            CancelPanelDrag();
+        }
+        else if (state.IsAnyDragging)
         {
             _gesture = null;
             state.CancelDrag();
@@ -1110,7 +1136,142 @@
 
     private string DotClass(FleetDevice device) => Cx("fl-dot", ("on", device.IsOnline), ("square", device.IsSsh)).ToString()!;
 
-    /// <summary>Beside the machine it is about, on the side with more room.</summary>
+    // ---- Panel dragging ----
+
+    private static string? PanelIdentity(FleetPanel? panel) => panel switch
+    {
+        FleetDevicePanel p => $"device:{p.Key}",
+        FleetTaskPanel p => $"task:{p.TaskId}",
+        FleetTaskListPanel => "task-list",
+        FleetDispatchPanel => "dispatch",
+        FleetLibraryPanel => "library",
+        FleetZonePanel p => $"zone:{p.ZoneId}",
+        FleetZoneListPanel => "zone-list",
+        _ => null,
+    };
+
+    private static bool IsPanelDragHandle(Element? target, Element panelRoot)
+    {
+        for (var el = target; el is not null && el != panelRoot; el = el.Parent)
+        {
+            if (el is InputElement
+                || el.GetAttribute("role") is "button" or "tab" or "menuitem" or "combobox"
+                || el.GetAttribute("data-action") is not null)
+            {
+                return false;
+            }
+
+            if (el.GetAttribute("data-slot") == "fleet-panel-head")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnPanelPointerDown(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (IsNarrow
+            || e.Button != PointerButtons.Left
+            || AwSidebarStyles.IsContextMenuGesture(e)
+            || _panelDrag is not null
+            || State?.Panel is null
+            || _panel.Current is not { } panelEl
+            || _view.Current is not { } viewEl
+            || !IsPanelDragHandle(e.Target, panelEl))
+        {
+            return;
+        }
+
+        var panelRect = panelEl.GetBoundingClientRect();
+        var viewRect = viewEl.GetBoundingClientRect();
+        double startLeft = panelRect.Left - viewRect.Left, startTop = panelRect.Top - viewRect.Top;
+        _panelDrag = new PanelDrag(e.PointerId, e.Position, startLeft, startTop, panelRect.Width, panelRect.Height, startLeft, startTop);
+        panelEl.SetPointerCapture(e.PointerId);
+    }
+
+    private void OnPanelPointerMove(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (_panelDrag is not { } drag || e.PointerId != drag.PointerId)
+        {
+            return;
+        }
+
+        float dx = e.Position.X - drag.StartPointer.X, dy = e.Position.Y - drag.StartPointer.Y;
+        if (!drag.Moved && MathF.Abs(dx) + MathF.Abs(dy) < TapDistance)
+        {
+            return;
+        }
+
+        var (nextLeft, nextTop) = ClampPanelPosition(drag.StartLeft + dx, drag.StartTop + dy, drag.Width, drag.Height);
+        _panelDrag = drag with { CurrentLeft = nextLeft, CurrentTop = nextTop, Moved = true };
+        _panel.Current?.SetVisualOverride(new VisualProps { TranslateX = (float)(nextLeft - drag.StartLeft), TranslateY = (float)(nextTop - drag.StartTop) });
+        if (!drag.Moved)
+        {
+            Invalidate();
+        }
+    }
+
+    private void OnPanelPointerUp(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (_panelDrag is not { } drag || e.PointerId != drag.PointerId)
+        {
+            return;
+        }
+
+        _panelDrag = null;
+        _panel.Current?.ReleasePointerCapture(e.PointerId);
+        _panel.Current?.ClearVisualOverride();
+        if (drag.Moved && State?.Panel is { } panel)
+        {
+            _panelPositionKey = PanelIdentity(panel);
+            _panelPosition = (drag.CurrentLeft, drag.CurrentTop);
+            Invalidate();
+        }
+    }
+
+    private void OnPanelPointerCancel(PointerEvent e)
+    {
+        e.StopPropagation();
+        CancelPanelDrag(e.PointerId);
+    }
+
+    private void CancelPanelDrag(long? pointerId = null)
+    {
+        if (_panelDrag is not { } drag || (pointerId is { } id && id != drag.PointerId))
+        {
+            return;
+        }
+
+        _panelDrag = null;
+        _panel.Current?.ReleasePointerCapture(drag.PointerId);
+        _panel.Current?.ClearVisualOverride();
+        if (drag.Moved)
+        {
+            Invalidate();
+        }
+    }
+
+    private (double Left, double Top) ClampPanelPosition(double left, double top, double width, double height)
+    {
+        double viewW = _size.Width > 0 ? _size.Width : (_view.Current?.GetBoundingClientRect().Width ?? 0);
+        double viewH = _size.Height > 0 ? _size.Height : (_view.Current?.GetBoundingClientRect().Height ?? 0);
+        if (viewW <= 0 || viewH <= 0)
+        {
+            return (left, top);
+        }
+
+        const double margin = 8;
+        var maxLeft = Math.Max(margin, viewW - Math.Min(width, Math.Max(0, viewW - (margin * 2))) - margin);
+        var maxTop = Math.Max(margin, viewH - Math.Min(height, Math.Max(0, viewH - (margin * 2))) - margin);
+        return (Math.Clamp(left, margin, maxLeft), Math.Clamp(top, margin, maxTop));
+    }
+
+    /// <summary>Beside the machine it is about, on the side with more room, unless the user dragged it.</summary>
     private string PanelStyle(FleetPanel panel)
     {
         if (IsNarrow)
@@ -1123,6 +1284,18 @@
         var limit = Math.Min(isTask ? TaskPanelHeight : PanelHeight, _size.Height - 24);
         var isTall = panel is FleetDevicePanel or FleetLibraryPanel or FleetTaskPanel or FleetZonePanel or FleetZoneListPanel;
         var size = FormattableString.Invariant($"width: {width:0.##}px; {(isTall ? "height" : "max-height")}: {limit:0.##}px;");
+        if (_panelDrag is { Moved: true } drag)
+        {
+            return FormattableString.Invariant($"{size} left: {drag.StartLeft:0.##}px; top: {drag.StartTop:0.##}px;");
+        }
+
+        if (_panelPosition is { } pos && _panelPositionKey == PanelIdentity(panel))
+        {
+            var measuredHeight = _panel.Current?.GetBoundingClientRect().Height is > 0 and var h ? h : limit;
+            var (cx, cy) = ClampPanelPosition(pos.Left, pos.Top, width, measuredHeight);
+            return FormattableString.Invariant($"{size} left: {cx:0.##}px; top: {cy:0.##}px;");
+        }
+
         var anchorBox = State!.AnchorKey is { } key ? State.BoxOf(key)
             : State.AnchorZoneId is { } zid ? State.ZoneRectOf(zid)
             : default;

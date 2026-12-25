@@ -5442,6 +5442,17 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     gap: 6px;
 }
 
+.aw-composer-card.compact .aw-composer-toolbar-left {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-composer-card.compact .aw-split-model-capsule {
+    max-width: 100%;
+    min-width: 0;
+}
+
 .aw-composer-card.compact .aw-composer-inline-hint {
     font-size: 10.5px;
 }

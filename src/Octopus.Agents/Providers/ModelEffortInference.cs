@@ -272,13 +272,39 @@ public static partial class ModelEffortInference
         }
 
         // Other major families
-        if (clean.Contains("grok-4", StringComparison.Ordinal) || clean.Contains("kimi", StringComparison.Ordinal))
+        if (clean.Contains("grok-4.6", StringComparison.Ordinal) || clean.Contains("grok-4.7", StringComparison.Ordinal))
+        {
+            return 500_000;
+        }
+        if (clean.Contains("grok-4", StringComparison.Ordinal))
         {
             return 256_000;
+        }
+        if (clean.Contains("kimi-k3", StringComparison.Ordinal))
+        {
+            return 1_000_000;
+        }
+        if (clean.Contains("kimi", StringComparison.Ordinal))
+        {
+            return 256_000;
+        }
+        if (clean.Contains("qwen4", StringComparison.Ordinal)
+            || clean.Contains("qwen3.6", StringComparison.Ordinal)
+            || clean.Contains("qwen3.7", StringComparison.Ordinal)
+            || clean.Contains("qwen3.8", StringComparison.Ordinal))
+        {
+            return 1_000_000;
         }
         if (clean.Contains("qwen", StringComparison.Ordinal))
         {
             return 262_144;
+        }
+        if (clean.Contains("deepseek-v4", StringComparison.Ordinal)
+            || clean == "deepseek-flash"
+            || clean.Contains("glm-5", StringComparison.Ordinal)
+            || clean.Contains("minimax-m3.1-flash", StringComparison.Ordinal))
+        {
+            return 1_000_000;
         }
         if (clean.Contains("deepseek", StringComparison.Ordinal)
             || clean.Contains("glm", StringComparison.Ordinal)
@@ -490,7 +516,7 @@ public static partial class ModelEffortInference
         // 3. Google Gemini family
         if (clean.Contains("gemini", StringComparison.Ordinal))
         {
-            if (clean.Contains("gemini-4", StringComparison.Ordinal))
+            if (clean.Contains("gemini-4", StringComparison.Ordinal) || clean.Contains("gemini-helium", StringComparison.Ordinal))
             {
                 return ["low", "medium", "high", "xhigh"];
             }
@@ -503,6 +529,12 @@ public static partial class ModelEffortInference
                 return ["low", "medium"];
             }
             return ["low", "medium", "high"];
+        }
+
+        // 3b. xAI Grok family
+        if (clean.Contains("grok-4.6", StringComparison.Ordinal) || clean.Contains("grok-4.7", StringComparison.Ordinal))
+        {
+            return ["low", "medium", "high", "xhigh"];
         }
 
         // 4. DeepSeek family
@@ -703,7 +735,8 @@ public static partial class ModelEffortInference
     }
 
     private static bool IsClaude1MContextModel(string clean) =>
-        clean is "opus" or "sonnet"
+        clean is "fable" or "opus" or "sonnet"
+        || clean.Contains("claude-fable", StringComparison.Ordinal)
         || ((clean.Contains("claude-opus", StringComparison.Ordinal)
                 || clean.Contains("claude-sonnet", StringComparison.Ordinal))
             && IsClaudeVersionAtLeast(clean, 5, 6));

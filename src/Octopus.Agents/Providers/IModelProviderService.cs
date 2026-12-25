@@ -53,7 +53,12 @@ public sealed record ResolvedAgentBackend(
     IReadOnlyDictionary<string, string>? Environment,
     IReadOnlyList<string>? UnsetEnvironment,
     string? ModelPrefix = null,
-    IReadOnlyList<string>? ExtraArgs = null);
+    IReadOnlyList<string>? ExtraArgs = null,
+    ProviderSessionLease? Lease = null)
+{
+    public bool RequiresTerminal { get; init; }
+    public bool FollowsTakeover { get; init; }
+}
 
 /// <summary>
 /// Manages cross-agent model providers (<c>providers.json</c> + <c>ISecretStore</c>), connectivity testing,

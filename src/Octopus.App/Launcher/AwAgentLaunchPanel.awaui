@@ -381,7 +381,7 @@
 
         @if (!SupportsAcp)
         {
-            <text class="octo-settings-row-desc" style="font-size: 11px;">@AppLangResources.Get(AppLangResourceKind.LaunchTerminalOnlyHint)</text>
+            <text class="octo-settings-row-desc" style="font-size: 11px;">@AppLangResources.Get(TerminalTakeoverHint)</text>
         }
     </div>
 </div>
@@ -403,6 +403,8 @@
     private IProjectService? _projectService;
     private IAgentAccountService? _accountService;
     private IModelProviderService? _providerService;
+    private AgentTakeoverService? _takeovers;
+    private AgentTakeoverService? _subscribedTakeovers;
     private IAgentBackendResolver? _backendResolver;
     private IAgentCommandCompiler? _commandCompiler;
     private IReadOnlyList<McpServerRecord>? _availableMcpServers;
@@ -416,6 +418,8 @@
     private ISettingsStore? _subscribedSettingsStore;
     private IAgentCatalog? _subscribedCatalog;
 
+    private const string FollowTakeover = "follow-takeover";
+    private AgentTakeover? _takeover;
     private readonly List<AgentAccountRecord> _accounts = [];
     private readonly List<ModelProviderRecord> _compatibleProviders = [];
     private readonly List<SelectOption> _backendOptions = [];
@@ -503,6 +507,12 @@
     {
         get => _providerService;
         set => SetDependency(ref _providerService, value);
+    }
+
+    public AgentTakeoverService? Takeovers
+    {
+        get => _takeovers;
+        set => SetDependency(ref _takeovers, value);
     }
 
     public IAgentBackendResolver? BackendResolver
@@ -669,12 +679,18 @@
         }
     }
 
+    private bool IsTerminalTakeover => SelectedBackend == FollowTakeover && _takeover is not null
+        && _activeDefinition?.ProviderTakeover?.TerminalOnly == true;
+
+    private AppLangResourceKind TerminalTakeoverHint => IsTerminalTakeover
+        ? AppLangResourceKind.TakeoverTerminalOnly : AppLangResourceKind.LaunchTerminalOnlyHint;
+
     public bool SupportsAcp
     {
         get
         {
             EnsureSynced();
-            return _activeDefinition?.SupportsAcp ?? true;
+            return !IsTerminalTakeover && (_activeDefinition?.SupportsAcp ?? true);
         }
     }
 
@@ -1012,6 +1028,9 @@
             _subscribedProviderStore.Changed += OnExternalStoreChanged;
         }
 
+        _subscribedTakeovers = AwSettingsServices.Resolve(_takeovers);
+        if (_subscribedTakeovers is not null) _subscribedTakeovers.Changed += OnTakeoversChanged;
+
         _subscribedSettingsStore = EffectiveSettings;
         if (_subscribedSettingsStore is not null)
         {
@@ -1027,6 +1046,12 @@
 
     private void UnsubscribeStores()
     {
+        if (_subscribedTakeovers is not null)
+        {
+            _subscribedTakeovers.Changed -= OnTakeoversChanged;
+            _subscribedTakeovers = null;
+        }
+
         if (_subscribedAccountStore is not null)
         {
             _subscribedAccountStore.Changed -= OnExternalStoreChanged;
@@ -1051,6 +1076,8 @@
             _subscribedCatalog = null;
         }
     }
+
+    private void OnTakeoversChanged(object? sender, EventArgs e) => AwSettingsUiThread.Post(() => OnExternalStoreChanged(sender, e));
 
     private void OnExternalStoreChanged(object? sender, EventArgs e)
     {
@@ -1127,6 +1154,7 @@
 
     private ModelProviderRecord? ResolveActiveProvider()
     {
+        if (SelectedBackend == FollowTakeover && _takeover is { } managed) return EffectiveProviderService?.Find(managed.ProviderId);
         if (AgentBackendRefs.TryParseProvider(SelectedBackend, out var providerId)
             || AgentBackendRefs.TryParseTunnel(SelectedBackend, out providerId))
         {
@@ -1168,7 +1196,7 @@
             {
                 foreach (var provider in storedProviders)
                 {
-                    if (provider.Enabled && def.ProviderSupport!.SupportsProtocol(provider.Protocol))
+                    if (provider.Enabled && ManagedClientConfiguration.Supports(def, provider.Protocol))
                     {
                         _compatibleProviders.Add(provider);
                     }
@@ -1177,8 +1205,15 @@
         }
 
         var defaultAccountLabel = AppLangResources.Get(AppLangResourceKind.AccountDefaultName);
+        _takeover = AwSettingsServices.Resolve(_takeovers)?.Find(_selectedAgentId);
+        if (_takeover is { } managed)
+        {
+            var name = EffectiveProviderService?.Find(managed.ProviderId)?.Name ?? managed.ProviderId;
+            _backendOptions.Add(new SelectOption(FollowTakeover, AppLangResources.Format(AppLangResourceKind.TakeoverFollow, name)));
+            _accounts.RemoveAll(static a => a.IsDefaultOrigin);
+        }
         var hasDefaultAccountRecord = _accounts.Any(static a => a.IsDefaultOrigin);
-        if (!hasDefaultAccountRecord)
+        if (!hasDefaultAccountRecord && _takeover is null)
         {
             _backendOptions.Add(new SelectOption("", defaultAccountLabel));
         }
@@ -1209,6 +1244,12 @@
         }
 
         var preferredRef = ResolvePreferredBackendRef();
+        if (_takeover is { } active && preferredRef == AgentBackendRefs.Provider(active.ProviderId)
+            && EffectiveProjects?.Current?.AgentBackends.ContainsKey(_selectedAgentId) != true)
+        {
+            SelectedBackend = FollowTakeover;
+            return;
+        }
         if (!string.IsNullOrWhiteSpace(preferredRef)
             && _backendOptions.Any(o => string.Equals(o.Value, preferredRef, StringComparison.Ordinal)))
         {
@@ -1304,7 +1345,8 @@
                 return;
             }
 
-            SelectedModelId = providerModels.Count > 0 ? providerModels[0].Id : "";
+            SelectedModelId = SelectedBackend == FollowTakeover ? _takeover?.ModelId ?? ""
+                : providerModels.Count > 0 ? providerModels[0].Id : "";
             return;
         }
 
@@ -1995,7 +2037,9 @@
             Id = Guid.NewGuid().ToString("N")[..12],
             CustomLabel = string.Join(" · ", parts),
             AgentId = _selectedAgentId,
-            BackendRef = string.IsNullOrWhiteSpace(SelectedBackend)
+            BackendRef = SelectedBackend == FollowTakeover && _takeover is { } binding
+                ? AgentBackendRefs.Provider(binding.ProviderId)
+                : string.IsNullOrWhiteSpace(SelectedBackend)
                 ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
                 : SelectedBackend,
             ModelId = HasModel && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId : null,
@@ -2010,7 +2054,7 @@
         var effectiveSurface = SupportsAcp ? requestedSurface : AgentSurface.Terminal;
         // Preserve explicit "Official Default" selection as account:default so it does not silently
         // fall back to a default CoWork / managed provider at launch time.
-        var backendRef = string.IsNullOrWhiteSpace(SelectedBackend)
+        var backendRef = SelectedBackend == FollowTakeover ? null : string.IsNullOrWhiteSpace(SelectedBackend)
             ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
             : SelectedBackend;
         string? accountId = null;

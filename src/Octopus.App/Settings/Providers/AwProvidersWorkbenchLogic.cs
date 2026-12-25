@@ -535,7 +535,7 @@ public static class AwProvidersWorkbenchLogic
 
         foreach (var def in catalog.Definitions)
         {
-            if (def.ProviderSupport is not { } support || !support.SupportsProtocol(protocol))
+            if (!ManagedClientConfiguration.Supports(def, protocol))
             {
                 continue;
             }

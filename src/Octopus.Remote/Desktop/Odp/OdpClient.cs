@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using Octopus.Remote.Protocol;
 
 namespace Octopus.Remote.Desktop.Odp;
 
@@ -12,6 +13,9 @@ public sealed class OdpClientOptions
     public IOdpVideoDecoder? VideoDecoder { get; init; }
     public int TileCacheCapacity { get; init; } = OdpTileCache.DefaultCapacity;
     public Func<TimeSpan?>? RttProvider { get; init; }
+    public Func<CancellationToken, Task<TimeSpan>>? ProbeRttAsync { get; init; }
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+    public bool EnableAdaptiveFrameRate { get; init; } = true;
     public bool EnableAudio { get; init; } = true;
 }
 
@@ -27,6 +31,14 @@ public sealed class OdpClient : IDesktopClient
     private readonly Stream _output;
     private readonly OdpClientOptions _options;
     private readonly OdpTileCache _tileCache;
+    private readonly TimeProvider _time;
+    private readonly OdpFrameMeter _meter;
+    private long _readWaitTicks;
+    private long _lastHintCheck;
+    private ushort _hintFps = 60;
+    private uint _rttMs;
+    private Task? _probe;
+    private long _lastProbe;
     private readonly ZeroCopyFeedStream _feedStream = new();
     private ZLibStream? _persistentZlib;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
@@ -63,6 +75,8 @@ public sealed class OdpClient : IDesktopClient
         _output = output;
         _options = options ?? new OdpClientOptions();
         _tileCache = new OdpTileCache(_options.TileCacheCapacity);
+        _time = _options.TimeProvider;
+        _meter = new OdpFrameMeter(_time, "decode");
     }
 
     public RfbFramebuffer Framebuffer { get; } = new();
@@ -89,7 +103,10 @@ public sealed class OdpClient : IDesktopClient
         Volatile.Read(ref _jpegTiles),
         Volatile.Read(ref _h264Frames),
         Volatile.Read(ref _copyRects),
-        Volatile.Read(ref _framesAcked));
+        Volatile.Read(ref _framesAcked))
+    {
+        Performance = _meter.Snapshot(Volatile.Read(ref _rttMs), Framebuffer.PendingFrames),
+    };
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
@@ -169,6 +186,7 @@ public sealed class OdpClient : IDesktopClient
             Framebuffer.Resize(width, height);
         }
 
+        _lastHintCheck = _time.GetTimestamp();
         _readLoop = Task.Run(() => ReadLoopAsync(_cts.Token), CancellationToken.None);
     }
 
@@ -284,6 +302,8 @@ public sealed class OdpClient : IDesktopClient
         var inFrame = false;
         var hasVisualChange = false;
         var currentFrameId = 0u;
+        var decodeStart = 0L;
+        var frameStart = 0L;
 
         try
         {
@@ -297,6 +317,9 @@ public sealed class OdpClient : IDesktopClient
                     case OdpServerMessageType.FrameBegin:
                         await ReadExactAsync(_msgScratch.AsMemory(0, 6), cancellationToken).ConfigureAwait(false);
                         currentFrameId = BinaryPrimitives.ReadUInt32LittleEndian(_msgScratch.AsSpan(0, 4));
+                        decodeStart = _time.GetTimestamp();
+                        frameStart = ConsumedBytes - 7; // Include FrameBegin, but not read-ahead from the next frame.
+                        _readWaitTicks = 0;
                         inFrame = true;
                         hasVisualChange = false;
                         break;
@@ -340,6 +363,8 @@ public sealed class OdpClient : IDesktopClient
                         if (hasVisualChange)
                         {
                             Framebuffer.CommitFrame();
+                            var decodeMs = _time.GetElapsedTime(decodeStart + _readWaitTicks).TotalMilliseconds;
+                            _meter.Record((int)(ConsumedBytes - frameStart), decodeMs);
                             Interlocked.Increment(ref _framesReceived);
                             hasVisualChange = false;
                             FrameUpdated?.Invoke();
@@ -347,11 +372,7 @@ public sealed class OdpClient : IDesktopClient
 
                         if ((_serverCaps & OdpCapabilities.FrameAck) != 0)
                         {
-                            var rtt = _options.RttProvider?.Invoke();
-                            var rttMs = rtt is { } ts && ts >= TimeSpan.Zero
-                                ? (uint)Math.Min(uint.MaxValue, ts.TotalMilliseconds)
-                                : 0u;
-                            await SendFrameAckAsync(ackFrameId, queueDepth: 0, rttMs, cancellationToken).ConfigureAwait(false);
+                            await ReportFrameAsync(ackFrameId, cancellationToken).ConfigureAwait(false);
                         }
 
                         break;
@@ -658,6 +679,53 @@ public sealed class OdpClient : IDesktopClient
         }
     }
 
+    private async ValueTask ReportFrameAsync(uint frameId, CancellationToken cancellationToken)
+    {
+        // After active probing starts, a cached keepalive value must not overwrite a fresher result or a timeout.
+        if (_probe is null && _options.RttProvider?.Invoke() is { } rtt) Volatile.Write(ref _rttMs, ToMilliseconds(rtt));
+        var depth = Framebuffer.PendingFrames;
+        var rttMs = Volatile.Read(ref _rttMs);
+        await SendFrameAckAsync(frameId, depth, rttMs, cancellationToken).ConfigureAwait(false);
+        _meter.RecordFeedback(rttMs, depth);
+
+        // Keepalive probes normally run only on idle links. Refresh RTT during motion without holding up decode or ACKs.
+        var now = _time.GetTimestamp();
+        if (_options.ProbeRttAsync is { } probe && (_probe is null
+            || (_probe.IsCompleted && _time.GetElapsedTime(_lastProbe, now) >= TimeSpan.FromSeconds(3))))
+        {
+            _lastProbe = now;
+            _probe = MeasureRttAsync(probe, cancellationToken);
+        }
+
+        if (!_options.EnableAdaptiveFrameRate || _time.GetElapsedTime(_lastHintCheck, now) < TimeSpan.FromSeconds(1)) return;
+        _lastHintCheck = now;
+        var stats = _meter.Snapshot(rttMs, depth);
+        if (stats.FramesPerSecond < 4) return;
+
+        // Leave time for compositing. Send the existing four-byte hint only on a change of decode budget.
+        var fps = stats.AverageCodecMs switch { >= 40 => 15, >= 25 => 24, >= 17 => 30, >= 13 => 45, _ => 60 };
+        if (fps == _hintFps || (fps > _hintFps && stats.AverageCodecMs * fps > 700)) return;
+        _hintFps = (ushort)fps;
+        await SendQualityHintAsync(fps <= 24 ? (byte)5 : (byte)8, _hintFps, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task MeasureRttAsync(Func<CancellationToken, Task<TimeSpan>> probe, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            Volatile.Write(ref _rttMs, ToMilliseconds(await probe(timeout.Token).ConfigureAwait(false)));
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or RemoteException or TimeoutException)
+        {
+            // A lost ping is not a desktop disconnect. Frame delivery still provides a host-side estimate.
+            Volatile.Write(ref _rttMs, 0);
+        }
+    }
+
+    private static uint ToMilliseconds(TimeSpan duration) => (uint)Math.Clamp(duration.TotalMilliseconds, 0, uint.MaxValue);
+
     private async ValueTask SendFrameAckAsync(uint frameId, ushort queueDepth, uint rttMs, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
@@ -718,6 +786,8 @@ public sealed class OdpClient : IDesktopClient
         }
     }
 
+    private long ConsumedBytes => _bytesReceived - (_readBufLen - _readBufPos);
+
     private async ValueTask ReadExactAsync(Memory<byte> buffer, CancellationToken cancellationToken)
     {
         var offset = 0;
@@ -733,26 +803,22 @@ public sealed class OdpClient : IDesktopClient
                 continue;
             }
 
-            if (buffer.Length - offset >= _readBuf.Length)
-            {
-                var direct = await _input.ReadAsync(buffer[offset..], cancellationToken).ConfigureAwait(false);
-                if (direct <= 0)
-                {
-                    throw new EndOfStreamException("ODP stream closed by peer.");
-                }
-
-                Interlocked.Add(ref _bytesReceived, direct);
-                offset += direct;
-                continue;
-            }
-
-            var filled = await _input.ReadAsync(_readBuf.AsMemory(), cancellationToken).ConfigureAwait(false);
+            var direct = buffer.Length - offset >= _readBuf.Length;
+            var started = _time.GetTimestamp();
+            var filled = await _input.ReadAsync(direct ? buffer[offset..] : _readBuf.AsMemory(), cancellationToken).ConfigureAwait(false);
+            _readWaitTicks += _time.GetTimestamp() - started;
             if (filled <= 0)
             {
                 throw new EndOfStreamException("ODP stream closed by peer.");
             }
 
             Interlocked.Add(ref _bytesReceived, filled);
+            if (direct)
+            {
+                offset += filled;
+                continue;
+            }
+
             _readBufPos = 0;
             _readBufLen = filled;
         }
@@ -773,6 +839,7 @@ public sealed class OdpClient : IDesktopClient
             }
         }
 
+        if (_probe is not null) await _probe.ConfigureAwait(false);
         _tileCache.Clear();
         _persistentZlib?.Dispose();
         _persistentZlib = null;

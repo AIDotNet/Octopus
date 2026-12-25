@@ -137,6 +137,83 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
+    public void Floating_panels_can_be_dragged_by_header_and_header_buttons_still_work()
+    {
+        using var page = new Page();
+        page.State.OpenDispatch(DeviceKeys.Local);
+        page.Pump();
+
+        var panel = page.Need("fleet-panel");
+        var head = page.Need("fleet-panel-head");
+        var before = panel.GetBoundingClientRect();
+        var headRect = head.GetBoundingClientRect();
+        var dragFrom = new Point(headRect.Left + 40, headRect.Top + (headRect.Height / 2));
+        var dx = before.Left > 220 ? -120f : 120f;
+        var dy = before.Top > 180 ? -60f : 60f;
+
+        page.Drag(dragFrom, new Point(dragFrom.X + dx, dragFrom.Y + dy));
+        var after = page.Need("fleet-panel").GetBoundingClientRect();
+        Assert.InRange(after.Left - before.Left, dx - 2, dx + 2);
+        Assert.InRange(after.Top - before.Top, dy - 2, dy + 2);
+
+        // Clicking close inside the draggable header still closes the card.
+        page.Click(page.Need("fleet-panel", action: "fleet-panel-close"));
+        Assert.Null(page.State.Panel);
+
+        // Task cards are also draggable and stay clamped inside the view.
+        page.State.OpenTask("t-run");
+        page.Pump();
+        var taskBefore = page.Need("fleet-panel").GetBoundingClientRect();
+        var taskHead = page.Need("fleet-panel-head").GetBoundingClientRect();
+        var taskStart = new Point(taskHead.Left + 40, taskHead.Top + (taskHead.Height / 2));
+        page.Drag(taskStart, new Point(taskStart.X - 2000, taskStart.Y - 2000));
+        var taskAfter = page.Need("fleet-panel").GetBoundingClientRect();
+        var viewRect = page.Need("fleet-view").GetBoundingClientRect();
+        Assert.NotEqual(taskBefore.Left, taskAfter.Left);
+        Assert.InRange(taskAfter.Left, viewRect.Left, viewRect.Right - taskAfter.Width);
+        Assert.InRange(taskAfter.Top, viewRect.Top, viewRect.Bottom - taskAfter.Height);
+    }
+
+    [Fact]
+    public void Dispatch_panel_supports_image_attachments_and_model_selection()
+    {
+        var tempImage = Path.Combine(Path.GetTempPath(), $"fleet-dispatch-{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(tempImage, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        try
+        {
+            using var page = new Page();
+            page.Host.PickedAttachments = [tempImage];
+            page.State.OpenDispatch(DeviceKeys.Local);
+            page.Pump();
+
+            // Pick an image attachment via the dispatch toolbar button.
+            page.Click(page.Need("fleet-dispatch", action: "fleet-dispatch-attach"));
+            Assert.True(page.WaitFor(() => page.Find("fleet-dispatch-attachments") is not null));
+            Assert.Contains("pick-attachments", page.Host.Calls);
+
+            // Pick a model from the model dropdown.
+            var modelBox = page.Need("fleet-dispatch-model");
+            page.Click(modelBox);
+            page.Pump();
+            var opusOption = All(page.Mounted.Root.RootElement)
+                .First(static e => e.GetAttribute("role") == "option" && TextOf(e).Contains("Claude Opus 4.6", StringComparison.Ordinal));
+            page.Click(opusOption);
+            page.Pump();
+
+            // Image-only dispatch is allowed and includes both model and attachment path.
+            page.Click(page.Need("fleet-dispatch", action: "fleet-dispatch-send"));
+            var dispatched = Assert.Single(page.Host.Dispatched);
+            Assert.Equal("claude-opus-4-6", dispatched.ModelId);
+            Assert.Equal([tempImage], dispatched.Attachments);
+            Assert.Null(page.State.Panel);
+        }
+        finally
+        {
+            if (File.Exists(tempImage)) File.Delete(tempImage);
+        }
+    }
+
+    [Fact]
     public void Session_dropped_on_a_machine_that_cannot_take_it_goes_nowhere()
     {
         using var page = new Page();

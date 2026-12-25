@@ -1,3 +1,4 @@
+@using global::Octopus.Agents.Providers
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Accounts
 @using global::Octopus.Core.Agents
@@ -54,10 +55,18 @@
         <div class="octo-agent-field-control">
             <div class="octo-row-inline">
                 <div style="flex: 1; min-width: 0;">
-                    <AwA.Arc.Select Value="@SelectedBackendRef"
-                                    ValueChanged="OnBackendRefChanged"
-                                    Options="@BackendOptions"
-                                    Size="ControlSize.Small" />
+                    @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(AgentId) is { } takeover)
+                    {
+                        var name = ProviderStore?.Current.Providers.FirstOrDefault(x => x.Id == takeover.ProviderId)?.Name ?? takeover.ProviderId;
+                        <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, name, takeover.ModelId)</text>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Select Value="@SelectedBackendRef"
+                                        ValueChanged="OnBackendRefChanged"
+                                        Options="@BackendOptions"
+                                        Size="ControlSize.Small" />
+                    }
                 </div>
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenProviders?.Invoke())">
                     @AwSettingsText.Bi("管理模型提供商…", "Manage Providers…")
@@ -278,8 +287,10 @@
             };
             if (ProviderStore is { Current.Providers: { } providers })
             {
+                var definition = EffectiveCatalog?.Find(AgentId) ?? AgentCatalog.FindBuiltInDefinition(AgentId);
                 foreach (var p in providers.Where(static x => x.Enabled))
                 {
+                    if (definition is null || !ManagedClientConfiguration.Supports(definition, p.Protocol)) continue;
                     opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({ProviderProtocolNames.DisplayLabel(p.Protocol)})"));
                 }
             }

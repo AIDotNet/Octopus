@@ -98,4 +98,7 @@ public readonly record struct OdpStats(
     long JpegTiles,
     long H264Frames,
     long CopyRects,
-    long FramesAcked);
+    long FramesAcked)
+{
+    public OdpFrameStats Performance { get; init; }
+}

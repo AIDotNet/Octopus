@@ -16,8 +16,8 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "deepseek-reasoner", DisplayName = "DeepSeek Reasoner", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "deepseek-flash", DisplayName = "DeepSeek Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "DS",
@@ -37,6 +37,7 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_API_KEY",
             DefaultModels:
             [
+                new ManagedModelSpec { Id = "claude-fable-5-2", DisplayName = "Claude Fable 5.2", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
@@ -62,8 +63,8 @@ public static class ProviderPresets
             DefaultModels:
             [
                 new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
-                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
-                new ManagedModelSpec { Id = "o4-mini", DisplayName = "o4-mini", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "gpt-6.2-sol", DisplayName = "GPT-6.2 Sol", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
+                new ManagedModelSpec { Id = "gpt-6-luna", DisplayName = "GPT-6 Luna", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ],
             Category: ProviderPresetCategory.Official,
             Badge: "OA",
@@ -83,8 +84,9 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "glm-4.7", DisplayName = "GLM-4.7", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "glm-4.5-air", DisplayName = "GLM-4.5 Air", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low"] },
+                new ManagedModelSpec { Id = "glm-5.4", DisplayName = "GLM-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "glm-5.3", DisplayName = "GLM-5.3", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "glm-5.3-flash", DisplayName = "GLM-5.3 Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "ZP",
@@ -106,8 +108,10 @@ public static class ProviderPresets
             [
                 new ManagedModelSpec { Id = "anthropic/claude-opus-5.6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "anthropic/claude-sonnet-5.6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
-                new ManagedModelSpec { Id = "deepseek/deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["medium", "high"] },
-                new ManagedModelSpec { Id = "qwen/qwen3-coder", DisplayName = "Qwen3 Coder", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "openai/gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+                new ManagedModelSpec { Id = "google/gemini-4-carbon", DisplayName = "Gemini 4 Carbon", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_048_576 },
+                new ManagedModelSpec { Id = "deepseek/deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "qwen/qwen4-max", DisplayName = "Qwen4 Max", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Gateway,
             Badge: "OR",
@@ -129,8 +133,8 @@ public static class ProviderPresets
             [
                 new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
-                new ManagedModelSpec { Id = "deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["medium", "high"] },
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+                new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Gateway,
             Badge: "NC",
@@ -152,8 +156,8 @@ public static class ProviderPresets
             [
                 new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
-                new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+                new ManagedModelSpec { Id = "deepseek-flash", DisplayName = "DeepSeek Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Gateway,
             Badge: "RT",
@@ -173,14 +177,15 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "kimi-k2.5", DisplayName = "Kimi K2.5", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "kimi-k2-turbo", DisplayName = "Kimi K2 Turbo", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "kimi-k3.1-pro", DisplayName = "Kimi K3.1 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "kimi-k3.1-pro-highspeed", DisplayName = "Kimi K3.1 Pro Highspeed", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "kimi-k3", DisplayName = "Kimi K3", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "KM",
             AccentHex: "#0ea5e9",
-            Description: "Moonshot Kimi K2.5 via Anthropic protocol, ideal for long-context codebase understanding.",
-            DescriptionZh: "月之暗面 Kimi K2.5 Anthropic 协议接入，擅长超长上下文代码库理解与重构。",
+            Description: "Moonshot Kimi K3.1 Pro via Anthropic protocol, ideal for long-context codebase understanding.",
+            DescriptionZh: "月之暗面 Kimi K3.1 Pro Anthropic 协议接入，擅长超长上下文代码库理解与重构。",
             IsFeatured: true,
             RequiresApiKey: true,
             KeyPlaceholder: "sk-xxxxxxxxxxxxxxxx",
@@ -194,8 +199,9 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "gemini-3-pro-preview", DisplayName = "Gemini 3 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "gemini-3-flash-preview", DisplayName = "Gemini 3 Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "gemini-4-carbon", DisplayName = "Gemini 4 Carbon", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_048_576 },
+                new ManagedModelSpec { Id = "gemini-4-neon", DisplayName = "Gemini 4 Neon", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_048_576 },
+                new ManagedModelSpec { Id = "gemini-helium", DisplayName = "Gemini Helium", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_048_576 },
             ],
             Category: ProviderPresetCategory.Official,
             Badge: "GM",
@@ -236,14 +242,15 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "MiniMax-M2.5", DisplayName = "MiniMax M2.5", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "MiniMax-M2.5-Lightning", DisplayName = "MiniMax M2.5 Lightning", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low"] },
+                new ManagedModelSpec { Id = "MiniMax-M4", DisplayName = "MiniMax M4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "MiniMax-M3", DisplayName = "MiniMax M3", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "MiniMax-M3.1-Flash", DisplayName = "MiniMax M3.1 Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "MM",
             AccentHex: "#ec4899",
-            Description: "MiniMax M2.5 coding endpoint with high throughput and native Anthropic tool calling.",
-            DescriptionZh: "MiniMax M2.5 编程增强端点，高吞吐并原生支持 Claude Code 工具调用与思考链。",
+            Description: "MiniMax M4 / M3 coding endpoint with high throughput and native Anthropic tool calling.",
+            DescriptionZh: "MiniMax M4 / M3 编程增强端点，高吞吐并原生支持 Claude Code 工具调用与思考链。",
             IsFeatured: false,
             RequiresApiKey: true,
             KeyPlaceholder: "eyJhbGciOi...",
@@ -257,14 +264,15 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "qwen3-coder-plus", DisplayName = "Qwen3 Coder Plus", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "qwen3-max", DisplayName = "Qwen3 Max", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["medium", "high"] },
+                new ManagedModelSpec { Id = "qwen4-max", DisplayName = "Qwen4 Max", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "qwen3.6-plus", DisplayName = "Qwen3.6 Plus", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "qwen3-coder-plus", DisplayName = "Qwen3 Coder Plus", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "QW",
             AccentHex: "#7c3aed",
-            Description: "Alibaba Cloud DashScope OpenAI-compatible endpoint with Qwen3 Coder Plus and Qwen3 Max.",
-            DescriptionZh: "阿里云百炼 OpenAI 兼容接口，内置 Qwen3 Coder Plus 与 Qwen3 Max 编程模型。",
+            Description: "Alibaba Cloud DashScope OpenAI-compatible endpoint with Qwen4 Max, Qwen3.6 Plus, and Qwen3 Coder Plus.",
+            DescriptionZh: "阿里云百炼 OpenAI 兼容接口，内置 Qwen4 Max、Qwen3.6 Plus 与 Qwen3 Coder Plus 编程模型。",
             IsFeatured: false,
             RequiresApiKey: true,
             KeyPlaceholder: "sk-xxxxxxxxxxxxxxxx",
@@ -278,8 +286,9 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "doubao-seed-code", DisplayName = "Doubao Seed Code", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "ark-code-latest", DisplayName = "Ark Code Auto", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "doubao-seed-2.0-code", DisplayName = "Doubao Seed 2.0 Code", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "doubao-seed-code", DisplayName = "Doubao Seed Code", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "ark-code-latest", DisplayName = "Ark Code Auto", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "VE",
@@ -299,8 +308,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "deepseek-reasoner", DisplayName = "DeepSeek Reasoner", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "deepseek-flash", DisplayName = "DeepSeek Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"], ContextWindow = 1_000_000 },
             ],
             Category: ProviderPresetCategory.Domestic,
             Badge: "DS",
@@ -320,8 +329,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "deepseek-ai/DeepSeek-R1", DisplayName = "DeepSeek-R1", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["medium", "high"] },
-                new ManagedModelSpec { Id = "Qwen/Qwen3-Coder-480B", DisplayName = "Qwen3 Coder 480B", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium"] },
+                new ManagedModelSpec { Id = "deepseek-ai/DeepSeek-V4-Pro", DisplayName = "DeepSeek V4 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "Qwen/Qwen4-35B-A3B", DisplayName = "Qwen4 35B A3B", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Gateway,
             Badge: "SF",
@@ -361,6 +370,7 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
+                new ManagedModelSpec { Id = "claude-fable-5-2", DisplayName = "Claude Fable 5.2", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
                 new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
@@ -386,7 +396,8 @@ public static class ProviderPresets
             DefaultModels:
             [
                 new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
-                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
+                new ManagedModelSpec { Id = "gpt-6.2-sol", DisplayName = "GPT-6.2 Sol", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
+                new ManagedModelSpec { Id = "gpt-6-luna", DisplayName = "GPT-6 Luna", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ],
             Category: ProviderPresetCategory.Custom,
             Badge: "CO",

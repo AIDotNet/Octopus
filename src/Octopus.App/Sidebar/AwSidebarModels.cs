@@ -1633,6 +1633,8 @@ public sealed partial class AwSidebarState : ObservableObject
             ActiveProjectId = session.ProjectId;
             ActiveSessionId = session.Id;
             IsBotMode = false;
+            IsPluginMarketplaceActive = false;
+            IsFleetActive = false;
             if (projectChanged)
             {
                 var project = _projects.FirstOrDefault(p => string.Equals(p.Id, session.ProjectId, StringComparison.Ordinal));

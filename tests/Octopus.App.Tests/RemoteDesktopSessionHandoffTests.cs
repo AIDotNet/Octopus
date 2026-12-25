@@ -22,6 +22,7 @@ using Octopus.Platform;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Security;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Xunit;
 
@@ -34,24 +35,18 @@ namespace Octopus.App.Tests;
 public sealed class RemoteDesktopSessionHandoffTests
 {
     [Fact]
-    public async Task Remote_attach_releases_idle_desktop_bot_home_chat_and_waits_for_exit_before_headless_start()
+    public async Task Remote_attach_shares_open_desktop_bot_home_chat_without_releasing_desktop_or_conflicting()
     {
         var ct = TestContext.Current.CancellationToken;
         using var env = new IsolatedHandoffEnv();
         var writerLock = new SingleWriterLockRegistry();
         var timeline = new ConcurrentQueue<string>();
-        var disposeDelay = TimeSpan.FromMilliseconds(80);
-        var headlessStarted = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
         {
             DefaultSessionId = "codex-thread-470",
-            DisposeDelay = disposeDelay,
         };
-        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline)
-        {
-            OnStart = resumeId => headlessStarted.TrySetResult(resumeId),
-        };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
 
         try
         {
@@ -75,28 +70,29 @@ public sealed class RemoteDesktopSessionHandoffTests
             Assert.Equal("codex-thread-470", controller!.SessionId);
             Assert.True(await runtime.SendAgentPromptAsync(homeChat.Id, CreateSendPayload("Hello from B"), ct));
             WaitUntil(() => !controller.IsBusy, ct);
-            var messageCountBeforeHandoff = controller.State.Messages.Count;
-            Assert.True(messageCountBeforeHandoff > 0);
+            var messageCountBeforeAttach = controller.State.Messages.Count;
+            Assert.True(messageCountBeforeAttach > 0);
 
-            // Remote client A opens the same Bot Home Chat via IHostWorkspaceRuntime (HeadlessHostWorkspace).
+            // Remote client A opens the same Bot Home Chat: shares the live desktop controller directly without
+            // shutting down desktop or launching a duplicate headless ACP process.
             var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
             await workspace.OpenBotChatAsync(bot.Id, homeChat.Id);
-            using var attachment = await workspace.AttachConversationAsync(homeChat.Id, _ => { });
+            var updates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var attachment = await workspace.AttachConversationAsync(homeChat.Id, updates.Enqueue);
 
-            var resumedByHeadless = await headlessStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(AcpStates.Ready, attachment.Snapshot.State);
+            Assert.Contains(attachment.Snapshot.Entries, static e => e.Kind == AcpEntryKinds.User && e.Text == "Hello from B");
+            Assert.Contains(attachment.Snapshot.Entries, static e => e.Kind == AcpEntryKinds.Assistant && e.Text == "Desktop reply: Hello from B");
+            Assert.True(controller.IsConnected);
+            Assert.False(controller.IsIdleSuspended);
+            Assert.Equal(0, headlessFactory.CreateCount);
+            Assert.Equal(0, writerLock.ConflictCount);
 
-            Assert.Equal("codex-thread-470", resumedByHeadless);
-            Assert.True(controller.IsIdleSuspended);
-            Assert.False(controller.IsConnected);
-            Assert.Equal("codex-thread-470", controller.ConfiguredResumeSessionId);
-            Assert.Equal(messageCountBeforeHandoff, controller.State.Messages.Count);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusRemoteHandoff), controller.State.StatusText);
-
-            var events = timeline.ToArray();
-            var desktopDisposeEnd = Array.FindIndex(events, static e => e == "desktop:dispose-end:codex-thread-470");
-            var headlessStartBegin = Array.FindIndex(events, static e => e == "headless:start-begin:codex-thread-470");
-            Assert.True(desktopDisposeEnd >= 0, "Expected desktop transport disposal to complete.");
-            Assert.True(headlessStartBegin > desktopDisposeEnd, "Desktop transport must finish exiting before headless resumes.");
+            // Sending from remote runs directly on the shared desktop conversation and streams back to remote.
+            await workspace.PromptAsync(new AcpPromptMessage { ItemId = homeChat.Id, Text = "Hello from phone" });
+            WaitUntil(() => updates.Any(u => u.Upserts.Any(e => e.Kind == AcpEntryKinds.Assistant && e.Text == "Desktop reply: Hello from phone")), ct);
+            Assert.True(controller.IsConnected);
+            Assert.Equal(0, headlessFactory.CreateCount);
             Assert.Equal(0, writerLock.ConflictCount);
         }
         finally
@@ -106,7 +102,7 @@ public sealed class RemoteDesktopSessionHandoffTests
     }
 
     [Fact]
-    public async Task Remote_attach_when_desktop_is_busy_does_not_interrupt_turn_and_reconnect_succeeds_once_idle()
+    public async Task Remote_attach_when_desktop_is_busy_streams_live_updates_and_resolves_desktop_approvals()
     {
         var ct = TestContext.Current.CancellationToken;
         using var env = new IsolatedHandoffEnv();
@@ -114,22 +110,20 @@ public sealed class RemoteDesktopSessionHandoffTests
         var timeline = new ConcurrentQueue<string>();
         var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var headlessStarted = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
         {
             DefaultSessionId = "codex-thread-busy",
-            NextPromptHandler = async (_, _, token) =>
-            {
-                turnStarted.TrySetResult();
-                await releaseTurn.Task.WaitAsync(token).ConfigureAwait(false);
-                return new AcpPromptResult { StopReason = "end_turn" };
-            },
         };
-        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline)
+        desktopFactory.NextPromptHandler = async (_, _, token) =>
         {
-            OnStart = resumeId => headlessStarted.TrySetResult(resumeId),
+            turnStarted.TrySetResult();
+            desktopFactory.LastTransport?.EmitReply("Working in progress...");
+            await releaseTurn.Task.WaitAsync(token).ConfigureAwait(false);
+            desktopFactory.LastTransport?.EmitReply(" Done!");
+            return new AcpPromptResult { StopReason = "end_turn" };
         };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
 
         try
         {
@@ -155,36 +149,55 @@ public sealed class RemoteDesktopSessionHandoffTests
             await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             WaitUntil(() => controller!.IsBusy, ct);
 
-            // Remote client A tries to attach while B is mid-turn: must fail cleanly with Conflict and NOT kill B.
+            // Remote client A attaches while desktop is mid-turn: succeeds immediately with Working state and
+            // live timeline content instead of throwing Conflict.
             var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
-            var ex = await Assert.ThrowsAsync<RemoteException>(() =>
-                workspace.AttachConversationAsync(homeChat.Id, _ => { }));
+            var updates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var attachment = await workspace.AttachConversationAsync(homeChat.Id, updates.Enqueue);
 
-            Assert.Equal(RemoteMethods.Conflict, ex.Code);
-            Assert.Contains("active in the host desktop app", ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(AcpStates.Working, attachment.Snapshot.State);
             Assert.True(controller!.IsConnected);
             Assert.True(controller.IsBusy);
             Assert.False(controller.IsIdleSuspended);
-            Assert.False(desktopFactory.LastTransport!.CancelCalled);
             Assert.Equal(0, headlessFactory.CreateCount);
             Assert.Null(AwAppHost.Get<HeadlessAcpManager>().Find(homeChat.Id));
 
-            // Finish desktop turn so it becomes idle.
+            // Desktop requests a permission approval mid-turn: surfaced in ListPendingApprovalsAsync and answerable remotely.
+            var approvalTask = controller.Bridge.HandlePermissionRequestAsync(new AcpPermissionRequest
+            {
+                RequestId = "req-remote-1",
+                ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-1", Name = "shell", Title = "Run tests" },
+                Options =
+                [
+                    new AcpPermissionOption { OptionId = "allow-once", Name = "Allow once", Kind = "allow_once" },
+                    new AcpPermissionOption { OptionId = "reject-once", Name = "Reject", Kind = "reject_once" },
+                ],
+            }, ct);
+
+            WaitUntil(() => controller.Bridge.HasPendingApprovals, ct);
+            var pending = await workspace.ListPendingApprovalsAsync();
+            var desktopApproval = Assert.Single(pending, p => p.ItemId == homeChat.Id);
+            Assert.Equal("Run tests", desktopApproval.Title);
+
+            await workspace.RespondAsync(new AcpRespondMessage
+            {
+                ItemId = homeChat.Id,
+                EntryId = desktopApproval.EntryId,
+                OptionId = "allow-once",
+            });
+            Assert.Equal("allow-once", await approvalTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+            // Finish desktop turn: remote receives streamed completion and Ready state automatically.
             releaseTurn.TrySetResult();
             Assert.True(await sendTask);
             WaitUntil(() => !controller.IsBusy, ct);
-
-            // Now remote client A clicks Reconnect: succeeds and takes over cleanly with preserved acpSessionId.
-            using var attachment = await workspace.AttachConversationAsync(
-                homeChat.Id,
-                _ => { },
-                tunnelProvider: null,
-                reconnect: true);
-            var resumedSessionId = await headlessStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-
-            Assert.Equal("codex-thread-busy", resumedSessionId);
-            Assert.True(controller.IsIdleSuspended);
-            Assert.False(controller.IsConnected);
+            WaitUntil(() => updates.Any(u => u.State == AcpStates.Ready), ct);
+            WaitUntil(
+                () => updates.Any(u => u.Upserts.Any(e =>
+                    e.Kind == AcpEntryKinds.Assistant
+                    && e.Text is not null
+                    && e.Text.Contains("Done!", StringComparison.Ordinal))),
+                ct);
             Assert.Equal(0, writerLock.ConflictCount);
         }
         finally
@@ -243,13 +256,16 @@ public sealed class RemoteDesktopSessionHandoffTests
             Assert.NotNull(controller);
             WaitUntil(() => controller!.IsConnected, ct);
 
-            // Remote takes over idle desktop session.
+            // Desktop hibernates while idle, then remote attaches via headless conversation.
+            Assert.Equal(SessionHandoffResult.Released, await controller!.TryReleaseTransportForHandoffAsync(ct));
+            Assert.True(controller.IsIdleSuspended);
+
             var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
             using var attachment = await workspace.AttachConversationAsync(homeChat.Id, _ => { });
             await headlessReady.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             var headlessManager = AwAppHost.Get<HeadlessAcpManager>();
             WaitUntil(() => headlessManager.Find(homeChat.Id)?.IsConnected == true, ct);
-            Assert.True(controller!.IsIdleSuspended);
+            Assert.True(controller.IsIdleSuspended);
 
             // Start an active turn on the remote headless conversation.
             await workspace.PromptAsync(new AcpPromptMessage { ItemId = homeChat.Id, Text = "Remote active turn" });
@@ -311,6 +327,8 @@ public sealed class RemoteDesktopSessionHandoffTests
             Assert.NotNull(runtime.TabRegistry.GetOrCreate(project, project.Items.First(i => i.Id == chat.Id)));
             var controller = runtime.FindAgentSession(chat.Id)!;
             WaitUntil(() => controller.IsConnected, ct);
+            // Desktop hibernates while idle so the remote device attaches to a headless conversation first.
+            Assert.Equal(SessionHandoffResult.Released, await controller.TryReleaseTransportForHandoffAsync(ct));
 
             var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
             var manager = AwAppHost.Get<HeadlessAcpManager>();
@@ -475,6 +493,124 @@ public sealed class RemoteDesktopSessionHandoffTests
         finally
         {
             releaseTurn.TrySetResult();
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Remote_cancel_stops_active_desktop_turn_while_keeping_live_attachment_connected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
+        {
+            DefaultSessionId = "codex-thread-remote-cancel",
+            NextPromptHandler = async (_, _, token) =>
+            {
+                turnStarted.TrySetResult();
+                using var _ = token.Register(() => turnCancelled.TrySetResult());
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                }
+
+                return new AcpPromptResult { StopReason = "end_turn" };
+            },
+        };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var bot = AwAppHost.Get<AwBotRuntimeBridge>().CreateBot(new NewBotRequest("Codex Cancel", "codex", "#16A34A", "blank", "Cancel", Surface: "gui"));
+            var chat = bot.Chats.First(static c => c.Kind == BotChatKind.Home);
+            var project = AwAppHost.Get<IBotService>().GetBackingProject(bot);
+            Assert.NotNull(runtime.TabRegistry.GetOrCreate(project, project.Items.First(i => i.Id == chat.Id)));
+
+            var controller = runtime.FindAgentSession(chat.Id)!;
+            WaitUntil(() => controller.IsConnected, ct);
+
+            var desktopTurn = controller.SendPromptAsync("Long running desktop turn", cancellationToken: ct);
+            await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
+            var updates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var attached = await workspace.AttachConversationAsync(chat.Id, updates.Enqueue);
+            Assert.Equal(AcpStates.Working, attached.Snapshot.State);
+
+            await workspace.CancelTurnAsync(new AcpCancelMessage { ItemId = chat.Id });
+            await turnCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await desktopTurn.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            Assert.True(desktopFactory.LastTransport?.CancelCalled);
+            WaitUntil(() => updates.Any(static u => u.State == AcpStates.Ready), ct);
+            Assert.DoesNotContain(updates, static u => u.Resync);
+            Assert.Equal(0, headlessFactory.CreateCount);
+            Assert.Equal(0, writerLock.ConflictCount);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Disposing_desktop_tab_while_remote_is_attached_signals_resync_and_allows_headless_reattach()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
+        {
+            DefaultSessionId = "codex-thread-dispose-resync",
+        };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var bot = AwAppHost.Get<AwBotRuntimeBridge>().CreateBot(new NewBotRequest("Codex Close", "codex", "#16A34A", "blank", "Close", Surface: "gui"));
+            var chat = bot.Chats.First(static c => c.Kind == BotChatKind.Home);
+            var project = AwAppHost.Get<IBotService>().GetBackingProject(bot);
+            Assert.NotNull(runtime.TabRegistry.GetOrCreate(project, project.Items.First(i => i.Id == chat.Id)));
+
+            var controller = runtime.FindAgentSession(chat.Id)!;
+            WaitUntil(() => controller.IsConnected, ct);
+
+            var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
+            var updates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var liveAttachment = await workspace.AttachConversationAsync(chat.Id, updates.Enqueue);
+            Assert.Equal(0, headlessFactory.CreateCount);
+
+            await controller.DisposeAsync();
+            WaitUntil(() => updates.Any(static u => u.Resync), ct);
+
+            liveAttachment.Dispose();
+            var reattachedUpdates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var headlessAttachment = await workspace.AttachConversationAsync(chat.Id, reattachedUpdates.Enqueue);
+            var manager = AwAppHost.Get<HeadlessAcpManager>();
+            WaitUntil(() => manager.Find(chat.Id) is { IsConnected: true }, ct);
+            Assert.Equal(1, headlessFactory.CreateCount);
+            Assert.Equal(0, writerLock.ConflictCount);
+        }
+        finally
+        {
             AwAppHost.Reset();
         }
     }

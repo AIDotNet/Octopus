@@ -834,6 +834,33 @@ public class AcpV2RegressionTests
         Assert.Equal("error", notices[2].Severity);
         Assert.Equal("systemError", notices[2].Code);
         Assert.Contains("system error", notices[2].Title, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Clearing the transient error emits AcpSessionNoticeClearedEvent once.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": null,
+                  "threadStatus": { "type": "active" }
+                }
+              }
+            }
+            """);
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": null
+                }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeClearedEvent>().Any(), ct);
+        var clearedEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeClearedEvent>());
+        Assert.Equal("codex.error", clearedEvt.Key);
     }
 
     [Fact]

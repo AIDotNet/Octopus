@@ -1,8 +1,9 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Fleet;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 using ArcButton = AwA.Arc.Button;
 using UiInput = AwAUI.UI.Input;
 
@@ -24,9 +25,16 @@ public sealed class AwCodexSidebarView : Component
 
     public bool ShowCompactFooter { get; set; } = true;
 
+    /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
         State?.Changed += OnStateChanged;
     }
 
@@ -39,6 +47,7 @@ public sealed class AwCodexSidebarView : Component
 
     protected override Node Build()
     {
+        AwSidebarStyles.EnsureRegistered();
         var state = State;
         var children = new NodeList();
 
@@ -74,89 +83,19 @@ public sealed class AwCodexSidebarView : Component
             Invalidate();
         }));
 
-        if (_projectsExpanded && state is not null)
+        if (state is not null)
         {
-            foreach (var project in state.VisibleProjectsForCurrentDevice())
+            treeChildren.Add(new AwSmoothCollapse
             {
-                var isCurrent = string.Equals(state.CurrentProject?.Id, project.Id, StringComparison.Ordinal);
-                var isExpanded = !_collapsedProjects.Contains(project.Id);
-
-                var capturedProject = project;
-                var projectRow = new Div
-                {
-                    Class = isCurrent ? "octopus-row selected" : "octopus-row",
-                    Style = "padding:5px 7px;gap:6px;width:100%;box-sizing:border-box;",
-                    OnClick = e =>
-                    {
-                        if (AwSidebarStyles.IsContextMenuGesture(e))
-                        {
-                            return;
-                        }
-
-                        state.SelectProject(capturedProject.Id);
-                        if (!_collapsedProjects.Add(capturedProject.Id))
-                        {
-                            _collapsedProjects.Remove(capturedProject.Id);
-                        }
-
-                        Invalidate();
-                    },
-                    Children =
-                    [
-                        new Svg(ArcIcons.Folder) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
-                        new Text(capturedProject.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
-                            OnClick = e =>
-                            {
-                                if (AwSidebarStyles.IsContextMenuGesture(e))
-                                {
-                                    return;
-                                }
-
-                                e.StopPropagation();
-                                state.SelectProject(capturedProject.Id);
-                                state.RequestNewSession(null);
-                            },
-                            Children = [new Svg(ArcIcons.SquarePen) { Style = "width:12px;height:12px;" }],
-                        },
-                    ],
-                };
-                treeChildren.Add(new ContextMenu
-                {
-                    Key = $"codex-project-ctx-{capturedProject.Id}",
-                    Items = AwProjectRailView.BuildProjectContextMenuItems(state, capturedProject),
-                    Children = [projectRow],
-                });
-
-                if (isExpanded)
-                {
-                    var sessions = state.GetFilteredSessions(project.Id);
-                    var indented = new NodeList();
-                    foreach (var session in sessions)
-                    {
-                        indented.Add(new AwItemRowView
-                        {
-                            Item = session,
-                            State = state,
-                            IsActive = string.Equals(state.ActiveSessionId, session.Id, StringComparison.Ordinal),
-                            IsSubagentsExpanded = state.AreSubagentsExpanded(session.Id),
-                            IsFinishedSubagentsExpanded = state.AreFinishedSubagentsExpanded(session.Id),
-                        });
-                    }
-
-                    if (indented.Count > 0)
-                    {
-                        treeChildren.Add(new Div
-                        {
-                            Style = "display:flex;flex-direction:column;gap:1px;padding-left:16px;",
-                            Children = indented,
-                        });
-                    }
-                }
-            }
+                Key = "codex-projects-section",
+                IsExpanded = _projectsExpanded,
+                LazyMount = true,
+                SlideOffset = 4.0,
+                DataSlot = "codex-projects-collapse",
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                LazyContent = () => BuildProjectsTree(state),
+            });
         }
 
         // 2. Recent section
@@ -166,23 +105,19 @@ public sealed class AwCodexSidebarView : Component
             Invalidate();
         }));
 
-        if (_recentExpanded && state is not null)
+        if (state is not null)
         {
-            var recent = state.VisibleProjectsForCurrentDevice()
-                .SelectMany(p => state.GetFilteredSessions(p.Id))
-                .Take(5)
-                .ToList();
-            foreach (var session in recent)
+            treeChildren.Add(new AwSmoothCollapse
             {
-                treeChildren.Add(new AwItemRowView
-                {
-                    Item = session,
-                    State = state,
-                    IsActive = string.Equals(state.ActiveSessionId, session.Id, StringComparison.Ordinal),
-                    IsSubagentsExpanded = state.AreSubagentsExpanded(session.Id),
-                    IsFinishedSubagentsExpanded = state.AreFinishedSubagentsExpanded(session.Id),
-                });
-            }
+                Key = "codex-recent-section",
+                IsExpanded = _recentExpanded,
+                LazyMount = true,
+                SlideOffset = 4.0,
+                DataSlot = "codex-recent-collapse",
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                LazyContent = () => BuildRecentSection(state),
+            });
         }
 
         // 3. Bots section
@@ -192,19 +127,29 @@ public sealed class AwCodexSidebarView : Component
             Invalidate();
         }));
 
-        if (_botsExpanded && state is not null)
+        if (state is not null)
         {
-            treeChildren.Add(new Div
+            treeChildren.Add(new AwSmoothCollapse
             {
-                Class = state.IsBotMode ? "octopus-row selected" : "octopus-row",
-                Style = "padding:5px 8px;gap:7px;",
-                OnClick = _ => state.EnterBotMode(),
-                Children =
-                [
-                    new Svg(AwSidebarStyles.BotIcon) { Style = "width:14px;height:14px;color:var(--arc-accent-strong);" },
-                    new Text(AppLangResources.Get(AppLangResourceKind.BotRailTooltip)) { Style = "font-size:12px;flex:1;" },
-                    new Text(state.BotCount.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Style = "font-size:11px;color:var(--arc-text-muted);" },
-                ],
+                Key = "codex-bots-section",
+                IsExpanded = _botsExpanded,
+                LazyMount = true,
+                SlideOffset = 4.0,
+                DataSlot = "codex-bots-collapse",
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                LazyContent = () => new Div
+                {
+                    Class = state.IsBotMode ? "octopus-row selected" : "octopus-row",
+                    Style = "padding:5px 8px;gap:7px;",
+                    OnClick = _ => state.EnterBotMode(),
+                    Children =
+                    [
+                        new Svg(AwSidebarStyles.BotIcon) { Style = "width:14px;height:14px;color:var(--arc-accent-strong);" },
+                        new Text(AppLangResources.Get(AppLangResourceKind.BotRailTooltip)) { Style = "font-size:12px;flex:1;" },
+                        new Text(state.BotCount.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Style = "font-size:11px;color:var(--arc-text-muted);" },
+                    ],
+                },
             });
         }
 
@@ -264,6 +209,150 @@ public sealed class AwCodexSidebarView : Component
         return root;
     }
 
+    private Div BuildProjectsTree(AwSidebarState state)
+    {
+        var nodes = new NodeList();
+        foreach (var project in state.VisibleProjectsForCurrentDevice())
+        {
+            var isCurrent = string.Equals(state.CurrentProject?.Id, project.Id, StringComparison.Ordinal);
+            var isExpanded = !_collapsedProjects.Contains(project.Id);
+
+            var capturedProject = project;
+            var projectRow = new Div
+            {
+                Class = isCurrent ? "octopus-row selected" : "octopus-row",
+                Style = "padding:5px 7px;gap:6px;width:100%;box-sizing:border-box;",
+                OnClick = e =>
+                {
+                    if (AwSidebarStyles.IsContextMenuGesture(e))
+                    {
+                        return;
+                    }
+
+                    state.SelectProject(capturedProject.Id);
+                    if (!_collapsedProjects.Add(capturedProject.Id))
+                    {
+                        _collapsedProjects.Remove(capturedProject.Id);
+                    }
+
+                    Invalidate();
+                },
+                Children =
+                [
+                    new Svg(ArcIcons.Folder) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
+                    new Text(capturedProject.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = e =>
+                        {
+                            if (AwSidebarStyles.IsContextMenuGesture(e))
+                            {
+                                return;
+                            }
+
+                            e.StopPropagation();
+                            state.SelectProject(capturedProject.Id);
+                            state.RequestNewSession(null);
+                        },
+                        Children = [new Svg(ArcIcons.SquarePen) { Style = "width:12px;height:12px;" }],
+                    },
+                ],
+            };
+
+            var projectNodes = new NodeList
+            {
+                new ContextMenu
+                {
+                    Key = $"codex-project-ctx-{capturedProject.Id}",
+                    Items = AwProjectRailView.BuildProjectContextMenuItems(state, capturedProject),
+                    Children = [projectRow],
+                },
+                new AwSmoothCollapse
+                {
+                    Key = $"codex-project-collapse-{capturedProject.Id}",
+                    IsExpanded = isExpanded,
+                    LazyMount = true,
+                    SlideOffset = 4.0,
+                    DataSlot = "codex-project-collapse",
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
+                    LazyContent = () => BuildProjectSessions(state, capturedProject.Id),
+                },
+            };
+
+            nodes.Add(new Div
+            {
+                Key = $"codex-project-{capturedProject.Id}",
+                Style = "display:flex;flex-direction:column;",
+                Children = projectNodes,
+            });
+        }
+
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:3px;",
+            Children = nodes,
+        };
+    }
+
+    private static Node? BuildProjectSessions(AwSidebarState state, string projectId)
+    {
+        var sessions = state.GetFilteredSessions(projectId);
+        if (sessions.Count == 0)
+        {
+            return null;
+        }
+
+        var indented = new NodeList();
+        foreach (var session in sessions)
+        {
+            indented.Add(new AwItemRowView
+            {
+                Key = $"codex-session-{session.Id}",
+                Item = session,
+                State = state,
+                IsActive = string.Equals(state.ActiveSessionId, session.Id, StringComparison.Ordinal),
+                IsSubagentsExpanded = state.AreSubagentsExpanded(session.Id),
+                IsFinishedSubagentsExpanded = state.AreFinishedSubagentsExpanded(session.Id),
+            });
+        }
+
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:1px;padding-top:2px;padding-left:16px;",
+            Children = indented,
+        };
+    }
+
+    private static Div BuildRecentSection(AwSidebarState state)
+    {
+        var recentNodes = new NodeList();
+        var recent = state.VisibleProjectsForCurrentDevice()
+            .SelectMany(p => state.GetFilteredSessions(p.Id))
+            .Take(5)
+            .ToList();
+        foreach (var session in recent)
+        {
+            recentNodes.Add(new AwItemRowView
+            {
+                Key = $"codex-recent-{session.Id}",
+                Item = session,
+                State = state,
+                IsActive = string.Equals(state.ActiveSessionId, session.Id, StringComparison.Ordinal),
+                IsSubagentsExpanded = state.AreSubagentsExpanded(session.Id),
+                IsFinishedSubagentsExpanded = state.AreFinishedSubagentsExpanded(session.Id),
+            });
+        }
+
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:3px;",
+            Children = recentNodes,
+        };
+    }
+
     private static Div BuildSectionHeader(string title, bool expanded, Action onToggle) =>
         new()
         {
@@ -273,14 +362,20 @@ public sealed class AwCodexSidebarView : Component
             Children =
             [
                 new Text(title) { Style = "font-size:11.5px;font-weight:600;color:var(--arc-text-muted);" },
-                new Svg(expanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight) { Style = "width:12px;height:12px;color:var(--arc-text-muted);" },
+                new Div
+                {
+                    Class = expanded ? "octopus-inset-chevron open" : "octopus-inset-chevron",
+                    Children = [new Svg(ArcIcons.ChevronRight) { Style = "width:12px;height:12px;color:var(--arc-text-muted);" }],
+                },
             ],
         };
 
     protected override bool PropsEqual(Component other) =>
         other is AwCodexSidebarView o
         && ReferenceEquals(o.State, State)
-        && o.ShowCompactFooter == ShowCompactFooter;
+        && o.ShowCompactFooter == ShowCompactFooter
+        && ReferenceEquals(o.ClockOverride, ClockOverride)
+        && ReferenceEquals(o.MotionLevelOverride, MotionLevelOverride);
 
     protected override void AdoptProps(Component other)
     {
@@ -300,5 +395,7 @@ public sealed class AwCodexSidebarView : Component
         }
 
         ShowCompactFooter = o.ShowCompactFooter;
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
     }
 }

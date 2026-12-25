@@ -155,6 +155,11 @@ public sealed class AcpLaunchResolver(
             protectedKeys.Add(k);
         }
 
+        if (accountEnv is ManagedClientEnvironment managed)
+        {
+            managed.Apply(env, unsetEnv);
+            if (unsetEnv is not null) protectedKeys.ExceptWith(unsetEnv);
+        }
         var effectiveUnsets = new List<string>();
         if (unsetEnv is not null)
         {

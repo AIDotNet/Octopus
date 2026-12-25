@@ -100,7 +100,7 @@ public enum RelayLoginStatus
     SignedIn,
 }
 
-/// <summary>Public capabilities advertised by a self-hosted relay at <c>GET /v1/info</c>.</summary>
+/// <summary>Public capabilities advertised by a cloud or self-hosted relay at <c>GET /v1/info</c>.</summary>
 public sealed record RelayServerInfo(
     int Protocol,
     string Mode,
@@ -113,12 +113,13 @@ public sealed record RelayServerInfo(
 {
     public bool SupportsDeviceCode => Auth.Contains("device_code", StringComparer.OrdinalIgnoreCase);
     public bool SupportsAccessKey => Auth.Contains("access_key", StringComparer.OrdinalIgnoreCase);
-    public bool SupportsQuic => TryGetQuicUri() is not null && (Transports is null || Transports.Contains("quic", StringComparer.OrdinalIgnoreCase));
+    public bool SupportsQuic => TryGetQuicUri() is not null;
 
     /// <summary>Parses <see cref="QuicEndpoint"/> as a normalized <c>quic://host:port</c> URI when advertised.</summary>
     public Uri? TryGetQuicUri()
     {
-        if (string.IsNullOrWhiteSpace(QuicEndpoint)
+        if ((Transports is not null && !Transports.Contains("quic", StringComparer.OrdinalIgnoreCase))
+            || string.IsNullOrWhiteSpace(QuicEndpoint)
             || !Uri.TryCreate(QuicEndpoint, UriKind.Absolute, out var uri)
             || !uri.Scheme.Equals("quic", StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrEmpty(uri.Host)
@@ -519,7 +520,7 @@ public static class RelayAccountClient
     public static Uri? ParseUrl(string? typed) => RelayEndpoint.TryCreate(typed, "-")?.Url;
 
     /// <summary>
-    /// Queries <c>GET /v1/info</c> to discover capabilities of a self-hosted relay. Returns null when the endpoint is
+    /// Queries <c>GET /v1/info</c> to discover capabilities of a cloud or self-hosted relay. Returns null when the endpoint is
     /// absent (404, such as older servers that only support device-code login). Throws <see cref="RelayException"/> on network failure.
     /// </summary>
     public static async Task<RelayServerInfo?> GetInfoAsync(Uri relay, CancellationToken cancellationToken = default)

@@ -396,6 +396,78 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             : await StartOnDeviceAsync(hostId, dispatch, cancellationToken).ConfigureAwait(false);
     }
 
+    public FleetAgentModels ReadAgentModels(string deviceKey, string agentId, string? projectId = null)
+    {
+        if (string.IsNullOrWhiteSpace(agentId))
+        {
+            return FleetAgentModels.Empty;
+        }
+
+        if (deviceKey == DeviceKeys.Local)
+        {
+            if (_agentCatalog.Find(agentId) is not { } def)
+            {
+                return FleetAgentModels.Empty;
+            }
+
+            var project = !string.IsNullOrWhiteSpace(projectId)
+                ? _projects.Projects.FirstOrDefault(p => p.Id == projectId)
+                : null;
+            var engineCatalog = GetOrCreateEngineCatalog();
+            var context = BuildEngineContext(project, def.Id, item: null);
+            var backends = engineCatalog.ListBackends(def, context);
+            var effectiveBackend = ResolveDefaultBackendRef(def, backends, item: null, project);
+            var models = BuildModelsForEngine(engineCatalog, def, effectiveBackend, context);
+            var defaultModel = _settings.Current.Agents.ProfileOf(def.Id).Model;
+            if (string.IsNullOrWhiteSpace(defaultModel))
+            {
+                defaultModel = _settings.Current.Agents.DefaultModel;
+            }
+
+            return new FleetAgentModels(
+                [.. models.Select(static m => new FleetModelOption(m.Id, m.Label))],
+                string.IsNullOrWhiteSpace(defaultModel) ? null : defaultModel);
+        }
+
+        if (DeviceKeys.Parse(deviceKey) is (ProjectLocationKind.Remote, { } hostId)
+            && FleetClients?.AgentsOf(hostId).FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.OrdinalIgnoreCase)) is { } remoteAgent)
+        {
+            var provider = !string.IsNullOrWhiteSpace(remoteAgent.DefaultBackend)
+                ? remoteAgent.Providers.FirstOrDefault(p => string.Equals(AgentBackendRefs.Provider(p.Id), remoteAgent.DefaultBackend, StringComparison.Ordinal))
+                : null;
+            IReadOnlyList<FleetModelOption> options = provider is { Models.Count: > 0 }
+                ? [.. provider.Models.Where(static m => !string.IsNullOrWhiteSpace(m.Id)).Select(static m => new FleetModelOption(m.Id, string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label))]
+                : [.. remoteAgent.Models.Where(static m => !string.IsNullOrWhiteSpace(m.Id)).Select(static m => new FleetModelOption(m.Id, string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label))];
+            return new FleetAgentModels(options, string.IsNullOrWhiteSpace(remoteAgent.DefaultModel) ? null : remoteAgent.DefaultModel);
+        }
+
+        return FleetAgentModels.Empty;
+    }
+
+    public async Task<IReadOnlyList<string>> PickAttachmentsAsync(CancellationToken cancellationToken)
+    {
+        if (_disposed || !_platformServices.StoragePicker.IsSupported)
+        {
+            return [];
+        }
+
+        try
+        {
+            var files = await _platformServices.StoragePicker.OpenFilesAsync(
+                new FilePickerOptions
+                {
+                    Title = AppLangResources.Get(AppLangResourceKind.AgentGuiAttachImage),
+                    AllowMultiple = true,
+                },
+                cancellationToken).ConfigureAwait(false);
+            return [.. files.Select(static f => f.Path).Where(static p => !string.IsNullOrWhiteSpace(p))];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException)
+        {
+            return [];
+        }
+    }
+
     /// <summary>The way agents delegate: the session gets the answer when the other machine is done.</summary>
     private static async Task<string?> HandOverSessionAsync(string sessionId, string hostId, FleetDispatch dispatch, CancellationToken cancellationToken)
     {
@@ -404,18 +476,24 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             return AppLangResources.Get(AppLangResourceKind.FleetReasonOffline);
         }
 
+        var args = new JsonObject
+        {
+            ["device"] = hostId,
+            ["agent_id"] = dispatch.AgentId,
+            ["prompt"] = dispatch.Text,
+            ["permission"] = dispatch.Permission,
+            // Fetching is a step of its own on the workbench.
+            ["auto_fetch"] = false,
+        };
+        if (NormalizeModelId(dispatch.ModelId) is { } modelId)
+        {
+            args["model"] = modelId;
+        }
+
         var result = await collab.CallToolAsync(
             sessionId,
             "delegate_task",
-            new JsonObject
-            {
-                ["device"] = hostId,
-                ["agent_id"] = dispatch.AgentId,
-                ["prompt"] = dispatch.Text,
-                ["permission"] = dispatch.Permission,
-                // Fetching is a step of its own on the workbench.
-                ["auto_fetch"] = false,
-            },
+            args,
             cancellationToken).ConfigureAwait(false);
         // The shape of an MCP tool result: errors are a sentence in the text.
         return result["isError"]?.GetValue<bool>() == true ? result["content"]?[0]?["text"]?.GetValue<string>() ?? "?" : null;
@@ -445,10 +523,24 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
                 return made.Error ?? "?";
             }
 
+            var modelId = NormalizeModelId(dispatch.ModelId);
             var payload = new AwComposerSendPayload(
-                dispatch.Text, [], ModeId: "", CustomAgentId: null, ModelId: "", PermissionId: dispatch.Permission, EffortIndex: 0, FastMode: false, ThinkingEnabled: false);
+                dispatch.Text,
+                ToFleetAttachmentChips(dispatch.Attachments),
+                ModeId: "",
+                CustomAgentId: null,
+                ModelId: modelId ?? "",
+                PermissionId: dispatch.Permission,
+                EffortIndex: 0,
+                FastMode: false,
+                ThinkingEnabled: false);
             var (item, deliveryError) = await bridge.StartDeviceSessionAsync(
-                workspace, dispatch.AgentId, new AgentLaunchOptions { Permission = dispatch.Permission }, FirstLine(dispatch.Text), payload, cancellationToken).ConfigureAwait(false);
+                workspace,
+                dispatch.AgentId,
+                new AgentLaunchOptions { Permission = dispatch.Permission, Model = modelId, ModelPinned = modelId is not null },
+                FirstLine(dispatch.Text, dispatch.Attachments),
+                payload,
+                cancellationToken).ConfigureAwait(false);
             // It runs in the background; opening its card shows the conversation.
             item.TabClosed = true;
             await ChangeProjectsAsync(() => _projects.AddItem(project, item, activate: false)).ConfigureAwait(false);

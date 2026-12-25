@@ -381,7 +381,7 @@ public static class ProviderImportPlanner
         IReadOnlyCollection<string>? installedAgentIds)
     {
         var compatibleDefs = catalog.Definitions
-            .Where(d => d.ProviderSupport?.SupportsProtocol(saved.Protocol) == true)
+            .Where(d => ManagedClientConfiguration.Supports(d, saved.Protocol))
             .ToList();
         if (compatibleDefs.Count == 0) return;
 

@@ -215,7 +215,9 @@
         }
         else
         {
-            var isFullBleedPage = CurrentDevice.IsLocal && string.Equals(SelectedKey, "providers", StringComparison.Ordinal);
+            var isFullBleedPage = CurrentDevice.IsLocal
+                && (string.Equals(SelectedKey, "providers", StringComparison.Ordinal)
+                    || string.Equals(SelectedKey, "mcp", StringComparison.Ordinal));
             <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")" @ref="_contentScrollRef">
                 <div class="@(isFullBleedPage ? "octo-settings-content-inner full-bleed" : "octo-settings-content-inner")">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
@@ -260,7 +262,9 @@
                                                  OnImportDeepLinkRequested="HandleProviderImportRequested" />
                             break;
                         case "mcp":
-                            <AwMcpPageView Settings="@EffectiveSettings" />
+                            <AwMcpPageView Settings="@EffectiveSettings"
+                                           AgentCatalog="@EffectiveAgentCatalog"
+                                           ProjectRoot="@ProjectRoot" />
                             break;
                         case "skills":
                             <AwSkillsPageView Settings="@EffectiveSettings"

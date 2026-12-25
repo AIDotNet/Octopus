@@ -18,7 +18,10 @@
     "model": {
       "args": ["--model", "{value}"],
       "allowCustom": true,
-      "options": []
+      "options": [
+        { "id": "muse-spark-1.3", "label": "Muse Spark 1.3" },
+        { "id": "muse-spark-1.2", "label": "Muse Spark 1.2" }
+      ]
     },
     "effort": {
       "label": "Reasoning effort",
