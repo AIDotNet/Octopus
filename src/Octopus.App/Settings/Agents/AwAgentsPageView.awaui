@@ -13,7 +13,7 @@
 <div class="octo-agents-defaults-shell" data-slot="settings-agents-page" data-lang="@LangVersion" data-rev="@Revision" data-tick="@TickRevision">
     @if (!string.IsNullOrEmpty(EditingAgentId))
     {
-        <div class="octo-agents-defaults-scroll">
+        <div class="octo-agents-defaults-scroll" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 <AwAgentEditorView AgentId="@EditingAgentId"
                                    DisplayName="@EditingAgentName"
@@ -43,7 +43,7 @@
                                       Size="ControlSize.Small" />
         </div>
 
-        <div class="octo-agents-defaults-scroll" data-slot="agents-defaults-panel">
+        <div class="octo-agents-defaults-scroll" data-slot="agents-defaults-panel" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 <!-- Launch Section -->
                 <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.AgentDefaultsSectionLaunch)</text>
@@ -277,7 +277,7 @@
             </AwA.Arc.Button>
         </div>
 
-        <div class="octo-agents-defaults-scroll" data-slot="agents-acp-registry-panel">
+        <div class="octo-agents-defaults-scroll" data-slot="agents-acp-registry-panel" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 @if (!string.IsNullOrWhiteSpace(StatusBanner))
                 {
@@ -399,7 +399,7 @@
                      @onpointercancel="OnListPointerCancel">
                     @if (attention.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-attention">
+                        <div @key="@("group-attention")" class="octo-agents-group-header" data-slot="agents-group-attention">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupNeedsAttention)</text>
                             <text>@attention.Count</text>
                         </div>
@@ -431,7 +431,7 @@
 
                     @if (updatable.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-updatable">
+                        <div @key="@("group-updatable")" class="octo-agents-group-header" data-slot="agents-group-updatable">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupUpdatable)</text>
                             <text>@updatable.Count</text>
                         </div>
@@ -464,7 +464,7 @@
 
                     @if (installed.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-installed">
+                        <div @key="@("group-installed")" class="octo-agents-group-header" data-slot="agents-group-installed">
                             <text>@AppLangResources.Get(AppLangResourceKind.SettingsInstalled)</text>
                             <text>@installed.Count</text>
                         </div>
@@ -506,7 +506,8 @@
 
                     @if (notInstalled.Count > 0)
                     {
-                        <div class="octo-agents-group-header interactive"
+                        <div @key="@("group-uninstalled")"
+                             class="octo-agents-group-header interactive"
                              data-slot="agents-group-uninstalled"
                              @onclick="@(() => IsNotInstalledExpanded = !IsNotInstalledExpanded)">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupNotInstalled)</text>
@@ -725,7 +726,7 @@
                     </div>
 
                     <!-- Detail Body -->
-                    <div class="octo-agents-detail-scroll">
+                    <div class="octo-agents-detail-scroll" @ref="_detailScrollRef">
                         <div class="octo-agents-detail-body">
                             @if (!string.IsNullOrWhiteSpace(StatusBanner))
                             {
@@ -1324,6 +1325,9 @@
 
     private const double AgentDragThreshold = 6.0;
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _listRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _detailScrollRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _defaultsScrollRef = new();
+    private global::AwAUI.UI.UIRoot? _scrollLayoutRoot;
     private string? _dragPressId;
     private double _dragStartY;
     private string _suppressClickId = "";
@@ -1592,15 +1596,70 @@
         EnsureSelectedAgentDataLoaded();
         SyncElapsedTimer();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SubscribeScrollLayout();
     }
 
     protected override void OnUnmount()
     {
         _mounted = false;
+        UnsubscribeScrollLayout();
         _elapsedTimer?.Dispose();
         _elapsedTimer = null;
         if (_updates is not null) _updates.Changed -= OnUpdatesChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void SubscribeScrollLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_scrollLayoutRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeScrollLayout();
+        if (root is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot = root;
+        _scrollLayoutRoot.LayoutCompleted += OnScrollLayoutCompleted;
+    }
+
+    private void UnsubscribeScrollLayout()
+    {
+        if (_scrollLayoutRoot is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot.LayoutCompleted -= OnScrollLayoutCompleted;
+        _scrollLayoutRoot = null;
+    }
+
+    // AwAgentsPageView mounts inside the full-bleed settings slot with its own overflow scrollers,
+    // bypassing AwSettingsView's _contentScrollRef. Disable AwAUI's default scroll anchoring so
+    // background update checks and detail reflows cannot rewrite the user's scroll offset (#500).
+    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot _)
+    {
+        DisableScrollAnchoring(_listRef.Current);
+        DisableScrollAnchoring(_detailScrollRef.Current);
+        DisableScrollAnchoring(_defaultsScrollRef.Current);
+    }
+
+    private static void DisableScrollAnchoring(global::AwAUI.UI.Element? element)
+    {
+        if (element is not { IsAttached: true })
+        {
+            return;
+        }
+
+        var scroll = element.ScrollController;
+        if (scroll.ScrollAnchoring)
+        {
+            scroll.ScrollAnchoring = false;
+        }
     }
 
     private void OnUpdatesChanged(object? sender, EventArgs e)
