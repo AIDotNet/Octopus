@@ -526,7 +526,9 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
     public volatile bool UsedByDesktop;
 
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) =>
-        Task.FromResult(ConversationOf(request.ItemId).ReadHistory(request));
+        UsedByDesktop
+            ? throw new RemoteException(RemoteMethods.Conflict, "This session continued in the desktop app. Reload the conversation to read earlier messages.")
+            : Task.FromResult(ConversationOf(request.ItemId).ReadHistory(request));
 
     public List<AcpMentionTargetMessage> MentionTargets { get; } = [];
 

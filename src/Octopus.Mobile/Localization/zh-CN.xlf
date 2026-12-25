@@ -207,6 +207,8 @@
     <unit id="ConversationEarlier"><segment><source>Earlier messages are on the computer.</source><target state="translated">更早的消息在电脑上。</target></segment></unit>
     <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">加载更早的消息</target></segment></unit>
     <unit id="ConversationBusyOnComputer"><segment><source>In use on the computer. Opens when it is done.</source><target state="translated">电脑正在使用，结束后自动载入</target></segment></unit>
+    <unit id="ConversationContinuedOnComputer"><segment><source>Continued on the computer</source><target state="translated">已在电脑上继续</target></segment></unit>
+    <unit id="ConversationHistoryOnComputer"><segment><source>The conversation continued on the computer. Reload it to read earlier messages.</source><target state="translated">对话已在电脑上继续，重新载入后可查看更早的消息</target></segment></unit>
     <unit id="ConversationEmpty"><segment><source>No messages yet. Send one to start.</source><target state="translated">还没有消息，发一条开始吧。</target></segment></unit>
     <unit id="ConversationThought"><segment><source>Thought</source><target state="translated">思考过程</target></segment></unit>
     <unit id="ConversationPlan"><segment><source>Plan {0}/{1}</source><target state="translated">计划 {0}/{1}</target></segment></unit>
