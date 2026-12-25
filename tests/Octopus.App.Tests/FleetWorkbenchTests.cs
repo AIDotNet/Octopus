@@ -19,6 +19,7 @@ using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Ssh;
 using Xunit;
 
@@ -606,6 +607,7 @@ public sealed class FleetWorkbenchTests
             }
 
             Assert.True(started.IsCompletedSuccessfully);
+            runtime.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
             // The window buttons of macOS lie on top of the page: above the rail and a little further.
             var window = new Window(new WindowOptions { Size = new Size(1280, 800), Decorations = WindowDecorations.ExtendClientArea });
             using var chrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);

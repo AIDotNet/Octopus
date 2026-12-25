@@ -166,7 +166,7 @@
                 </MArea>
                 @if (_pin.ShowsReturn)
                 {
-                    <Tap Name="ScrollToBottomButton" Class="scrollDownCircle" Style="justify-self: end; align-self: end; margin: 0 16px 14px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)" OnClick="@(_ => _pin.ToEnd())">
+                    <Tap Name="ScrollToBottomButton" Class="scrollDownCircle" Style="justify-self: end; align-self: end; margin: 0 16px 14px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)" OnClick="@(_ => _pin.GlideToEnd())">
                         <Glyph Icon="@ArcIcons.ChevronDown" Size="18" Style="color: var(--arc-foreground);" />
                     </Tap>
                 }

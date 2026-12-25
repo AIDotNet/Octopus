@@ -2436,7 +2436,7 @@ public sealed record AwAttachmentChip(
     public bool HasThumbnail =>
         IsImage
         && !string.IsNullOrWhiteSpace(FullPath)
-        && AwAgentGuiStyles.TryLoadAttachmentImage(FullPath) is not null;
+        && (AwPastedImages.FindSave(FullPath) is not null || AwAgentGuiStyles.TryLoadAttachmentImage(FullPath) is not null);
 
     public bool ShowPlainChip => !HasThumbnail;
 

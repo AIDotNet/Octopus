@@ -2091,18 +2091,16 @@
         }
 
         var clipboard = Root?.Input.Clipboard;
-        var imgTask = ReadClipboardImageAsync is not null
-            ? ReadClipboardImageAsync()
-            : clipboard?.GetImageAsync();
+        var imgTask = ReadPastedImageAsync(clipboard);
 
         if (imgTask is not null)
         {
             if (imgTask.IsCompletedSuccessfully)
             {
-                if (imgTask.Result is { } bmp)
+                if (imgTask.Result is { } image)
                 {
                     e.PreventDefault();
-                    AttachPastedBitmap(bmp);
+                    AttachPastedImage(image);
                     return;
                 }
             }
@@ -2597,19 +2595,17 @@
         }
 
         var clipboard = Root?.Input.Clipboard;
-        var imageTask = ReadClipboardImageAsync is not null
-            ? ReadClipboardImageAsync()
-            : clipboard?.GetImageAsync();
+        var imageTask = ReadPastedImageAsync(clipboard);
 
         if (imageTask is not null)
         {
             if (imageTask.IsCompletedSuccessfully)
             {
-                if (imageTask.Result is { } syncBitmap)
+                if (imageTask.Result is { } image)
                 {
                     e.PreventDefault();
                     e.StopPropagation();
-                    AttachPastedBitmap(syncBitmap);
+                    AttachPastedImage(image);
                     return;
                 }
             }
@@ -2643,12 +2639,25 @@
         }
     }
 
-    private async Task HandleAsyncClipboardImagePasteAsync(Task<Bitmap?> imageTask)
+    private Task<AwPastedImage?>? ReadPastedImageAsync(Clipboard? clipboard)
+    {
+        if (ReadClipboardImageAsync is { } read)
+        {
+            return ReadBitmapAsync(read);
+        }
+
+        return clipboard is null ? null : AwPastedImages.ReadAsync(clipboard);
+
+        static async Task<AwPastedImage?> ReadBitmapAsync(Func<Task<Bitmap?>> read) =>
+            await read().ConfigureAwait(false) is { } bitmap ? new AwPastedImage(null, bitmap) : null;
+    }
+
+    private async Task HandleAsyncClipboardImagePasteAsync(Task<AwPastedImage?> imageTask)
     {
         try
         {
-            var bitmap = await imageTask.ConfigureAwait(false);
-            if (bitmap is null)
+            var image = await imageTask.ConfigureAwait(false);
+            if (image is null)
             {
                 return;
             }
@@ -2657,11 +2666,11 @@
             {
                 if (IsMounted)
                 {
-                    AttachPastedBitmap(bitmap);
+                    AttachPastedImage(image);
                 }
                 else
                 {
-                    bitmap.Dispose();
+                    image.Dispose();
                 }
             });
         }
@@ -2742,39 +2751,41 @@
         Root?.RequestAfterLayout(ApplyFocus);
     }
 
-    private void AttachPastedBitmap(Bitmap bitmap)
+    private void AttachPastedImage(AwPastedImage image)
     {
-        try
-        {
-            using (bitmap)
-            {
-                var pngBytes = PngCodec.Encode(bitmap);
-                if (pngBytes.Length == 0)
-                {
-                    return;
-                }
+        var (fullPath, saved) = AwPastedImages.Save(image);
+        var label = AppLangResources.Format(
+            AppLangResourceKind.AgentGuiPastedImageLabel,
+            NextPastedImageNumber());
+        var chip = new AwAttachmentChip(
+            Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+            Label: label,
+            FullPath: fullPath,
+            IsImage: true);
+        State.AddAttachment(chip);
+        InsertImageToken(label);
+        Invalidate();
+        RestoreComposerFocus(_composerCaretIndex);
+        _ = RemoveUnsavedImageAsync(State, chip, saved);
+    }
 
-                var dir = Path.Combine(Path.GetTempPath(), "octopus-pasted-images");
-                Directory.CreateDirectory(dir);
-                var fileName = $"paste-{Guid.NewGuid():N}.png";
-                var fullPath = Path.Combine(dir, fileName);
-                File.WriteAllBytes(fullPath, pngBytes);
-                var label = AppLangResources.Format(
-                    AppLangResourceKind.AgentGuiPastedImageLabel,
-                    NextPastedImageNumber());
-                State.AddAttachment(new AwAttachmentChip(
-                    Id: "att-" + Guid.NewGuid().ToString("N")[..8],
-                    Label: label,
-                    FullPath: fullPath,
-                    IsImage: true));
-                InsertImageToken(label);
-                Invalidate();
-                RestoreComposerFocus(_composerCaretIndex);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+    /// <summary>Takes the chip back when its file could not be written, for example because the disk is full.</summary>
+    private async Task RemoveUnsavedImageAsync(AwComposerState state, AwAttachmentChip chip, Task<bool> saved)
+    {
+        if (await saved.ConfigureAwait(false))
         {
+            return;
         }
+
+        RunOnUi(() =>
+        {
+            // The view may show another conversation by now; its text must stay untouched.
+            if (state.RemoveAttachment(chip.Id) && IsMounted && ReferenceEquals(state, State))
+            {
+                RemoveImageToken(chip.Label);
+                Invalidate();
+            }
+        });
     }
 
     private int NextPastedImageNumber()

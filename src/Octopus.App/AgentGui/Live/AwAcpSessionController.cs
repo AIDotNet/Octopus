@@ -2313,6 +2313,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var suppressedCancel = false;
         try
         {
+            await AwPastedImages.WhenSavedAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
             var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turn.Cts.Token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(handoffContext))
             {

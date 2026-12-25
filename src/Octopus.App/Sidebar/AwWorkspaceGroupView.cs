@@ -22,6 +22,12 @@ public sealed class AwWorkspaceGroupView : Component
 
     public bool? IsLocalProject { get; set; }
 
+    /// <summary>
+    /// The project the group belongs to, where it may not be the current one. The commands of a worktree work on the
+    /// current project, so its project is opened first.
+    /// </summary>
+    public string? ProjectId { get; set; }
+
     public bool IsExpanded { get; set; } = true;
 
     public string? DraggingSessionId { get; set; }
@@ -165,6 +171,7 @@ public sealed class AwWorkspaceGroupView : Component
                 }
 
                 e.StopPropagation();
+                OpenOwnProject();
                 State?.RequestNewSession(workspace.Id);
             },
             Children = [new Svg(ArcIcons.Plus) { Style = "width:13px;height:13px;" }],
@@ -201,7 +208,7 @@ public sealed class AwWorkspaceGroupView : Component
                 || string.Equals(currentProj.DeviceId, "local", StringComparison.OrdinalIgnoreCase));
         var menuItems = State is null
             ? Array.Empty<ArcMenuItem>()
-            : BuildWorkspaceContextMenuItems(State, workspace, isLocalProject);
+            : ForOwnProject(BuildWorkspaceContextMenuItems(State, workspace, isLocalProject));
         Node headerNode = menuItems.Count == 0
             ? headerBar
             : new ContextMenu
@@ -277,6 +284,27 @@ public sealed class AwWorkspaceGroupView : Component
         return root;
     }
 
+    private void OpenOwnProject()
+    {
+        if (ProjectId is { } id && State is { } state && !string.Equals(state.CurrentProject?.Id, id, StringComparison.Ordinal))
+        {
+            state.SelectProject(id);
+        }
+    }
+
+    private IReadOnlyList<ArcMenuItem> ForOwnProject(IReadOnlyList<ArcMenuItem> items) => ProjectId is null
+        ? items
+        : [.. items.Select(item => item.OnClick is not { } run
+            ? item
+            : item with
+            {
+                OnClick = () =>
+                {
+                    OpenOwnProject();
+                    run();
+                },
+            })];
+
     internal static IReadOnlyList<ArcMenuItem> BuildWorkspaceContextMenuItems(
         AwSidebarState state,
         AwWorkspaceGroupItem workspace,
@@ -333,6 +361,7 @@ public sealed class AwWorkspaceGroupView : Component
         && ReferenceEquals(o.Sessions, Sessions)
         && ReferenceEquals(o.State, State)
         && o.IsLocalProject == IsLocalProject
+        && string.Equals(o.ProjectId, ProjectId, StringComparison.Ordinal)
         && o.IsExpanded == IsExpanded
         && string.Equals(o.DraggingSessionId, DraggingSessionId, StringComparison.Ordinal)
         && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick);
@@ -344,6 +373,7 @@ public sealed class AwWorkspaceGroupView : Component
         Sessions = o.Sessions;
         State = o.State;
         IsLocalProject = o.IsLocalProject;
+        ProjectId = o.ProjectId;
         IsExpanded = o.IsExpanded;
         DraggingSessionId = o.DraggingSessionId;
         ShouldSuppressClick = o.ShouldSuppressClick;

@@ -29,7 +29,7 @@ public sealed class ApplicationBootstrapTests
             var shellElement = FindByAttribute(ctx.MainHost.Root.RootElement, "data-slot", "octopus-shell");
             Assert.NotNull(shellElement);
             Assert.NotNull(FindByAttribute(ctx.MainHost.Root.RootElement, "data-slot", "octopus-topbar"));
-            Assert.NotNull(FindByAttribute(ctx.MainHost.Root.RootElement, "data-slot", "octopus-rail"));
+            Assert.NotNull(FindByAttribute(ctx.MainHost.Root.RootElement, "data-slot", "octopus-inset-sidebar"));
             Assert.NotNull(FindByAttribute(ctx.MainHost.Root.RootElement, "data-slot", "octopus-workspace"));
             Assert.True(ctx.MainHost.Root.FrameNumber > 0);
         });

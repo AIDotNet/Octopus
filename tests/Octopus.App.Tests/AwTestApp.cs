@@ -100,6 +100,14 @@ public sealed class AwTestSession : IDisposable
 
     public AwThemeService ThemeService { get; }
 
+    /// <summary>Puts the theme on the classic layout, whose sizes and colors differ from those of the default one.</summary>
+    public void UseClassicLayout() => Settings.Update(static settings =>
+    {
+        settings.Layout.Preset = WorkbenchLayoutPresets.Classic;
+        settings.Layout.SidebarMode = SidebarLayoutModes.Classic;
+        settings.Layout.ShowActivityBar = true;
+    });
+
     /// <summary>Advances the headless platform by <paramref name="count"/> deterministic 60Hz frames.</summary>
     public void PumpFrames(int count = 2)
     {

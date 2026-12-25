@@ -130,6 +130,19 @@ internal static class ScreenQueries
         Screen.Walk(element).Select(static e => e.FirstChild?.GetScrollContainer()).OfType<ScrollController>().FirstOrDefault(c => c.Element is { } scrolled && element.IsInclusiveAncestorOf(scrolled))
         ?? throw new XunitException($"{element.ClassName} does not scroll.");
 
+    /// <summary>Brings the named list to its start under a finger, as a person would; a list that follows its end goes back there otherwise.</summary>
+    public static void DragToStart(this Screen screen, string name)
+    {
+        var area = screen.Get(name);
+        var center = area.Center();
+        screen.Touch(RawPointerEventType.Down, center);
+        Screen.Pump();
+        area.Scroller().JumpTo(0, 0);
+        Screen.Pump();
+        screen.Touch(RawPointerEventType.Up, center);
+        Screen.Pump();
+    }
+
     public static double LeftToScroll(this ScrollController scroll) => scroll.MaxOffset.Y - scroll.Offset.Y;
 }
 

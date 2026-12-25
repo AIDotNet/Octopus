@@ -162,6 +162,124 @@
     color: var(--arc-foreground);
 }
 
+/* ==================== Header of the inset layout: title over details, frequent actions, overflow menu ==================== */
+.aw-agent-header.inset {
+    height: auto;
+    min-height: 56px;
+    padding: 7px 14px 7px 18px;
+    gap: 14px;
+}
+
+.aw-inset-header-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.aw-inset-header-name {
+    font-size: 17px;
+    line-height: 22px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-inset-header-details {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-inset-header-detail {
+    font-size: 12.5px;
+    line-height: 17px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.aw-inset-header-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-more {
+    display: flex;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-inset-header-btn:hover,
+.aw-inset-header-btn.open {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-inset-header-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-warning {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-warning);
+}
+
+.aw-inset-header-terminal {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    margin-left: 6px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border);
+    color: var(--arc-foreground);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease;
+}
+
+.aw-inset-header-terminal:hover {
+    background-color: var(--arc-surface-muted);
+}
+
 /* ==================== Header Capsule Popovers (Impacted Files / Usage / History / MCP) ==================== */
 .aw-header-popover-scrim {
     position: fixed;

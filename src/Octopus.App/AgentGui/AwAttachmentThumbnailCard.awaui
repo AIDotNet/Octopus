@@ -1,19 +1,24 @@
 @using Octopus.App.Localization
 
 @{
-    var thumbImage = ThumbnailImage;
+    var pendingSave = Attachment.IsImage ? AwPastedImages.FindSave(Attachment.FullPath) : null;
+    WatchSave(pendingSave);
+    var thumbImage = pendingSave is null ? ThumbnailImage : null;
 }
 
-@if (thumbImage is not null)
+@if (thumbImage is not null || pendingSave is not null)
 {
     <div class="@(OnPreviewImage is not null ? "aw-attachment-thumb clickable" : "aw-attachment-thumb")"
          data-slot="attachment-thumbnail-card"
          data-attachment-id="@Attachment.Id"
          title="@Attachment.Tooltip"
          @onclick="HandlePreviewClick">
-        <Image Source="@thumbImage"
-               Alt="@Attachment.Label"
-               Class="@("aw-attachment-thumb-img")" />
+        @if (thumbImage is not null)
+        {
+            <Image Source="@thumbImage"
+                   Alt="@Attachment.Label"
+                   Class="@("aw-attachment-thumb-img")" />
+        }
 
         <div class="aw-attachment-thumb-caption">
             <text style="font-size: 9px; color: #FFFFFF;">@Attachment.Label</text>
@@ -57,12 +62,55 @@ else
 
     public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
 
+    private Task<bool>? _watchedSave;
+
     private ImageSource? ThumbnailImage =>
-        Attachment.IsImage ? AwAgentGuiStyles.TryLoadAttachmentImage(Attachment.FullPath) : null;
+        Attachment is { IsImage: true, FullPath: { } path } && AwAgentGuiStyles.TryLoadAttachmentImage(path) is { } full
+            ? new AwAttachmentThumbnailSource(path, full)
+            : null;
 
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        if (_watchedSave is { IsCompleted: true })
+        {
+            // Finished between the first render and mounting, when there was nothing to refresh yet.
+            Invalidate();
+        }
+    }
+
+    /// <summary>A just pasted image is still being written; the frame fills in once its file is there.</summary>
+    private void WatchSave(Task<bool>? save)
+    {
+        if (save is null || ReferenceEquals(save, _watchedSave))
+        {
+            return;
+        }
+
+        _watchedSave = save;
+        _ = RefreshWhenSavedAsync(save);
+    }
+
+    private async Task RefreshWhenSavedAsync(Task<bool> save)
+    {
+        // Called while rendering, so the refresh must never run inline.
+        await save.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        void Refresh()
+        {
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(Refresh);
+        }
+        else
+        {
+            Refresh();
+        }
     }
 
     private void HandlePreviewClick(PointerEvent e)

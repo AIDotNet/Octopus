@@ -5,6 +5,7 @@ using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Services;
 using Octopus.App.Shell;
+using Octopus.Core.Settings;
 using Octopus.FileSystem;
 using Xunit;
 
@@ -27,6 +28,8 @@ public sealed class ExplorerSearchTests
         runtime.PlatformServices.Dispatcher.Attach(app.Session.Platform.Dispatcher);
         var state = runtime.ExplorerState;
         state.RootFiles.Add(new AwFileTreeNode(Path.Combine(app.Root, "src"), "src", "src", true) { HasUnloadedChildren = true });
+        // The sidebar of the default layout has a search field of its own.
+        runtime.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
         if (!runtime.LayoutState.ShowSecondarySidebar) runtime.LayoutState.ToggleSecondarySidebar();
         var shell = new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService };
         using var view = app.Session.MountNode(shell, new Size(1280, 800));
@@ -63,6 +66,8 @@ public sealed class ExplorerSearchTests
         var runtime = app.Runtime;
         runtime.PlatformServices.Dispatcher.Attach(app.Session.Platform.Dispatcher);
         var state = runtime.ExplorerState;
+        // The sidebar of the default layout has a search field of its own.
+        runtime.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
         if (!runtime.LayoutState.ShowSecondarySidebar) runtime.LayoutState.ToggleSecondarySidebar();
         var shell = new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService };
         using var view = app.Session.MountNode(shell, new Size(1280, 800));

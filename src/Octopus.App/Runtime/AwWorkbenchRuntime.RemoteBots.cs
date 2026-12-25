@@ -68,6 +68,7 @@ public sealed partial class AwWorkbenchRuntime
     /// <summary>Wires the callbacks that act on this device whatever device the conversation runs on.</summary>
     internal void BindLocalActions(AwAgentGuiTabView view, AwAgentGuiTabState state)
     {
+        state.Header.Layout = LayoutState;
         view.OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state);
         view.OnExportConversation = () => _ = ExportAgentConversationAsync(state);
         view.OnCopyConversation = () => CopyAgentConversation(state);

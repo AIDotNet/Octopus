@@ -509,7 +509,7 @@ public sealed class AwDeviceSwitcherView : Component
         return button;
     }
 
-    private static Node BuildDeviceAvatarNode(AwDeviceEntry device, ImageSource? image)
+    internal static Node BuildDeviceAvatarNode(AwDeviceEntry device, ImageSource? image)
     {
         if (image is not null)
         {

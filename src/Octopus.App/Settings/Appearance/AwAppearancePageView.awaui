@@ -153,6 +153,19 @@
         <!-- Layout Presets -->
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("布局预设", "Layout Presets")</text>
+            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Inset ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                 data-layout-preset="inset"
+                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Inset))">
+                <div class="octo-col" style="gap: 2px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInset)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInsetDesc)</text>
+                </div>
+                @if (LayoutPreset == WorkbenchLayoutPresets.Inset)
+                {
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                }
+            </div>
+
             <div class="@(LayoutPreset == WorkbenchLayoutPresets.Classic ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
                  data-layout-preset="classic"
                  @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Classic))">
@@ -197,6 +210,11 @@
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("左侧主边栏设计", "Primary Sidebar Style")</text>
             <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Inset ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Inset))">
+                    @AppLangResources.Get(AppLangResourceKind.AppearanceSidebarStyleInset)
+                </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Classic ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Classic))">
@@ -357,13 +375,13 @@
     private int _previewRevision;
 
     [State]
-    private string _layoutPreset = WorkbenchLayoutPresets.Classic;
+    private string _layoutPreset = WorkbenchLayoutPresets.Inset;
 
     [State]
-    private string _sidebarMode = SidebarLayoutModes.Classic;
+    private string _sidebarMode = SidebarLayoutModes.Inset;
 
     [State]
-    private bool _showActivityBar = true;
+    private bool _showActivityBar;
 
     [State]
     private bool _showPrimarySidebar = true;
@@ -620,8 +638,8 @@
         var layout = EffectiveSettings?.Current.Layout;
         if (layout is not null)
         {
-            LayoutPreset = string.IsNullOrWhiteSpace(layout.Preset) ? WorkbenchLayoutPresets.Classic : layout.Preset;
-            SidebarMode = string.IsNullOrWhiteSpace(layout.SidebarMode) ? SidebarLayoutModes.Classic : layout.SidebarMode;
+            LayoutPreset = string.IsNullOrWhiteSpace(layout.Preset) ? WorkbenchLayoutPresets.Inset : layout.Preset;
+            SidebarMode = string.IsNullOrWhiteSpace(layout.SidebarMode) ? SidebarLayoutModes.Inset : layout.SidebarMode;
             ShowActivityBar = layout.ShowActivityBar;
             ShowPrimarySidebar = layout.ShowPrimarySidebar;
             ShowStatusBar = layout.ShowStatusBar;
@@ -787,12 +805,18 @@
             ShowSecondarySidebar = false;
             ShowStatusBar = false;
         }
-        else
+        else if (string.Equals(value, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal))
         {
-            LayoutPreset = WorkbenchLayoutPresets.Classic;
             ShowActivityBar = true;
             ShowPrimarySidebar = true;
             SidebarMode = SidebarLayoutModes.Classic;
+        }
+        else
+        {
+            LayoutPreset = WorkbenchLayoutPresets.Inset;
+            ShowActivityBar = false;
+            ShowPrimarySidebar = true;
+            SidebarMode = SidebarLayoutModes.Inset;
         }
 
         EffectiveLayoutState?.ApplyPreset(LayoutPreset);
@@ -801,6 +825,17 @@
 
     private void SetSidebarMode(string mode)
     {
+        // The inset sidebar replaces the rail; the classic panel needs it to switch projects.
+        if (string.Equals(mode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
+        {
+            ShowActivityBar = false;
+        }
+        else if (string.Equals(mode, SidebarLayoutModes.Classic, StringComparison.Ordinal)
+                 && string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
+        {
+            ShowActivityBar = true;
+        }
+
         SidebarMode = mode;
         LayoutPreset = WorkbenchLayoutPresets.Custom;
         EffectiveLayoutState?.SetSidebarMode(mode);
@@ -813,6 +848,17 @@
         {
             case nameof(ShowActivityBar):
                 ShowActivityBar = visible;
+                if (visible && string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
+                {
+                    SidebarMode = SidebarLayoutModes.Classic;
+                }
+
+                // The theme reads the layout from the settings, so the open window has to change with them.
+                if (EffectiveLayoutState is { } layoutState && layoutState.ShowActivityBar != visible)
+                {
+                    layoutState.ToggleActivityBar();
+                }
+
                 LayoutPreset = WorkbenchLayoutPresets.Custom;
                 break;
             case nameof(ShowPrimarySidebar):
@@ -873,17 +919,17 @@
 
     private void OnResetLayoutToDefault(global::AwAUI.UI.PointerEvent _)
     {
-        LayoutPreset = WorkbenchLayoutPresets.Classic;
-        SidebarMode = SidebarLayoutModes.Classic;
-        ShowActivityBar = true;
+        LayoutPreset = WorkbenchLayoutPresets.Inset;
+        SidebarMode = SidebarLayoutModes.Inset;
+        ShowActivityBar = false;
         ShowPrimarySidebar = true;
         ShowSecondarySidebar = false;
         ShowStatusBar = false;
         EffectiveSettings?.Update(s =>
         {
-            s.Layout.Preset = WorkbenchLayoutPresets.Classic;
-            s.Layout.SidebarMode = SidebarLayoutModes.Classic;
-            s.Layout.ShowActivityBar = true;
+            s.Layout.Preset = WorkbenchLayoutPresets.Inset;
+            s.Layout.SidebarMode = SidebarLayoutModes.Inset;
+            s.Layout.ShowActivityBar = false;
             s.Layout.ShowPrimarySidebar = true;
             s.Layout.ShowStatusBar = false;
             s.Layout.SidebarSectionOrder = [];

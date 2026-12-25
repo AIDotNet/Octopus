@@ -104,7 +104,7 @@ public sealed class AwThemeService : IDisposable
     public string Density => AwUiDensityMetrics.Normalize(_settings.Current.Appearance.Density);
 
     /// <summary>Metrics for the active layout density.</summary>
-    public AwUiDensityMetrics Metrics => AwUiDensityMetrics.For(_settings.Current.Appearance.Density);
+    public AwUiDensityMetrics Metrics => ResolveMetrics(_settings.Current);
 
     /// <summary>Custom interface font family, or null when following the theme default.</summary>
     public string? FontFamily => AppearanceSettings.NormalizeFontFamily(_settings.Current.Appearance.FontFamily);
@@ -396,7 +396,7 @@ public sealed class AwThemeService : IDisposable
     {
         var appearanceSettings = _settings.Current.Appearance;
         var resolvedAppearance = ResolveAppearance(appearanceSettings.Theme);
-        var metrics = AwUiDensityMetrics.For(appearanceSettings.Density);
+        var metrics = ResolveMetrics(_settings.Current);
         var typography = AwUiTypographySpec.From(appearanceSettings);
         var composed = resolvedAppearance == ArcAppearance.Dark ? _pluginDarkTheme : _pluginLightTheme;
 
@@ -431,7 +431,7 @@ public sealed class AwThemeService : IDisposable
         allOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
         metrics.WriteCssVariables(allOverrides);
         AwUiTypography.WriteCssVariables(allOverrides, metrics, typography);
-        AwWorkbenchThemeResources.WriteCssVariables(allOverrides, tokens, composed, _glassRuntime);
+        AwWorkbenchThemeResources.WriteCssVariables(allOverrides, tokens, composed, _glassRuntime, _settings.Current.Layout.IsInset);
 
         // Keep Element.SetStyleOverrides well below AwAUI's 256-entry MaxOverrides cap:
         // push only core --arc-* overrides inline, and emit all --octopus-* / extended tokens into the runtime stylesheet.
@@ -523,7 +523,14 @@ public sealed class AwThemeService : IDisposable
             AppearanceSettings.NormalizeFontFamily(appearance.FontFamily),
             AppearanceSettings.NormalizeFontSize(appearance.FontSize),
             _pluginThemeVersion,
-            _glassRuntime);
+            _glassRuntime,
+            _settings.Current.Layout.IsInset);
+
+    private static AwUiDensityMetrics ResolveMetrics(AppSettingsModel settings)
+    {
+        var metrics = AwUiDensityMetrics.For(settings.Appearance.Density);
+        return settings.Layout.IsInset ? metrics.ForInsetLayout() : metrics;
+    }
 
     private void SubscribeAppearanceSource(IAppearancePreference? appearancePreference)
     {
@@ -558,5 +565,6 @@ public sealed class AwThemeService : IDisposable
         string? FontFamily,
         double? FontSize,
         int PluginThemeVersion,
-        AwWindowGlassRuntime GlassRuntime);
+        AwWindowGlassRuntime GlassRuntime,
+        bool IsInsetLayout);
 }

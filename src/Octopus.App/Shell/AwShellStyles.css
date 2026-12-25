@@ -2154,3 +2154,150 @@
 .octopus-resize-grip-ne { position: absolute; top: 0; right: 0; width: 6px; height: 6px; z-index: 81; }
 .octopus-resize-grip-sw { position: absolute; bottom: 0; left: 0; width: 6px; height: 6px; z-index: 81; }
 .octopus-resize-grip-se { position: absolute; bottom: 0; right: 0; width: 6px; height: 6px; z-index: 81; }
+
+/* ===================================================================== */
+/* Inset layout: the window is the shell, the workspace a bordered card   */
+/* ===================================================================== */
+
+.octopus-main-card {
+    display: flex;
+    flex-direction: row;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+.octopus-main-card.inset {
+    margin: 8px 8px 8px 0;
+    border: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+    border-radius: 12px;
+    background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+    overflow: hidden;
+}
+
+.octopus-main-card.inset.alone {
+    margin-left: 8px;
+}
+
+/* The macOS window buttons sit in the corner of the card, so it has none. */
+.octopus-main-card.inset.flush {
+    margin: 0;
+    border: 0 solid transparent;
+    border-radius: 0;
+}
+
+/* The card draws the outline; themes with floating islands would draw a second one inside it. */
+.layout-inset .octopus-main-card .octopus-chrome-island {
+    border-radius: 0;
+    border: 0 solid transparent;
+}
+
+.layout-inset .octopus-main-card .octopus-right-host {
+    border-left: 1px solid var(--octopus-theme-panel-border, var(--arc-border-subtle));
+}
+
+.layout-inset .octopus-sidebar-island {
+    border: 0 solid transparent;
+    border-radius: 0;
+}
+
+.octopus-inset-lead {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 34px;
+    min-height: 34px;
+    flex-shrink: 0;
+}
+
+.octopus-inset-top-leading {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    height: 100%;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.layout-inset .octopus-dock-strip {
+    padding: 0 8px;
+    gap: 4px;
+}
+
+.layout-inset .octopus-dock-tab {
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    box-sizing: border-box;
+}
+
+.layout-inset .octopus-dock-tab.active {
+    border-color: var(--octopus-theme-tab-active-border, var(--arc-border));
+}
+
+.octopus-quick-jump-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 6px 0 9px;
+    margin-right: 4px;
+    border: 1px solid var(--octopus-theme-input-border, var(--arc-border));
+    border-radius: 7px;
+    background-color: var(--octopus-theme-input-background, var(--arc-surface));
+    color: var(--arc-text-muted);
+    font-size: var(--arc-type-sm, 12px);
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    transition: color 120ms ease, border-color 120ms ease;
+}
+
+.octopus-quick-jump-btn:hover {
+    color: var(--arc-foreground);
+    border-color: var(--arc-border-strong);
+}
+
+.octopus-quick-jump-kbd {
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 5px;
+    margin-left: 14px;
+    border: 1px solid var(--arc-border);
+    border-radius: 5px;
+    color: var(--arc-text-muted);
+    font-size: 10.5px;
+}
+
+.octopus-inset-back-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 42px;
+    min-height: 42px;
+    padding: 0 8px;
+    flex-shrink: 0;
+}
+
+.octopus-inset-back {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px 0 5px;
+    border-radius: 8px;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-base, 13px);
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.octopus-inset-back:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}

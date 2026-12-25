@@ -5,6 +5,7 @@ using Octopus.App.Localization;
 using Octopus.App.Plugins.Marketplace;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.Core.Settings;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -154,10 +155,15 @@ public sealed class MarketplaceAndRailParityTests
                 // Pinned marketplace badge '2' must render
                 Assert.Contains("2", railText);
             },
-            shellFactory: theme => new OctopusAwShell
+            shellFactory: theme =>
             {
-                ThemeService = theme,
-                SidebarState = sidebarState,
+                var shell = new OctopusAwShell
+                {
+                    ThemeService = theme,
+                    SidebarState = sidebarState,
+                };
+                shell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
+                return shell;
             });
 
         Assert.Equal(0, exitCode);

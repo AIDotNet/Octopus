@@ -68,6 +68,7 @@ public sealed class AwRemoteConversationEndpoint(
     /// <summary>Sends the files of <paramref name="chips"/> to the host and returns where it put them.</summary>
     public async Task<List<string>> UploadAttachmentsAsync(IReadOnlyList<AwAttachmentChip> chips, CancellationToken cancellationToken)
     {
+        await AwPastedImages.WhenSavedAsync(chips, cancellationToken).ConfigureAwait(false);
         var paths = new List<string>(chips.Count);
         foreach (var chip in chips)
         {

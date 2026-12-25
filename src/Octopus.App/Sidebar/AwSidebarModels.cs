@@ -306,6 +306,9 @@ public sealed partial class AwSidebarState : ObservableObject
     private HashSet<string>? _delegatorIds;
     private readonly HashSet<string> _expandedFinishedSubagentRows = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedWorkspaces = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _projectFolding = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _visitedProjects = new(StringComparer.Ordinal);
+    private bool? _isUngroupedOpen;
     private readonly List<AwTeamSpaceOption> _teamSpaces = [];
     private readonly List<AwTeamCloudMachine> _teamMachines = [];
     private int _deferNotificationDepth;
@@ -352,6 +355,17 @@ public sealed partial class AwSidebarState : ObservableObject
 
     [ObservableProperty]
     private string? _activeProjectId;
+
+    // A project that was opened stays open in the inset sidebar, or every switch would move the rows below it.
+    partial void OnActiveProjectIdChanged(string? value)
+    {
+        if (!string.IsNullOrEmpty(value))
+        {
+            _visitedProjects.Add(value);
+        }
+
+        _isUngroupedOpen = null;
+    }
 
     [ObservableProperty]
     private string? _activeSessionId;
@@ -989,12 +1003,33 @@ public sealed partial class AwSidebarState : ObservableObject
 
         var nextExpandedId = _groups[idx].IsExpanded ? null : groupId;
         SetExpandedGroupCore(nextExpandedId);
+        _isUngroupedOpen = false;
         NotifyChanged();
         GroupExpandedChanged?.Invoke(this, nextExpandedId);
     }
 
+    /// <summary>
+    /// Whether the inset sidebar shows the projects without a group. They fold like one more group, so they are open only
+    /// while no group is, and until the user folds them that is while the current project is one of them.
+    /// </summary>
+    public bool IsUngroupedOpen => !_groups.Any(static g => g.IsExpanded)
+        && (_isUngroupedOpen ?? GetProjectGroup(CurrentProject?.GroupId) is null);
+
+    public void ToggleUngroupedOpen()
+    {
+        var isOpen = !IsUngroupedOpen;
+        var hasClosedGroup = isOpen && SetExpandedGroupCore(null);
+        _isUngroupedOpen = isOpen;
+        NotifyChanged();
+        if (hasClosedGroup)
+        {
+            GroupExpandedChanged?.Invoke(this, null);
+        }
+    }
+
     private bool SetExpandedGroupCore(string? groupId)
     {
+        _isUngroupedOpen = null;
         var normalized = string.IsNullOrWhiteSpace(groupId) ? null : groupId;
         var changed = false;
         for (var i = 0; i < _groups.Count; i++)
@@ -1420,6 +1455,9 @@ public sealed partial class AwSidebarState : ObservableObject
         NotifyChanged();
     }
 
+    /// <summary>Whether a search or status filter leaves out sessions.</summary>
+    public bool IsFiltering => StatusFilter != SessionStatusFilter.All || !string.IsNullOrWhiteSpace(FilterQuery);
+
     public void SetStatusFilter(SessionStatusFilter filter)
     {
         StatusFilter = filter;
@@ -1436,6 +1474,41 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         IsTeamMachinesExpanded = !IsTeamMachinesExpanded;
         NotifyChanged();
+    }
+
+    /// <summary>What the user opened (true) or folded (false) in the inset sidebar, by project id.</summary>
+    public IReadOnlyDictionary<string, bool> ProjectFolding => _projectFolding;
+
+    /// <summary>Raised when the user folds or opens a project in the inset sidebar.</summary>
+    public event EventHandler? FoldingChanged;
+
+    /// <summary>Restores the folding of an earlier run.</summary>
+    public void LoadFolding(IEnumerable<KeyValuePair<string, bool>> projects)
+    {
+        ArgumentNullException.ThrowIfNull(projects);
+        _projectFolding.Clear();
+        foreach (var (id, isOpen) in projects)
+        {
+            _projectFolding[id] = isOpen;
+        }
+
+        NotifyChanged();
+    }
+
+    public bool IsProjectOpen(string projectId) => _projectFolding.TryGetValue(projectId, out var isOpen)
+        ? isOpen
+        : _visitedProjects.Contains(projectId) || string.Equals(CurrentProject?.Id, projectId, StringComparison.Ordinal);
+
+    public void SetProjectOpen(string projectId, bool isOpen)
+    {
+        if (IsProjectOpen(projectId) == isOpen && _projectFolding.ContainsKey(projectId))
+        {
+            return;
+        }
+
+        _projectFolding[projectId] = isOpen;
+        NotifyChanged();
+        FoldingChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public bool IsWorkspaceExpanded(string workspaceId) => !_collapsedWorkspaces.Contains(workspaceId);

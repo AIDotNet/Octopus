@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Octopus.Core.Agents;
 using Octopus.Core.Fleet;
 using Octopus.Core.Mcp;
@@ -494,11 +495,16 @@ public sealed class SidebarSettings
     public bool IsPluginMarketplacePinned { get; set; }
     /// <summary>Saved sidebar status filter per project id; entries with <see cref="SessionStatusFilter.All"/> are omitted.</summary>
     public Dictionary<string, SessionStatusFilter> ProjectStatusFilters { get; set; } = [];
+    /// <summary>Projects the user opened (true) or folded (false) in the inset sidebar, by id. Others are open while they are current.</summary>
+    public Dictionary<string, bool> ProjectFolding { get; set; } = [];
 }
 
 /// <summary>Well-known built-in workbench layout preset ids.</summary>
 public static class WorkbenchLayoutPresets
 {
+    /// <summary>One sidebar with projects as collapsible groups, and the workspace as a bordered card inset in the window (default).</summary>
+    public const string Inset = "inset";
+    /// <summary>The project icon rail with the session panel next to it.</summary>
     public const string Classic = "classic";
     public const string Codex = "codex";
     public const string Focus = "focus";
@@ -508,6 +514,7 @@ public static class WorkbenchLayoutPresets
 /// <summary>Well-known primary sidebar rendering modes (<c>plugin:&lt;layoutId&gt;</c> delegates to a plugin).</summary>
 public static class SidebarLayoutModes
 {
+    public const string Inset = "inset";
     public const string Classic = "classic";
     public const string CodexTree = "codex-tree";
     public const string PluginPrefix = "plugin:";
@@ -529,17 +536,22 @@ public static class SidebarLayoutModes
 /// <summary>Slot-based workbench layout, sidebar sections, custom project menus, and status bar preferences.</summary>
 public sealed class WorkbenchLayoutSettings
 {
-    public string Preset { get; set; } = WorkbenchLayoutPresets.Classic;
-    /// <summary>Whether the 54 px leftmost activity rail is shown (false enters single-column Codex-style mode).</summary>
-    public bool ShowActivityBar { get; set; } = true;
+    public string Preset { get; set; } = WorkbenchLayoutPresets.Inset;
+    /// <summary>Whether the 54 px leftmost activity rail is shown (false leaves a single sidebar column).</summary>
+    public bool ShowActivityBar { get; set; }
     /// <summary>Whether the primary sidebar (session list or a plugin sidebar layout) is shown next to the activity rail.</summary>
     public bool ShowPrimarySidebar { get; set; } = true;
-    /// <summary>Primary sidebar mode: <c>classic</c>, <c>codex-tree</c>, or <c>plugin:&lt;layoutId&gt;</c>.</summary>
-    public string SidebarMode { get; set; } = SidebarLayoutModes.Classic;
+    /// <summary>Primary sidebar mode: <c>inset</c>, <c>classic</c>, <c>codex-tree</c>, or <c>plugin:&lt;layoutId&gt;</c>.</summary>
+    public string SidebarMode { get; set; } = SidebarLayoutModes.Inset;
     /// <summary>Whether the optional bottom status bar is visible (hidden by default in favor of the minimal composer footer).</summary>
     public bool ShowStatusBar { get; set; }
     /// <summary>Marks whether legacy default <c>ShowStatusBar = true</c> settings have been migrated to the new hidden default.</summary>
     public bool StatusBarDefaultMigrated { get; set; }
+    /// <summary>Marks whether the former default layout (<c>classic</c>) has been moved to <c>inset</c> once; a later choice of classic is kept.</summary>
+    public bool InsetLayoutMigrated { get; set; }
+    /// <summary>Whether the window uses the inset card look, which follows the sidebar mode.</summary>
+    [JsonIgnore]
+    public bool IsInset => string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.OrdinalIgnoreCase);
     /// <summary>Ordered sidebar section ids (built-in: <c>projects</c>, <c>recent</c>, <c>bots</c>, plus plugin section ids).</summary>
     public List<string> SidebarSectionOrder { get; set; } = [];
     /// <summary>Sidebar section ids hidden by the user.</summary>

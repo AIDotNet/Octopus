@@ -8211,6 +8211,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             AttachSessionDevicePicker(project, item, state, isStarted: wasRestored && !string.IsNullOrWhiteSpace(resumeSessionId));
         }
 
+        AttachConversationHeader(state, project, item);
         _agentSessions[item.Id] = controller;
         _mentionPickerAppliedVersions[item.Id] = Volatile.Read(ref _mentionPickerVersion);
         PublishSubagents(item.Id, state);
@@ -8470,6 +8471,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             onActivityStateChanged: RefreshExplorerCollab);
         adapter.Attach();
 
+        AttachConversationHeader(state, project, item);
         _headlessAgentSessions[item.Id] = adapter;
         _collabBridge?.RegisterSession(conversation);
         RefreshExplorerCollab();
@@ -11973,6 +11975,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _platformServices.PlatformAttached += OnPlatformAttached;
         AppLangResources.LanguageChanged += OnGlobalLanguageChanged;
         SidebarState.Changed += OnSidebarChanged;
+        SidebarState.LoadFolding(_settings.Current.Sidebar.ProjectFolding);
+        SidebarState.FoldingChanged += OnSidebarFoldingChanged;
         SidebarState.ProjectSelected += OnSidebarProjectSelected;
         SidebarState.GroupExpandedChanged += OnSidebarGroupExpandedChanged;
         SidebarState.DeviceSelected += OnSidebarDeviceSelected;
@@ -12085,6 +12089,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _platformServices.PlatformAttached -= OnPlatformAttached;
         AppLangResources.LanguageChanged -= OnGlobalLanguageChanged;
         SidebarState.Changed -= OnSidebarChanged;
+        SidebarState.FoldingChanged -= OnSidebarFoldingChanged;
         SidebarState.ProjectSelected -= OnSidebarProjectSelected;
         SidebarState.GroupExpandedChanged -= OnSidebarGroupExpandedChanged;
         SidebarState.DeviceSelected -= OnSidebarDeviceSelected;
@@ -12195,6 +12200,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             _platformServices.Dispatcher.Post(() => OnProjectsChanged(sender, e));
             return;
+        }
+
+        if (!_disposed)
+        {
+            RefreshConversationHeaders(e);
         }
 
         if (_disposed || IsSyncingSidebar || e.Kind == ProjectChangeKind.Layout)
@@ -12666,6 +12676,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         LeaveFleetMode();
         _ = SelectProjectAsync(chip.Id);
+    }
+
+    private void OnSidebarFoldingChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Projects that are gone are dropped here, so the list does not grow for ever.
+        var projects = SidebarState.ProjectFolding
+            .Where(x => SidebarState.Projects.Any(p => string.Equals(p.Id, x.Key, StringComparison.Ordinal)))
+            .ToDictionary(static x => x.Key, static x => x.Value, StringComparer.Ordinal);
+        _settings.UpdateQuiet(s => s.Sidebar.ProjectFolding = projects);
     }
 
     private void OnSidebarGroupExpandedChanged(object? sender, string? expandedGroupId)

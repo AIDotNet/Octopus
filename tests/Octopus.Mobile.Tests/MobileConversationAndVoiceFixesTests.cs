@@ -1,4 +1,6 @@
 using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Common.Ui;
 using Octopus.Mobile.Conversations;
@@ -384,6 +386,85 @@ public sealed class MobileConversationAndVoiceFixesTests
             Assert.True(scroller.Offset.Y > 100, $"Expected scroll offset to compensate downward after loading earlier entries, actual={scroller.Offset.Y:0.0}");
             Assert.False(vm.HasHiddenEarlier);
             Assert.Equal(40, vm.DisplayedEntries.Count);
+        }
+        finally
+        {
+            page.OnClosed();
+        }
+    }
+
+    [Fact]
+    public void Scroll_to_bottom_button_glides_to_the_end_and_a_finger_stops_it() => OnScrolledUpConversation((screen, page, scroller) =>
+    {
+        var steps = new List<double>();
+        void Record(ScrollEvent e) => steps.Add(e.Delta.Y);
+        scroller.Scrolled += Record;
+        screen.TapWhenReady("ScrollToBottomButton");
+        Assert.True(page.IsPinnedToBottom);
+        Assert.True(Phone.Until(() => scroller.LeftToScroll() <= 1));
+        scroller.Scrolled -= Record;
+        // A step stands for 50 ms at most, so even a slow machine takes eight of them.
+        Assert.True(steps.Count >= 8, $"Expected a gradual movement, saw {string.Join(", ", steps)}");
+        Assert.All(steps, static step => Assert.True(step > 0));
+        Phone.Pump();
+        Assert.Null(screen.Find("ScrollToBottomButton"));
+
+        screen.DragToStart("TimelineScroll");
+        screen.TapWhenReady("ScrollToBottomButton");
+        Assert.True(scroller.LeftToScroll() > 100);
+        var center = screen.Get("TimelineScroll").Center();
+        screen.Touch(RawPointerEventType.Down, center);
+        var held = scroller.OffsetY;
+        Phone.Settle(600);
+        Assert.Equal(held, scroller.OffsetY, 1.0);
+        Assert.False(page.IsPinnedToBottom);
+        screen.Touch(RawPointerEventType.Up, center);
+        Phone.Pump();
+        Assert.NotNull(screen.Find("ScrollToBottomButton"));
+    });
+
+    [Fact]
+    public void Scroll_to_bottom_button_snaps_when_motion_is_reduced() => OnScrolledUpConversation((screen, page, scroller) =>
+    {
+        MobileHost.PreferReducedMotion = true;
+        try
+        {
+            screen.TapWhenReady("ScrollToBottomButton");
+            Assert.True(scroller.LeftToScroll() <= 1);
+            Assert.True(page.IsPinnedToBottom);
+        }
+        finally
+        {
+            MobileHost.PreferReducedMotion = false;
+        }
+    });
+
+    private static void OnScrolledUpConversation(Action<Screen, ConversationPage, ScrollController> check)
+    {
+        var (stubWorkspace, stubSession, stubConv) = CreateStubWorkspace();
+        stubConv.Timeline.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = stubSession.Id,
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Entries = [.. Enumerable.Range(1, 18).Select(i => new AcpEntryMessage
+            {
+                Id = $"m-{i}",
+                Kind = i % 2 == 1 ? AcpEntryKinds.User : AcpEntryKinds.Assistant,
+                Text = $"Message {i}\nLine B of message {i} with enough content to occupy real vertical height.\nLine C of message {i}.",
+            })],
+        });
+        using var nav = new NoopNavigator();
+        using var vm = new ConversationViewModel(stubSession, stubWorkspace, nav);
+        var page = new ConversationPage { Vm = vm };
+        using var screen = new Screen(page, MobileAwApplication.PreviewWidth, MobileAwApplication.PreviewHeight);
+        try
+        {
+            Assert.True(Phone.Until(() => vm.IsLoaded));
+            var scroller = screen.Get("TimelineScroll").Scroller();
+            Assert.True(Phone.Until(() => scroller.MaxOffset.Y > 400 && scroller.LeftToScroll() <= 1), $"max={scroller.MaxOffset.Y}");
+            screen.DragToStart("TimelineScroll");
+            check(screen, page, scroller);
         }
         finally
         {

@@ -191,10 +191,13 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         }
     }
 
+    // A new file starts on the current layout default, so it must not be moved again after the user picks another one.
+    private static AppSettingsModel CreateDefaultModel() => new() { Layout = { InsetLayoutMigrated = true } };
+
     private (AppSettingsModel Model, HashSet<string> ActiveSecretKeys) ReadAndMigrate()
     {
         HashSet<string> emptyKeys = [with(StringComparer.Ordinal)];
-        if (!File.Exists(_path)) return (new AppSettingsModel(), emptyKeys);
+        if (!File.Exists(_path)) return (CreateDefaultModel(), emptyKeys);
 
         try
         {
@@ -204,7 +207,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         {
         }
 
-        if (!AtomicFile.TryReadAllText(_path, out var text)) return (new AppSettingsModel(), emptyKeys);
+        if (!AtomicFile.TryReadAllText(_path, out var text)) return (CreateDefaultModel(), emptyKeys);
 
         AppSettingsModel model;
         try
@@ -215,7 +218,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         catch (JsonException)
         {
             AtomicFile.Quarantine(_path);
-            return (new AppSettingsModel(), emptyKeys);
+            return (CreateDefaultModel(), emptyKeys);
         }
 
         var migratedLayout = false;
@@ -228,6 +231,21 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                     || string.Equals(model.Layout.Preset, WorkbenchLayoutPresets.Focus, StringComparison.OrdinalIgnoreCase)))
             {
                 model.Layout.ShowStatusBar = false;
+            }
+            migratedLayout = true;
+        }
+
+        if (!model.Layout.InsetLayoutMigrated)
+        {
+            model.Layout.InsetLayoutMigrated = true;
+            // Only the untouched former default moves; codex, focus and custom are the user's own choices.
+            if (string.Equals(model.Layout.Preset, WorkbenchLayoutPresets.Classic, StringComparison.OrdinalIgnoreCase))
+            {
+                model.Layout.Preset = WorkbenchLayoutPresets.Inset;
+                model.Layout.SidebarMode = SidebarLayoutModes.Inset;
+                model.Layout.ShowActivityBar = false;
+                // The setup guide preselects its own remembered choice, which would bring the old default back.
+                model.Onboarding.LayoutPreset = null;
             }
             migratedLayout = true;
         }

@@ -104,7 +104,7 @@
             <div data-name="BottomDockWrapper" class="v" @ref="_dock" style="@DockMarginStyle">
                 @if (_pin.ShowsReturn)
                 {
-                    <Tap Name="ScrollToBottomButton" OnClick="@(_ => ScrollToBottomOnEntry())" Class="scrollDownCircle" Style="align-self: end; margin: 0 4px 2px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)">
+                    <Tap Name="ScrollToBottomButton" OnClick="@(_ => _pin.GlideToEnd())" Class="scrollDownCircle" Style="align-self: end; margin: 0 4px 2px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)">
                         <Glyph Icon="@ArcIcons.ChevronDown" Size="16" Style="color: var(--arc-text-secondary);" />
                     </Tap>
                 }

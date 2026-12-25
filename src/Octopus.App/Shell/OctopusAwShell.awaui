@@ -41,7 +41,7 @@
 @using Octopus.Remote.Client
 @using Octopus.Storage
 
-<div class="octopus-shell octopus-shell-root"
+<div class="@ShellRootClass"
      tabindex="-1"
      data-slot="octopus-shell"
      data-render-version="@RenderVersion"
@@ -128,6 +128,25 @@
                     <div class="octopus-sidebar-island octopus-chrome-island" data-slot="octopus-sidebar-island" style="@SidebarIslandStyle">
                         <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
 
+                        @if (IsInsetLayout)
+                        {
+                            @* The window buttons get a row of their own; without them the sidebar's title row is the drag area. *@
+                            @if (LeftTrafficLightInset > 0 || ShowMacCustomCaptions)
+                            {
+                                <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-inset-lead" DataSlot="octopus-sidebar-lead">
+                                    @if (LeftTrafficLightInset > 0)
+                                    {
+                                        <div data-slot="octopus-traffic-inset" data-window-region="client" style="@TrafficInsetStyle"></div>
+                                    }
+                                    else
+                                    {
+                                        <AwWindowCaptionHost Chrome="@ChromeController" />
+                                    }
+                                </AwWindowDragStrip>
+                            }
+                        }
+                        else
+                        {
                         <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-sidebar-lead" DataSlot="octopus-sidebar-lead">
                             @* The rail alone is narrower than the window buttons: they get the strip, and the page's own title starts after them. *@
                             @if (!IsFleetMode)
@@ -181,6 +200,7 @@
                                 </div>
                             }
                         </AwWindowDragStrip>
+                        }
 
                         <div class="octopus-sidebar-body">
                             @if (ShowActivityBar)
@@ -191,6 +211,10 @@
                             @if (ShowPrimarySidebar)
                             {
                                 <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar">
+                                    @if (IsInsetLayout && (IsPluginMarketplaceMode || IsBotMode))
+                                    {
+                                        @BuildInsetBackRow()
+                                    }
                                     @if (IsPluginMarketplaceMode)
                                     {
                                         <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
@@ -230,8 +254,17 @@
                                     }
                                     else
                                     {
-                                        <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
-                                        @if (IsCodexSidebarMode)
+                                        @if (!IsInsetLayout)
+                                        {
+                                            <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
+                                        }
+                                        @if (IsInsetLayout)
+                                        {
+                                            <AwInsetSidebarView State="@EffectiveSidebarState"
+                                                                Chrome="@ChromeController"
+                                                                OnActivateTeamMachine="HandleActivateTeamMachine" />
+                                        }
+                                        else if (IsCodexSidebarMode)
                                         {
                                             <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
                                         }
@@ -257,6 +290,8 @@
                 }
             }
 
+            @* In the inset layout the workspace and the right panel share one bordered card; otherwise this row adds nothing. *@
+            <div @key="@("workbench-main-card")" class="@MainCardClass" data-slot="octopus-main-card">
             <div @key="@("workbench-workspace-island")"
                  class="octopus-workspace-island octopus-chrome-island"
                  data-slot="octopus-workspace-island">
@@ -641,6 +676,7 @@
                     </div>
                 </div>
             }
+            </div>
 
             @if (IsSidebarHidden && !IsLeftSliding)
             {
@@ -703,8 +739,15 @@
                                 }
                                 else
                                 {
-                                    <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
-                                    @if (IsCodexSidebarMode)
+                                    @if (!IsInsetLayout)
+                                    {
+                                        <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
+                                    }
+                                    @if (IsInsetLayout)
+                                    {
+                                        <AwInsetSidebarView State="@EffectiveSidebarState" OnActivateTeamMachine="HandleActivateTeamMachine" />
+                                    }
+                                    else if (IsCodexSidebarMode)
                                     {
                                         <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
                                     }
@@ -725,8 +768,8 @@
             }
             <AwArcPopupSurface @key="@("workbench-device-popover")"
                                Present="@IsDeviceSwitcherOpen"
-                               Side="bottom"
-                               Origin="top left"
+                               Side="@(IsInsetLayout ? "top" : "bottom")"
+                               Origin="@(IsInsetLayout ? "bottom left" : "top left")"
                                Style="@DevicePopoverStyle"
                                Slot="octopus-device-popover">
                 @if (IsDeviceSwitcherOpen)
@@ -1601,10 +1644,34 @@
 
     private bool IsSidebarCollapsed => EffectiveSidebarState.IsSidebarCollapsed;
 
-    private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
+    private bool IsInsetLayout => EffectiveLayoutState.IsInset;
 
-    // The workbench uses the whole window; only the rail stays, to go back to a project.
-    private bool ShowPrimarySidebar => !IsFleetMode && EffectiveLayoutState.ShowPrimarySidebar;
+    /// <summary>Gap between the window edge and the workspace card of the inset layout, as in <c>.octopus-main-card.inset</c>.</summary>
+    private const double InsetCardGap = 8.0;
+
+    // macOS draws its window buttons at the top left corner. With no sidebar there the card has to reach the edges, or its
+    // border would run through them.
+    private bool IsMainCardFlush =>
+        IsInsetLayout && IsSidebarHidden && (LeftTrafficLightInset > 0 || ShowMacCustomCaptions);
+
+    /// <summary>How far the workspace starts below the window's top edge; popovers under the top bar add it.</summary>
+    private double MainCardInset => IsInsetLayout && !IsMainCardFlush ? InsetCardGap : 0.0;
+
+    private string ShellRootClass => IsInsetLayout
+        ? "octopus-shell octopus-shell-root layout-inset"
+        : "octopus-shell octopus-shell-root";
+
+    private string MainCardClass => !IsInsetLayout
+        ? "octopus-main-card"
+        : IsMainCardFlush
+            ? "octopus-main-card inset flush"
+            : IsSidebarHidden ? "octopus-main-card inset alone" : "octopus-main-card inset";
+
+    // The inset sidebar holds what the rail has.
+    private bool ShowActivityBar => !IsInsetLayout && EffectiveLayoutState.ShowActivityBar;
+
+    // The workbench uses the whole window; only the rail stays, to go back to a project. Without a rail the sidebar has to.
+    private bool ShowPrimarySidebar => (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar;
 
     private bool IsSidebarHidden => IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar);
 
@@ -1683,7 +1750,9 @@
         get
         {
             var left = LeftTrafficLightInset > 0 ? LeftTrafficLightInset : 12.0;
-            return FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
+            return IsInsetLayout
+                ? "position: absolute; bottom: 60px; left: 10px; z-index: 48;"
+                : FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
         }
     }
 
@@ -1797,7 +1866,7 @@
             }
 
             var topBarHeight = EffectiveThemeService?.Metrics.TopRowHeight ?? 34.0;
-            var availableFromTopBar = viewportHeight - (topBarHeight + 2.0) - 12.0;
+            var availableFromTopBar = viewportHeight - (topBarHeight + MainCardInset + 2.0) - 12.0;
             return Math.Clamp(availableFromTopBar, 160.0, 540.0);
         }
     }
@@ -1841,7 +1910,7 @@
                 return FormattableString.Invariant($"position: absolute; top: {top:0.##}px; {horizontal} z-index: 48; pointer-events: none;");
             }
 
-            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); {horizontal} z-index: 48; pointer-events: none;");
+            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + {MainCardInset + 2.0:0.##}px); {horizontal} z-index: 48; pointer-events: none;");
         }
     }
 
@@ -1849,8 +1918,8 @@
     {
         get
         {
-            var rightOffset = ShowSecondarySidebar ? RightPanelWidth + 10.0 : 40.0;
-            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset:0.##}px; width: 320px; max-height: 460px; overflow-y: auto; z-index: 48; padding: 8px;");
+            var rightOffset = (ShowSecondarySidebar ? RightPanelWidth + 10.0 : 40.0) + MainCardInset;
+            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + {MainCardInset + 2.0:0.##}px); right: {rightOffset:0.##}px; width: 320px; max-height: 460px; overflow-y: auto; z-index: 48; padding: 8px;");
         }
     }
 
@@ -2106,9 +2175,9 @@
                 return "position: absolute; bottom: 30px; right: 12px; z-index: 48;";
             }
 
-            var rightOffset = ShowSecondarySidebar ? RightPanelWidth + 12.0 : 12.0;
+            var rightOffset = (ShowSecondarySidebar ? RightPanelWidth + 12.0 : 12.0) + MainCardInset;
             return FormattableString.Invariant(
-                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 4px); right: {rightOffset:0.##}px; z-index: 48;");
+                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + {MainCardInset + 4.0:0.##}px); right: {rightOffset:0.##}px; z-index: 48;");
         }
     }
 
@@ -2519,6 +2588,11 @@
     /// </summary>
     private Node? BuildFleetTopLeading()
     {
+        if (IsInsetLayout)
+        {
+            return BuildInsetTopLeading();
+        }
+
         var isRailShown = !IsSidebarHidden || IsLeftSliding;
         var items = new NodeList();
         if (LeftTrafficLightInset > 0)
@@ -2549,8 +2623,142 @@
         };
     }
 
+    /// <summary>The card's top bar starts with the sidebar button; the window buttons come before it while the sidebar is hidden.</summary>
+    private Div BuildInsetTopLeading()
+    {
+        var items = new NodeList();
+        var isSidebarShown = !IsSidebarHidden || IsLeftSliding;
+        if (!isSidebarShown && LeftTrafficLightInset > 0)
+        {
+            items.Add(new AwWindowDragStrip
+            {
+                Chrome = ChromeController,
+                Style = TrafficInsetStyle,
+                DataSlot = "octopus-traffic-inset",
+            });
+        }
+        else if (!isSidebarShown && ShowMacCustomCaptions)
+        {
+            items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
+        }
+
+        items.Add(isSidebarShown ? BuildCollapseSidebarButton() : BuildExpandSidebarButton());
+        return new Div
+        {
+            Class = "octopus-inset-top-leading",
+            Attributes = { ["data-window-region"] = "client", ["data-slot"] = "inset-top-leading" },
+            Children = items,
+        };
+    }
+
+    private Div BuildCollapseSidebarButton() => new()
+    {
+        Class = "octopus-dock-action-btn",
+        Attributes =
+        {
+            ["data-action"] = "toggle-sidebar",
+            ["data-window-region"] = "client",
+            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
+        },
+        OnPointerDown = e => e.StopPropagation(),
+        OnClick = e =>
+        {
+            e.StopPropagation();
+            ToggleSidebar();
+        },
+        Children = [new Icon { Document = ArcIcons.PanelLeft, Size = "15px" }],
+    };
+
+    /// <summary>The bot list and the marketplace take the sidebar's place, so they need a way back to the projects.</summary>
+    private AwWindowDragStrip BuildInsetBackRow()
+    {
+        var back = new Div
+        {
+            Class = "octopus-inset-back",
+            Attributes =
+            {
+                ["data-action"] = "inset-back-to-projects",
+                ["data-window-region"] = "client",
+            },
+            OnPointerDown = e => e.StopPropagation(),
+            OnClick = _ =>
+            {
+                if (IsPluginMarketplaceMode)
+                {
+                    ClosePluginMarketplace();
+                }
+                else
+                {
+                    HandleBackToProjects();
+                }
+            },
+            Children =
+            [
+                new Icon { Document = ArcIcons.ChevronLeft, Size = "15px" },
+                new Text(AppLangResources.Get(AppLangResourceKind.BackToProjects)),
+            ],
+        };
+        return new AwWindowDragStrip
+        {
+            Chrome = ChromeController,
+            Class = "octopus-inset-back-row",
+            DataSlot = "octopus-inset-back-row",
+            Children = [back],
+        };
+    }
+
+    private Div BuildQuickJumpButton()
+    {
+        var label = AppLangResources.Get(AppLangResourceKind.QuickJumpButton);
+        var children = new NodeList { new Icon { Document = ArcIcons.Search, Size = "13px" } };
+        if (!IsQuickJumpCompact)
+        {
+            children.Add(new Text(label));
+            children.Add(new Div
+            {
+                Class = "octopus-quick-jump-kbd",
+                Children = [new Text(OperatingSystem.IsMacOS() ? "⌘P" : "Ctrl+P")],
+            });
+        }
+
+        return new Div
+        {
+            Class = IsQuickJumpCompact ? "octopus-dock-action-btn" : "octopus-quick-jump-btn",
+            Attributes =
+            {
+                ["data-action"] = "open-quick-jump",
+                ["data-window-region"] = "client",
+                ["aria-label"] = label,
+            },
+            OnPointerDown = e => e.StopPropagation(),
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                OpenQuickJump();
+            },
+            Children = children,
+        };
+    }
+
+    /// <summary>Below this the tabs need the room more than the button's label does.</summary>
+    private bool IsQuickJumpCompact
+    {
+        get
+        {
+            var width = (Root?.ViewportSize.Width ?? 1280.0)
+                - (IsSidebarHidden ? 0.0 : OpenLeftWidth)
+                - (ShowSecondarySidebar ? RightPanelWidth : 0.0);
+            return width < 720.0;
+        }
+    }
+
     private Node? BuildWorkspaceTopLeading()
     {
+        if (IsInsetLayout)
+        {
+            return BuildInsetTopLeading();
+        }
+
         if (!IsSidebarHidden || IsLeftSliding)
         {
             return null;
@@ -2660,6 +2868,11 @@
                 Attributes = { ["data-slot"] = "octopus-indicator-strip" },
                 Children = indChildren,
             });
+        }
+
+        if (IsInsetLayout)
+        {
+            items.Add(BuildQuickJumpButton());
         }
 
         // RunConfigs Play button (when a local project is active)
@@ -3289,7 +3502,7 @@
             sidebar.SettingsRequested += OnLocalSettingsRequested;
         }
 
-        layout.Changed += OnShellChildStateChanged;
+        layout.Changed += OnLayoutStateChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
 
         _lastLeftHidden = IsSidebarHidden;
@@ -3483,7 +3696,7 @@
             sidebar.SettingsRequested -= OnLocalSettingsRequested;
         }
 
-        EffectiveLayoutState.Changed -= OnShellChildStateChanged;
+        EffectiveLayoutState.Changed -= OnLayoutStateChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
 
         DisposePluginPanelCaches();
@@ -3712,6 +3925,13 @@
     private void OnDetachedWindowsChanged(object? sender, EventArgs e)
     {
         EffectiveSidebarState.SetDetachedSessionIds(DetachedWindows.DetachedKeys);
+        OnShellChildStateChanged(sender, e);
+    }
+
+    private void OnLayoutStateChanged(object? sender, EventArgs e)
+    {
+        // The inset layout has its own colors and row heights. Unchanged settings return at once.
+        EffectiveThemeService?.ApplyCurrent();
         OnShellChildStateChanged(sender, e);
     }
 
@@ -6150,6 +6370,8 @@
     private int ComputeWorkspaceChromeKey()
     {
         var hc = new HashCode();
+        hc.Add(IsInsetLayout);
+        hc.Add(IsInsetLayout && IsQuickJumpCompact);
         hc.Add(IsSidebarHidden);
         hc.Add(IsLeftSliding);
         hc.Add(LeftTrafficLightInset);

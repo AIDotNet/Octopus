@@ -7,7 +7,13 @@
 @using Octopus.App.Localization
 @using Octopus.App.Sidebar
 
-<div class="aw-agent-header" data-slot="agent-conversation-header">
+<div class="@HeaderClass" data-slot="agent-conversation-header">
+    @if (IsInset)
+    {
+        @BuildInsetTitle()
+    }
+    else
+    {
     <div class="aw-agent-header-left">
         @if (State.HasCollabParent && !string.IsNullOrWhiteSpace(State.CollabParentLabel))
         {
@@ -68,6 +74,7 @@
             </div>
         }
     </div>
+    }
 
     <div class="aw-agent-header-actions" data-slot="agent-header-actions">
         @if (Extras is { Actions.Count: > 0 } extras)
@@ -152,7 +159,13 @@
                 </div>
             }
 
-            <div class="aw-header-capsule" data-slot="agent-header-capsule">
+            @if (IsInset)
+            {
+                @BuildInsetActions()
+            }
+            else
+            {
+                <div class="aw-header-capsule" data-slot="agent-header-capsule">
                     @if (State.ShowMcpCountBadge || State.SessionMcpServers.Count > 0 || OnOpenMcp is not null || OnOpenMcpSettings is not null)
                     {
                         var mcpTip = AppLangResources.Get(AppLangResourceKind.SessionMcpButtonTip);
@@ -360,8 +373,9 @@
                         </Tooltip>
                     }
                 </div>
+            }
 
-            @if (OnContinueInTerminal is not null)
+            @if (!IsInset && OnContinueInTerminal is not null)
             {
                 <div class="aw-header-capsule" data-slot="agent-header-terminal-capsule">
                     <span class="aw-header-icon-btn"
@@ -1085,6 +1099,8 @@
         UnsubscribeState();
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Header.PropertyChanged += HandleHeaderContextChanged;
+        SyncLayoutSubscription();
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.Composer.PropertyChanged += HandleComposerPropertyChanged;
         _subscribedState.ImpactedFiles.CollectionChanged += HandleImpactedFilesChanged;
@@ -1100,12 +1116,14 @@
         }
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Header.PropertyChanged -= HandleHeaderContextChanged;
         _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.Composer.PropertyChanged -= HandleComposerPropertyChanged;
         _subscribedState.ImpactedFiles.CollectionChanged -= HandleImpactedFilesChanged;
         _subscribedState.SessionMcpServers.CollectionChanged -= HandleMcpServersChanged;
         _subscribedState.SessionHistoryEntries.CollectionChanged -= HandleHistoryEntriesChanged;
         _subscribedState = null;
+        SyncLayoutSubscription();
     }
 
     private void InvalidateIfVisible()

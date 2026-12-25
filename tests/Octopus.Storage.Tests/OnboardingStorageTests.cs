@@ -120,4 +120,68 @@ public class OnboardingStorageTests
             dir.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("classic", "classic", "inset", "inset", false)]
+    [InlineData("codex", "codex", "codex", "codex", true)]
+    [InlineData("custom", "classic", "custom", "classic", true)]
+    public void OnlyTheFormerDefaultLayoutMovesToTheNewOne(string preset, string mode, string expectedPreset, string expectedMode, bool activityBar)
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-layout-migration-");
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(dir.FullName, "settings.json"),
+                $$"""{ "layout": { "preset": "{{preset}}", "sidebarMode": "{{mode}}", "showActivityBar": true } }""");
+            using var store = new JsonSettingsStore(new TestPaths(dir.FullName));
+            store.Load();
+
+            Assert.Equal(expectedPreset, store.Current.Layout.Preset);
+            Assert.Equal(expectedMode, store.Current.Layout.SidebarMode);
+            Assert.Equal(activityBar, store.Current.Layout.ShowActivityBar);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ClassicLayoutPickedAfterTheMoveIsKept(bool hadSettings)
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-layout-keep-");
+        try
+        {
+            if (hadSettings)
+            {
+                File.WriteAllText(Path.Combine(dir.FullName, "settings.json"), """{ "layout": { "preset": "classic", "sidebarMode": "classic" } }""");
+            }
+
+            var paths = new TestPaths(dir.FullName);
+            using (var store = new JsonSettingsStore(paths))
+            {
+                store.Load();
+                Assert.True(store.Current.Layout.IsInset);
+                store.Update(static s =>
+                {
+                    s.Layout.Preset = WorkbenchLayoutPresets.Classic;
+                    s.Layout.SidebarMode = SidebarLayoutModes.Classic;
+                    s.Sidebar.ProjectFolding["p1"] = false;
+                });
+                store.Flush();
+            }
+
+            using var reloaded = new JsonSettingsStore(paths);
+            reloaded.Load();
+            Assert.Equal(WorkbenchLayoutPresets.Classic, reloaded.Current.Layout.Preset);
+            Assert.False(reloaded.Current.Layout.IsInset);
+            Assert.False(reloaded.Current.Sidebar.ProjectFolding["p1"]);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
 }

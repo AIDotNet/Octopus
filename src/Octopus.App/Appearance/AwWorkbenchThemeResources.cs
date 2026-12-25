@@ -104,7 +104,8 @@ public static class AwWorkbenchThemeResources
         IDictionary<string, string> target,
         ArcDesignTokens tokens,
         ComposedTheme? theme,
-        AwWindowGlassRuntime glassRuntime = default)
+        AwWindowGlassRuntime glassRuntime = default,
+        bool inset = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(tokens);
@@ -184,6 +185,15 @@ public static class AwWorkbenchThemeResources
         target["--octopus-theme-status-bar-hover-background"] = statusHover;
 
         WriteChromeMetrics(target, tokens, theme?.Chrome);
+
+        // A plugin theme pairs its colors with Arc's defaults, so the inset palette would only clash with it.
+        if (inset && theme?.Colors is not { Count: > 0 } && workbench is not { Count: > 0 })
+        {
+            foreach (var (name, value) in AwInsetPalette.Variables(tokens.IsDark))
+            {
+                target[name] = value;
+            }
+        }
     }
 
     private static void WriteChromeMetrics(

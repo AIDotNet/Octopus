@@ -49,7 +49,7 @@ public sealed class ShellWorkspaceTests
                 Assert.NotNull(FindByAttr(root, "data-slot", "octopus-codex-sidebar"));
                 Assert.Null(FindByAttr(root, "data-slot", "octopus-rail"));
 
-                // Switch back to Classic and open layout customizer modal
+                // Back to the default layout, with the layout customizer open
                 shellRef.LayoutState.ResetToDefault();
                 shellRef.LayoutState.ToggleStatusBar();
                 shellRef.LayoutState.Open();
@@ -61,6 +61,7 @@ public sealed class ShellWorkspaceTests
             shellFactory: theme =>
             {
                 shellRef = new OctopusAwShell { ThemeService = theme };
+                shellRef.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
                 return shellRef;
             });
 
@@ -119,6 +120,7 @@ public sealed class ShellWorkspaceTests
             ThemeService = session.ThemeService,
             SidebarState = sidebar,
         };
+        shell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
         using var mounted = session.MountNode(shell, new Size(1280, 760));
         var root = mounted.Root.RootElement;
 
@@ -740,6 +742,7 @@ public sealed class ShellWorkspaceTests
             ThemeService = session.ThemeService,
             SidebarState = emptySidebar,
         };
+        emptyShell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
         Assert.False(emptySidebar.IsBotMode);
 
         using (var mountedEmpty = session.MountNode(emptyShell, new Size(1280, 800)))
@@ -762,6 +765,7 @@ public sealed class ShellWorkspaceTests
         {
             ThemeService = session.ThemeService,
         };
+        botShell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
         botShell.LayoutState.ToggleSecondarySidebar();
         botShell.SidebarState.EnterBotMode();
 
@@ -2504,6 +2508,7 @@ public sealed class ShellWorkspaceTests
             ProjectDock = dock,
             ThemeService = session.ThemeService,
         };
+        shell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
 
         using var handle = session.MountNode(shell, new Size(1280, 800));
         var root = handle.Root.RootElement;
@@ -2555,6 +2560,7 @@ public sealed class ShellWorkspaceTests
             ThemeService = session.ThemeService,
             SidebarState = sidebar,
         };
+        shell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
 
         using var mounted = session.MountNode(shell, new Size(1280, 800));
         session.PumpFrames(2);

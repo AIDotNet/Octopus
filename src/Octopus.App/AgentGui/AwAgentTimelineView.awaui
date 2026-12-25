@@ -230,6 +230,7 @@
 
     internal void ScrollToOffset(double y)
     {
+        StopJumpGlide();
         _userInitiatedScroll = true;
         _pendingBottomSnap = false;
         _deferNonTailRowsUntilBottomJump = false;
@@ -241,6 +242,7 @@
 
     private void JumpToBottomInstant(bool deferUntilAfterLayout = false)
     {
+        StopJumpGlide();
         _pinnedToBottom = true;
         _pendingBottomSnap = true;
         _userInitiatedScroll = false;
@@ -281,7 +283,7 @@
     private void ApplyInstantJumpToMax()
     {
         _afterLayoutSnapQueued = false;
-        if (!IsMounted || !_pinnedToBottom || !State.IsHostVisible || _userInitiatedScroll)
+        if (!IsMounted || !_pinnedToBottom || !State.IsHostVisible || _userInitiatedScroll || IsGlidingToBottom)
         {
             return;
         }
@@ -326,6 +328,7 @@
     protected override void OnUnmount()
     {
         PersistScrollStateTo(State);
+        StopJumpGlide();
         _scrollController.Scrolled -= HandleScrolled;
         _scrollController.ScrollEnd -= HandleScrollEnd;
         UnsubscribeRootLayout();
@@ -363,6 +366,7 @@
 
     private void RestoreOrSnapScrollForCurrentState()
     {
+        StopJumpGlide();
         _deferNonTailRowsUntilBottomJump = false;
         if (State.HasSavedScrollPosition && !State.SavedPinnedToBottom)
         {
@@ -580,6 +584,21 @@
     {
         if (!IsMounted || !State.IsHostVisible || State.Messages.Count == 0)
         {
+            return;
+        }
+
+        if (IsGlidingToBottom)
+        {
+            // The glide moves the offset itself; only carry a row-measurement shift into this frame's geometry.
+            if (_scrollController.Element is { IsRendered: true, Children.Count: > 0 } gliding)
+            {
+                ApplyOffsetToGeometryThisFrame(gliding, gliding.Children[0]);
+            }
+
+            _liveRowId = null;
+            _liveRowGrowth = 0.0;
+            _lastObservedOffsetY = _scrollController.OffsetY;
+            _lastObservedMaxY = _scrollController.MaxOffset.Y;
             return;
         }
 
@@ -929,7 +948,7 @@
         }
 
         Invalidate();
-        if (State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
+        if (State.Messages.Count > 0 && !IsGlidingToBottom && (!_hasScrolledInitialHistory || _pinnedToBottom))
         {
             JumpToBottomInstant();
         }
@@ -946,6 +965,7 @@
         {
             // Keep the mounted ItemsRepeater frozen in place under the host's display:none container
             // without calling Invalidate(), avoiding teardown and re-parsing of realized Markdown rows.
+            StopJumpGlide();
             PersistScrollStateTo(State);
             _savedScrollOffsetY = _scrollController.OffsetY;
             _hasSavedScrollOffset = !_pinnedToBottom && _savedScrollOffsetY > 0.5;
@@ -1080,7 +1100,7 @@
 
     private void HandleScrolled(global::AwAUI.UI.ScrollEvent e)
     {
-        if (!IsMounted || !State.IsHostVisible || _inProgrammaticJump || _awaitingRemountSnap)
+        if (!IsMounted || !State.IsHostVisible || _inProgrammaticJump || _awaitingRemountSnap || IsGlidingToBottom)
         {
             return;
         }
@@ -1122,6 +1142,11 @@
     private void HandleScrollEnd()
     {
         _wheelScrolling = false;
+        if (IsGlidingToBottom)
+        {
+            return;
+        }
+
         if (_followDeferred && _pinnedToBottom && IsMounted && State.IsHostVisible)
         {
             ResumeDeferredFollow();
@@ -1187,6 +1212,11 @@
 
         if (e.DeltaY < -0.5)
         {
+            if (IsGlidingToBottom)
+            {
+                ReleaseJumpGlideToUser();
+            }
+
             _pendingBottomSnap = false;
             _settleStableFrames = 0;
         }
@@ -1196,6 +1226,11 @@
     {
         _userInitiatedScroll = true;
         _pointerHeld = e.Button == global::AwAUI.Platform.PointerButtons.Left;
+        if (IsGlidingToBottom)
+        {
+            ReleaseJumpGlideToUser();
+        }
+
         if (_deferNonTailRowsUntilBottomJump)
         {
             _deferNonTailRowsUntilBottomJump = false;
@@ -1205,7 +1240,7 @@
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)
     {
-        JumpToBottomInstant();
+        GlideToBottom();
     }
 
     private void HandleTimelinePointerUp(global::AwAUI.UI.PointerEvent e)
@@ -1499,6 +1534,7 @@
 
     private void HandlePromptJumpRequested(object? sender, string messageId)
     {
+        StopJumpGlide();
         _pendingPromptJumpMessageId = messageId;
         _promptJumpAttempt = 0;
         _promptJumpStableProbes = 0;

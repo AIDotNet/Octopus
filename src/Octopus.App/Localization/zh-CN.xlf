@@ -2251,13 +2251,13 @@
     <unit id="OnboardingWelcomeHeadline"><segment><source>Welcome to Octopus</source><target state="translated">欢迎使用 Octopus</target></segment></unit>
     <unit id="OnboardingWelcomeSubtitle"><segment><source>Orchestrate 60+ AI coding agents like Claude Code, Codex, and Gemini in one native desktop workbench. Switch seamlessly between ACP GUI and real terminal.</source><target state="translated">在一个原生工作台里统一编排 Claude Code、Codex、Gemini 等 60+ AI 智能体。自由切换图形对话与真终端，几步即可完成专属初始化。</target></segment></unit>
     <unit id="OnboardingWelcomeStart"><segment><source>Start Personal Setup</source><target state="translated">开始初始化配置</target></segment></unit>
-    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip &amp; Use Classic Layout</source><target state="translated">跳过，直接使用经典布局</target></segment></unit>
+    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip Setup</source><target state="translated">跳过引导</target></segment></unit>
     <unit id="OnboardingWelcomeTrust"><segment><source>Fully transparent: nothing is downloaded, installed, signed in, or saved without your confirmation.</source><target state="translated">完全透明可控：任何下载、安装、登录或配置写入都会先征得你的明确确认。</target></segment></unit>
     <unit id="OnboardingTutorialHeader"><segment><source>30-Second Quick Tour · Getting Started Highlights</source><target state="translated">30 秒快速了解 Octopus · 初始化入门导览</target></segment></unit>
     <unit id="OnboardingTutorialHint"><segment><source>Takes ~1 minute · Skip or resume anytime</source><target state="translated">约 1 分钟完成全部配置，随时可跳过或稍后继续</target></segment></unit>
     <unit id="OnboardingTutorialCard1Title"><segment><source>ACP GUI ⇄ Real Terminal Dual Mode</source><target state="translated">ACP 图形界面 ⇄ 真终端双模式</target></segment></unit>
     <unit id="OnboardingTutorialCard1Body"><segment><source>Auto-detects installed agent CLIs. Enjoy structured conversations and diff tracking via ACP, or jump straight back to the native CLI anytime.</source><target state="translated">自动发现本机已安装的 Agent CLI。支持 ACP 的智能体可享结构化图形对话与 Diff 追踪，也能一键切回原生终端继续。</target></segment></unit>
-    <unit id="OnboardingTutorialCard2Title"><segment><source>Classic Rail or Codex Tree Layout</source><target state="translated">经典双栏 &amp; Codex 双布局自由选</target></segment></unit>
+    <unit id="OnboardingTutorialCard2Title"><segment><source>Pick a Workbench Layout</source><target state="translated">多种工作台布局自由选</target></segment></unit>
     <unit id="OnboardingTutorialCard2Body"><segment><source>Work in parallel across projects and Git Worktrees with split panes and file/Git explorers. Pick your preferred layout in the next step.</source><target state="translated">按项目与 Git Worktree 分支并行开发，内置自由分屏与代码/Git 侧栏。下一步即可挑选顺手的工作台布局。</target></segment></unit>
     <unit id="OnboardingTutorialCard3Title"><segment><source>Essential Shortcuts from Day One</source><target state="translated">高频效率快捷键先掌握</target></segment></unit>
     <unit id="OnboardingShortcutTerminal"><segment><source>New Terminal</source><target state="translated">新建终端</target></segment></unit>
@@ -2266,9 +2266,9 @@
     <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source><target state="translated">命令面板</target></segment></unit>
     <unit id="OnboardingStepLayout"><segment><source>Layout</source><target state="translated">布局</target></segment></unit>
     <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source><target state="translated">选择你喜欢的工作台布局</target></segment></unit>
-    <unit id="OnboardingLayoutBody"><segment><source>Classic layout is selected by default, or switch to the minimalist Codex single-column tree. You can change anytime in the layout menu.</source><target state="translated">默认使用经典双栏布局，也可以选择更极简的 Codex 单栏树布局。随时可在布局菜单中一键切换。</target></segment></unit>
-    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Default Layout</source><target state="translated">经典默认布局</target></segment></unit>
-    <unit id="OnboardingLayoutClassicBadge"><segment><source>Default</source><target state="translated">默认推荐</target></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>The single sidebar is selected by default. The classic icon rail and the Codex tree are also available, and you can change it anytime in the layout menu.</source><target state="translated">默认使用单栏布局，也可以选择带图标轨的经典布局或 Codex 树形布局。随时可在布局菜单中切换。</target></segment></unit>
+    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Layout</source><target state="translated">经典布局</target></segment></unit>
+    <unit id="OnboardingLayoutClassicBadge"><segment><source>Icon Rail</source><target state="translated">图标轨</target></segment></unit>
     <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source><target state="translated">左侧保留 54px 项目图标轨（设备切换、Bots、多项目快速切换）+ 独立会话列表栏，多项目高频切换更高效。</target></segment></unit>
     <unit id="OnboardingLayoutClassicTag1"><segment><source>54px Icon Rail</source><target state="translated">54px 项目图标轨</target></segment></unit>
     <unit id="OnboardingLayoutClassicTag2"><segment><source>1-Click Project Switch</source><target state="translated">多项目一键直达</target></segment></unit>
@@ -3767,5 +3767,25 @@
     <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
     <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
     <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
+    <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source><target state="translated">单栏</target></segment></unit>
+    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Projects and sessions in one sidebar, the workspace as an inset card</source><target state="translated">项目和会话合并为一栏，工作区是内嵌的圆角卡片</target></segment></unit>
+    <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source><target state="translated">项目分组</target></segment></unit>
+    <unit id="OnboardingLayoutInsetName"><segment><source>Single Sidebar</source><target state="translated">单栏布局</target></segment></unit>
+    <unit id="OnboardingLayoutInsetDesc"><segment><source>Projects are collapsible groups with their sessions inside, and the workspace is a rounded card next to them.</source><target state="translated">项目按分组折叠，会话直接列在项目下面，右侧工作区是一张圆角卡片。</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag1"><segment><source>One Column</source><target state="translated">项目会话合一</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag2"><segment><source>Collapsible Projects</source><target state="translated">项目可折叠</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag3"><segment><source>Inset Card</source><target state="translated">内嵌工作区</target></segment></unit>
+    <unit id="OnboardingLayoutInsetBadge"><segment><source>Default</source><target state="translated">默认推荐</target></segment></unit>
+    <unit id="QuickJumpButton"><segment><source>Quick jump</source><target state="translated">快速跳转</target></segment></unit>
+    <unit id="InsetSidebarSearch"><segment><source>Search projects and sessions…</source><target state="translated">搜索项目和会话…</target></segment></unit>
+    <unit id="InsetSidebarProjects"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
+    <unit id="InsetSidebarHidden"><segment><source>Hidden projects ({0})</source><target state="translated">已隐藏的项目（{0}）</target></segment></unit>
+    <unit id="InsetSidebarProjectMenu"><segment><source>Project actions</source><target state="translated">项目操作</target></segment></unit>
+    <unit id="InsetSidebarNoMatch"><segment><source>Nothing matches</source><target state="translated">没有匹配的项目或会话</target></segment></unit>
+    <unit id="InsetSidebarDeviceSwitch"><segment><source>Switch device</source><target state="translated">切换设备</target></segment></unit>
+    <unit id="InsetSidebarRunConfigs"><segment><source>Run / Test configurations</source><target state="translated">运行 / 测试配置</target></segment></unit>
+    <unit id="AgentHeaderMore"><segment><source>More session actions</source><target state="translated">更多会话操作</target></segment></unit>
+    <unit id="AgentHeaderMcp"><segment><source>MCP servers</source><target state="translated">MCP 服务</target></segment></unit>
+    <unit id="AgentHeaderCopyConversation"><segment><source>Copy conversation</source><target state="translated">复制对话</target></segment></unit>
   </file>
 </xliff>

@@ -14,6 +14,7 @@ public sealed class ThemeSystemTests
     public void Switching_light_and_dark_themes_updates_root_attributes_and_arc_css_variables()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         using var handle = session.AttachSingleView();
         var theme = handle.Application.ThemeService!;
         var rootEl = handle.Root.RootElement;
@@ -97,6 +98,7 @@ public sealed class ThemeSystemTests
     public void Switching_density_updates_corner_scale_and_octopus_layout_css_variables()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         using var handle = session.AttachSingleView();
         var theme = handle.Application.ThemeService!;
         var rootEl = handle.Root.RootElement;
@@ -132,6 +134,7 @@ public sealed class ThemeSystemTests
     public void Custom_typography_scales_type_ramp_and_row_heights_and_resets_cleanly()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         var theme = session.ThemeService;
 
         theme.SetDensity(UiDensityValues.Compact);

@@ -645,6 +645,8 @@
         };
         Adapter.BindToTabView(view);
         Runtime?.BindLocalActions(view, _sessionState);
+        _sessionState.Header.SessionTitle = Bot?.Chats
+            .FirstOrDefault(chat => string.Equals(chat.Id, EffectiveItemId, StringComparison.Ordinal))?.DisplayTitle ?? string.Empty;
         if (!CanClearChat)
         {
             view.OnClearTimeline = null;

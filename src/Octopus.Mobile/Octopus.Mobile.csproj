@@ -71,6 +71,7 @@
         <Compile Include="../Octopus.App/AgentGui/AwSteppedPillSlider.cs" Link="Common/AwSteppedPillSlider.cs" />
         <Compile Include="../Octopus.App/AgentGui/AwTickerTargetText.cs" Link="Common/AwTickerTargetText.cs" />
         <Compile Include="../Octopus.App/Common/AwAnimatedSurface.cs" Link="Common/AwAnimatedSurface.cs" />
+        <Compile Include="../Octopus.App/Common/AwScrollEndGlide.cs" Link="Common/AwScrollEndGlide.cs" />
     </ItemGroup>
 
     <ItemGroup>

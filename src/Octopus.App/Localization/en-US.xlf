@@ -2250,13 +2250,13 @@
     <unit id="OnboardingWelcomeHeadline"><segment><source>Welcome to Octopus</source></segment></unit>
     <unit id="OnboardingWelcomeSubtitle"><segment><source>Orchestrate 60+ AI coding agents like Claude Code, Codex, and Gemini in one native desktop workbench. Switch seamlessly between ACP GUI and real terminal.</source></segment></unit>
     <unit id="OnboardingWelcomeStart"><segment><source>Start Personal Setup</source></segment></unit>
-    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip &amp; Use Classic Layout</source></segment></unit>
+    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip Setup</source></segment></unit>
     <unit id="OnboardingWelcomeTrust"><segment><source>Fully transparent: nothing is downloaded, installed, signed in, or saved without your confirmation.</source></segment></unit>
     <unit id="OnboardingTutorialHeader"><segment><source>30-Second Quick Tour · Getting Started Highlights</source></segment></unit>
     <unit id="OnboardingTutorialHint"><segment><source>Takes ~1 minute · Skip or resume anytime</source></segment></unit>
     <unit id="OnboardingTutorialCard1Title"><segment><source>ACP GUI ⇄ Real Terminal Dual Mode</source></segment></unit>
     <unit id="OnboardingTutorialCard1Body"><segment><source>Auto-detects installed agent CLIs. Enjoy structured conversations and diff tracking via ACP, or jump straight back to the native CLI anytime.</source></segment></unit>
-    <unit id="OnboardingTutorialCard2Title"><segment><source>Classic Rail or Codex Tree Layout</source></segment></unit>
+    <unit id="OnboardingTutorialCard2Title"><segment><source>Pick a Workbench Layout</source></segment></unit>
     <unit id="OnboardingTutorialCard2Body"><segment><source>Work in parallel across projects and Git Worktrees with split panes and file/Git explorers. Pick your preferred layout in the next step.</source></segment></unit>
     <unit id="OnboardingTutorialCard3Title"><segment><source>Essential Shortcuts from Day One</source></segment></unit>
     <unit id="OnboardingShortcutTerminal"><segment><source>New Terminal</source></segment></unit>
@@ -2265,9 +2265,9 @@
     <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source></segment></unit>
     <unit id="OnboardingStepLayout"><segment><source>Layout</source></segment></unit>
     <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source></segment></unit>
-    <unit id="OnboardingLayoutBody"><segment><source>Classic layout is selected by default, or switch to the minimalist Codex single-column tree. You can change anytime in the layout menu.</source></segment></unit>
-    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Default Layout</source></segment></unit>
-    <unit id="OnboardingLayoutClassicBadge"><segment><source>Default</source></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>The single sidebar is selected by default. The classic icon rail and the Codex tree are also available, and you can change it anytime in the layout menu.</source></segment></unit>
+    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Layout</source></segment></unit>
+    <unit id="OnboardingLayoutClassicBadge"><segment><source>Icon Rail</source></segment></unit>
     <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source></segment></unit>
     <unit id="OnboardingLayoutClassicTag1"><segment><source>54px Icon Rail</source></segment></unit>
     <unit id="OnboardingLayoutClassicTag2"><segment><source>1-Click Project Switch</source></segment></unit>
@@ -3764,5 +3764,25 @@
     <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source></segment></unit>
     <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source></segment></unit>
     <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source></segment></unit>
+    <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source></segment></unit>
+    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Projects and sessions in one sidebar, the workspace as an inset card</source></segment></unit>
+    <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source></segment></unit>
+    <unit id="OnboardingLayoutInsetName"><segment><source>Single Sidebar</source></segment></unit>
+    <unit id="OnboardingLayoutInsetDesc"><segment><source>Projects are collapsible groups with their sessions inside, and the workspace is a rounded card next to them.</source></segment></unit>
+    <unit id="OnboardingLayoutInsetTag1"><segment><source>One Column</source></segment></unit>
+    <unit id="OnboardingLayoutInsetTag2"><segment><source>Collapsible Projects</source></segment></unit>
+    <unit id="OnboardingLayoutInsetTag3"><segment><source>Inset Card</source></segment></unit>
+    <unit id="OnboardingLayoutInsetBadge"><segment><source>Default</source></segment></unit>
+    <unit id="QuickJumpButton"><segment><source>Quick jump</source></segment></unit>
+    <unit id="InsetSidebarSearch"><segment><source>Search projects and sessions…</source></segment></unit>
+    <unit id="InsetSidebarProjects"><segment><source>Projects</source></segment></unit>
+    <unit id="InsetSidebarHidden"><segment><source>Hidden projects ({0})</source></segment></unit>
+    <unit id="InsetSidebarProjectMenu"><segment><source>Project actions</source></segment></unit>
+    <unit id="InsetSidebarNoMatch"><segment><source>Nothing matches</source></segment></unit>
+    <unit id="InsetSidebarDeviceSwitch"><segment><source>Switch device</source></segment></unit>
+    <unit id="InsetSidebarRunConfigs"><segment><source>Run / Test configurations</source></segment></unit>
+    <unit id="AgentHeaderMore"><segment><source>More session actions</source></segment></unit>
+    <unit id="AgentHeaderMcp"><segment><source>MCP servers</source></segment></unit>
+    <unit id="AgentHeaderCopyConversation"><segment><source>Copy conversation</source></segment></unit>
   </file>
 </xliff>

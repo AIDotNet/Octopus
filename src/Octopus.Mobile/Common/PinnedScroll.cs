@@ -1,4 +1,6 @@
+using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Common;
 
 namespace Octopus.Mobile.Common;
 
@@ -8,6 +10,7 @@ namespace Octopus.Mobile.Common;
 /// </summary>
 public sealed class PinnedScroll(double tolerance = 36)
 {
+    private readonly AwScrollEndGlide _glide = new();
     private Element? _element;
     private ScrollController? _scroll;
     private UIRoot? _root;
@@ -48,6 +51,7 @@ public sealed class PinnedScroll(double tolerance = 36)
 
     public void Detach()
     {
+        _glide.Stop();
         _scroll?.Scrolled -= OnScrolled;
         _root?.LayoutCompleted -= OnLayoutCompleted;
         _element = null;
@@ -59,23 +63,61 @@ public sealed class PinnedScroll(double tolerance = 36)
     /// <summary>To the end, and stay there.</summary>
     public void ToEnd()
     {
+        _glide.Stop();
         SetPinned(true);
         Follow();
     }
 
+    /// <summary>Like <see cref="ToEnd"/>, but moving there: for the button that leads back to the end.</summary>
+    public void GlideToEnd()
+    {
+        var isAnimated = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full && !MobileHost.PreferReducedMotion;
+        if (!isAnimated || _scroll is not { } scroll || _root?.Clock is not { } clock || !_glide.TryStart(clock, scroll, MayGlide, ToEnd))
+        {
+            ToEnd();
+            return;
+        }
+        SetPinned(true);
+    }
+
     /// <summary>Stay with what is on screen, also when that is the end: more rows are about to come in above it.</summary>
-    public void Release() => SetPinned(false);
+    public void Release()
+    {
+        _glide.Stop();
+        SetPinned(false);
+    }
 
     /// <summary>While a finger is down the list must not move under it.</summary>
-    public void OnPointerDownCapture(PointerEvent e) => _isTouched = true;
+    public void OnPointerDownCapture(PointerEvent e)
+    {
+        _isTouched = true;
+        if (_glide.IsRunning) StopGlideHere();
+    }
 
     public void OnPointerUpCapture(PointerEvent e) => _isTouched = false;
 
     public void OnPointerCancel(PointerEvent e) => _isTouched = false;
 
+    /// <summary>A mouse wheel or a scrollbar takes over as well; those do not touch the list first.</summary>
+    private bool MayGlide()
+    {
+        if (_scroll is not { IsScrolling: true }) return true;
+        StopGlideHere();
+        return false;
+    }
+
+    private void StopGlideHere()
+    {
+        _glide.Stop();
+        if (_scroll is not { } scroll) return;
+        _lastOffset = scroll.OffsetY;
+        _lastMax = scroll.MaxOffset.Y;
+        SetPinned(_lastMax - _lastOffset <= tolerance);
+    }
+
     private void Follow()
     {
-        if (_scroll is not { } scroll || !IsPinned || _isTouched) return;
+        if (_scroll is not { } scroll || !IsPinned || _isTouched || _glide.IsRunning) return;
         var end = scroll.MaxOffset.Y;
         if (Math.Abs(end - scroll.OffsetY) > 0.5) scroll.JumpTo(scroll.OffsetX, end);
         _lastOffset = scroll.OffsetY;
@@ -104,6 +146,7 @@ public sealed class PinnedScroll(double tolerance = 36)
         _lastOffset = offset;
         _lastMax = max;
         Scrolled?.Invoke();
+        if (_glide.IsRunning) return;
         if (delta < -(pushed + 1) && max - offset > 1)
         {
             SetPinned(false);

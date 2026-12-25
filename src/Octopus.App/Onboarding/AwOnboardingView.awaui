@@ -286,14 +286,76 @@
             }
             else if (IsLayoutStep)
             {
-                <!-- ======================== STAGE 1: WORKBENCH LAYOUT (Classic vs Codex) ======================== -->
-                <div class="octo-onb-step-wrap wide" data-slot="onboarding-layout-stage">
+                <!-- ======================== STAGE 1: WORKBENCH LAYOUT (Inset, Classic, Codex) ======================== -->
+                <div class="octo-onb-step-wrap layouts" data-slot="onboarding-layout-stage">
                     <div class="octo-onb-step-heading">
                         <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutTitle)</text>
                         <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutBody)</text>
                     </div>
 
                     <div class="octo-onb-layout-grid">
+                        <!-- Single Sidebar + Inset Card Layout (default) -->
+                        <div class="@(IsInsetLayoutSelected ? "octo-onb-layout-card selected" : "octo-onb-layout-card")"
+                             data-slot="onboarding-layout-inset"
+                             @onclick="@(() => SelectLayout(WorkbenchLayoutPresets.Inset))">
+                            <div class="octo-row-between">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text style="font-size: 15.5px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetName)</text>
+                                    <span class="octo-onb-coral-badge">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetBadge)</span>
+                                </div>
+                                <div class="@(IsInsetLayoutSelected ? "octo-onb-radio-dot selected" : "octo-onb-radio-dot")">
+                                    @if (IsInsetLayoutSelected)
+                                    {
+                                        <div class="octo-onb-radio-dot-inner"></div>
+                                    }
+                                </div>
+                            </div>
+
+                            <!-- Miniature Inset Card Wireframe -->
+                            <div class="octo-onb-wireframe">
+                                <div class="octo-onb-wf-titlebar">
+                                    <div class="octo-onb-wf-dots">
+                                        <span class="octo-onb-wf-dot red"></span>
+                                        <span class="octo-onb-wf-dot yellow"></span>
+                                        <span class="octo-onb-wf-dot green"></span>
+                                    </div>
+                                    <text class="octo-onb-wf-label">Sidebar + Inset Card</text>
+                                </div>
+                                <div class="octo-onb-wf-body inset">
+                                    <div class="octo-onb-wf-sidebar inset">
+                                        <div style="height: 15px; border-radius: 5px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);"></div>
+                                        <div class="octo-onb-wf-bar" style="width: 58px;"></div>
+                                        <div style="margin-left: 8px; padding-left: 7px; border-left: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 5px;">
+                                            <div class="octo-onb-wf-pill"></div>
+                                            <div class="octo-onb-wf-bar" style="width: 64px;"></div>
+                                        </div>
+                                        <div class="octo-onb-wf-bar" style="width: 48px;"></div>
+                                    </div>
+                                    <div class="octo-onb-wf-main inset">
+                                        <div class="octo-col" style="gap: 7px;">
+                                            <div class="octo-onb-wf-pill" style="width: 136px; align-self: flex-end;"></div>
+                                            <div style="padding: 8px; border-radius: 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 5px;">
+                                                <div class="octo-onb-wf-bar" style="width: 180px;"></div>
+                                                <div class="octo-onb-wf-bar" style="width: 140px;"></div>
+                                                <div class="octo-onb-wf-bar" style="width: 96px;"></div>
+                                            </div>
+                                        </div>
+                                        <div style="height: 24px; border-radius: 7px; padding: 0 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border); display: flex; align-items: center; justify-content: space-between;">
+                                            <div class="octo-onb-wf-bar" style="width: 96px;"></div>
+                                            <div style="width: 14px; height: 14px; border-radius: 4px; background-color: var(--arc-foreground);"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetDesc)</text>
+                            <div class="octo-onb-tag-row">
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag1)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag2)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag3)</span>
+                            </div>
+                        </div>
+
                         <!-- Classic Dual-Column Layout Card -->
                         <div class="@(IsClassicLayoutSelected ? "octo-onb-layout-card selected" : "octo-onb-layout-card")"
                              data-slot="onboarding-layout-classic"
@@ -1066,7 +1128,7 @@
     private double _stepStartOffsetX;
 
     [State]
-    private string _selectedLayoutPreset = WorkbenchLayoutPresets.Classic;
+    private string _selectedLayoutPreset = WorkbenchLayoutPresets.Inset;
 
     [State]
     private string _projectPath = string.Empty;
@@ -1199,8 +1261,10 @@
         }
     }
 
+    private bool IsInsetLayoutSelected => !IsClassicLayoutSelected && !IsCodexLayoutSelected;
+
     private bool IsClassicLayoutSelected =>
-        !string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+        string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Classic, StringComparison.OrdinalIgnoreCase);
 
     private bool IsCodexLayoutSelected =>
         string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
@@ -1208,7 +1272,29 @@
     private string SelectedLayoutLabel => AppLangResources.Get(
         IsCodexLayoutSelected
             ? AppLangResourceKind.OnboardingLayoutCodexName
-            : AppLangResourceKind.OnboardingLayoutClassicName);
+            : IsClassicLayoutSelected
+                ? AppLangResourceKind.OnboardingLayoutClassicName
+                : AppLangResourceKind.OnboardingLayoutInsetName);
+
+    // Left to right, as the cards are shown; the arrow keys walk through it.
+    private static readonly string[] LayoutPresetOrder =
+        [WorkbenchLayoutPresets.Inset, WorkbenchLayoutPresets.Classic, WorkbenchLayoutPresets.Codex];
+
+    private static string SidebarModeFor(string preset) => preset switch
+    {
+        WorkbenchLayoutPresets.Classic => SidebarLayoutModes.Classic,
+        WorkbenchLayoutPresets.Codex => SidebarLayoutModes.CodexTree,
+        _ => SidebarLayoutModes.Inset,
+    };
+
+    private static string NormalizeLayoutPreset(string preset) =>
+        Array.Find(LayoutPresetOrder, x => string.Equals(x, preset, StringComparison.OrdinalIgnoreCase)) ?? WorkbenchLayoutPresets.Inset;
+
+    private void MoveLayoutSelection(int delta)
+    {
+        var index = Array.IndexOf(LayoutPresetOrder, NormalizeLayoutPreset(SelectedLayoutPreset)) + delta;
+        SelectLayout(LayoutPresetOrder[Math.Clamp(index, 0, LayoutPresetOrder.Length - 1)]);
+    }
 
     private string TopDismissText => AppLangResources.Get(
         IsWelcomeStep ? AppLangResourceKind.OnboardingSkip : AppLangResourceKind.OnboardingLater);
@@ -1463,18 +1549,14 @@
 
     public void SelectLayout(string preset)
     {
-        var normalized = string.Equals(preset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase)
-            ? WorkbenchLayoutPresets.Codex
-            : WorkbenchLayoutPresets.Classic;
+        var normalized = NormalizeLayoutPreset(preset);
         SelectedLayoutPreset = normalized;
         LayoutState?.ApplyPreset(normalized);
         EffectiveSettings?.Update(s =>
         {
             s.Layout.Preset = normalized;
-            s.Layout.SidebarMode = string.Equals(normalized, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase)
-                ? SidebarLayoutModes.CodexTree
-                : SidebarLayoutModes.Classic;
-            s.Layout.ShowActivityBar = !string.Equals(normalized, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+            s.Layout.SidebarMode = SidebarModeFor(normalized);
+            s.Layout.ShowActivityBar = string.Equals(normalized, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal);
             s.Onboarding.LayoutPreset = normalized;
         });
     }
@@ -1846,8 +1928,8 @@
                 s.Onboarding.Surface = SelectedSurface;
                 s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
                 s.Layout.Preset = SelectedLayoutPreset;
-                s.Layout.SidebarMode = IsCodexLayoutSelected ? SidebarLayoutModes.CodexTree : SidebarLayoutModes.Classic;
-                s.Layout.ShowActivityBar = !IsCodexLayoutSelected;
+                s.Layout.SidebarMode = SidebarModeFor(NormalizeLayoutPreset(SelectedLayoutPreset));
+                s.Layout.ShowActivityBar = IsClassicLayoutSelected;
                 if (MakeDefaultAgent && !string.IsNullOrWhiteSpace(SelectedAgentId))
                 {
                     s.Agents.DefaultAgentId = SelectedAgentId;
@@ -1912,12 +1994,12 @@
 
         if (string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
         {
-            SelectLayout(WorkbenchLayoutPresets.Classic);
+            MoveLayoutSelection(-1);
             e.PreventDefault();
         }
         else if (string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
         {
-            SelectLayout(WorkbenchLayoutPresets.Codex);
+            MoveLayoutSelection(1);
             e.PreventDefault();
         }
     }
