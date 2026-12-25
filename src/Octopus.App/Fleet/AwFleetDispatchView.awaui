@@ -5,23 +5,32 @@
 @using Octopus.Core.Agents
 <AwFleetPanelHead State="@State" Title="@Title" Subtitle="@(Session is null ? null : FleetText.F(K.FleetDispatchFromSession, Session.Title))" Revision="@Revision" />
 <div class="fl-panel-body" data-slot="fleet-dispatch">
-    <text class="fl-heading">@FleetText.T(K.FleetFactDevice)</text>
-    <div class="fl-list">
-        @foreach (var fit in Fits)
-        {
-            <div role="button" tabindex="0" @key="@fit.Key" class="@Cx("fl-choice", ("on", fit.Key == Target), ("off", !fit.CanTake))" aria-disabled="@(fit.CanTake ? "false" : "true")" data-slot="fleet-target" data-device="@fit.Key" aria-pressed="@(fit.Key == Target ? "true" : "false")" @onclick="@(() => Pick(fit))">
-                <text class="fl-ellipsis fl-grow">@State!.NameOf(fit.Key)</text>
-                <text class="@Cx("fl-dim", ("fl-recommended", fit.IsRecommended))">@Hint(fit)</text>
-            </div>
-        }
-        @if (Fits.Count == 0)
-        {
-            <text class="fl-note">@FleetText.T(K.FleetNoMachines)</text>
-        }
-    </div>
+    @if (Panel!.ShowsDevices || Device is null)
+    {
+        <text class="fl-heading">@FleetText.T(K.FleetFactDevice)</text>
+        <div class="fl-list">
+            @foreach (var fit in Fits)
+            {
+                <div role="button" tabindex="0" @key="@fit.Key" class="@Cx("fl-choice", ("on", fit.Key == Target), ("off", !fit.CanTake))" aria-disabled="@(fit.CanTake ? "false" : "true")" data-slot="fleet-target" data-device="@fit.Key" aria-pressed="@(fit.Key == Target ? "true" : "false")" @onclick="@(() => Pick(fit))">
+                    <text class="fl-ellipsis fl-grow">@State!.NameOf(fit.Key)</text>
+                    <text class="@Cx("fl-dim", ("fl-recommended", fit.IsRecommended))">@Hint(fit)</text>
+                </div>
+            }
+            @if (Fits.Count == 0)
+            {
+                <text class="fl-note">@FleetText.T(K.FleetNoMachines)</text>
+            }
+        </div>
+    }
     @if (Device is { } device)
     {
-        <text class="fl-heading">@FleetText.T(K.FleetDispatchWhat)</text>
+        <div class="fl-row">
+            <text class="fl-heading fl-grow">@FleetText.T(K.FleetDispatchWhat)</text>
+            @if (!Panel.ShowsDevices)
+            {
+                <div role="button" tabindex="0" class="fl-link" data-action="fleet-other-machine" @onclick="@(() => State!.Show(Panel! with { ShowsDevices = true }))">@FleetText.T(K.FleetDispatchOtherMachine)</div>
+            }
+        </div>
         <textarea class="fl-textarea" data-slot="fleet-dispatch-text" value="@_text" placeholder="@FleetText.T(Session is null ? K.FleetDispatchPlaceholder : K.FleetDispatchSessionPlaceholder)" aria-label="@FleetText.T(K.FleetDispatchWhat)" @oninput="@(e => { _text = e.Value ?? ""; Invalidate(); })" />
         <div class="fl-form">
             @if (Session is null)
@@ -31,6 +40,14 @@
             }
             <text class="fl-dim">@FleetText.T(K.FleetAgent)</text>
             <AwA.Arc.Select Value="@(Agent ?? "")" ValueChanged="@(v => { _agentId = v; Invalidate(); })" Options="@(device.Agents.Select(a => new SelectOption(a.Id, a.Name)).ToList())" Size="ControlSize.Small" />
+            @if (IsAtHome)
+            {
+                <text class="fl-dim">@FleetText.T(K.FleetWorkIn)</text>
+                <div class="fl-seg" role="group" aria-label="@FleetText.T(K.FleetWorkIn)">
+                    <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", !_inPlace))" data-action="fleet-work-in-branch" aria-pressed="@(_inPlace ? "false" : "true")" @onclick="@(() => WorkIn(folder: false))">@FleetText.T(K.FleetWorkInBranch)</div>
+                    <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", _inPlace))" data-action="fleet-work-in-folder" aria-pressed="@(_inPlace ? "true" : "false")" @onclick="@(() => WorkIn(folder: true))">@FleetText.T(K.FleetWorkInFolder)</div>
+                </div>
+            }
             <text class="fl-dim">@FleetText.T(K.FleetPermission)</text>
             @if (Zone == FleetZone.Lab)
             {
@@ -51,7 +68,7 @@
         <div class="fl-row fl-actions">
             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isSending" Disabled="@(!CanSend)" data-action="fleet-dispatch-send" OnClick="@(e => _ = SendAsync(device))">@(Zone == FleetZone.Production ? FleetText.F(K.FleetDispatchConfirmTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
         </div>
-        <text class="fl-note">@FleetText.T(Session is null ? K.FleetDispatchNote : K.FleetDispatchSessionNote)</text>
+        <text class="fl-note" data-slot="fleet-dispatch-note">@FleetText.T(Note)</text>
     }
 </div>
 
@@ -60,6 +77,7 @@
     private string? _agentId;
     private string? _projectId;
     private string _permission = PermissionModes.Default;
+    private bool _inPlace;
     private bool _isSending;
 
     public FleetWorkbenchState? State { get; set; }
@@ -70,11 +88,21 @@
 
     private FleetSession? Session => State!.Snapshot.Sessions.FirstOrDefault(s => s.Id == Panel!.SessionId);
 
-    private string? Project => _projectId ?? Panel!.ProjectId ?? State!.Device(DeviceKeys.Local)?.Projects.FirstOrDefault()?.Id;
+    // A project that exists on one machine only cannot go along to another one.
+    private string? Project => ProjectIn(State!.ProjectsFor(Target));
 
-    private IReadOnlyList<FleetFit> Fits => State!.Fits(Session is { AgentId: { } own } && _agentId is null ? null : _agentId, Session is not null, Session?.ProjectId ?? Project);
+    private IReadOnlyList<FleetFit> Fits => FitsFor(_agentId ?? Panel!.AgentId);
 
     private string? Target => Panel!.DeviceKey ?? Fits.FirstOrDefault(static f => f.IsRecommended)?.Key;
+
+    /// <summary>The project is already on the machine, so the task can also run in its folder.</summary>
+    private bool IsAtHome => Session is null && Device is { } device && device.Projects.Any(p => p.Id == Project);
+
+    private K Note => Session is not null ? K.FleetDispatchSessionNote
+        : !IsAtHome ? K.FleetDispatchNote
+        : _inPlace ? K.FleetWorkInFolderNote
+        : Target == DeviceKeys.Local ? K.FleetDispatchHereNote
+        : K.FleetDispatchNote;
 
     private FleetDevice? Device => State!.Device(Target);
 
@@ -82,20 +110,32 @@
 
     /// <summary>The session's own agent when the machine has it, because that is what the user already works with.</summary>
     private string? Agent => Device is not { } device ? null
-        : device.Agents.Any(a => a.Id == _agentId) ? _agentId
+        : device.Agents.Any(a => a.Id == (_agentId ?? Panel!.AgentId)) ? _agentId ?? Panel!.AgentId
         : device.Agents.Any(a => a.Id == Session?.AgentId) ? Session!.AgentId
         : State!.DefaultAgentOf(device);
 
-    private List<SelectOption> Projects => [.. (State!.Device(DeviceKeys.Local)?.Projects ?? []).Select(static p => new SelectOption(p.Id, p.Name))];
+    private List<SelectOption> Projects => [.. State!.ProjectsFor(Target).Select(static p => new SelectOption(p.Id, p.Name))];
 
     private string Title => Device is { } device ? FleetText.F(K.FleetDispatchTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchTitle);
 
     private bool CanSend => !_isSending && !string.IsNullOrWhiteSpace(_text) && Agent is not null && (Session ?? (object?)Project) is not null
-        && State!.Fits(Agent, Session is not null).Any(f => f.Key == Target && f.CanTake);
+        && FitsFor(Agent).Any(f => f.Key == Target && f.CanTake);
 
     private static string Hint(FleetFit fit) => !fit.CanTake ? FleetWorkbenchState.ReasonText(fit.Reason)
         : fit.IsRecommended ? FleetText.T(K.FleetRecommended)
         : "";
+
+    private IReadOnlyList<FleetFit> FitsFor(string? agentId) =>
+        State!.Fits(agentId, Session is not null, Session?.ProjectId ?? ProjectIn(State.ProjectsFor(Panel!.DeviceKey)));
+
+    private string? ProjectIn(IReadOnlyList<FleetProject> projects) =>
+        new[] { _projectId, Panel!.ProjectId }.FirstOrDefault(id => projects.Any(p => p.Id == id)) ?? projects.FirstOrDefault()?.Id;
+
+    private void WorkIn(bool folder)
+    {
+        _inPlace = folder;
+        Invalidate();
+    }
 
     private void Pick(FleetFit fit)
     {
@@ -106,7 +146,7 @@
     {
         var state = State!;
         var dispatch = new FleetDispatch(
-            device.Key, Session?.ProjectId ?? Project!, Agent!, Zone == FleetZone.Lab ? PermissionModes.Full : _permission, _text.Trim(), Session?.Id);
+            device.Key, Session?.ProjectId ?? Project!, Agent!, Zone == FleetZone.Lab ? PermissionModes.Full : _permission, _text.Trim(), Session?.Id, _inPlace && IsAtHome);
         _isSending = true;
         Invalidate();
         var isSent = false;

@@ -14,13 +14,19 @@ public enum FleetTaskState
     ToMerge,
     Fetching,
     Running,
+
+    /// <summary>Only its worktree is left, which can be removed.</summary>
     Done,
+
+    /// <summary>Done without a worktree of its own: the page only stops showing it.</summary>
+    Finished,
 }
 
 /// <param name="DeviceKey">The machine it runs on.</param>
 /// <param name="FromKey">The machine it was sent from; the same as <paramref name="DeviceKey"/> when it never moved.</param>
 /// <param name="Since">When the present turn began; null while nothing runs, or when that is not known.</param>
-/// <param name="WorkspaceId">Set when it has a worktree on another machine that this project knows.</param>
+/// <param name="WorkspaceId">Set when it has a worktree of its own that can be removed from here.</param>
+/// <param name="IsSent">Started from the workbench, in a project of the machine it runs on.</param>
 public sealed record FleetTask(
     string Id,
     string Title,
@@ -33,14 +39,15 @@ public sealed record FleetTask(
     string? WorkspaceId = null,
     string? Branch = null,
     string? FetchedBranch = null,
-    DateTimeOffset? Since = null)
+    DateTimeOffset? Since = null,
+    bool IsSent = false)
 {
     /// <summary>Fetched work waits on this computer, because that is where it is merged.</summary>
     public string HomeKey => State == FleetTaskState.ToMerge ? DeviceKeys.Local : DeviceKey;
 
     public bool NeedsUser => State <= FleetTaskState.ToMerge;
 
-    public bool IsBetweenMachines => FromKey != DeviceKey && State is not (FleetTaskState.ToMerge or FleetTaskState.Done);
+    public bool IsBetweenMachines => FromKey != DeviceKey && State is not (FleetTaskState.ToMerge or FleetTaskState.Done or FleetTaskState.Finished);
 }
 
 /// <summary>A session at rest on this computer; it can be dragged onto a machine.</summary>
@@ -100,8 +107,10 @@ public sealed record FleetSnapshot(IReadOnlyList<FleetDevice> Devices, IReadOnly
 /// <param name="AllowOption">Null when it can only be answered in the session itself.</param>
 public sealed record FleetApproval(string Id, string Title, string Detail, string? Warning, string? AllowOption, string? RejectOption);
 
+/// <param name="ProjectId">A project of this computer, or one of the machine itself.</param>
 /// <param name="SessionId">The session the work is handed over from; null for a new task.</param>
-public sealed record FleetDispatch(string DeviceKey, string ProjectId, string AgentId, string Permission, string Text, string? SessionId);
+/// <param name="InPlace">Works in the folder of the project instead of a new worktree. Only where the project already is.</param>
+public sealed record FleetDispatch(string DeviceKey, string ProjectId, string AgentId, string Permission, string Text, string? SessionId, bool InPlace = false);
 
 /// <summary>What a command on an SSH host gave back.</summary>
 /// <param name="ExitCode">Null when it did not run to its end.</param>
@@ -116,8 +125,8 @@ public sealed record FleetCommandRun(string DeviceKey, string Command, DateTimeO
 /// <param name="Command">The usual way to install it there; null when there is only a download page. This computer finds out when it is asked to plan.</param>
 public sealed record FleetInstallable(string Id, string Name, string? Command);
 
-/// <summary>The state of a worktree on another machine, as it was last asked for.</summary>
-/// <param name="HasNewWork">Commits or changes that are not on this computer yet.</param>
+/// <summary>The state of a worktree, as it was last asked for.</summary>
+/// <param name="HasNewWork">Commits or changes that are not on this computer yet or, for a worktree of this computer, not merged.</param>
 public sealed record FleetWorktreeFacts(bool HasNewWork);
 
 /// <summary>Turns the project list into the work shown on the machines.</summary>
@@ -129,7 +138,8 @@ public static class FleetTasks
         Func<ProjectWorkspace, FleetWorktreeFacts?> factsOf,
         Func<string, bool> isFetching,
         string? localDeviceId,
-        Func<ProjectItem, string, bool, DateTimeOffset?>? sinceOf = null)
+        Func<ProjectItem, string, bool, DateTimeOffset?>? sinceOf = null,
+        Func<string, bool>? isSent = null)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(activityOf);
@@ -150,12 +160,14 @@ public static class FleetTasks
                     : DeviceKeys.Local;
                 var from = OriginOf(project, item, device, localDeviceId);
                 var activity = activityOf(item.Id);
+                var sent = workspace?.Device is null && isSent?.Invoke(item.Id) == true;
                 var since = sinceOf?.Invoke(item, device, activity is ItemActivity.Working or ItemActivity.Waiting);
                 var state = activity switch
                 {
                     ItemActivity.Waiting => FleetTaskState.NeedsApproval,
                     ItemActivity.Working => FleetTaskState.Running,
                     ItemActivity.Error => FleetTaskState.Failed,
+                    _ when sent => SentAtRest(item, device == DeviceKeys.Local && workspace is not null, workspace is null ? null : factsOf(workspace)),
                     _ => workspace?.Device is null ? null : AtRest(item, workspace, factsOf(workspace), isFetching(workspace.Id)),
                 };
                 if (state is null || (state is not (FleetTaskState.NeedsApproval or FleetTaskState.Running) && workspace?.Device is not null && !worktrees.Add(workspace.Id)))
@@ -170,7 +182,8 @@ public static class FleetTasks
 
                 tasks.Add(new FleetTask(
                     item.Id, item.DisplayTitle, item.AgentId, device, from, project.Id, project.Name, state.Value,
-                    workspace?.Device is null ? null : workspace.Id, workspace?.DisplayName, workspace?.FetchedLocalBranch, since));
+                    workspace is not null && (workspace.Device is not null || (sent && device == DeviceKeys.Local)) ? workspace.Id : null,
+                    workspace?.DisplayName, workspace?.FetchedLocalBranch, since, sent));
             }
         }
 
@@ -213,4 +226,11 @@ public static class FleetTasks
         : facts?.HasNewWork == true || workspace.SyncState == WorkspaceSyncState.Unfetched ? FleetTaskState.ToFetch
         : workspace.SyncState == WorkspaceSyncState.Fetched ? FleetTaskState.ToMerge
         : FleetTaskState.Done;
+
+    // Until git was asked, work in a worktree counts as unmerged: calling it done would offer to delete it.
+    private static FleetTaskState SentAtRest(ProjectItem item, bool hasWorktreeHere, FleetWorktreeFacts? facts) =>
+        item.LastOutcome == SessionOutcome.Error ? FleetTaskState.Failed
+        : !hasWorktreeHere ? FleetTaskState.Finished
+        : facts?.HasNewWork == false ? FleetTaskState.Done
+        : FleetTaskState.ToMerge;
 }

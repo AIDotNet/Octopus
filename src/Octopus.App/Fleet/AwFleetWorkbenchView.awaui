@@ -84,6 +84,22 @@
                 @if (state.IsRoom)
                 {
                     <AwFleetAmbientView Pulse="@state.Pulse" Ambience="@_ambience" />
+                    @if (!state.IsLocked && state.Drag is null)
+                    {
+                        @foreach (var (columns, rows) in RoomSides)
+                        {
+                            <div @key="@($"side {columns}{rows}")" class="fl-side" style="@SideStyle(columns)" data-slot="fleet-room-side" data-side="@(columns > 0 ? "right" : "left")">
+                                @if (state.RoomAfter(columns, rows) is not null)
+                                {
+                                    <div role="button" tabindex="0" class="fl-side-btn" data-action="fleet-room-grow" title="@FleetText.T(K.FleetRoomGrow)" aria-label="@FleetText.T(K.FleetRoomGrow)" @onpointerdown="@KeepClick" @onclick="@(() => state.ResizeRoom(columns, rows))"><Icon Document="@ArcIcons.Plus" Size="14px" /></div>
+                                }
+                                @if (state.RoomAfter(-columns, -rows) is not null)
+                                {
+                                    <div role="button" tabindex="0" class="fl-side-btn" data-action="fleet-room-shrink" title="@FleetText.T(K.FleetRoomShrink)" aria-label="@FleetText.T(K.FleetRoomShrink)" @onpointerdown="@KeepClick" @onclick="@(() => state.ResizeRoom(-columns, -rows))"><Icon Document="@ArcIcons.Minus" Size="14px" /></div>
+                                }
+                            </div>
+                        }
+                    }
                     var plates = Plates();
                     @foreach (var device in state.Snapshot.Devices.Where(d => plates.ContainsKey(d.Key)))
                     {
@@ -104,6 +120,10 @@
                                 {
                                     <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
                                     <div role="button" tabindex="0" class="fl-plus" title="@FleetText.T(K.FleetNewTaskTip)" aria-label="@FleetText.T(K.FleetNewTask)" data-action="fleet-new-task" @onpointerdown="@(e => BeginWork(e, null))"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
+                                }
+                                else if (CanTakeTask(device))
+                                {
+                                    <div role="button" tabindex="0" class="fl-plus" title="@FleetText.T(K.FleetDispatchHere)" aria-label="@FleetText.T(K.FleetDispatchHere)" data-action="fleet-new-task" @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDispatch(device.Key))"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
                                 }
                             </div>
                             @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
@@ -192,6 +212,16 @@
                                         <text class="fl-dim">@FleetText.T(K.FleetNewTaskHint)</text>
                                     </div>
                                 }
+                                @foreach (var project in FleetWorkbenchState.CardProjects(device))
+                                {
+                                    <div @key="@($"project {project.Id}")" class="fl-project" data-slot="fleet-card-project" data-project="@project.Id" role="button" tabindex="0"
+                                         title="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)" aria-label="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)"
+                                         @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDispatch(device.Key, projectId: project.LocalProjectId ?? project.Id))">
+                                        <Icon Document="@ArcIcons.Folder" Size="13px" />
+                                        <text class="fl-ellipsis fl-grow">@project.Name</text>
+                                        <div class="fl-plus"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
+                                    </div>
+                                }
                             </div>
                         </div>
                     }
@@ -235,7 +265,7 @@
                             <AwFleetTaskListView State="@state" Revision="@_revision" />
                             break;
                         case FleetDispatchPanel dispatch:
-                            <AwFleetDispatchView @key="@($"{dispatch.SessionId}|{dispatch.ProjectId}")" State="@state" Panel="@dispatch" Revision="@_revision" />
+                            <AwFleetDispatchView @key="@($"{dispatch.SessionId}|{dispatch.ProjectId}|{dispatch.AgentId}")" State="@state" Panel="@dispatch" Revision="@_revision" />
                             break;
                         case FleetLibraryPanel library:
                             <AwFleetLibraryView State="@state" Panel="@library" Revision="@_revision" />
@@ -250,6 +280,10 @@
                 <AwFleetZoomLabel Camera="@_camera" />
                 <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-zoom-in" aria-label="@FleetText.T(K.FleetZoomIn)" @onclick="@(() => ZoomBy(1.2))"><Icon Document="@ArcIcons.Plus" Size="12px" /></div>
                 <div role="button" tabindex="0" class="fl-bar-btn" data-action="fleet-zoom-fit" @onclick="@Fit">@FleetText.T(K.FleetZoomFit)</div>
+                @if (state.HiddenCount > 0)
+                {
+                    <div role="button" tabindex="0" class="fl-bar-btn fl-warning" data-action="fleet-hidden" title="@FleetText.T(K.FleetRoomFullTip)" @onclick="@(() => SetScene(FleetSettings.CanvasScene))">@FleetText.F(K.FleetRoomFull, state.HiddenCount)</div>
+                }
             </div>
 
             @if (state.Notice is { } notice)
@@ -271,6 +305,9 @@
     private const float TapDistance = 4;
     private const double FlightSeconds = .24;
     private static readonly FleetTaskState[] Needs = [FleetTaskState.NeedsApproval, FleetTaskState.Failed, FleetTaskState.ToFetch, FleetTaskState.ToMerge];
+
+    // The room grows at its two outer sides; the other two are walls.
+    private static readonly (int Columns, int Rows)[] RoomSides = [(1, 0), (0, 1)];
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(6);
 
@@ -811,15 +848,17 @@
 
     private bool IsAdvised(FleetDevice device) => !IsDrop(device) && (FitOf(device.Key) is { IsRecommended: true } || TaskFitOf(device.Key) is { CanDrop: true });
 
-    private bool IsRefused(FleetDevice device) => State!.Drag is { IsWork: true } drag && ((!device.IsLocal && FitOf(device.Key) is { CanTake: false }) || (drag.OverKey == device.Key && TaskFitOf(device.Key) is { CanDrop: false }));
+    private bool IsRefused(FleetDevice device) => State!.Drag is { IsWork: true } drag && (FitOf(device.Key) is { CanTake: false } || (drag.OverKey == device.Key && TaskFitOf(device.Key) is { CanDrop: false }));
 
-    private string? FitHint(FleetDevice device) => TaskFitOf(device.Key) is { } fits ? fits.Problem ?? FleetText.T(K.FleetDropFetch) : device.IsLocal ? null : FitOf(device.Key) switch
+    private string? FitHint(FleetDevice device) => TaskFitOf(device.Key) is { } fits ? fits.Problem ?? FleetText.T(K.FleetDropFetch) : FitOf(device.Key) switch
     {
         null => null,
         { CanTake: false } fit => FleetWorkbenchState.ReasonText(fit.Reason),
         { IsRecommended: true } => FleetText.T(K.FleetRecommended),
         _ => FleetText.T(K.FleetCanTake),
     };
+
+    private static bool CanTakeTask(FleetDevice device) => device is { HostId: not null, IsOnline: true, Agents.Count: > 0 };
 
     private string? DragHint(FleetDrag drag) => drag.OverKey is { } key && State!.Device(key) is { } device && FitHint(device) is not null
         ? $"{State.NameOf(key)}: {FitHint(device)}"
@@ -836,6 +875,14 @@
         var box = State!.BoxOf(device.Key);
         if (State.Drag is { DeviceKey: { } key } drag && key == device.Key) box = box with { X = drag.At.X - (box.Width / 2), Y = drag.At.Y };
         return FormattableString.Invariant($"left: {box.X:0.##}px; top: {box.Y:0.##}px; width: {box.Width:0.##}px; height: {box.Height:0.##}px;");
+    }
+
+    private string SideStyle(int columns)
+    {
+        var (wide, deep) = State!.Room.Size;
+        const double away = .75;
+        var at = columns > 0 ? FleetGrid.Project(wide + away, deep / 2.0) : FleetGrid.Project(wide / 2.0, deep + away);
+        return FormattableString.Invariant($"left: {at.X:0.##}px; top: {at.Y:0.##}px;");
     }
 
     // Every plate is centered above its machine, then moved aside where two would cover each other.
@@ -859,7 +906,7 @@
 
         // The sizes come from the style sheet. Close is enough: they only decide which plates are in each other's way.
         var tasks = State.TasksOn(device.Key).Count;
-        var name = 32 + TextWidth(State.NameOf(device.Key)) + (device.IsLocal ? 30 + TextWidth(FleetText.T(K.FleetThisComputer)) : 0);
+        var name = 32 + TextWidth(State.NameOf(device.Key)) + (device.IsLocal ? 30 + TextWidth(FleetText.T(K.FleetThisComputer)) : CanTakeTask(device) ? 24 : 0);
         var chips = tasks == 0 ? 0 : 12 + (Math.Min(tasks, 4) * 50) + (tasks > 4 ? 22 : 0);
         double wide = Math.Min(220, Math.Max(name, chips)), high = tasks == 0 ? 32 : 59;
         return new FleetRect(x - (wide / 2), y - 8 - high, wide, high);

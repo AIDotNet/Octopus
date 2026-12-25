@@ -14112,6 +14112,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        _ = await ConfirmAndRemoveWorkspaceAsync(project, ws).ConfigureAwait(false);
+    }
+
+    /// <summary>For a worktree of this computer. False when the user cancelled or git kept it.</summary>
+    private async Task<bool> ConfirmAndRemoveWorkspaceAsync(Project project, ProjectWorkspace ws)
+    {
         var dirtyCount = 0;
         if (!string.IsNullOrWhiteSpace(ws.Path) && Directory.Exists(ws.Path))
         {
@@ -14141,7 +14147,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             isDanger: true).ConfigureAwait(false);
         if (!confirmed || _disposed)
         {
-            return;
+            return false;
         }
 
         var removedOnDisk = string.IsNullOrWhiteSpace(ws.Path) || !Directory.Exists(ws.Path);
@@ -14153,7 +14159,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (!removedOnDisk)
             {
                 ReportConvergenceStatus(project.Path, rm.Error ?? $"Failed to remove worktree '{branchLabel}'.");
-                return;
+                return false;
             }
         }
 
@@ -14166,6 +14172,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             RefreshQuickJumpSources();
             NotifyStateChanged();
         });
+        return true;
     }
 
     private void OnSidebarSessionRenameRequested(object? sender, AwSessionRowItem session) =>

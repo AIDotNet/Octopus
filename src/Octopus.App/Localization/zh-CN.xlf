@@ -3541,7 +3541,7 @@
     <unit id="FleetThisComputer"><segment><source>This computer</source><target state="translated">本机</target></segment></unit>
     <unit id="FleetMoreTasks"><segment><source>{0} more</source><target state="translated">还有 {0} 个</target></segment></unit>
     <unit id="FleetNewTask"><segment><source>New task</source><target state="translated">新任务</target></segment></unit>
-    <unit id="FleetNewTaskHint"><segment><source>Drag onto a machine</source><target state="translated">拖到机器上</target></segment></unit>
+    <unit id="FleetNewTaskHint"><segment><source>Click, or drag onto a machine</source><target state="translated">点击或拖到机器上</target></segment></unit>
     <unit id="FleetNewTaskTip"><segment><source>Drag onto a machine, or click to choose one</source><target state="translated">拖到机器上，或点一下选择机器</target></segment></unit>
     <unit id="FleetDragSessionTip"><segment><source>Drag onto a machine to hand over work</source><target state="translated">拖到机器上，把工作交给它</target></segment></unit>
     <unit id="FleetRecommended"><segment><source>Recommended</source><target state="translated">推荐</target></segment></unit>
@@ -3645,8 +3645,7 @@
     <unit id="FleetMakeDefaultAgent"><segment><source>Make default</source><target state="translated">设为默认</target></segment></unit>
     <unit id="FleetDefaultAgentNote"><segment><source>The default agent is preselected for new tasks on this machine.</source><target state="translated">派新任务到这台时，预选默认的智能体。</target></segment></unit>
     <unit id="FleetQuotaLeft"><segment><source>{0}% quota left</source><target state="translated">额度剩 {0}%</target></segment></unit>
-    <unit id="FleetStart"><segment><source>Start</source><target state="translated">启动</target></segment></unit>
-    <unit id="FleetStartWith"><segment><source>Start {0}</source><target state="translated">用 {0} 启动</target></segment></unit>
+    <unit id="FleetStartWith"><segment><source>Send a task to {0}</source><target state="translated">让 {0} 来做</target></segment></unit>
     <unit id="FleetNoProjects"><segment><source>No projects are open on this machine.</source><target state="translated">这台机器上没有打开的项目。</target></segment></unit>
     <unit id="FleetProjectCounts"><segment><source>{0} worktrees · {1} sessions</source><target state="translated">{0} 个工作区 · {1} 个会话</target></segment></unit>
     <unit id="FleetOpenProject"><segment><source>Open project</source><target state="translated">打开项目</target></segment></unit>
@@ -3734,6 +3733,32 @@
     <unit id="FleetRemovePairedBody"><segment><source>This computer forgets the pairing. Files and sessions on that device stay. Pair it again to use it from here.</source><target state="translated">这台电脑会忘记与它的配对，那台设备上的文件和会话不受影响。以后要用，需要重新配对。</target></segment></unit>
     <unit id="FleetRemoveSshBody"><segment><source>The entry “{0}” is deleted from ~/.ssh/config, so other programs lose it too. Nothing on the host changes.</source><target state="translated">会从 ~/.ssh/config 中删除“{0}”这一条，其他程序也将无法再用这个名称连接。主机上的内容不受影响。</target></segment></unit>
     <unit id="FleetRemoveProjects"><segment><source>Projects here that use this device: {0}. They can no longer be opened.</source><target state="translated">这里有 {0} 个项目使用这台设备，移除后将无法打开。</target></segment></unit>
+    <unit id="FleetRoomGrow"><segment><source>Extend the room on this side</source><target state="translated">在这一侧扩建房间</target></segment></unit>
+    <unit id="FleetRoomShrink"><segment><source>Take the empty part on this side back</source><target state="translated">收回这一侧空着的部分</target></segment></unit>
+    <unit id="FleetRoomFull"><segment><source>{0} machines do not fit in the room</source><target state="translated">{0} 台设备在房间里放不下</target></segment></unit>
+    <unit id="FleetRoomFullTip"><segment><source>The room is as large as it can get. The canvas shows every machine.</source><target state="translated">房间已经最大。画布会显示所有设备。</target></segment></unit>
+    <unit id="FleetNewProjectTaskTip"><segment><source>Send a task for {0}</source><target state="translated">给 {0} 派任务</target></segment></unit>
+    <unit id="FleetDispatchOtherMachine"><segment><source>Other machine</source><target state="translated">换一台</target></segment></unit>
+    <unit id="FleetWorkIn"><segment><source>Work in</source><target state="translated">位置</target></segment></unit>
+    <unit id="FleetWorkInBranch"><segment><source>New branch</source><target state="translated">新分支</target></segment></unit>
+    <unit id="FleetWorkInFolder"><segment><source>Project folder</source><target state="translated">项目目录</target></segment></unit>
+    <unit id="FleetWorkInFolderNote"><segment><source>It changes the files of the project folder directly, next to your own changes.</source><target state="translated">直接改动项目目录里的文件，会和你自己的改动混在一起。</target></segment></unit>
+    <unit id="FleetDispatchHereNote"><segment><source>It works on a new branch of the last commit. Your files stay as they are until you merge.</source><target state="translated">从最近一次提交新建分支来做，合并之前不会动你的文件。</target></segment></unit>
+    <unit id="FleetDispatchNoGit"><segment><source>{0} is not a git repository with a commit, so there can be no new branch. Choose the project folder instead.</source><target state="translated">{0} 不是有提交记录的 Git 仓库，无法新建分支。请改选“项目目录”。</target></segment></unit>
+    <unit id="FleetDispatchOldHost"><segment><source>Octopus on that machine is too old to make a branch. Update it, or choose the project folder.</source><target state="translated">那台机器上的 Octopus 版本太旧，无法新建分支。请先更新，或改选“项目目录”。</target></segment></unit>
+    <unit id="FleetDispatchNotStarted"><segment><source>The agent could not be started.</source><target state="translated">智能体未能启动。</target></segment></unit>
+    <unit id="FleetStateFinished"><segment><source>Finished</source><target state="translated">已完成</target></segment></unit>
+    <unit id="FleetActionDismiss"><segment><source>Dismiss</source><target state="translated">收起</target></segment></unit>
+    <unit id="FleetExplainFinished"><segment><source>The agent is done. Dismissing only takes the task off this page; the session stays.</source><target state="translated">智能体已经做完。收起只是不再显示在这里，会话仍会保留。</target></segment></unit>
+    <unit id="FleetExplainDoneHere"><segment><source>Nothing is left to merge. The worktree can be removed.</source><target state="translated">没有要合并的内容，可以删除工作区。</target></segment></unit>
+    <unit id="FleetMergeUncommitted"><segment><source>{0} changed files are not committed yet. They are committed to the branch first.</source><target state="translated">还有 {0} 个改动的文件没有提交，会先提交到该分支。</target></segment></unit>
+    <unit id="FleetMergeNothing"><segment><source>The branch has no new commits.</source><target state="translated">该分支没有新的提交。</target></segment></unit>
+    <unit id="FleetOutput"><segment><source>Latest answer</source><target state="translated">最近的输出</target></segment></unit>
+    <unit id="FleetOutputNone"><segment><source>No answer yet.</source><target state="translated">还没有输出。</target></segment></unit>
+    <unit id="FleetFollowUp"><segment><source>Follow-up</source><target state="translated">追加指令</target></segment></unit>
+    <unit id="FleetFollowUpPlaceholder"><segment><source>Tell the agent what to do next</source><target state="translated">告诉智能体接下来做什么</target></segment></unit>
+    <unit id="FleetFollowUpSent"><segment><source>Sent</source><target state="translated">已发送</target></segment></unit>
+    <unit id="FleetFollowUpFailed"><segment><source>The session did not take the message. Open it to see why.</source><target state="translated">会话没有接收这条消息，请打开会话查看原因。</target></segment></unit>
     <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
     <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source><target state="translated">过滤提问…</target></segment></unit>
     <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source><target state="translated">没有匹配的提问</target></segment></unit>

@@ -426,6 +426,32 @@
     cursor: grab;
 }
 
+.octo-fleet .fl-project {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding: 0 7px 0 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+    text-align: left;
+    cursor: pointer;
+}
+
+.octo-fleet .fl-project:hover {
+    border-color: var(--fl-run);
+    color: var(--arc-foreground);
+}
+
+.fl-project .fl-plus {
+    background-color: var(--arc-surface);
+}
+
 .fl-session-project {
     max-width: 84px;
 }
@@ -490,6 +516,37 @@
     height: 18px;
     border: 1px solid var(--arc-border);
     border-radius: 9px;
+}
+
+/* Beside the outer edges of the room, where it can be extended */
+.fl-side {
+    position: absolute;
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    transform: translate(-50%, -50%);
+}
+
+.octo-fleet .fl-side-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    box-sizing: border-box;
+    border: 1px dashed var(--arc-border-strong);
+    border-radius: 14px;
+    background-color: var(--arc-surface-raised);
+    color: var(--arc-text-secondary);
+    opacity: 0.8;
+    cursor: pointer;
+}
+
+.octo-fleet .fl-side-btn:hover,
+.octo-fleet .fl-side-btn:focus-visible {
+    border-color: var(--fl-run);
+    color: var(--fl-run);
+    opacity: 1;
 }
 
 .fl-drag {
@@ -711,6 +768,15 @@
     overflow-wrap: anywhere;
 }
 
+.fl-output {
+    max-height: 200px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    font-size: 12px;
+}
+
 .fl-list {
     display: flex;
     flex-direction: column;
@@ -771,6 +837,11 @@
     height: 56px;
     font-family: var(--arc-font-mono);
     font-size: 12px;
+}
+
+.fl-textarea.fl-follow-up {
+    min-height: 56px;
+    height: 56px;
 }
 
 .fl-elapsed {

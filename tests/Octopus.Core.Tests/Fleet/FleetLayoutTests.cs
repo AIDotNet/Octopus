@@ -145,4 +145,82 @@ public sealed class FleetLayoutTests
         // A machine sent work to itself, or two on one cell: no length, and still a point to draw at.
         Assert.True(float.IsFinite(FleetWire.OnFloor((2, 2), (2, 2)).At(.5).Point.X));
     }
+
+    public static TheoryData<string> Rooms() => [.. FleetAssetCatalog.Builtin.Where(static e => e.Asset is { IsRoom: true }).Select(static e => e.Key)];
+
+    [Theory]
+    [MemberData(nameof(Rooms))]
+    public void Plan_EveryRoomGrowsWithItsZonesAndKeepsWhatWasBlocked(string key)
+    {
+        var room = FleetAssetCatalog.Builtin.Single(e => e.Key == key).Asset!;
+        Assert.Same(room, FleetRoomPlan.Grow(room, FleetRoomSize.Smallest));
+        foreach (var size in new[] { new FleetRoomSize(10, 6), new FleetRoomSize(8, 8), FleetRoomSize.Largest })
+        {
+            var grown = FleetRoomPlan.Grow(room, size);
+            Assert.Same(grown, FleetRoomPlan.Grow(room, size));
+            Assert.Equal(size, grown.Size);
+            Assert.True(CellsOf(grown).Count > CellsOf(room).Count);
+            Assert.Equal(room.Blocked?.Count ?? 0, grown.Blocked?.Count ?? 0);
+            Assert.All(grown.Blocked ?? [], b => Assert.True(size.Contains(b[0], b[1])));
+            foreach (var zone in new[] { FleetZone.Production, FleetZone.Lab })
+            {
+                Assert.True(CellsOf(grown).Count(c => FleetLayout.ZoneAt(grown, c.Column, c.Row) == zone) >= CellsOf(room).Count(c => FleetLayout.ZoneAt(room, c.Column, c.Row) == zone));
+            }
+        }
+
+        static List<(int Column, int Row)> CellsOf(FleetAsset asset) =>
+        [
+            .. from column in Enumerable.Range(0, asset.Size.Columns)
+               from row in Enumerable.Range(0, asset.Size.Rows)
+               where FleetLayout.CanStandOn(asset, column, row)
+               select (column, row),
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(Rooms))]
+    public void Plan_NoMachineIsHiddenWhileTheRoomCanGrow(string key)
+    {
+        var room = FleetAssetCatalog.Builtin.Single(e => e.Key == key).Asset!;
+        foreach (var count in new[] { 3, 24, 40 })
+        {
+            var devices = Enumerable.Range(0, count).Select(static i => Machine("m" + i, (FleetZone)(i % 3))).Prepend(Machine("local")).ToList();
+            var (grown, cells) = FleetRoomPlan.Fit(devices, room, FleetRoomSize.Smallest);
+            Assert.Equal(devices.Count, cells.Count);
+            Assert.Equal(cells.Count, cells.Values.Distinct().Count());
+            Assert.All(cells.Values, c => Assert.True(FleetLayout.CanStandOn(grown, c.Column, c.Row)));
+            if (count == 3) Assert.Same(room, grown);
+        }
+
+        // More than there are cells: as many as possible, and no error.
+        var (full, shown) = FleetRoomPlan.Fit([.. Enumerable.Range(0, 200).Select(static i => Machine("m" + i))], room, FleetRoomSize.Smallest);
+        Assert.InRange(shown.Count, 40, 199);
+        Assert.True(full.Size.Columns * full.Size.Rows > 48);
+    }
+
+    [Fact]
+    public void Plan_KeepsACellInThePartThatWasAdded()
+    {
+        var far = Machine("far", state: new FleetDeviceState { Column = 9, Row = 3 });
+        var (room, cells) = FleetRoomPlan.Fit([Machine("local"), far], Studio, FleetRoomSize.Smallest);
+        Assert.Equal(new FleetRoomSize(10, 6), room.Size);
+        Assert.Equal((9, 3), cells["far"]);
+        // A damaged file asks for a cell no room has.
+        Assert.Equal(FleetRoomSize.Smallest, FleetRoomPlan.Fit([Machine("local"), Machine("x", state: new FleetDeviceState { Column = 900, Row = -4 })], Studio, new FleetRoomSize(-1, 0)).Room.Size);
+        Assert.Equal(FleetRoomSize.Largest, new FleetRoomSize(int.MaxValue, 99).Valid());
+        Assert.Equal(new FleetRoomSize(10, 8), new FleetRoomSize(9, 7).Valid());
+    }
+
+    [Fact]
+    public void Settings_RememberSentTasksUpToALimit()
+    {
+        var settings = new FleetSettings();
+        for (var i = 0; i < 230; i++) settings.AddSentTask("t" + i);
+        settings.AddSentTask("t100");
+        Assert.Equal(200, settings.SentTasks.Count);
+        Assert.Equal("t100", settings.SentTasks[^1]);
+        Assert.Equal(settings.SentTasks.Count, settings.SentTasks.Distinct().Count());
+        Assert.Equal(["a"], FleetSettings.Normalize(new FleetSettings { SentTasks = [null!, "", "a"] }).SentTasks);
+        Assert.Empty(FleetSettings.Normalize(new FleetSettings { SentTasks = null! }).SentTasks);
+    }
 }

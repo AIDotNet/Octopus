@@ -71,11 +71,10 @@
                                 <text class="fl-dim">@session.ProjectName</text>
                             </div>
                         }
-                        @if (device.Projects.Count > 0 && device.IsOnline)
+                        @if (device.IsOnline)
                         {
                             <div class="fl-row">
-                                <div class="fl-grow"><AwA.Arc.Select Value="@ProjectFor(device, agent.Id)" ValueChanged="@(v => { _projects[agent.Id] = v; Invalidate(); })" Options="@(device.Projects.Select(p => new SelectOption(p.Id, p.Name)).ToList())" Size="ControlSize.Small" /></div>
-                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(e => _ = State.Host.StartAgentAsync(ProjectFor(device, agent.Id), agent.Id))">@FleetText.T(K.FleetStart)</AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-agent-task" OnClick="@(_ => State.OpenDispatch(DeviceKey, agentId: agent.Id))">@FleetText.T(K.FleetDispatchTask)</AwA.Arc.Button>
                             </div>
                         }
                     </div>
@@ -103,13 +102,13 @@
                         <div class="fl-row">
                             @foreach (var agent in device.IsOnline ? device.Agents.Take(5) : [])
                             {
-                                <div role="button" tabindex="0" @key="@agent.Id" class="fl-agent-btn" title="@FleetText.F(K.FleetStartWith, agent.Name)" aria-label="@FleetText.F(K.FleetStartWith, agent.Name)" @onclick="@(() => _ = State.Host.StartAgentAsync(project.Id, agent.Id))"><AgentIcon AgentId="@agent.Id" AgentName="@agent.Name" Size="15" /></div>
+                                <div role="button" tabindex="0" @key="@agent.Id" class="fl-agent-btn" title="@FleetText.F(K.FleetStartWith, agent.Name)" aria-label="@FleetText.F(K.FleetStartWith, agent.Name)" data-agent="@agent.Id" @onclick="@(() => State.OpenDispatch(DeviceKey, projectId: project.LocalProjectId ?? project.Id, agentId: agent.Id))"><AgentIcon AgentId="@agent.Id" AgentName="@agent.Name" Size="15" /></div>
                             }
                             <div class="fl-grow"></div>
                             <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(e => _ = State.Host.OpenProjectAsync(project.Id))">@FleetText.T(K.FleetOpenProject)</AwA.Arc.Button>
-                            @if (project.LocalProjectId is { } local)
+                            @if (!device.IsSsh)
                             {
-                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" OnClick="@(_ => State.OpenDispatch(DeviceKey, projectId: local))">@FleetText.T(K.FleetDispatchTask)</AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" data-action="fleet-project-task" OnClick="@(_ => State.OpenDispatch(DeviceKey, projectId: project.LocalProjectId ?? project.Id))">@FleetText.T(K.FleetDispatchTask)</AwA.Arc.Button>
                             }
                         </div>
                     </div>
@@ -178,7 +177,7 @@
                         {
                             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isConnecting" OnClick="@(e => _ = ReconnectAsync(device))">@FleetText.T(K.FleetReconnect)</AwA.Arc.Button>
                         }
-                        @if (device.HostId is not null)
+                        @if (!device.IsSsh)
                         {
                             <AwA.Arc.Button Variant="@(device.IsOnline ? ButtonVariant.Primary : ButtonVariant.Secondary)" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" data-action="fleet-dispatch" OnClick="@(_ => State.OpenDispatch(DeviceKey))">@FleetText.T(K.FleetDispatchHere)</AwA.Arc.Button>
                         }
@@ -238,7 +237,6 @@
     /// <summary>The published installer of the command line app, which also runs in the background there.</summary>
     private static readonly string InstallOctopus = $"curl -fsSL {Octopus.Updates.UpdateEndpoints.ServiceUrl}/install.sh | sh";
 
-    private readonly Dictionary<string, string> _projects = new(StringComparer.Ordinal);
     private string? _name;
     private string? _sending;
     private bool _isConnecting;
@@ -275,9 +273,6 @@
     ];
 
     private static List<FleetAssetEntry> LooksOf(IEnumerable<FleetAssetEntry> entries) => [.. entries.Where(static e => e.Asset is { IsRoom: false })];
-
-    private string ProjectFor(FleetDevice device, string agentId) =>
-        _projects.TryGetValue(agentId, out var id) && device.Projects.Any(p => p.Id == id) ? id : device.Projects[0].Id;
 
     private List<FleetProject> Missing(FleetDevice device) => device is { HostId: not null, IsOnline: true }
         ? [.. (State!.Device(DeviceKeys.Local)?.Projects ?? []).Where(p => !device.Projects.Any(o => o.LocalProjectId == p.Id))]

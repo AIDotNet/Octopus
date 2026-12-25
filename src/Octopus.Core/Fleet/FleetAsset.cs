@@ -66,6 +66,10 @@ public sealed record FleetAsset
     [JsonIgnore]
     public string? Folder { get; init; }
 
+    /// <summary>Room only: a file always describes the smallest room, see <see cref="FleetRoomPlan"/>.</summary>
+    [JsonIgnore]
+    public FleetRoomSize Size { get; init; } = FleetRoomSize.Smallest;
+
     [JsonIgnore]
     public bool IsRoom => Kind == RoomKind;
 

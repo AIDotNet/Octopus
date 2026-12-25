@@ -73,6 +73,12 @@ internal sealed class FakeFleetHost : IFleetHost
 
     public Task CleanWorkAsync(FleetTask task) => Done("clean " + task.Id);
 
+    public string? Output { get; set; } = "All **tests** pass.";
+
+    public Task<string?> ReadOutputAsync(FleetTask task, CancellationToken cancellationToken) => System.Threading.Tasks.Task.FromResult(Output);
+
+    public Task<string?> SendFollowUpAsync(FleetTask task, string text) => Done($"tell {task.Id} {text}");
+
     public Task<IReadOnlyList<FleetApproval>> ReadApprovalsAsync(FleetTask task, CancellationToken cancellationToken) => System.Threading.Tasks.Task.FromResult(Approvals);
 
     public Task<string?> AnswerApprovalAsync(FleetTask task, FleetApproval approval, bool allow) => Done($"{(allow ? "allow" : "reject")} {approval.Id}");
@@ -120,8 +126,6 @@ internal sealed class FakeFleetHost : IFleetHost
     public Task OpenProjectAsync(string projectId) => Done("project " + projectId);
 
     public Task OpenTerminalAsync(string projectId) => Done("terminal " + projectId);
-
-    public Task StartAgentAsync(string projectId, string agentId) => Done($"start {agentId} {projectId}");
 
     public Task<string?> SendProjectAsync(string projectId, FleetDevice device) => Done($"send {projectId} {device.Key}");
 

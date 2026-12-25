@@ -21,7 +21,14 @@ public interface IFleetHost
 
     Task<string?> MergeWorkAsync(FleetTask task);
 
+    /// <summary>Removes the worktree after asking, or only stops showing work that has none.</summary>
     Task CleanWorkAsync(FleetTask task);
+
+    /// <summary>What the agent said last, as Markdown; null when that is not known here.</summary>
+    Task<string?> ReadOutputAsync(FleetTask task, CancellationToken cancellationToken);
+
+    /// <summary>Gives the agent the next message. It waits its turn while the agent still works.</summary>
+    Task<string?> SendFollowUpAsync(FleetTask task, string text);
 
     Task<IReadOnlyList<FleetApproval>> ReadApprovalsAsync(FleetTask task, CancellationToken cancellationToken);
 
@@ -65,8 +72,6 @@ public interface IFleetHost
     Task OpenProjectAsync(string projectId);
 
     Task OpenTerminalAsync(string projectId);
-
-    Task StartAgentAsync(string projectId, string agentId);
 
     /// <summary>Copies the repository of a project of this computer to a machine that lacks it.</summary>
     Task<string?> SendProjectAsync(string projectId, FleetDevice device);

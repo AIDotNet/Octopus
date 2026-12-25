@@ -29,7 +29,8 @@ public sealed record FleetTaskPanel(string TaskId) : FleetPanel;
 public sealed record FleetTaskListPanel : FleetPanel;
 
 /// <param name="DeviceKey">Null while the machine is still to be chosen.</param>
-public sealed record FleetDispatchPanel(string? DeviceKey, string? SessionId, string? ProjectId) : FleetPanel;
+/// <param name="ShowsDevices">Lists the machines. Left out when the user came from one of them.</param>
+public sealed record FleetDispatchPanel(string? DeviceKey, string? SessionId, string? ProjectId, string? AgentId = null, bool ShowsDevices = false) : FleetPanel;
 
 /// <param name="Draft">The file being edited.</param>
 public sealed record FleetLibraryPanel(string Kind, string Pick, string? Draft = null) : FleetPanel;
@@ -69,6 +70,7 @@ public sealed class FleetWorkbenchState : IDisposable
     public const double RowGap = 6;
     public const int MaxTaskRows = 3;
     public const int MaxSessionRows = 3;
+    public const int MaxProjectRows = 2;
     private const int MaxLabelLength = 24;
     private static readonly TimeSpan RefreshEvery = TimeSpan.FromMilliseconds(200);
 
@@ -98,6 +100,7 @@ public sealed class FleetWorkbenchState : IDisposable
         _host.FleetChanged += OnHostChanged;
         Snapshot = host.ReadFleet();
         _waiting = host.WaitingDispatches;
+        Room = assets.Room(RoomKey);
         Relayout();
     }
 
@@ -135,7 +138,11 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public string RoomKey => Settings.Room is { } key && Assets.Find(key, FleetAsset.RoomKind) is not null ? key : FleetAssetCatalog.DefaultRoom;
 
-    public FleetAsset Room => Assets.Room(RoomKey);
+    /// <summary>The room as it is shown: as large as the user made it, or larger when the machines need that.</summary>
+    public FleetAsset Room { get; private set; }
+
+    /// <summary>Machines that find no place even in the largest room. The canvas shows them.</summary>
+    public int HiddenCount => IsRoom ? Snapshot.Devices.Count - Cells.Count : 0;
 
     public IReadOnlyDictionary<string, string>? RoomColors => Settings.RoomColors.GetValueOrDefault(RoomKey);
 
@@ -157,6 +164,13 @@ public sealed class FleetWorkbenchState : IDisposable
     public FleetTask? Task(string? id) => Snapshot.Tasks.FirstOrDefault(t => t.Id == id);
 
     public IReadOnlyList<FleetTask> TasksOn(string key) => [.. Snapshot.Tasks.Where(t => t.HomeKey == key)];
+
+    /// <summary>Projects of a machine that take a task right on its card.</summary>
+    public static IEnumerable<FleetProject> CardProjects(FleetDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return device is { IsOnline: true, IsSsh: false, Agents.Count: > 0 } ? device.Projects.Take(MaxProjectRows) : [];
+    }
 
     public string NameOf(string key) => Settings.Devices.GetValueOrDefault(key)?.Label is { Length: > 0 } label ? label : Device(key)?.Name ?? key;
 
@@ -241,12 +255,13 @@ public sealed class FleetWorkbenchState : IDisposable
 
     private void Relayout()
     {
-        var placed = Snapshot.Devices
-            .Select(d => new FleetPlacedDevice(d.Key, d.IsLocal, ZoneOf(d.Key), CardHeight(d), Settings.Devices.GetValueOrDefault(d.Key)))
-            .ToList();
+        var placed = Placed();
         Canvas = FleetLayout.Canvas(placed);
-        Cells = FleetLayout.Room(placed, Room);
+        (Room, Cells) = FleetRoomPlan.Fit(placed, Assets.Room(RoomKey), Settings.RoomSize);
     }
+
+    private List<FleetPlacedDevice> Placed() =>
+        [.. Snapshot.Devices.Select(d => new FleetPlacedDevice(d.Key, d.IsLocal, ZoneOf(d.Key), CardHeight(d), Settings.Devices.GetValueOrDefault(d.Key)))];
 
     /// <summary>The stylesheet gives the rows the same fixed heights.</summary>
     public double CardHeight(FleetDevice device)
@@ -265,6 +280,7 @@ public sealed class FleetWorkbenchState : IDisposable
             height += HintRow + RowGap;
         }
 
+        height += CardProjects(device).Count() * (SessionRow + RowGap);
         return CardHeader + (CardPadding * 2) + height - RowGap;
     }
 
@@ -274,8 +290,8 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public void OpenTask(string id) => Show(new FleetTaskPanel(id) { Back = Panel is FleetDevicePanel or FleetTaskListPanel ? Panel : null });
 
-    public void OpenDispatch(string? deviceKey, string? sessionId = null, string? projectId = null) =>
-        Show(new FleetDispatchPanel(deviceKey, sessionId, projectId) { Back = Panel is FleetDevicePanel ? Panel : null });
+    public void OpenDispatch(string? deviceKey, string? sessionId = null, string? projectId = null, string? agentId = null) =>
+        Show(new FleetDispatchPanel(deviceKey, sessionId, projectId, agentId, ShowsDevices: deviceKey is null) { Back = Panel is FleetDevicePanel ? Panel : null });
 
     /// <summary>The list, or the task itself when it is the only one in that state.</summary>
     public void OpenNeed(FleetTaskState state)
@@ -319,6 +335,43 @@ public sealed class FleetWorkbenchState : IDisposable
     // ---- Layout ----
 
     public void SetScene(string scene) => Update(f => f.Scene = scene);
+
+    /// <summary>The room after one step in one direction; null when it cannot get larger, or when machines need the space.</summary>
+    /// <param name="columns">Steps to the lower right: 1 or -1.</param>
+    /// <param name="rows">Steps to the lower left.</param>
+    public FleetRoomSize? RoomAfter(int columns, int rows)
+    {
+        var next = new FleetRoomSize(Room.Size.Columns + (columns * FleetRoomSize.Step), Room.Size.Rows + (rows * FleetRoomSize.Step));
+        if (next.Valid() != next)
+        {
+            return null;
+        }
+
+        // A smaller room must hold all machines that this one holds.
+        return columns + rows > 0 || FleetRoomPlan.Fit(Placed(), Assets.Room(RoomKey), next).Room.Size == next ? next : null;
+    }
+
+    public void ResizeRoom(int columns, int rows)
+    {
+        if (IsLocked || RoomAfter(columns, rows) is not { } size)
+        {
+            return;
+        }
+
+        // Machines nobody has placed follow the shape of the room. Building must not move them, so they are placed where they stand.
+        var next = FleetRoomPlan.Grow(Assets.Room(RoomKey), size);
+        var staying = Cells.Where(c => FleetLayout.CanStandOn(next, c.Value.Column, c.Value.Row)
+            && FleetLayout.ZoneAt(next, c.Value.Column, c.Value.Row) == ZoneOf(c.Key)).ToArray();
+        Update(f =>
+        {
+            f.RoomSize = size;
+            foreach (var (key, cell) in staying)
+            {
+                var device = f.For(key);
+                (device.Column, device.Row) = cell;
+            }
+        });
+    }
 
     public void SetLocked(bool locked) => Update(f => f.IsLocked = locked);
 
@@ -445,6 +498,13 @@ public sealed class FleetWorkbenchState : IDisposable
 
     private void DropWork(string target, string? sessionId)
     {
+        if (sessionId is not null && target == DeviceKeys.Local)
+        {
+            // Put back where it was.
+            Notify();
+            return;
+        }
+
         var fit = Fits(AgentOf(sessionId), sessionId is not null).FirstOrDefault(f => f.Key == target);
         if (fit is { CanTake: true })
         {
@@ -668,10 +728,18 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public string? AgentOf(string? sessionId) => Snapshot.Sessions.FirstOrDefault(s => s.Id == sessionId)?.AgentId;
 
+    /// <summary>Projects a new task on a machine can be about: its own, and those of this computer, which it gets a copy of.</summary>
+    public IReadOnlyList<FleetProject> ProjectsFor(string? deviceKey)
+    {
+        var here = Device(DeviceKeys.Local)?.Projects ?? [];
+        // What both machines have is sent from here, so that the result can be fetched and merged.
+        return deviceKey is null or DeviceKeys.Local ? here : [.. here, .. (Device(deviceKey)?.Projects ?? []).Where(static p => p.LocalProjectId is null)];
+    }
+
     /// <summary>Machines the work can go to, the suggestion first. This computer takes new tasks, but not its own sessions.</summary>
     public IReadOnlyList<FleetFit> Fits(string? agentId, bool isSession, string? localProjectId = null)
     {
-        var machines = Snapshot.Devices.Where(static d => !d.IsLocal).Select(d => new FleetMachineFacts(
+        var machines = Snapshot.Devices.Where(d => !isSession || !d.IsLocal).Select(d => new FleetMachineFacts(
             d.Key,
             d.IsOnline,
             CanRunAgents: !d.IsSsh,
@@ -681,8 +749,8 @@ public sealed class FleetWorkbenchState : IDisposable
             d.Agents.Where(static a => a.QuotaLeft is not null).ToDictionary(static a => a.Id, static a => a.QuotaLeft!.Value),
             d.Cpu,
             Snapshot.Tasks.Count(t => t.DeviceKey == d.Key && t.State == FleetTaskState.Running),
-            localProjectId is not null && d.Projects.Any(p => p.LocalProjectId == localProjectId)));
-        return FleetMatcher.Rank(machines, agentId, DeviceKeys.Local);
+            localProjectId is not null && d.Projects.Any(p => (d.IsLocal ? p.Id : p.LocalProjectId) == localProjectId)));
+        return FleetMatcher.Rank(machines, agentId, isSession ? DeviceKeys.Local : null);
     }
 
     /// <summary>The lines with something on them: work between machines, and commands on SSH hosts.</summary>

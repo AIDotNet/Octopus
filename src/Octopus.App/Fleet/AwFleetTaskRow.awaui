@@ -97,7 +97,7 @@
             case FleetTaskState.ToFetch:
                 _ = state.RunAsync(() => state.Host.FetchWorkAsync(task));
                 break;
-            case FleetTaskState.Done:
+            case FleetTaskState.Done or FleetTaskState.Finished:
                 _ = state.RunAsync(async () =>
                 {
                     await state.Host.CleanWorkAsync(task);

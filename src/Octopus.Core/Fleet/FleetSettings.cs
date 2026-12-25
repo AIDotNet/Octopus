@@ -18,21 +18,48 @@ public sealed class FleetSettings
 {
     public const string CanvasScene = "canvas";
     public const string RoomScene = "room";
+    private const int MaxSentTasks = 200;
 
     public string Scene { get; set; } = CanvasScene;
 
     /// <summary>Key of the room asset; null uses the default room.</summary>
     public string? Room { get; set; }
 
+    /// <summary>Cells of the room, when the user made it larger than its file says. It can be larger still when the machines need it.</summary>
+    public int? RoomColumns { get; set; }
+
+    public int? RoomRows { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FleetRoomSize RoomSize
+    {
+        get => new FleetRoomSize(RoomColumns ?? 0, RoomRows ?? 0).Valid();
+        set => (RoomColumns, RoomRows) = value == FleetRoomSize.Smallest ? ((int?)null, (int?)null) : (value.Columns, value.Rows);
+    }
+
     public bool IsLocked { get; set; }
 
     public Dictionary<string, FleetDeviceState> Devices { get; set; } = [];
+
+    /// <summary>
+    /// Sessions started from the workbench, oldest first. A session that has its own worktree on another machine is known by
+    /// that; any other one would look like a session the user opened, and vanish from its machine when it is done.
+    /// </summary>
+    public List<string> SentTasks { get; set; } = [];
 
     /// <summary>Room asset key to the colors changed in it (slot key to <c>#rrggbb</c>).</summary>
     public Dictionary<string, Dictionary<string, string>> RoomColors { get; set; } = [];
 
     public FleetZone ZoneOf(string deviceKey) =>
         Devices is not null && Devices.TryGetValue(deviceKey, out var state) && state is not null ? state.ZoneValue : FleetZone.Standard;
+
+    public void AddSentTask(string itemId)
+    {
+        _ = SentTasks.Remove(itemId);
+        SentTasks.Add(itemId);
+        // Sessions can be deleted anywhere, also on another machine, so old entries go by number.
+        if (SentTasks.Count > MaxSentTasks) SentTasks.RemoveRange(0, SentTasks.Count - MaxSentTasks);
+    }
 
     public FleetDeviceState For(string deviceKey)
     {
@@ -50,6 +77,7 @@ public sealed class FleetSettings
         settings ??= new FleetSettings();
         settings.Scene = settings.Scene == RoomScene ? RoomScene : CanvasScene;
         settings.Devices = settings.Devices?.Where(static p => p.Value is not null).ToDictionary() ?? [];
+        settings.SentTasks = settings.SentTasks?.Where(static t => !string.IsNullOrEmpty(t)).ToList() ?? [];
         settings.RoomColors = settings.RoomColors?.Where(static p => p.Value is not null).ToDictionary() ?? [];
         foreach (var state in settings.Devices.Values)
         {

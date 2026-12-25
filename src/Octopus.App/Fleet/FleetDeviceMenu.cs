@@ -19,7 +19,7 @@ public static class FleetDeviceMenu
         };
         if (device.IsLocal)
         {
-            items.Add(new("fleet-menu-new-task", FleetText.T(K.FleetNewTask), Icon: ArcIcons.Plus, OnClick: () => state.OpenDispatch(null)));
+            items.Add(new("fleet-menu-new-task", FleetText.T(K.FleetNewTask), Icon: ArcIcons.Plus, OnClick: () => state.OpenDispatch(key)));
         }
         else if (device.HostId is not null)
         {

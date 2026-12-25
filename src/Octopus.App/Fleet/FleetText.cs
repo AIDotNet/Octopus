@@ -36,6 +36,7 @@ internal static class FleetText
         FleetTaskState.ToMerge => K.FleetStateToMerge,
         FleetTaskState.Fetching => K.FleetStateFetching,
         FleetTaskState.Running => K.FleetStateRunning,
+        FleetTaskState.Finished => K.FleetStateFinished,
         _ => K.FleetStateDone,
     });
 
@@ -46,6 +47,7 @@ internal static class FleetText
         FleetTaskState.ToFetch => ArcIcons.Download,
         FleetTaskState.ToMerge => ArcIcons.GitBranch,
         FleetTaskState.Running or FleetTaskState.Fetching => ArcIcons.LoaderCircle,
+        FleetTaskState.Finished => ArcIcons.Check,
         _ => ArcIcons.Trash2,
     };
 
@@ -67,6 +69,7 @@ internal static class FleetText
         FleetTaskState.ToFetch => T(K.FleetActionFetch),
         FleetTaskState.ToMerge => T(K.FleetActionReview),
         FleetTaskState.Done => T(K.FleetActionClean),
+        FleetTaskState.Finished => T(K.FleetActionDismiss),
         _ => null,
     };
 

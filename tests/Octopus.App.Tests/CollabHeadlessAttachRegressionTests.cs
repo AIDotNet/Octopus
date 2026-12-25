@@ -413,7 +413,7 @@ public sealed class CollabHeadlessAttachRegressionTests
         FastMode: false,
         ThinkingEnabled: true);
 
-    private static void WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
+    internal static void WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
         while (DateTimeOffset.UtcNow < deadline)
@@ -430,7 +430,7 @@ public sealed class CollabHeadlessAttachRegressionTests
         Assert.True(predicate(), "Timed out waiting for collaboration state synchronization.");
     }
 
-    private sealed class IsolatedHostEnv : IDisposable
+    internal sealed class IsolatedHostEnv : IDisposable
     {
         public IsolatedHostEnv()
         {
@@ -473,7 +473,7 @@ public sealed class CollabHeadlessAttachRegressionTests
         public void Dispose() => Paths.Dispose();
     }
 
-    private sealed class RecordingAcpSessionFactory : IAcpSessionFactory
+    internal sealed class RecordingAcpSessionFactory : IAcpSessionFactory
     {
         private int _createCount;
 
@@ -493,7 +493,7 @@ public sealed class CollabHeadlessAttachRegressionTests
         }
     }
 
-    private sealed class FakeAcpSession(AcpLaunchPlan plan, AcpSessionCallbacks callbacks) : IAcpSession
+    internal sealed class FakeAcpSession(AcpLaunchPlan plan, AcpSessionCallbacks callbacks) : IAcpSession
     {
         private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _completedPrompts;
@@ -628,7 +628,7 @@ public sealed class CollabHeadlessAttachRegressionTests
         }
     }
 
-    private sealed class RecordingDesktopTransportFactory : IAwAgentTransportFactory
+    internal sealed class RecordingDesktopTransportFactory : IAwAgentTransportFactory
     {
         private int _createCount;
 

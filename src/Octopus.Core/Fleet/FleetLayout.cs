@@ -168,9 +168,9 @@ public static class FleetLayout
         {
             (int Column, int Row)? best = null;
             var bestDistance = double.MinValue;
-            for (var row = 0; row < FleetGrid.Rows; row++)
+            for (var row = 0; row < room.Size.Rows; row++)
             {
-                for (var column = 0; column < FleetGrid.Columns; column++)
+                for (var column = 0; column < room.Size.Columns; column++)
                 {
                     if (!IsFree((column, row), zone))
                     {
@@ -196,8 +196,7 @@ public static class FleetLayout
     public static bool CanStandOn(FleetAsset room, int column, int row)
     {
         ArgumentNullException.ThrowIfNull(room);
-        return column is >= 0 and < FleetGrid.Columns && row is >= 0 and < FleetGrid.Rows
-            && room.Blocked?.Any(b => b[0] == column && b[1] == row) != true;
+        return room.Size.Contains(column, row) && room.Blocked?.Any(b => b[0] == column && b[1] == row) != true;
     }
 
     public static FleetZone ZoneAt(FleetAsset room, int column, int row)

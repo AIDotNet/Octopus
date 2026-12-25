@@ -363,7 +363,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         string? note = null;
         if (isolation == CollabIsolationMode.Worktree)
         {
-            (worktree, var worktreeError) = await CreateLocalWorktreeAsync(project, caller, def.Id, ct).ConfigureAwait(false);
+            (worktree, var worktreeError) = await CreateLocalWorktreeAsync(project, caller, BranchFor(def.Id), ct).ConfigureAwait(false);
             if (worktree is null)
             {
                 // Asked for by name, a worktree is a promise; as the user's default it only applies where git allows it.

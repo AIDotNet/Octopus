@@ -627,12 +627,14 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     /// Creates a terminal or agent item on <see cref="Project.RemoteHost"/> via <see cref="RemoteHostClient.CreateItemAsync"/>,
     /// mirrors the created host item into <see cref="IProjectService"/> with the host-assigned ID, and returns it.
     /// </summary>
+    /// <param name="activate">False leaves the user where they are.</param>
     public async Task<ProjectItem?> CreateItemAsync(
         Project project,
         string? agentId = null,
         AgentLaunchOptions? launch = null,
         string? workspaceId = null,
         string? title = null,
+        bool activate = true,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -730,12 +732,14 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 if (mirrored is null)
                 {
                     mirrored = CreateMirroredItem(hostId, created);
-                    _projects.AddItem(project, mirrored, activate: true);
+                    // In the background it has no tab; its row opens one.
+                    mirrored.TabClosed = !activate;
+                    _projects.AddItem(project, mirrored, activate);
                 }
                 else
                 {
                     UpdateMirroredItem(mirrored, created, hostId);
-                    _projects.ActivateItem(mirrored.Id);
+                    if (activate) _projects.ActivateItem(mirrored.Id);
                 }
 
                 _customTitles[mirrored.Id] = mirrored.CustomTitle;

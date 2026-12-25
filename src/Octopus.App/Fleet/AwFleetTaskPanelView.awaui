@@ -65,7 +65,7 @@
                 }
             }
         }
-        else if (Explanation(task.State) is { } explanation)
+        else if (Explanation(task) is { } explanation)
         {
             <text class="fl-note">@explanation</text>
         }
@@ -83,15 +83,44 @@
             {
                 <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Run(() => CleanAsync(task)))">@FleetText.T(K.FleetCleanWorktree)</AwA.Arc.Button>
             }
+            else if (task is { IsSent: true, WorkspaceId: null, State: FleetTaskState.Finished or FleetTaskState.Failed })
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@_isBusy" data-action="fleet-dismiss" OnClick="@(_ => Run(() => CleanAsync(task)))">@FleetText.T(K.FleetActionDismiss)</AwA.Arc.Button>
+            }
         </div>
+        <text class="fl-heading">@FleetText.T(K.FleetOutput)</text>
+        @if (_output is { } output)
+        {
+            <div class="fl-output" data-slot="fleet-output"><AwA.Arc.Markdown Text="@output" /></div>
+        }
+        else
+        {
+            <text class="fl-note">@FleetText.T(_hasReadOutput ? K.FleetOutputNone : K.FleetApprovalLoading)</text>
+        }
+        @if (State.Device(task.DeviceKey) is { IsOnline: true })
+        {
+            <text class="fl-heading">@FleetText.T(K.FleetFollowUp)</text>
+            <textarea class="fl-textarea fl-follow-up" data-slot="fleet-follow-up" value="@_followUp" placeholder="@FleetText.T(K.FleetFollowUpPlaceholder)" aria-label="@FleetText.T(K.FleetFollowUp)" @oninput="@(e => { _followUp = e.Value ?? ""; Invalidate(); })" />
+            <div class="fl-row">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(_isBusy || string.IsNullOrWhiteSpace(_followUp))" data-action="fleet-follow-up-send" OnClick="@(_ => SendFollowUp(task))">@(State.ZoneOf(task.DeviceKey) == FleetZone.Production ? FleetText.F(K.FleetDispatchConfirmTo, State.NameOf(task.DeviceKey)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
+            </div>
+        }
     </div>
 }
 
 @code {
+    private const int OutputEvery = 2000;
+
     private IReadOnlyList<FleetApproval>? _approvals;
     private int _readRevision = -1;
     private bool _isReading;
     private bool _isBusy;
+    private string _followUp = "";
+    private string? _output;
+    private bool _hasReadOutput;
+    private bool _isReadingOutput;
+    private long _outputReadAt;
+    private FleetTaskState? _outputState;
 
     public FleetWorkbenchState? State { get; set; }
 
@@ -105,18 +134,25 @@
         set
         {
             _revision = value;
-            if (IsMounted) _ = ReadApprovalsAsync();
+            if (IsMounted) Read();
         }
     }
 
-    protected override void OnMount() => _ = ReadApprovalsAsync();
+    protected override void OnMount() => Read();
 
-    private static string? Explanation(FleetTaskState state) => state switch
+    private void Read()
+    {
+        _ = ReadApprovalsAsync();
+        _ = ReadOutputAsync();
+    }
+
+    private static string? Explanation(FleetTask task) => task.State switch
     {
         FleetTaskState.ToFetch => FleetText.T(K.FleetExplainToFetch),
         FleetTaskState.ToMerge => FleetText.T(K.FleetExplainToMerge),
         FleetTaskState.Failed => FleetText.T(K.FleetExplainFailed),
-        FleetTaskState.Done => FleetText.T(K.FleetExplainDone),
+        FleetTaskState.Done => FleetText.T(task.IsSent ? K.FleetExplainDoneHere : K.FleetExplainDone),
+        FleetTaskState.Finished => FleetText.T(K.FleetExplainFinished),
         _ => null,
     };
 
@@ -148,6 +184,48 @@
         }
     }
 
+    /// <summary>The answer grows while the agent works; asking for it now and then is enough, and once more when the state changes.</summary>
+    private async Task ReadOutputAsync()
+    {
+        var now = Environment.TickCount64;
+        if (_isReadingOutput || State?.Task(TaskId) is not { } task || (_hasReadOutput && _outputState == task.State && now - _outputReadAt < OutputEvery))
+        {
+            return;
+        }
+
+        _isReadingOutput = true;
+        (_outputReadAt, _outputState) = (now, task.State);
+        try
+        {
+            var output = await State.Host.ReadOutputAsync(task, CancellationToken.None).ConfigureAwait(false);
+            await State.Ui.InvokeAsync(() =>
+            {
+                // A session that was closed meanwhile has nothing to say; what is on screen is still its last answer.
+                if (IsMounted && (!_hasReadOutput || (output is not null && output != _output)))
+                {
+                    (_output, _hasReadOutput) = (output, true);
+                    Invalidate();
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _isReadingOutput = false;
+        }
+    }
+
+    private void SendFollowUp(FleetTask task)
+    {
+        var text = _followUp.Trim();
+        Run(async () =>
+        {
+            var error = await State!.Host.SendFollowUpAsync(task, text);
+            // What was typed stays when it did not arrive.
+            if (error is null) _followUp = "";
+            return error;
+        }, FleetText.T(K.FleetFollowUpSent));
+    }
+
     private void Answer(FleetTask task, FleetApproval approval, bool allow) => Run(async () =>
     {
         var error = await State!.Host.AnswerApprovalAsync(task, approval, allow);
@@ -161,15 +239,15 @@
         return null;
     }
 
-    private void Run(Func<Task<string?>> action) => _ = RunAsync(action);
+    private void Run(Func<Task<string?>> action, string? done = null) => _ = RunAsync(action, done);
 
-    private async Task RunAsync(Func<Task<string?>> action)
+    private async Task RunAsync(Func<Task<string?>> action, string? done)
     {
         _isBusy = true;
         Invalidate();
         try
         {
-            await State!.RunAsync(action);
+            await State!.RunAsync(action, done);
         }
         finally
         {

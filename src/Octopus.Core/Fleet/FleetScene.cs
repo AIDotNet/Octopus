@@ -81,7 +81,7 @@ public static class FleetScene
         pen.Draw(room.Walls ?? []);
         var floor = pen.Resolve(new FleetColor("floor"));
         var edge = floor.Shade(-28);
-        const int columns = FleetGrid.Columns, rows = FleetGrid.Rows;
+        var (columns, rows) = room.Size;
         pen.Fill([Map(0, rows, 0), Map(columns, rows, 0), Map(columns, rows, -12), Map(0, rows, -12)], edge);
         pen.Fill([Map(columns, rows, 0), Map(columns, 0, 0), Map(columns, 0, -12), Map(columns, rows, -12)], edge.Shade(-24));
         var second = floor.Shade(-6);

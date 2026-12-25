@@ -25,6 +25,6 @@
 
     private IEnumerable<(K Name, List<FleetTask> Tasks)> Groups =>
         State!.Snapshot.Tasks
-            .GroupBy(static t => t.NeedsUser ? K.FleetGroupNeedsYou : t.State == FleetTaskState.Done ? K.FleetGroupDone : K.FleetGroupRunning)
+            .GroupBy(static t => t.NeedsUser ? K.FleetGroupNeedsYou : t.State == FleetTaskState.Done ? K.FleetGroupDone : t.State == FleetTaskState.Finished ? K.FleetStateFinished : K.FleetGroupRunning)
             .Select(static g => (g.Key, g.ToList()));
 }

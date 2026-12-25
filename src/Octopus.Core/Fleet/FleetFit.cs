@@ -34,7 +34,8 @@ public static class FleetMatcher
     /// <summary>Below this an agent usually stops in the middle of a task.</summary>
     public const double MinQuotaPercent = 5;
 
-    public static IReadOnlyList<FleetFit> Rank(IEnumerable<FleetMachineFacts> machines, string? agentId, string fromKey)
+    /// <param name="fromKey">Where the work is now; null for new work, which can stay on this computer.</param>
+    public static IReadOnlyList<FleetFit> Rank(IEnumerable<FleetMachineFacts> machines, string? agentId, string? fromKey)
     {
         ArgumentNullException.ThrowIfNull(machines);
         var facts = machines.ToList();
@@ -46,7 +47,7 @@ public static class FleetMatcher
             .OrderByDescending(static f => f.CanTake).ThenByDescending(static f => f.Score)];
     }
 
-    private static FleetFit Fit(FleetMachineFacts machine, string? agentId, string fromKey)
+    private static FleetFit Fit(FleetMachineFacts machine, string? agentId, string? fromKey)
     {
         var quota = agentId is not null && machine.QuotaLeft is { } left && left.TryGetValue(agentId, out var value) ? value : (double?)null;
         var reason = machine.Key == fromKey ? FleetFitReason.SameMachine

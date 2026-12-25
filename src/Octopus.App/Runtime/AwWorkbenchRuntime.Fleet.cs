@@ -175,20 +175,32 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             _fleetTurns.SeeDevice(ResolveDeviceKey(device), device.Kind == AwDeviceKind.Local || device.Status is AwDeviceConnectionStatus.Online or AwDeviceConnectionStatus.SshReady);
         }
 
+        var sent = _settings.Current.Fleet.SentTasks.ToHashSet(StringComparer.Ordinal);
         return FleetTasks.Read(
             _projects.Projects,
-            id => activity?.Of(id) ?? ItemActivity.Idle,
+            id => FleetActivityOf(id, activity),
             w => _fleetWorktrees.TryGetValue(w.Id, out var known) ? known.Facts : null,
             _fleetFetching.ContainsKey,
             FleetClients?.LocalDeviceId,
-            (item, device, isActive) => _fleetTurns.Since(item.Id, device, isActive, item.CreatedAt));
+            (item, device, isActive) => _fleetTurns.Since(item.Id, device, isActive, item.CreatedAt),
+            sent.Contains);
     }
+
+    /// <summary>A background session reports nothing while its agent starts. It would look finished before it has begun.</summary>
+    private ItemActivity FleetActivityOf(string itemId, IItemActivityService? service) =>
+        service?.Of(itemId) is { } known and not (ItemActivity.Idle or ItemActivity.Done) ? known
+        : EffectiveHeadlessAcpManager?.Find(itemId) is { IsBusyForHandoff: true } ? ItemActivity.Working
+        : ItemActivity.Idle;
 
     public FleetSnapshot ReadFleet()
     {
         var clients = FleetClients;
         var (tasks, sessions) = ReadFleetTasks();
-        var projects = _projects.Projects.Where(static p => !p.IsHidden).ToList();
+        // The cards show the first ones. Only the day counts, so rows do not change places while agents work.
+        var projects = _projects.Projects.Where(static p => !p.IsHidden)
+            .OrderByDescending(p => p.Id == _projects.Current?.Id)
+            .ThenByDescending(static p => p.Items.Select(static i => (i.LastActivityAt ?? i.CreatedAt).LocalDateTime.Date).DefaultIfEmpty().Max())
+            .ToList();
         var locals = projects.Where(static p => DeviceKeys.Of(p) == DeviceKeys.Local).ToList();
         var devices = SidebarState.Devices.Select(device =>
         {
@@ -251,6 +263,7 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             .. online.Select(d => ReadFleetLoadAsync(d.Key, d.HostId, clients, limit.Token)),
             .. readQuota ? online.Select(d => ReadFleetQuotaAsync(d.Key, d.HostId, clients, limit.Token)) : [],
             ProbeFleetWorktreesAsync(clients, limit.Token),
+            ProbeWorktreesHereAsync(limit.Token),
         ]).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         OnFleetSourceChanged();
@@ -356,10 +369,24 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
     public async Task<string?> DispatchAsync(FleetDispatch dispatch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(dispatch);
+        // The project is already on the machine: nothing has to be sent there, and the result stays there.
+        var atHome = dispatch.SessionId is null ? _projects.Projects.FirstOrDefault(p => p.Id == dispatch.ProjectId && DeviceKeys.Of(p) == dispatch.DeviceKey) : null;
+        if (dispatch.DeviceKey == DeviceKeys.Local)
+        {
+            return atHome is null
+                ? AppLangResources.Get(AppLangResourceKind.FleetReasonSameMachine)
+                : await StartHereAsync(atHome, dispatch, cancellationToken).ConfigureAwait(false);
+        }
+
         var (kind, hostId) = DeviceKeys.Parse(dispatch.DeviceKey);
         if (kind != ProjectLocationKind.Remote || hostId is null)
         {
             return AppLangResources.Get(AppLangResourceKind.FleetReasonNoOctopus);
+        }
+
+        if (atHome is not null)
+        {
+            return await StartInRemoteProjectAsync(hostId, atHome, dispatch, cancellationToken).ConfigureAwait(false);
         }
 
         // The user read the full text next to the machine's name a moment ago; do not ask the same thing twice.
@@ -409,7 +436,7 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         {
             var made = await Task.Run(
                 () => devices.CreateForSessionAsync(
-                    project, hostId, $"session/{dispatch.AgentId.ToLowerInvariant()}-{Guid.NewGuid().ToString("N")[..6]}",
+                    project, hostId, NewTaskBranch(dispatch.AgentId),
                     project.Path, includeUncommitted: false, progress: null, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
             workspace = made.Workspace;
@@ -443,12 +470,6 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         }
 
         return error;
-
-        static string FirstLine(string text)
-        {
-            var line = text.Trim().Split('\n', 2)[0].Trim();
-            return line.Length > 60 ? line[..60] + "…" : line;
-        }
     }
 
     private (Project Project, ProjectWorkspace Workspace, IDeviceWorkspaces Devices)? FindFleetWorktree(FleetTask task) =>
@@ -492,6 +513,11 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
     public async Task<string?> MergeWorkAsync(FleetTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
+        if (FindTaskWorktreeHere(task) is var (own, worktree))
+        {
+            return await MergeWorktreeHereAsync(task, own, worktree).ConfigureAwait(false);
+        }
+
         if (FindFleetWorktree(task) is not var (project, workspace, _) || workspace.FetchedLocalBranch is not { Length: > 0 } branch
             || await _git.FindRepositoryRootAsync(project.Path).ConfigureAwait(false) is not { } root)
         {
@@ -529,6 +555,18 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         {
             await ConfirmAndRemoveDeviceWorkspaceAsync(project, workspace).ConfigureAwait(false);
         }
+        else if (FindTaskWorktreeHere(task) is var (own, worktree))
+        {
+            if (!await ConfirmAndRemoveWorkspaceAsync(own, worktree).ConfigureAwait(false)) return;
+            // Git keeps a branch with commits that are merged nowhere.
+            _ = await _git.DeleteBranchAsync(await _git.FindRepositoryRootAsync(own.Path).ConfigureAwait(false) ?? own.Path, worktree.Branch, force: false).ConfigureAwait(false);
+            _ = _fleetWorktrees.TryRemove(worktree.Id, out _);
+            await ForgetSentTaskAsync(task.Id).ConfigureAwait(false);
+        }
+        else if (task.IsSent)
+        {
+            await ForgetSentTaskAsync(task.Id).ConfigureAwait(false);
+        }
     }
 
     public async Task<IReadOnlyList<FleetApproval>> ReadApprovalsAsync(FleetTask task, CancellationToken cancellationToken)
@@ -548,6 +586,11 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             ];
         }
 
+        if (EffectiveHeadlessAcpManager?.Find(task.Id) is { } conversation)
+        {
+            return [.. conversation.GetPendingApprovals().Select(ToFleetApproval)];
+        }
+
         var (kind, hostId) = DeviceKeys.Parse(task.DeviceKey);
         if (kind != ProjectLocationKind.Remote || hostId is null || FleetClients?.ClientOf(hostId) is not { SupportsAcpInbox: true } client)
         {
@@ -557,17 +600,7 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         try
         {
             var pending = await client.ListPendingApprovalsAsync(cancellationToken).ConfigureAwait(false);
-            return
-            [
-                .. pending.Where(a => a.ItemId == task.Id).Select(static a => new FleetApproval(
-                    a.EntryId,
-                    a.Title,
-                    a.Detail ?? "",
-                    a.Warning,
-                    // Only "once": a lasting permission is chosen in the session, where its scope is shown.
-                    a.Kind == "permission" ? a.Options.FirstOrDefault(static o => o.Detail == "allow_once")?.Id : null,
-                    a.Kind == "permission" ? a.Options.FirstOrDefault(static o => o.Detail == "reject_once")?.Id : null)),
-            ];
+            return [.. pending.Where(a => a.ItemId == task.Id).Select(ToFleetApproval)];
         }
         catch (Exception e) when (IsFleetProbeFailure(e))
         {
@@ -595,8 +628,15 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             return null;
         }
 
+        var option = allow ? approval.AllowOption : approval.RejectOption;
+        if (option is not null && EffectiveHeadlessAcpManager?.Find(task.Id) is { } conversation)
+        {
+            await conversation.RespondAsync(new AcpRespondMessage { ItemId = task.Id, EntryId = approval.Id, OptionId = option }).ConfigureAwait(false);
+            return null;
+        }
+
         var (_, hostId) = DeviceKeys.Parse(task.DeviceKey);
-        if (hostId is null || FleetClients?.ClientOf(hostId) is not { } client || (allow ? approval.AllowOption : approval.RejectOption) is not { } option)
+        if (option is null || hostId is null || FleetClients?.ClientOf(hostId) is not { } client)
         {
             return AppLangResources.Get(AppLangResourceKind.FleetReasonOffline);
         }
@@ -800,12 +840,6 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
     {
         await OpenProjectAsync(projectId).ConfigureAwait(false);
         RunOnUi(() => _ = OpenTerminalTab());
-    }
-
-    public async Task StartAgentAsync(string projectId, string agentId)
-    {
-        await OpenProjectAsync(projectId).ConfigureAwait(false);
-        RunOnUi(() => _ = OpenAgentTab(agentId));
     }
 
     public async Task<string?> SendProjectAsync(string projectId, FleetDevice device)

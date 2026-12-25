@@ -288,7 +288,7 @@ public sealed class FleetWorkbenchTests
         using var page = new Page(motion: ArcMotionLevel.Full);
         page.Run(500);
         var before = page.Card(FakeFleetHost.Mini).GetBoundingClientRect();
-        page.State.Place(FakeFleetHost.Mini, page.State.Canvas.Cards[FakeFleetHost.Mini] + new System.Numerics.Vector2(0, 300));
+        page.State.Place(FakeFleetHost.Mini, page.State.Canvas.Cards[FakeFleetHost.Mini] + new System.Numerics.Vector2(0, -300));
 
         var offset = page.Card(FakeFleetHost.Mini).VisualOverride;
         Assert.False(offset.IsIdentity);
@@ -672,6 +672,185 @@ public sealed class FleetWorkbenchTests
         Assert.Empty(projects.Current!.Workspaces);
     }
 
+    [Fact]
+    public void Project_on_a_card_takes_a_task_without_leaving_the_page()
+    {
+        using var page = new Page();
+        page.Click(page.CardProject(DeviceKeys.Local, "p-server"));
+        Assert.Equal((DeviceKeys.Local, "p-server"), page.State.Panel is FleetDispatchPanel p ? (p.DeviceKey, p.ProjectId) : default);
+        // The machine is known, so the list of machines would only be in the way.
+        Assert.Null(page.Find("fleet-target"));
+        Assert.Contains("until you merge", TextOf(page.Need("fleet-dispatch-note")), StringComparison.Ordinal);
+
+        page.Write("fleet-dispatch-text", "Fix the reconnect");
+        page.PressButton("fleet-dispatch-send");
+        Assert.Equal(new FleetDispatch(DeviceKeys.Local, "p-server", "claude", PermissionModes.Default, "Fix the reconnect", null), Assert.Single(page.Host.Dispatched));
+        Assert.Null(page.State.Panel);
+        Assert.Equal(["dispatch"], page.Host.Calls);
+
+        page.Click(page.CardProject(DeviceKeys.Local, "p-server"));
+        page.PressButton("fleet-work-in-folder");
+        Assert.Contains("directly", TextOf(page.Need("fleet-dispatch-note")), StringComparison.Ordinal);
+        page.Write("fleet-dispatch-text", "Look around");
+        page.PressButton("fleet-dispatch-send");
+        Assert.True(page.Host.Dispatched[^1].InPlace);
+    }
+
+    [Fact]
+    public void Project_that_only_the_other_machine_has_stays_there_and_a_shared_one_is_sent_from_here()
+    {
+        using var page = new Page();
+        page.Host.Snapshot = page.Host.Snapshot with
+        {
+            Devices = [.. page.Host.Snapshot.Devices.Select(static d => d.Key != FakeFleetHost.Mini ? d
+                : d with { Projects = [.. d.Projects, new FleetProject("r-only", "Only there", "~/only", 0, 0, null)] })],
+        };
+        page.State.Refresh();
+        page.Pump();
+
+        page.Click(page.CardProject(FakeFleetHost.Mini, "r-octopus"));
+        Assert.Equal("p-octopus", Assert.IsType<FleetDispatchPanel>(page.State.Panel).ProjectId);
+        // Its folder there may be somebody's work in progress; the copy sent from here is always a worktree.
+        Assert.Null(page.TryButton("fleet-work-in-folder"));
+
+        page.Click(page.CardProject(FakeFleetHost.Mini, "r-only"));
+        Assert.NotNull(page.TryButton("fleet-work-in-folder"));
+        page.Write("fleet-dispatch-text", "Go");
+        page.PressButton("fleet-dispatch-send");
+        Assert.Equal((FakeFleetHost.Mini, "r-only"), (page.Host.Dispatched[0].DeviceKey, page.Host.Dispatched[0].ProjectId));
+
+        // Another machine does not have it, so the task is about a project of this computer again.
+        page.Click(page.CardProject(FakeFleetHost.Mini, "r-only"));
+        page.PressButton("fleet-other-machine");
+        page.Click(page.Need("fleet-target", "data-device", FakeFleetHost.Cloud));
+        page.Write("fleet-dispatch-text", "Go");
+        page.PressButton("fleet-dispatch-send");
+        Assert.Equal((FakeFleetHost.Cloud, "p-octopus"), (page.Host.Dispatched[1].DeviceKey, page.Host.Dispatched[1].ProjectId));
+    }
+
+    [Fact]
+    public void Agent_in_the_panel_of_a_machine_is_given_a_task_and_not_only_started()
+    {
+        using var page = new Page();
+        page.State.OpenDevice(FakeFleetHost.Mini, FleetDeviceTab.Projects);
+        page.Pump();
+        _ = page.Mounted.Root.Input.Activate(FindAll(page.Need("fleet-project", "data-project", "r-octopus"), "data-agent", "claude").Single());
+        page.Pump();
+        Assert.Equal((FakeFleetHost.Mini, "p-octopus", "claude"), page.State.Panel is FleetDispatchPanel p ? (p.DeviceKey, p.ProjectId, p.AgentId) : default);
+        Assert.Empty(page.Host.Calls);
+    }
+
+    [Fact]
+    public void New_task_can_stay_on_this_computer_and_a_session_cannot()
+    {
+        using var page = new Page();
+        Assert.True(page.State.Fits(null, isSession: false).Single(static f => f.Key == DeviceKeys.Local).CanTake);
+        Assert.DoesNotContain(page.State.Fits(null, isSession: true), static f => f.Key == DeviceKeys.Local);
+
+        page.State.BeginWorkDrag("s-1", default);
+        page.State.MoveDrag(new System.Numerics.Vector2(0, (float)page.State.BoxOf(DeviceKeys.Local).Y + 10));
+        page.State.Drop();
+        Assert.Null(page.State.Panel);
+        Assert.Null(page.State.Notice);
+    }
+
+    [Fact]
+    public void Task_shows_its_last_answer_and_takes_the_next_message()
+    {
+        using var page = new Page();
+        page.State.OpenTask("t-run");
+        Assert.True(page.WaitFor(() => page.Find("fleet-output") is { } output && output.GetBoundingClientRect().Height > 20));
+
+        page.Host.Error = "It is gone.";
+        page.Write("fleet-follow-up", "Now the docs");
+        page.PressButton("fleet-follow-up-send");
+        Assert.Equal(["tell t-run Now the docs"], page.Host.Calls);
+        // Nothing arrived, so nothing typed is lost.
+        page.PressButton("fleet-follow-up-send");
+        Assert.Equal(["tell t-run Now the docs", "tell t-run Now the docs"], page.Host.Calls);
+
+        page.Host.Error = null;
+        page.PressButton("fleet-follow-up-send");
+        page.PressButton("fleet-follow-up-send");
+        Assert.Equal(3, page.Host.Calls.Count);
+        Assert.IsType<FleetTaskPanel>(page.State.Panel);
+    }
+
+    [Fact]
+    public void Task_started_here_stays_on_its_machine_until_it_is_dismissed()
+    {
+        var project = new Project { Id = "p", Name = "Octopus" };
+        project.Workspaces.Add(new ProjectWorkspace { Id = "w", Branch = "session/x" });
+        project.Items.Add(new ProjectItem { Id = "branch", Kind = ProjectItemKind.Agent, WorkspaceId = "w", Surface = AgentSurface.Gui });
+        project.Items.Add(new ProjectItem { Id = "folder", Kind = ProjectItemKind.Agent, Surface = AgentSurface.Gui });
+        project.Items.Add(new ProjectItem { Id = "broken", Kind = ProjectItemKind.Agent, Surface = AgentSurface.Gui, LastOutcome = SessionOutcome.Error });
+        project.Items.Add(new ProjectItem { Id = "own", Kind = ProjectItemKind.Agent, Surface = AgentSurface.Gui });
+
+        Dictionary<string, FleetTaskState> Read(FleetWorktreeFacts? facts) => FleetTasks.Read(
+            [project], static _ => ItemActivity.Idle, _ => facts, static _ => false, "me", isSent: static id => id != "own").Tasks.ToDictionary(static t => t.Id, static t => t.State);
+
+        // Not asked yet is not the same as nothing there.
+        Assert.Equal(FleetTaskState.ToMerge, Read(null)["branch"]);
+        Assert.Equal(FleetTaskState.ToMerge, Read(new FleetWorktreeFacts(true))["branch"]);
+        var tasks = Read(new FleetWorktreeFacts(false));
+        Assert.Equal(FleetTaskState.Done, tasks["branch"]);
+        Assert.Equal(FleetTaskState.Finished, tasks["folder"]);
+        Assert.Equal(FleetTaskState.Failed, tasks["broken"]);
+        Assert.False(tasks.ContainsKey("own"));
+    }
+
+    [Fact]
+    public void Room_is_extended_and_taken_back_at_its_sides()
+    {
+        using var page = new Page();
+        page.State.SetScene(FleetSettings.RoomScene);
+        page.Pump();
+        Element Button(string side, string action) => page.Need("fleet-room-side", "data-side", side, action);
+        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-shrink"));
+
+        var before = page.State.Cells.ToDictionary();
+        page.Click(Button("right", "fleet-room-grow"));
+        Assert.Equal(new FleetRoomSize(10, 6), page.State.Room.Size);
+        Assert.Equal(before, page.State.Cells);
+        page.Click(Button("left", "fleet-room-grow"));
+        page.Click(Button("right", "fleet-room-grow"));
+        Assert.Equal(new FleetRoomSize(12, 8), page.State.Room.Size);
+        // Building moves only the machine whose cell now belongs to a zone; it would get that zone's rules there.
+        var moved = Assert.Single(before, c => page.State.Cells[c.Key] != c.Value);
+        Assert.NotEqual(FleetZone.Standard, FleetLayout.ZoneAt(page.State.Room, moved.Value.Column, moved.Value.Row));
+        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-grow"));
+
+        // What a machine stands on cannot be taken away.
+        page.State.Place(FakeFleetHost.Mini, FleetGrid.Project(11.5, 4.5));
+        Assert.Equal((11, 4), page.State.Cells[FakeFleetHost.Mini]);
+        page.Pump();
+        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-shrink"));
+        page.Click(Button("left", "fleet-room-shrink"));
+        Assert.Equal(new FleetRoomSize(12, 6), page.State.Room.Size);
+
+        page.State.SetLocked(true);
+        page.Pump();
+        Assert.Null(page.Find("fleet-room-side"));
+    }
+
+    [Fact]
+    public void Room_grows_by_itself_when_the_machines_do_not_fit()
+    {
+        using var page = new Page();
+        page.State.SetScene(FleetSettings.RoomScene);
+        page.Host.Snapshot = page.Host.Snapshot with
+        {
+            Devices = [.. page.Host.Snapshot.Devices, .. Enumerable.Range(0, 40).Select(static i => new FleetDevice(
+                DeviceKeys.Remote("m" + i), "m" + i, AwDeviceKind.Remote, AwDeviceConnectionStatus.Online, "LAN", "linux", null, true, [], []))],
+        };
+        page.State.Refresh();
+        Assert.Equal(46, page.State.Cells.Count);
+        Assert.Equal(0, page.State.HiddenCount);
+        Assert.True(page.State.Room.Size.Columns > 8 || page.State.Room.Size.Rows > 6);
+        // Only what the user chose is kept.
+        Assert.Equal(FleetRoomSize.Smallest, page.State.Settings.RoomSize);
+    }
+
     [Theory]
     [InlineData(FleetSettings.CanvasScene)]
     [InlineData(FleetSettings.RoomScene)]
@@ -922,6 +1101,17 @@ public sealed class FleetWorkbenchTests
         }
 
         public IReadOnlyList<Element> Every(string slot) => [.. FindAll(Root, "data-slot", slot)];
+
+        public Element CardProject(string device, string project) => FindAll(Card(device), "data-project", project).Single();
+
+        public Element? TryButton(string action) => FindAll(Need("fleet-panel"), "data-action", action).FirstOrDefault();
+
+        public void Write(string slot, string text)
+        {
+            _ = Need(slot).Focus();
+            Mounted.Root.Input.DispatchTextInput(text);
+            Pump();
+        }
 
         private static void Move(ArcMotionLevel level) => ArcThemeManager.Apply(b => b.Motion(level));
 

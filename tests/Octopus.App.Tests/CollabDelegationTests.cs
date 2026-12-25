@@ -448,13 +448,15 @@ public sealed class CollabDelegationTests : IDisposable
 
     private async Task<JsonObject> ReplyAsync(string threadId)
     {
-        for (var attempt = 0; attempt < 20; attempt++)
+        // Reading from the start returns at once when there are older events, so the waiting has to be done here.
+        for (var attempt = 0; attempt < 500; attempt++)
         {
-            var events = (await CallAsync("await_events", new() { ["timeout_seconds"] = 1, ["after_seq"] = 0 }))["events"]!.AsArray();
+            var events = (await CallAsync("await_events", new() { ["timeout_seconds"] = 0, ["after_seq"] = 0 }))["events"]!.AsArray();
             if (events.OfType<JsonObject>().LastOrDefault(e => Text(e, "kind") == "reply_thread" && Text(e, "thread_id") == threadId) is { } reply)
             {
                 return reply;
             }
+            await Task.Delay(20, Ct);
         }
         throw new TimeoutException("No answer arrived.");
     }

@@ -536,7 +536,7 @@ internal sealed class AwFleetSceneSurface : Component
             null when state.AnchorKey is { } anchor && state.Cells.TryGetValue(anchor, out var at) => (at, true),
             _ => ((-1, -1), false),
         };
-        if (cell.Item1 is < 0 or >= FleetGrid.Columns || cell.Item2 is < 0 or >= FleetGrid.Rows)
+        if (!state.Room.Size.Contains(cell.Item1, cell.Item2))
         {
             return;
         }
