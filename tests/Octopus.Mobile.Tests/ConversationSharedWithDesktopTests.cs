@@ -56,6 +56,31 @@ public sealed class ConversationSharedWithDesktopTests
     }
 
     [Fact]
+    public async Task The_line_about_the_desktop_taking_over_is_in_the_phones_language()
+    {
+        await using var fixture = await Fixture.StartAsync();
+        Assert.True(Phone.Until(() => fixture.Page.Entries.Count == 3));
+
+        // The text itself, not the constant: hosts already out there send exactly this.
+        fixture.Conversation.Push(new AcpUpdateMessage { ItemId = fixture.ItemId, StatusDetail = "This session continued in the desktop app." });
+
+        Assert.True(Phone.Until(() => fixture.Page.StatusDetail == "已在电脑上继续"), "it says: " + fixture.Page.StatusDetail);
+        Assert.Equal(3, fixture.Page.Entries.Count);
+    }
+
+    [Fact]
+    public async Task Earlier_messages_of_a_conversation_the_desktop_took_over_say_why_in_the_phones_language()
+    {
+        await using var fixture = await Fixture.StartAsync(prepare: static conversation => conversation.SetEntries(Numbered(100)));
+        Assert.True(Phone.Until(() => fixture.Page.Entries.Count == 40));
+        fixture.Workspace.UsedByDesktop = true;
+
+        var failure = await Assert.ThrowsAsync<IOException>(() => fixture.Page.Conversation!.LoadEarlierAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal("对话已在电脑上继续，重新载入后可查看更早的消息", failure.Message);
+    }
+
+    [Fact]
     public async Task Earlier_messages_load_page_by_page_in_order()
     {
         await using var fixture = await Fixture.StartAsync(prepare: static conversation => conversation.SetEntries(Numbered(100)));

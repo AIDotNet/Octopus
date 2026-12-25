@@ -3189,7 +3189,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     }
 
     /// <summary>The line devices show while the desktop app has the session.</summary>
-    internal const string HandedOffDetail = "This session continued in the desktop app.";
+    internal const string HandedOffDetail = AcpStatusLines.ContinuedOnDesktop;
 
     // Only a line: the state stays, so whatever waits for the conversation to be ready does not wait forever.
     internal void NotifyHandedOff() => Broadcast(new AcpUpdateMessage { ItemId = _item.Id, StatusDetail = HandedOffDetail });
