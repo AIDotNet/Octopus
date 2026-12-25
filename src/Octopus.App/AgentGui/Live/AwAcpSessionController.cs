@@ -196,6 +196,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 _activityService.ReportCancelled(ItemId);
             };
             Bridge.OnSessionClosedActivity = () => _activityService.ResetToIdle(ItemId);
+            Bridge.OnBackgroundWorkLost = () => _activityService.ClearBackgroundWork(ItemId);
+            State.ActivityTray.PropertyChanged += HandleActivityTrayPropertyChanged;
         }
 
         SyncSettingsToComposer();
@@ -280,6 +282,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     /// <summary>The idle countdown starts when the user leaves the tab, not at the last turn they were still reading.</summary>
     private void HandleHostVisibilityChanged(object? sender, bool visible) => RecordActivity();
+
+    private void HandleActivityTrayPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AwActivityTrayState.HasBackgroundWork))
+        {
+            _activityService?.ReportBackgroundWork(ItemId, State.ActivityTray.HasBackgroundWork);
+        }
+    }
 
     /// <summary>
     /// Remembers work that lives inside the agent process and outlasts its turn. The agent reports these tool calls as
@@ -3043,6 +3053,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.OnActivityChanged = null;
         Bridge.OnTurnCancelledActivity = null;
         Bridge.OnSessionClosedActivity = null;
+        Bridge.OnBackgroundWorkLost = null;
+        State.ActivityTray.PropertyChanged -= HandleActivityTrayPropertyChanged;
         try
         {
             await _lifetimeCts.CancelAsync().ConfigureAwait(false);

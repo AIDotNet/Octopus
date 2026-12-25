@@ -1,6 +1,7 @@
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
+using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
@@ -216,6 +217,215 @@ public sealed class AgentAttentionNotifierTests
         projects.ActivateItem(bgAgent.Id);
         Assert.Equal(ItemActivity.Idle, activity.Of(bgAgent.Id));
         Assert.Empty(toasts.Items);
+    }
+
+    [Fact]
+    public async Task Turn_that_leaves_a_background_task_running_notifies_once_the_follow_up_turn_ends()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new BackgroundFixture(AgentSurface.Gui);
+        var transport = PromptThatSpawnsTask();
+        await using var controller = fixture.CreateController(transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        await controller.SendPromptAsync("Run the tests in the background", cancellationToken: ct);
+        Assert.Equal(ItemActivity.Done, fixture.Activity.Of(BackgroundFixture.ItemId));
+        Assert.True(fixture.Activity.HasBackgroundWork(BackgroundFixture.ItemId));
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Empty(fixture.Toasts.Items);
+
+        // The task ends and the agent answers its result with a turn of its own.
+        transport.Emit(new AcpAsyncTaskEvent("bash-1", null, null, "completed", "All green"));
+        transport.Emit(new AcpAsyncTaskEvent("turn-1", "Claude is working", null, "running", null) { TaskType = "turn" });
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(fixture.Toasts.Items);
+
+        transport.Emit(new AcpAsyncTaskEvent("turn-1", null, null, "completed", null) { TaskType = "turn" });
+        Assert.Single(fixture.Toasts.Items);
+
+        fixture.Toasts.Dismiss(fixture.Toasts.Items[0].Id);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(fixture.Toasts.Items);
+    }
+
+    [Fact]
+    public async Task Background_task_that_ends_without_a_follow_up_turn_releases_the_held_completion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new BackgroundFixture(AgentSurface.Gui);
+        var transport = PromptThatSpawnsTask();
+        await using var controller = fixture.CreateController(transport);
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("Run the tests in the background", cancellationToken: ct);
+
+        transport.Emit(new AcpAsyncTaskEvent("bash-1", null, null, "completed", "All green"));
+        Assert.Empty(fixture.Toasts.Items);
+
+        fixture.Clock.Advance(AwAgentAttentionNotifier.BackgroundFollowUpGrace);
+        Assert.Equal(AwToastSeverity.Success, Assert.Single(fixture.Toasts.Items).Severity);
+    }
+
+    [Fact]
+    public async Task Background_task_lost_with_its_process_does_not_notify_completion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new BackgroundFixture(AgentSurface.Gui);
+        var transport = PromptThatSpawnsTask();
+        await using var controller = fixture.CreateController(transport);
+        await controller.StartAsync(cancellationToken: ct);
+        await controller.SendPromptAsync("Run the tests in the background", cancellationToken: ct);
+
+        transport.Emit(new AcpClosedEvent(new IOException(string.Empty)));
+
+        Assert.False(controller.State.ActivityTray.HasBackgroundWork);
+        Assert.False(fixture.Activity.HasBackgroundWork(BackgroundFixture.ItemId));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(fixture.Toasts.Items);
+    }
+
+    [Fact]
+    public void Other_collab_sessions_do_not_count_as_background_work_of_this_session()
+    {
+        var tray = new AwActivityTrayState();
+        tray.CollabSessions.Add(new AwCollabActivityItem("peer", "Peer", "codex", "running", IsRunning: true));
+        tray.NotifyDerivedChanged();
+
+        Assert.True(tray.HasRunning);
+        Assert.False(tray.HasBackgroundWork);
+    }
+
+    [Theory]
+    [InlineData("shell")]
+    [InlineData("monitor")]
+    [InlineData("subagent")]
+    public void Terminal_stop_with_running_background_task_notifies_only_after_the_last_stop(string type)
+    {
+        using var fixture = new BackgroundFixture(AgentSurface.Terminal);
+        fixture.Signal("prompt-submit", "{}");
+        fixture.Activity.ReportTitle(BackgroundFixture.ItemId, "\u2810 Run tests");
+        fixture.Signal("stop", $$"""{"hook_event_name":"Stop","background_tasks":[{"id":"b1","type":"{{type}}","status":"running"}]}""");
+        fixture.Activity.ReportTitle(BackgroundFixture.ItemId, "\u2733 Run tests");
+
+        Assert.Equal(ItemActivity.Done, fixture.Activity.Of(BackgroundFixture.ItemId));
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Empty(fixture.Toasts.Items);
+
+        fixture.Signal("prompt-submit", "{}");
+        fixture.Signal("stop", """{"hook_event_name":"Stop","background_tasks":[]}""");
+        Assert.Single(fixture.Toasts.Items);
+    }
+
+    private static StubAcpTransport PromptThatSpawnsTask() => new()
+    {
+        OnPrompt = emit =>
+        {
+            emit(new AcpAsyncTaskEvent("bash-1", "Run tests", "dotnet test", "running", null) { TaskType = "local_bash" });
+            emit(new AcpTextDeltaEvent("message", "Started the tests.", "bg-m1"));
+            return new AcpPromptResult { StopReason = "end_turn" };
+        },
+    };
+
+    /// <summary>An agent tab nobody looks at, with a notifier whose clock the test moves.</summary>
+    private sealed class BackgroundFixture : IDisposable
+    {
+        public const string ItemId = "agent-bg-1";
+
+        private readonly AwTestSession _session;
+        private readonly SignalHub _hub;
+        private readonly AwAgentAttentionNotifier _notifier;
+
+        public BackgroundFixture(AgentSurface surface)
+        {
+            _session = AwTestApp.Fresh();
+            HostDispatcher.Configure(null);
+            var projects = new ProjectService(new JsonProjectStore(_session.Paths), new PathComparer(!OperatingSystem.IsLinux()), _session.Settings);
+            var project = projects.AddProject(_session.Paths.Root, "Demo");
+            projects.AddItem(project, new ProjectItem { Id = "active-tab", Kind = ProjectItemKind.Terminal, Title = "Shell" }, activate: true);
+            projects.AddItem(
+                project,
+                new ProjectItem { Id = ItemId, Kind = ProjectItemKind.Agent, Title = "Run tests", AgentId = "claude", Surface = surface },
+                activate: false);
+
+            var catalog = new AgentCatalog(_session.Paths);
+            _hub = new SignalHub(_session.Paths, catalog);
+            Activity = new ItemActivityService(projects, catalog, _hub);
+            _notifier = new AwAgentAttentionNotifier(
+                toasts: Toasts,
+                activity: Activity,
+                projects: projects,
+                settings: _session.Settings,
+                platformServices: _session.PlatformServices,
+                isWindowFocused: static () => true,
+                dispatchUi: static action => action(),
+                timeProvider: Clock);
+            _notifier.Start();
+        }
+
+        public ItemActivityService Activity { get; }
+
+        public AwToastService Toasts { get; } = new();
+
+        public ManualClock Clock { get; } = new();
+
+        public void Signal(string channel, string payload) =>
+            _hub.Publish(new AgentSignal("claude", channel, ItemId, "", 0, 0, payload));
+
+        public AwAcpSessionController CreateController(StubAcpTransport transport) => new(
+            new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude Code", WorkingDirectory = _session.Paths.Root },
+            transport,
+            itemId: ItemId,
+            activityService: Activity);
+
+        public void Dispose()
+        {
+            _notifier.Dispose();
+            Toasts.Dispose();
+            Activity.Dispose();
+            _hub.Dispose();
+            _session.Dispose();
+        }
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly List<ManualTimer> _timers = [];
+        private DateTimeOffset _now = new(2026, 12, 25, 8, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state, _now + dueTime);
+            _timers.Add(timer);
+            return timer;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            _now += delta;
+            foreach (var timer in _timers.Where(t => t.Due <= _now).ToList())
+            {
+                _timers.Remove(timer);
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(ManualClock clock, TimerCallback callback, object? state, DateTimeOffset due) : ITimer
+        {
+            public DateTimeOffset Due => due;
+
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+
+            public void Dispose() => clock._timers.Remove(this);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class StubAcpTransport : IAwAgentTransport

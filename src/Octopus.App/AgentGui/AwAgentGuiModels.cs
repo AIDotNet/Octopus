@@ -324,6 +324,7 @@ public sealed partial class AwActivityTrayState : ObservableObject
     private bool _isHostVisible = true;
     private bool _lastHasAny;
     private bool _lastHasRunning;
+    private bool _lastHasBackgroundWork;
     private bool _lastHasFailed;
     private bool _lastHasPaused;
     private bool _lastIsMuted;
@@ -459,6 +460,15 @@ public sealed partial class AwActivityTrayState : ObservableObject
         || BackgroundActivities.Any(static a => a.IsRunning)
         || CollabSessions.Any(static c => c.IsRunning)
         || WorkflowTasks.Any(static t => t.IsInProgress);
+
+    /// <summary>
+    /// Whether work this session's own agent started is still running. Unlike <see cref="HasRunning"/> it leaves out
+    /// <see cref="CollabSessions"/>, which lists every other live session, and the agent's checklist.
+    /// </summary>
+    public bool HasBackgroundWork =>
+        Subagents.Any(static s => s.IsRunning)
+        || BackgroundShells.Any(static s => s.IsRunning)
+        || BackgroundActivities.Any(static a => a.IsRunning);
 
     public bool HasFailed =>
         BackgroundShells.Any(static s => s.IsFailed)
@@ -616,6 +626,38 @@ public sealed partial class AwActivityTrayState : ObservableObject
         NotifyDerivedChanged();
     }
 
+    /// <summary>Marks background shells and tasks as stopped once the agent process that ran them is gone.</summary>
+    public void StopBackgroundWork()
+    {
+        var changed = false;
+        for (var i = 0; i < BackgroundShells.Count; i++)
+        {
+            if (BackgroundShells[i].IsRunning)
+            {
+                BackgroundShells[i] = BackgroundShells[i] with
+                {
+                    IsRunning = false,
+                    StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeAsyncStopped),
+                };
+                changed = true;
+            }
+        }
+
+        for (var i = 0; i < BackgroundActivities.Count; i++)
+        {
+            if (BackgroundActivities[i].IsRunning)
+            {
+                BackgroundActivities[i] = BackgroundActivities[i] with { State = "stopped" };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            NotifyDerivedChanged();
+        }
+    }
+
     /// <summary>
     /// Transitions any remaining <c>in_progress</c> workflow tasks to <c>paused</c> when the active turn ends,
     /// cancels, fails, disconnects, or finishes replay so idle checklists stop spinning while preserving position (#433).
@@ -679,6 +721,13 @@ public sealed partial class AwActivityTrayState : ObservableObject
         {
             _lastHasRunning = hasRunning;
             OnPropertyChanged(nameof(HasRunning));
+        }
+
+        var hasBackgroundWork = hasAny && HasBackgroundWork;
+        if (_lastHasBackgroundWork != hasBackgroundWork)
+        {
+            _lastHasBackgroundWork = hasBackgroundWork;
+            OnPropertyChanged(nameof(HasBackgroundWork));
         }
 
         if (_lastHasFailed != hasFailed)

@@ -286,6 +286,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Optional UI-thread callback invoked when the transport closes cleanly without completing a turn.</summary>
     public Action? OnSessionClosedActivity { get; set; }
 
+    /// <summary>Invoked before background work is marked stopped because the agent process that ran it is gone.</summary>
+    public Action? OnBackgroundWorkLost { get; set; }
+
     /// <summary>Latest ACP session cursor id observed on live or replayed events (for native rewind/fork).</summary>
     public string? LatestSessionCursorId
     {
@@ -386,6 +389,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasSettledTurn = false;
             Telemetry?.StopTurn();
             _autonomousTurnTaskIds.Clear();
+            StopBackgroundWorkOnUi();
             _subagents.Reset();
             _spilledToolOutputIds.Clear();
             _activeAssistantItem = null;
@@ -3172,6 +3176,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 CancelAllPendingApprovals(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected));
                 CompleteActiveAssistantOnUi(removeIfEmpty: false);
                 _state.ActivityTray.SettleInProgressWorkflowTasks();
+                StopBackgroundWorkOnUi();
                 _state.IsBusy = false;
                 _state.Composer.IsTurnActive = false;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
@@ -3646,6 +3651,12 @@ public sealed class AwAgentTurnBridge : IDisposable
     }
 
     private static string BuildToolSpillKey(string stepId) => $"tool-{stepId}.log";
+
+    private void StopBackgroundWorkOnUi()
+    {
+        OnBackgroundWorkLost?.Invoke();
+        _state.ActivityTray.StopBackgroundWork();
+    }
 
     private void UpsertBackgroundShellOnUi(AwBackgroundShellItem item)
     {
