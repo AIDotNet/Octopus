@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.AgentGui;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -311,6 +312,7 @@ public sealed class DetachedSessionWindowHost : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        _ = AwMenuViewportClamper.Attach(Root);
         AttachThemeToRoot();
         SyncSessionDetachedFlag(SessionContent, detached: true);
 

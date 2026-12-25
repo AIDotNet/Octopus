@@ -74,6 +74,7 @@ internal static class Program
                 {
                     ArcTheme.Attach(host.Root);
                     Appearance.AwThemeService.ApplyGlobalScrollbarStyle(host.Root);
+                    _ = Common.AwMenuViewportClamper.Attach(host.Root);
                 }
 
 #if OCTOPUS_ENABLE_DEVTOOLS

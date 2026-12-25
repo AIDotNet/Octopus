@@ -306,6 +306,22 @@ public static class OctopusThemeStyles
             border-radius: 6px;
         }
 
+        /* Constrain Arc floating menus (ContextMenu, DropdownMenu, UserMenu) inside the viewport
+           and allow vertical scrolling when a tall menu exceeds the available window height (#511).
+           Scrolling on the outer surface keeps ArcListHighlight's inner container aligned while scrolling. */
+        [data-slot="arc-menu-content"] {
+            box-sizing: border-box;
+            max-width: calc(100vw - 16px);
+            max-height: var(--arc-menu-context-max-height, calc(100vh - 16px));
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+
+        [data-slot="arc-menu-content"] > * {
+            flex-shrink: 0;
+        }
+
         /* Work around AwAUI 0.3.16 RenderPipeline.PaintUnit hit-only replay freeing
            TranslationSlot (with _dc == null) while an ancestor's cached DisplayList
            still references the old slot generation, causing translated leaf thumbs

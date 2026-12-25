@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Common;
 
 namespace Octopus.App.Sidebar;
 
@@ -21,6 +22,11 @@ internal sealed class AwLazyMenu : Component
 
     /// <summary>Opens on click below the child instead of on right-click at the pointer.</summary>
     public bool IsButton { get; set; }
+
+    protected override void OnMount()
+    {
+        _ = AwMenuViewportClamper.Attach(Root);
+    }
 
     protected override Node Build()
     {

@@ -2,6 +2,7 @@ using System.Text;
 using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Plugins.Themes;
@@ -161,6 +162,7 @@ public sealed class AwThemeService : IDisposable
         ArgumentNullException.ThrowIfNull(root);
         ArcThemeManager.Attach(root);
         ApplyGlobalScrollbarStyle(root);
+        _ = AwMenuViewportClamper.Attach(root);
         ApplyCurrent();
     }
 

@@ -141,15 +141,24 @@ public static class AwTerminalStyles
             position: absolute;
             z-index: 30;
             min-width: 204px;
+            max-width: calc(100% - 16px);
+            max-height: calc(100% - 16px);
             padding: 5px;
             display: flex;
             flex-direction: column;
             gap: 2px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
             background-color: var(--arc-surface-raised, var(--arc-background));
             border: 1px solid var(--arc-border);
             border-radius: var(--arc-radius-panel, 10px);
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
             outline: none;
+        }
+
+        .aw-terminal-context-menu > * {
+            flex-shrink: 0;
         }
 
         .aw-terminal-context-item {

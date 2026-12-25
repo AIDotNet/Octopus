@@ -572,7 +572,7 @@ public sealed record AwUiDensityMetrics
         target["--arc-dock-tab-gap"] = Px(DockTabGap);
         target["--arc-popover-panel-max-width"] = "640px";
         target["--arc-popover-panel-padding"] = PopoverPanelPadding.ToCss();
-        target["--arc-menu-context-max-height"] = "none";
+        target["--arc-menu-context-max-height"] = "calc(100vh - 16px)";
         target["--arc-tree-indent-width"] = Px(TreeIndentWidth);
         target["--arc-tree-row-inline-padding"] = Px(TreeRowInlinePadding);
         target["--arc-tree-content-gap"] = Px(TreeContentGap);
