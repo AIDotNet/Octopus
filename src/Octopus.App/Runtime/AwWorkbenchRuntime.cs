@@ -8411,6 +8411,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
                 OnBackendSelected = (engineId, backendRef) => PreviewEngineInPicker(item.Id, engineId, backendRef),
+                OnCancelEnginePickerPreview = () => CancelEnginePickerPreview(item.Id),
                 OnModelPinToggled = (engineId, modelId) => ToggleModelPin(item.Id, engineId, modelId),
                 OnReconnect = () => _ = RefreshAgentModelsAsync(item.Id),
                 OnSwitchAgent = (engineId, modelId) => _ = SwitchAgentOnTabAsync(item.Id, engineId, modelId),
@@ -9702,6 +9703,114 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    internal bool ClearPreviewedBackend(string itemId, string? engineId = null)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(engineId))
+        {
+            return _previewedBackendsByTab.TryRemove(itemId, out _);
+        }
+
+        if (!_previewedBackendsByTab.TryGetValue(itemId, out var perEngine))
+        {
+            return false;
+        }
+
+        var removed = perEngine.TryRemove(engineId.Trim(), out _);
+        if (perEngine.IsEmpty)
+        {
+            _previewedBackendsByTab.TryRemove(new KeyValuePair<string, ConcurrentDictionary<string, string>>(itemId, perEngine));
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Clears any uncommitted EnginePicker backend preview for <paramref name="itemId"/> and restores the picker
+    /// display back to the session's active engine and backend without recording a new preview entry.
+    /// </summary>
+    public void CancelEnginePickerPreview(string itemId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        var hadAnyPreview = _previewedBackendsByTab.TryRemove(itemId, out var removedPreviews);
+        if (!_agentSessions.TryGetValue(itemId, out var controller))
+        {
+            return;
+        }
+
+        var def = _agentCatalog.Find(controller.AgentId);
+        if (def is null)
+        {
+            return;
+        }
+
+        var state = controller.State;
+        var project = _projects.Current;
+        var projectItem = _projects.FindItem(itemId);
+        var engineCatalog = GetOrCreateEngineCatalog();
+        var context = BuildEngineContext(project, state.AgentId, projectItem);
+        var backends = engineCatalog.ListBackends(def, context);
+        var runningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? (string.IsNullOrWhiteSpace(state.Composer.RunningBackendRef) ? null : state.Composer.RunningBackendRef);
+        var effectiveBackend = ResolveDefaultBackendRef(def, backends, projectItem, project, explicitOverride: runningBackend);
+        var backendOptions = BuildBackendOptions(backends, context.IsRemoteHost);
+        var hadActiveEngineBackendPreview = hadAnyPreview
+            && removedPreviews is not null
+            && removedPreviews.ContainsKey(def.Id);
+        var shouldReplaceModels = hadActiveEngineBackendPreview
+            || !state.Composer.EnginePicker.Models.Any(m => string.Equals(m.EngineId, def.Id, StringComparison.OrdinalIgnoreCase));
+        var catalogModels = shouldReplaceModels
+            ? BuildModelsForEngine(engineCatalog, def, effectiveBackend, context)
+            : null;
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var picker = state.Composer.EnginePicker;
+            picker.SelectedEngineId = def.Id;
+            picker.Backends.Clear();
+            foreach (var option in backendOptions)
+            {
+                picker.Backends.Add(option);
+            }
+
+            picker.SelectedBackendRef = effectiveBackend ?? string.Empty;
+
+            if (catalogModels is not null)
+            {
+                ReplaceEngineModelsInPicker(
+                    picker,
+                    def.Id,
+                    catalogModels,
+                    activeModelId: state.Composer.SelectedModelId,
+                    _settings.Current.Agents);
+            }
+
+            ApplyPreviewCapabilitiesToPicker(
+                state,
+                def,
+                effectiveBackend,
+                isActiveEngine: true,
+                useLiveActiveEffort: state.Composer.EffortLabels.Count > 0,
+                engineCatalog,
+                context);
+            picker.IsLoadingModels = false;
+        });
+    }
+
     private async Task RefreshAgentModelsOrPreviewAsync(string itemId)
     {
         if (_disposed
@@ -10049,19 +10158,24 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         picker.SelectedEngineId = state.AgentId;
         if (!string.IsNullOrWhiteSpace(activeDefaultModel))
         {
-            state.Composer.SelectedModelId = activeDefaultModel;
-            state.Composer.SelectedModelLabel = activeDefaultLabel ?? activeDefaultModel;
-            state.Composer.SelectedModelIconKey = ModelIcons.KeyFor(activeDefaultModel)
+            var iconKey = ModelIcons.KeyFor(activeDefaultModel)
                 ?? ModelIcons.KeyFor(activeDefaultLabel)
                 ?? state.AgentId;
+            state.Composer.SetSelectedModel(
+                activeDefaultModel,
+                activeDefaultLabel ?? activeDefaultModel,
+                iconKey,
+                suppressTransportSync: true);
             picker.SelectModel(activeDefaultModel, state.AgentId);
             state.Composer.ShowModelSelector = true;
         }
         else
         {
-            state.Composer.SelectedModelId = string.Empty;
-            state.Composer.SelectedModelLabel = state.AgentName;
-            state.Composer.SelectedModelIconKey = state.AgentId;
+            state.Composer.SetSelectedModel(
+                string.Empty,
+                state.AgentName,
+                state.AgentId,
+                suppressTransportSync: true);
             state.Composer.ShowModelSelector = false;
         }
 
@@ -10653,8 +10767,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (sameAgent && !backendChanged)
         {
+            ClearPreviewedBackend(itemId, resolvedId);
             if (!string.IsNullOrWhiteSpace(modelId)
-                && (!string.Equals(controller.ActiveModelId, modelId, StringComparison.Ordinal)
+                && (!controller.IsModelConfirmedOnTransport(modelId)
+                    || !string.Equals(controller.ActiveModelId, modelId, StringComparison.Ordinal)
                     || controller.HasPendingModelSwitch))
             {
                 try
@@ -10708,7 +10824,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         controller.ConfiguredBackendRef = persistedBackendRef;
         controller.ConfiguredInitialModelId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
         var switched = sameAgent && targetDef?.ProviderSupport?.Strategy == ProviderMaterializeStrategies.Env
-            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, modelId);
+            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, modelId, resolved.ModelPrefix);
         if (!switched)
         {
             // The controller prepares a fresh lease immediately before starting the new process.
@@ -10722,11 +10838,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (sameAgent)
         {
+            ClearPreviewedBackend(itemId, resolvedId);
             if (projectItem is not null)
             {
                 await ChangeProjectsAsync(() => _projects.SetItemBackendRef(itemId, persistedBackendRef)).ConfigureAwait(false);
             }
 
+            var preferredModel = !string.IsNullOrWhiteSpace(modelId)
+                ? modelId
+                : (string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId) ? null : controller.State.Composer.SelectedModelId);
             RunOnUi(() =>
             {
                 var state = controller.State;
@@ -10737,7 +10857,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     state,
                     targetDef,
                     projectItem,
-                    preferredModelOverride: modelId,
+                    preferredModelOverride: preferredModel,
                     preferredBackendOverride: persistedBackendRef);
             });
 
@@ -10815,6 +10935,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             nextLaunch?.Permission,
             nextProfile.Permission,
             _settings.Current.Agents.DefaultPermission);
+
+        ClearPreviewedBackend(itemId);
 
         var previousAgentId = controller.AgentId;
         var previousAgentName = controller.DisplayTitle;
@@ -12225,7 +12347,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         state.Composer.RunningBackendRef = controller.LaunchedBackendRef ?? string.Empty;
         if (!_previewedBackendsByTab.TryGetValue(itemId, out var previews) || !previews.ContainsKey(controller.AgentId))
         {
-            PopulateAgentCatalogEngines(state, definition, _projects.FindItem(itemId), preferredBackendOverride: controller.LaunchedBackendRef);
+            var preservedModel = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId)
+                ? null
+                : state.Composer.SelectedModelId;
+            PopulateAgentCatalogEngines(
+                state,
+                definition,
+                _projects.FindItem(itemId),
+                preferredModelOverride: preservedModel,
+                preferredBackendOverride: controller.LaunchedBackendRef);
         }
     }
 
@@ -16767,10 +16897,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return true;
         }
 
-        var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef;
-        return _previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
-            && tabPreview.TryGetValue(state.AgentId, out var previewedBackend)
-            && (controller.FollowsTakeover || !controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
+        var currentRunningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? _projects.FindItem(controller.ItemId)?.Launch?.BackendRef;
+        if (!_previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
+            || !tabPreview.TryGetValue(state.AgentId, out var previewedBackend))
+        {
+            return false;
+        }
+
+        if (!SameBackendRef(previewedBackend, currentRunningBackend))
+        {
+            return true;
+        }
+
+        // Before first connect with no explicit backend configured, an explicit preview (such as opting out of
+        // takeover/CoWork to Official Default "") still needs SwitchAgentCoreAsync to apply it.
+        return !controller.IsConnected
+            && string.IsNullOrWhiteSpace(controller.LaunchedBackendRef)
+            && string.IsNullOrWhiteSpace(controller.ConfiguredBackendRef);
     }
 
     private static List<AwTimelineMessageItem> CloneTimelineMessages(

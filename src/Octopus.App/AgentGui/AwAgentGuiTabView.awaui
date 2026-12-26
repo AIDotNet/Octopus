@@ -358,6 +358,7 @@
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
                              OnBackendSelected="@OnBackendSelected"
+                             OnCancelEnginePickerPreview="@OnCancelEnginePickerPreview"
                              OnModelPinToggled="@OnModelPinToggled"
                              OnSwitchAgent="@OnSwitchAgent"
                              OnComposerRowsChanged="@OnComposerRowsChanged"
@@ -573,6 +574,8 @@
 
     public Action<string, string>? OnBackendSelected { get; set; }
 
+    public Action? OnCancelEnginePickerPreview { get; set; }
+
     public Action<string, string>? OnModelPinToggled { get; set; }
 
     public Action? OnReconnect { get; set; }
@@ -766,6 +769,7 @@
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
+        OnCancelEnginePickerPreview = next.OnCancelEnginePickerPreview;
         OnModelPinToggled = next.OnModelPinToggled;
         OnReconnect = next.OnReconnect;
         OnSwitchAgent = next.OnSwitchAgent;

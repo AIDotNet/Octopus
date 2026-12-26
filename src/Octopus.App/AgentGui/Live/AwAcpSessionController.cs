@@ -79,15 +79,62 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     internal void SetProviderLease(ProviderSessionLease? lease) => Interlocked.Exchange(ref _providerLease, lease)?.Dispose();
 
-    internal bool TrySwitchProvider(ProviderSessionLease? next, IReadOnlyDictionary<string, string>? environment, string? backend, string? model)
+    internal bool IsModelConfirmedOnTransport(string? modelId)
     {
-        if (IsBusy || !IsConnected || next is null || _providerLease is null || AccountEnvironment is null || environment is null
-            || string.IsNullOrEmpty(model) || model != ActiveModelId || !_providerLease.TrySwitchTo(next, AccountEnvironment, environment))
+        if (string.IsNullOrWhiteSpace(modelId))
         {
             return false;
         }
+
+        string? confirmedModel;
+        bool hasPendingModel;
+        lock (_modelSyncGate)
+        {
+            confirmedModel = _confirmedTransportModelId;
+            hasPendingModel = !string.IsNullOrWhiteSpace(_pendingModelId)
+                || (_inFlightModelSwitchTask is { IsCompleted: false });
+        }
+
+        if (hasPendingModel || string.IsNullOrWhiteSpace(confirmedModel))
+        {
+            return false;
+        }
+
+        var expectedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix);
+        return string.Equals(expectedTransportModel, confirmedModel, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal bool TrySwitchProvider(
+        ProviderSessionLease? next,
+        IReadOnlyDictionary<string, string>? environment,
+        string? backend,
+        string? model,
+        string? nextModelPrefix = null)
+    {
+        if (IsBusy || !IsConnected || next is null || _providerLease is null || AccountEnvironment is null || environment is null
+            || string.IsNullOrWhiteSpace(model))
+        {
+            return false;
+        }
+
+        if (!string.Equals(ModelPrefix ?? string.Empty, nextModelPrefix ?? string.Empty, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!IsModelConfirmedOnTransport(model))
+        {
+            return false;
+        }
+
+        if (!_providerLease.TrySwitchTo(next, AccountEnvironment, environment))
+        {
+            return false;
+        }
+
         next.Dispose();
         LaunchedBackendRef = backend;
+        ConfiguredInitialModelId = null;
         return true;
     }
     private Action<AcpRuntimeEvent>? _transportEventHandler;
@@ -194,6 +241,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
         Bridge.IsModelPinned = (engineId, modelId) =>
             _settings?.Current.Agents.IsModelPinned(engineId, modelId) == true;
+        Bridge.HasPendingModelSelection = () =>
+            HasPendingModelSwitch
+            || !string.IsNullOrWhiteSpace(ConfiguredInitialModelId)
+            || _reconnectingForCustomModel;
+        Bridge.IsManagedProviderBackend = () =>
+            AwAgentTurnBridge.IsManagedProviderBackendRef(
+                LaunchedBackendRef ?? ConfiguredBackendRef ?? State.Composer.RunningBackendRef);
         Bridge.EvaluateToolMiddlewareBeforeAsync = (toolCall, ct) =>
             PluginHost is { Agents.HasApprovalHooks: true } host
                 ? host.Agents.EvaluateApprovalHooksAsync(
@@ -1616,10 +1670,32 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             OnUrlElicitationRequest = Bridge.HandleUrlElicitationRequestAsync,
         };
 
+        string? pendingModelId;
+        lock (_modelSyncGate)
+        {
+            pendingModelId = string.IsNullOrWhiteSpace(_pendingModelId) ? null : _pendingModelId.Trim();
+        }
+
+        bool hasStartedOnce;
+        lock (_connectGate)
+        {
+            hasStartedOnce = _hasStartedOnce;
+        }
+
+        var hasActiveEngineCatalogModels = State.Composer.EnginePicker.Models.Any(
+            m => string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase));
         var explicitInitialModelId = string.IsNullOrWhiteSpace(ConfiguredInitialModelId) ? null : ConfiguredInitialModelId.Trim();
-        var rawInitialModelId = explicitInitialModelId
-            ?? (string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim());
+        var userRequestedModelId = explicitInitialModelId ?? pendingModelId;
+        var rawInitialModelId = userRequestedModelId
+            ?? (hasStartedOnce || hasActiveEngineCatalogModels
+                ? (string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim())
+                : null);
         var effectiveInitialModelId = ApplyModelPrefixIfNeeded(rawInitialModelId, ModelPrefix);
+        var preserveCustomModel = userRequestedModelId is not null
+            || hasStartedOnce
+            || _reconnectingForCustomModel
+            || (hasActiveEngineCatalogModels
+                && AwAgentTurnBridge.IsManagedProviderBackendRef(ConfiguredBackendRef ?? State.Composer.RunningBackendRef));
         var explicitInitialEffortId = string.IsNullOrWhiteSpace(ConfiguredInitialEffortId) ? null : ConfiguredInitialEffortId.Trim();
         var initialEffortId = explicitInitialEffortId ?? ResolveSelectedEffortWireValue();
         var explicitInitialFastMode = ConfiguredInitialFastMode;
@@ -1692,9 +1768,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         var fellBackToNew = !string.IsNullOrWhiteSpace(resumeSessionId)
             && string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase);
+        LaunchedBackendRef = launchBackendRef;
         Bridge.FinishHistoryReplay(generation, discard: fellBackToNew);
         Bridge.ApplySessionStart(started, transport.SourceLabel, transport.ProtocolVersion, transport.Initialized);
-        LaunchedBackendRef = launchBackendRef;
 
         var confirmedModel = GetTransportReportedModelId(transport, started)
             ?? (string.IsNullOrWhiteSpace(request.InitialModelId) ? null : request.InitialModelId);
@@ -1703,7 +1779,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _confirmedTransportModelId = confirmedModel;
             if (!string.IsNullOrWhiteSpace(_pendingModelId)
                 && !string.IsNullOrWhiteSpace(confirmedModel)
-                && string.Equals(_pendingModelId, confirmedModel, StringComparison.OrdinalIgnoreCase))
+                && (string.Equals(_pendingModelId, confirmedModel, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ApplyModelPrefixIfNeeded(_pendingModelId, ModelPrefix), confirmedModel, StringComparison.OrdinalIgnoreCase)))
             {
                 _pendingModelId = null;
             }
@@ -1712,8 +1789,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         await ApplyInitialLaunchPreferencesAsync(
             transport,
             started,
-            explicitInitialModelId,
+            rawInitialModelId,
             effectiveInitialModelId,
+            preserveCustomModel,
             explicitInitialEffortId,
             explicitInitialFastMode,
             explicitInitialPermissionId,
@@ -3033,10 +3111,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (!string.IsNullOrWhiteSpace(modelId))
         {
+            var expectedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix) ?? modelId;
             var needsModelApply = false;
             lock (_modelSyncGate)
             {
-                needsModelApply = !string.Equals(_confirmedTransportModelId, modelId, StringComparison.OrdinalIgnoreCase);
+                needsModelApply = !string.Equals(_confirmedTransportModelId, expectedTransportModel, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(_confirmedTransportModelId, modelId, StringComparison.OrdinalIgnoreCase);
             }
 
             if (needsModelApply)
@@ -4156,10 +4236,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 cancellationToken,
                 preserveExistingTimeline: State.Messages.Count > 0).ConfigureAwait(false);
 
+            var confirmedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix) ?? modelId;
             lock (_modelSyncGate)
             {
-                _confirmedTransportModelId = modelId;
-                if (string.Equals(_pendingModelId, modelId, StringComparison.OrdinalIgnoreCase))
+                _confirmedTransportModelId = confirmedTransportModel;
+                if (string.Equals(_pendingModelId, modelId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(_pendingModelId, confirmedTransportModel, StringComparison.OrdinalIgnoreCase))
                 {
                     _pendingModelId = null;
                 }
@@ -4232,8 +4314,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private async Task ApplyInitialLaunchPreferencesAsync(
         IAwAgentTransport transport,
         AcpSessionStartResult started,
-        string? explicitInitialModelId,
+        string? rawInitialModelId,
         string? effectiveInitialModelId,
+        bool preserveCustomModel,
         string? explicitInitialEffortId,
         bool? explicitInitialFastMode,
         string? explicitInitialPermissionId,
@@ -4244,13 +4327,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return;
         }
 
-        // 1. Model: enforce the requested launch/profile model whenever the ACP adapter started on a different default
-        // (e.g. codex-acp starting on the first catalog entry instead of the user's pinned model).
+        // 1. Model: enforce the requested launch/profile/custom model whenever the ACP adapter started on a
+        // different default (e.g. codex-acp starting on the first catalog entry instead of the user's model).
         if (!string.IsNullOrWhiteSpace(effectiveInitialModelId))
         {
             var reported = GetTransportReportedModelId(transport, started);
-            var advertisedMatch = ResolveAdvertisedModelId(transport, started, effectiveInitialModelId, explicitInitialModelId);
-            var targetModel = advertisedMatch ?? (explicitInitialModelId is not null ? effectiveInitialModelId : null);
+            var advertisedMatch = ResolveAdvertisedModelId(transport, started, effectiveInitialModelId, rawInitialModelId);
+            var targetModel = advertisedMatch ?? (preserveCustomModel ? effectiveInitialModelId : null);
             if (!string.IsNullOrWhiteSpace(targetModel)
                 && !string.Equals(reported, targetModel, StringComparison.OrdinalIgnoreCase))
             {
@@ -4259,6 +4342,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     allowReconnectOnCustomModel: false,
                     throwOnFailure: false,
                     cancellationToken).ConfigureAwait(false);
+            }
+
+            if (preserveCustomModel
+                && !string.IsNullOrWhiteSpace(rawInitialModelId)
+                && !string.Equals(State.Composer.SelectedModelId, rawInitialModelId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(State.Composer.SelectedModelId, effectiveInitialModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                SyncSelectedModelOnUi(rawInitialModelId);
             }
         }
 

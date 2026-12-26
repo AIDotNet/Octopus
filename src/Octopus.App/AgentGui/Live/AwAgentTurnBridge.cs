@@ -272,6 +272,12 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Optional lookup for persisted pinned-model state when the live ACP session replaces its model list.</summary>
     public Func<string, string, bool>? IsModelPinned { get; set; }
 
+    /// <summary>Optional predicate returning true while a user-requested model selection is pending on the transport.</summary>
+    public Func<bool>? HasPendingModelSelection { get; set; }
+
+    /// <summary>Optional predicate returning true when the active session runs on a managed provider or tunnel backend.</summary>
+    public Func<bool>? IsManagedProviderBackend { get; set; }
+
     /// <summary>Optional predicate marking first-party tool calls auto-approved without prompting the user.</summary>
     public Func<AcpToolCallUpdate, bool>? AutoApproveToolCall { get; set; }
 
@@ -4824,31 +4830,27 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 ModelConfigId = modelOpt.Id;
                 HasLiveSessionModels = true;
-                var currentModelId = string.IsNullOrWhiteSpace(modelOpt.CurrentValue)
-                    ? modelOpt.Options[0].Value
-                    : modelOpt.CurrentValue;
                 ReplaceActiveEngineModelsOnUi(
                     modelOpt.Options.Select(static o => (
                         Id: o.Value,
                         Label: string.IsNullOrWhiteSpace(o.Name) ? o.Value : o.Name,
                         o.Description,
                         Meta: o.GroupName)),
-                    currentModelId);
+                    modelOpt.CurrentValue,
+                    isInitialStart);
             }
             else if (models is { AvailableModels.Count: > 0 })
             {
                 ModelConfigId = null;
                 HasLiveSessionModels = true;
-                var currentModelId = string.IsNullOrWhiteSpace(models.CurrentModelId)
-                    ? models.AvailableModels[0].ModelId
-                    : models.CurrentModelId;
                 ReplaceActiveEngineModelsOnUi(
                     models.AvailableModels.Select(static m => (
                         Id: m.ModelId,
                         Label: string.IsNullOrWhiteSpace(m.Name) ? m.ModelId : m.Name,
                         m.Description,
                         Meta: (string?)null)),
-                    currentModelId);
+                    models.CurrentModelId,
+                    isInitialStart);
             }
 
             // 3. Effort / thought_level slider
@@ -5005,10 +5007,87 @@ public sealed class AwAgentTurnBridge : IDisposable
         _state.Composer.ShowModeSelector = _state.Composer.ModeChoices.Count > 1;
     }
 
+    internal static bool IsManagedProviderBackendRef(string? backendRef) =>
+        !string.IsNullOrWhiteSpace(backendRef)
+        && (AgentBackendRefs.TryParseProvider(backendRef, out _)
+            || AgentBackendRefs.TryParseTunnel(backendRef, out _));
+
+    private bool IsManagedProviderBackendActive() =>
+        IsManagedProviderBackend?.Invoke() == true
+        || IsManagedProviderBackendRef(_state.Composer.RunningBackendRef);
+
+    private bool ShouldSyncSelectedEngineId(bool isInitialStart) =>
+        isInitialStart
+        || string.IsNullOrWhiteSpace(_state.Composer.EnginePicker.SelectedEngineId)
+        || !_state.Composer.EnginePicker.Engines.Any(e =>
+            string.Equals(e.Id, _state.Composer.EnginePicker.SelectedEngineId, StringComparison.OrdinalIgnoreCase));
+
+    private void ApplyMatchedActiveModelOnUi(AwEngineModelItem matched, bool isInitialStart)
+    {
+        _state.Composer.SelectedModelId = matched.Id;
+        _state.Composer.SelectedModelLabel = matched.Label;
+        _state.Composer.SelectedModelIconKey = matched.ModelIconKey ?? _state.AgentId;
+        if (ShouldSyncSelectedEngineId(isInitialStart))
+        {
+            _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
+        }
+
+        _state.Composer.EnginePicker.SelectModel(matched.Id, _state.AgentId);
+        if (string.Equals(_state.Composer.EnginePicker.SelectedEngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase))
+        {
+            _state.Composer.EnginePicker.PreviewEffortModelLabel = matched.Label;
+            _state.Composer.EnginePicker.PreviewEffortModelIconKey = matched.ModelIconKey ?? _state.AgentId;
+        }
+
+        _state.Composer.ShowModelSelector = true;
+    }
+
     private void ReplaceActiveEngineModelsOnUi(
         IEnumerable<(string Id, string Label, string? Description, string? Meta)> items,
-        string currentModelId)
+        string? currentModelId,
+        bool isInitialStart)
     {
+        var existingSelectedModelId = _state.Composer.SelectedModelId?.Trim();
+        var hasExistingSelectedModel = !string.IsNullOrWhiteSpace(existingSelectedModelId);
+        var hasPendingSelection = HasPendingModelSelection?.Invoke() == true;
+        var isManagedProvider = IsManagedProviderBackendActive();
+        var hasExistingActiveEngineModels = _state.Composer.EnginePicker.Models.Any(
+            m => string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase));
+
+        // When running on a managed provider or tunnel backend whose model catalog is already populated,
+        // adapter-reported static model lists must not wipe the provider catalog or revert SelectedModelId.
+        if (isManagedProvider && hasExistingActiveEngineModels)
+        {
+            if (!hasExistingSelectedModel && !hasPendingSelection && !string.IsNullOrWhiteSpace(currentModelId))
+            {
+                var existingMatch = _state.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                    string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(m.Id, currentModelId, StringComparison.OrdinalIgnoreCase));
+                if (existingMatch is not null)
+                {
+                    ApplyMatchedActiveModelOnUi(existingMatch, isInitialStart);
+                }
+            }
+
+            _state.Composer.ShowModelSelector = true;
+            return;
+        }
+
+        var itemList = new List<(string Id, string Label, string? Description, string? Meta)>();
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.Id))
+            {
+                itemList.Add(item);
+            }
+        }
+
+        var existingIsCustomModel = hasExistingSelectedModel
+            && !itemList.Any(i => string.Equals(i.Id, existingSelectedModelId, StringComparison.OrdinalIgnoreCase));
+        var preserveExistingSelection = hasPendingSelection
+            || (hasExistingSelectedModel && isManagedProvider && (!isInitialStart || hasExistingActiveEngineModels))
+            || (!isInitialStart && existingIsCustomModel);
+
         var pinnedIds = new HashSet<string>(StringComparer.Ordinal);
         for (var i = _state.Composer.EnginePicker.Models.Count - 1; i >= 0; i--)
         {
@@ -5024,16 +5103,16 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
         }
 
+        var desiredModelId = preserveExistingSelection
+            ? existingSelectedModelId
+            : currentModelId?.Trim();
+
         var insertIndex = 0;
         AwEngineModelItem? matched = null;
-        foreach (var (id, label, description, meta) in items)
+        foreach (var (id, label, description, meta) in itemList)
         {
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                continue;
-            }
-
-            var selected = string.Equals(id, currentModelId, StringComparison.Ordinal);
+            var selected = !string.IsNullOrWhiteSpace(desiredModelId)
+                && string.Equals(id, desiredModelId, StringComparison.OrdinalIgnoreCase);
             var iconKey = ModelIcons.KeyFor(id) ?? ModelIcons.KeyFor(label) ?? _state.AgentId;
             var isPinned = IsModelPinned is not null
                 ? IsModelPinned(_state.AgentId, id)
@@ -5054,21 +5133,57 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
         }
 
+        if (preserveExistingSelection)
+        {
+            if (matched is not null)
+            {
+                _state.Composer.EnginePicker.SelectModel(matched.Id, _state.AgentId);
+            }
+
+            if (insertIndex > 0)
+            {
+                _state.Composer.ShowModelSelector = true;
+            }
+
+            return;
+        }
+
         if (matched is null && insertIndex > 0)
         {
-            matched = _state.Composer.EnginePicker.Models[0];
-            _state.Composer.EnginePicker.Models[0] = matched with { IsSelected = true };
+            var reportedModelId = currentModelId?.Trim();
+            if (!string.IsNullOrWhiteSpace(reportedModelId))
+            {
+                _state.Composer.SelectedModelId = reportedModelId;
+                _state.Composer.SelectedModelLabel = reportedModelId;
+                _state.Composer.SelectedModelIconKey = ModelIcons.KeyFor(reportedModelId) ?? _state.AgentId;
+                if (ShouldSyncSelectedEngineId(isInitialStart))
+                {
+                    _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
+                }
+
+                if (string.Equals(_state.Composer.EnginePicker.SelectedEngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _state.Composer.EnginePicker.PreviewEffortModelLabel = reportedModelId;
+                    _state.Composer.EnginePicker.PreviewEffortModelIconKey = _state.Composer.SelectedModelIconKey;
+                }
+
+                _state.Composer.ShowModelSelector = true;
+                return;
+            }
+
+            if (!hasExistingSelectedModel)
+            {
+                matched = _state.Composer.EnginePicker.Models[0];
+                _state.Composer.EnginePicker.Models[0] = matched with { IsSelected = true };
+            }
         }
 
         if (matched is not null)
         {
-            _state.Composer.SelectedModelId = matched.Id;
-            _state.Composer.SelectedModelLabel = matched.Label;
-            _state.Composer.SelectedModelIconKey = matched.ModelIconKey ?? _state.AgentId;
-            _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
-            _state.Composer.EnginePicker.SelectModel(matched.Id, _state.AgentId);
-            _state.Composer.EnginePicker.PreviewEffortModelLabel = matched.Label;
-            _state.Composer.EnginePicker.PreviewEffortModelIconKey = matched.ModelIconKey ?? _state.AgentId;
+            ApplyMatchedActiveModelOnUi(matched, isInitialStart);
+        }
+        else if (insertIndex > 0)
+        {
             _state.Composer.ShowModelSelector = true;
         }
     }
