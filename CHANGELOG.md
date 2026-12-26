@@ -2,6 +2,19 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 2.0.4 — 2026-12-26
+
+2.0 第四个补丁更新，修复 Windows 终端输入特殊字符双输、Windows 窗口拖拽无法触发原生 Aero Snap 吸附、界面字号输入框截断，以及 SSH 已保存主机测试连接未复用完整配置的问题。
+
+### 修复
+
+- **修复 Windows 终端在 Kitty 协议下输入特殊字符双输的问题**（#536）：
+  - 按 Kitty 键盘协议规范修正 `InputEncoder.EncodeKittyKey`，仅启用 Flag 1（Disambiguate）时不再将仅带 `Shift` 的可打印键（如 `Shift+2..8` 的 `@ # $ % ^ & *`）及无修饰 `Enter`/`Tab`/`Backspace` 编码为 `CSI u`；
+  - 在 `TerminalControl` 中拦截 `KeyDown` 已消费的可打印键随后触发的重复单字符 `WM_CHAR` 提交，避免 Windows 下双重上屏。
+- **修复 Windows 桌面端拖拽窗口无法触发系统窗口吸附（Aero Snap）的问题**（#534）：Windows 端无边框主窗口与分离窗口默认切换为 `WindowDecorations.ExtendClientArea`（保留 `WS_OVERLAPPEDWINDOW` 原生帧能力），恢复拖拽贴边分屏、原生 8 向边缘缩放与 Win11 Snap Layouts，同时保留 `#483` 任务栏最小化/还原保护与 Linux `WindowDecorations.None` 兼容。
+- **修复外观设置页界面字号调至 15 后输入框显示截断的问题**（#537）：将界面字号 `NumberField` 容器宽度从 `112px` 放宽至 `150px`，完整显示两位数。
+- **修复设置页测试已保存 SSH 主机时绕过 `~/.ssh/config` 完整配置的问题**（#537）：对已保存的 SSH/Mosh 主机改为直接按配置别名发起测试，使 OpenSSH 完整读取 `Host <alias>` 下的 `PubkeyAcceptedAlgorithms`、`IdentitiesOnly`、`ProxyCommand` 与多密钥等指令。
+
 ## 2.0.3 — 2026-12-26
 
 2.0 第三个补丁更新，新增 CLI 随桌面端自动升级、会话内独立 MCP 开关、统一 Ask/Plan/Multitask/Debug 模式与全 Bot 自定义 Agent 选择、消息时间戳与标签页历史导航，并修复 macOS 托盘崩溃、Windows 无边框拖动/缩放、Bot 模型继承、文件树拖拽、插件宿主桥接回归等一批高频问题。
