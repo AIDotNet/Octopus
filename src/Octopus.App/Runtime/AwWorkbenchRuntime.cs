@@ -8284,9 +8284,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        void OnModelChanged(object? sender, string modelId)
+        {
+            if (!_disposed && !string.IsNullOrWhiteSpace(modelId))
+            {
+                _projects.SetItemModel(item.Id, modelId);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.UpdateChatLaunch(item.Id, chat => chat.Model = modelId);
+                }
+            }
+        }
+
         controller.SessionStarted += OnSessionStarted;
         controller.SessionTitleUpdated += OnSessionTitleUpdated;
         controller.PermissionChanged += OnPermissionChanged;
+        controller.ModelChanged += OnModelChanged;
 
         if (!isBotProject)
         {
@@ -8489,6 +8502,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 controller.SessionStarted -= OnSessionStarted;
                 controller.SessionTitleUpdated -= OnSessionTitleUpdated;
                 controller.PermissionChanged -= OnPermissionChanged;
+                controller.ModelChanged -= OnModelChanged;
                 _previewedBackendsByTab.TryRemove(item.Id, out _);
                 _modelDiscoveryVersions.TryRemove(item.Id, out _);
                 _mentionPickerAppliedVersions.TryRemove(item.Id, out _);
@@ -10776,6 +10790,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 try
                 {
                     await controller.SelectModelAsync(modelId, cancellationToken).ConfigureAwait(false);
+                    _projects.SetItemModel(itemId, modelId);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -10839,14 +10854,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (sameAgent)
         {
             ClearPreviewedBackend(itemId, resolvedId);
-            if (projectItem is not null)
-            {
-                await ChangeProjectsAsync(() => _projects.SetItemBackendRef(itemId, persistedBackendRef)).ConfigureAwait(false);
-            }
-
             var preferredModel = !string.IsNullOrWhiteSpace(modelId)
                 ? modelId
                 : (string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId) ? null : controller.State.Composer.SelectedModelId);
+            if (projectItem is not null)
+            {
+                await ChangeProjectsAsync(() =>
+                {
+                    _projects.SetItemBackendRef(itemId, persistedBackendRef);
+                    _projects.SetItemModel(itemId, preferredModel);
+                }).ConfigureAwait(false);
+            }
             RunOnUi(() =>
             {
                 var state = controller.State;
