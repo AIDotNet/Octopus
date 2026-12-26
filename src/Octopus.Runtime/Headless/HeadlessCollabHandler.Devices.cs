@@ -23,6 +23,7 @@ public sealed partial class HeadlessCollabHandler
 
     public void Dispose()
     {
+        _snapshots?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
