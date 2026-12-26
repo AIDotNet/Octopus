@@ -1,10 +1,14 @@
 @using global::System.Collections.Concurrent
 @using global::System.Globalization
+@using global::Octopus.App.AgentGui
 @using global::Octopus.App.Appearance.Overlays
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
 @using global::Octopus.Core.Bots
+@using global::Octopus.Core.Settings
+@using global::Octopus.Plugins.Customizations
+@using global::Octopus.Storage
 
 @{
     var group = Group;
@@ -367,6 +371,88 @@
                                  @onclick="@(() => ShowMentionPicker = !ShowMentionPicker)">
                                 <text>@(AwBotUiHelpers.IsZh ? "@ 提及成员" : "@ Mention")</text>
                             </div>
+                            <AwA.Arc.Popover Open="@ShowGroupAgentPicker" OpenChanged="@(open => ShowGroupAgentPicker = open)">
+                                <PopoverTrigger>
+                                    <div class="octo-group-reply-badge"
+                                         style="cursor: pointer; display: inline-flex; flex-direction: row; align-items: center; gap: 4px;"
+                                         data-slot="bot-group-agent-trigger">
+                                        <Icon Document="@ArcIcons.Layers" Size="12px" />
+                                        <text>@ResolveGroupPickerLabel()</text>
+                                        <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                    </div>
+                                </PopoverTrigger>
+                                <PopoverContent>
+                                    <div style="width: 240px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 6px;"
+                                         data-slot="bot-group-agent-popover">
+                                        <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.AgentGuiModeLabel)
+                                        </text>
+                                        @foreach (var modeItem in GroupUnifiedModes)
+                                        {
+                                            var capturedMode = modeItem;
+                                            var isSelectedMode = string.IsNullOrWhiteSpace(SelectedGroupCustomAgentId)
+                                                && string.Equals(SelectedGroupUnifiedModeId, capturedMode.Id, StringComparison.OrdinalIgnoreCase);
+                                            <AwA.Arc.Tooltip @key="@capturedMode.Id" Content="@capturedMode.Description">
+                                                <div class="@(isSelectedMode ? "aw-mention-row selected" : "aw-mention-row")"
+                                                     data-slot="bot-group-unified-mode-choice"
+                                                     data-choice-id="@capturedMode.Id"
+                                                     title="@capturedMode.Description"
+                                                     @onclick="@(() => HandleSelectGroupUnifiedMode(capturedMode, svc, liveGroup?.Id))">
+                                                    <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;">@capturedMode.Label</text>
+                                                    @if (isSelectedMode)
+                                                    {
+                                                        <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                    }
+                                                </div>
+                                            </AwA.Arc.Tooltip>
+                                        }
+
+                                        @if (_groupCustomAgents.Count > 0)
+                                        {
+                                            <div style="height: 1px; background-color: var(--arc-border-subtle); margin: 2px 4px;"></div>
+                                            <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.AgentGuiCustomAgentsLabel)
+                                            </text>
+                                            @foreach (var customAgent in _groupCustomAgents)
+                                            {
+                                                var capturedAgent = customAgent;
+                                                var isSelectedAgent = string.Equals(SelectedGroupCustomAgentId, capturedAgent.Name, StringComparison.OrdinalIgnoreCase);
+                                                var desc = string.IsNullOrWhiteSpace(capturedAgent.Description) ? null : capturedAgent.Description;
+                                                @if (desc is not null)
+                                                {
+                                                    <AwA.Arc.Tooltip @key="@capturedAgent.Name" Content="@desc">
+                                                        <div class="@(isSelectedAgent ? "aw-mention-row selected" : "aw-mention-row")"
+                                                             data-slot="bot-group-custom-agent-item"
+                                                             data-agent-id="@capturedAgent.Name"
+                                                             title="@desc"
+                                                             @onclick="@(() => HandleSelectGroupCustomAgent(capturedAgent.Name))">
+                                                            <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">@capturedAgent.DisplayName</text>
+                                                            @if (isSelectedAgent)
+                                                            {
+                                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                            }
+                                                        </div>
+                                                    </AwA.Arc.Tooltip>
+                                                }
+                                                else
+                                                {
+                                                    <div @key="@capturedAgent.Name"
+                                                         class="@(isSelectedAgent ? "aw-mention-row selected" : "aw-mention-row")"
+                                                         data-slot="bot-group-custom-agent-item"
+                                                         data-agent-id="@capturedAgent.Name"
+                                                         @onclick="@(() => HandleSelectGroupCustomAgent(capturedAgent.Name))">
+                                                        <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">@capturedAgent.DisplayName</text>
+                                                        @if (isSelectedAgent)
+                                                        {
+                                                            <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                        }
+                                                    </div>
+                                                }
+                                            }
+                                        }
+                                    </div>
+                                </PopoverContent>
+                            </AwA.Arc.Popover>
                             @if (liveGroup is not null && svc is not null)
                             {
                                 <div style="min-width: 120px;">
@@ -426,6 +512,7 @@
 @code {
     private readonly List<AwBotMessageItem> _messages = [];
     private readonly ConcurrentDictionary<string, string> _streamingPreviews = new(StringComparer.Ordinal);
+    private readonly List<DiscoveredCustomization> _groupCustomAgents = [];
     private IBotGroupService? _subscribedGroupService;
     private AwBotRuntimeBridge? _subscribedBridge;
 
@@ -434,6 +521,7 @@
     public AwBotGroupEntry? Group { get; set; }
     public IReadOnlyList<BotDefinition> Members { get; set; } = [];
     public IReadOnlyList<BotDefinition>? AvailableBots { get; set; }
+    public IReadOnlyList<DiscoveredCustomization>? CustomAgentsOverride { get; set; }
     public string? ThreadId { get; set; }
     public Action<string>? OnGroupDeleted { get; set; }
     public Action<string>? OnInspectBot { get; set; }
@@ -443,6 +531,15 @@
 
     [State]
     private bool _showMentionPicker;
+
+    [State]
+    private bool _showGroupAgentPicker;
+
+    [State]
+    private string _selectedGroupCustomAgentId = "";
+
+    [State]
+    private string _selectedGroupUnifiedModeId = "";
 
     [State]
     private string _activeThreadId = "";
@@ -504,6 +601,151 @@
             _subscribedBridge = bridge;
             _subscribedBridge.Changed += OnBridgeChanged;
         }
+
+        LoadGroupCustomAgents();
+    }
+
+    private sealed record GroupUnifiedModeItem(string Id, string Label, string Description, string GroupPermissionMode);
+
+    private IReadOnlyList<GroupUnifiedModeItem> GroupUnifiedModes =>
+    [
+        new(
+            AwUnifiedModeCatalog.AskId,
+            "Ask",
+            AwBotUiHelpers.IsZh ? "问答咨询模式：涉及变更前先确认。" : "Ask mode: confirm before making edits.",
+            BotGroupPermissionModes.Ask),
+        new(
+            AwUnifiedModeCatalog.PlanId,
+            "Plan",
+            AwBotUiHelpers.IsZh ? "规划模式：以只读分析与方案设计为主。" : "Plan mode: read-only planning before changes.",
+            BotGroupPermissionModes.ReadOnly),
+        new(
+            AwUnifiedModeCatalog.MultitaskId,
+            "Multitask",
+            AwBotUiHelpers.IsZh ? "多任务模式：自动批准编辑并高效协作推进。" : "Multitask mode: auto-approve edits across tasks.",
+            BotGroupPermissionModes.Auto),
+        new(
+            AwUnifiedModeCatalog.DebugId,
+            "Debug",
+            AwBotUiHelpers.IsZh ? "调试模式：聚焦定位根因、复现问题与验证修复。" : "Debug mode: focus on root-cause debugging and verification.",
+            BotGroupPermissionModes.AcceptEdits),
+    ];
+
+    private void LoadGroupCustomAgents()
+    {
+        _groupCustomAgents.Clear();
+        if (CustomAgentsOverride is { Count: > 0 } overrides)
+        {
+            _groupCustomAgents.AddRange(overrides);
+            return;
+        }
+
+        if (!AwAppHost.IsInitialized)
+        {
+            return;
+        }
+
+        var customizations = AwAppHost.TryGetExisting<AgentCustomizationService>();
+        if (customizations is null)
+        {
+            return;
+        }
+
+        var settings = AwAppHost.TryGetExisting<ISettingsStore>();
+        var locations = settings?.Current.Agents.Customizations.AgentFileLocations
+            .Where(static l => l.Enabled)
+            .Select(static l => l.Path)
+            .ToList();
+        if (locations is not { Count: > 0 })
+        {
+            locations = [.. AgentCustomizationSettings.DefaultAgentFileLocations];
+        }
+
+        var workingDir = Group is { } grp && EffectiveGroupService?.FindGroup(grp.Id) is { } liveGrp
+            ? (liveGrp.WorkingDirectory ?? string.Empty)
+            : string.Empty;
+        _groupCustomAgents.AddRange(customizations.Discover(CustomizationKind.AgentFile, locations, workingDir));
+    }
+
+    private string ResolveGroupPickerLabel()
+    {
+        if (!string.IsNullOrWhiteSpace(SelectedGroupCustomAgentId))
+        {
+            var agent = _groupCustomAgents.FirstOrDefault(a =>
+                string.Equals(a.Name, SelectedGroupCustomAgentId, StringComparison.OrdinalIgnoreCase));
+            return agent?.DisplayName ?? SelectedGroupCustomAgentId!;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SelectedGroupUnifiedModeId))
+        {
+            var mode = GroupUnifiedModes.FirstOrDefault(m =>
+                string.Equals(m.Id, SelectedGroupUnifiedModeId, StringComparison.OrdinalIgnoreCase));
+            if (mode is not null)
+            {
+                return mode.Label;
+            }
+        }
+
+        return AwBotUiHelpers.L(AppLangResourceKind.AgentGuiModeLabel);
+    }
+
+    private void HandleSelectGroupUnifiedMode(GroupUnifiedModeItem mode, IBotGroupService? svc, string? liveGroupId)
+    {
+        SelectedGroupCustomAgentId = "";
+        SelectedGroupUnifiedModeId = mode.Id;
+        ShowGroupAgentPicker = false;
+        if (svc is not null && !string.IsNullOrWhiteSpace(liveGroupId))
+        {
+            HandlePermissionModeChanged(svc, liveGroupId, mode.GroupPermissionMode);
+        }
+
+        Revision++;
+    }
+
+    private void HandleSelectGroupCustomAgent(string agentName)
+    {
+        SelectedGroupCustomAgentId = string.Equals(SelectedGroupCustomAgentId, agentName, StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : agentName;
+        if (!string.IsNullOrWhiteSpace(SelectedGroupCustomAgentId))
+        {
+            SelectedGroupUnifiedModeId = "";
+        }
+
+        ShowGroupAgentPicker = false;
+        Revision++;
+    }
+
+    private string ApplySelectedGroupAgentPrefix(string text)
+    {
+        if (string.IsNullOrWhiteSpace(SelectedGroupCustomAgentId))
+        {
+            return text;
+        }
+
+        var agent = _groupCustomAgents.FirstOrDefault(a =>
+            string.Equals(a.Name, SelectedGroupCustomAgentId, StringComparison.OrdinalIgnoreCase));
+        if (agent is null)
+        {
+            return text;
+        }
+
+        string? body = null;
+        if (!string.IsNullOrWhiteSpace(agent.SourcePath) && File.Exists(agent.SourcePath))
+        {
+            try
+            {
+                body = File.ReadAllText(agent.SourcePath).Trim();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        var header = !string.IsNullOrWhiteSpace(body)
+            ? $"[Custom Agent: {agent.DisplayName}]\n{body}\n\n"
+            : $"[Custom Agent: {agent.DisplayName}]\n\n";
+        return header + text;
     }
 
     protected override void OnUnmount()
@@ -842,13 +1084,15 @@
         }
 
         ShowMentionPicker = false;
+        ShowGroupAgentPicker = false;
         RoomError = "";
+        var outgoingText = ApplySelectedGroupAgentPrefix(text);
 
         if (Group is { } grp && EffectiveGroupService is { } svc && svc.FindGroup(grp.Id) is { } liveGroup)
         {
             var threadId = ResolveEffectiveThreadId(liveGroup);
             DraftMessage = "";
-            _ = DispatchGroupMessageAsync(svc, liveGroup.Id, liveGroup.Revision, text, threadId);
+            _ = DispatchGroupMessageAsync(svc, liveGroup.Id, liveGroup.Revision, outgoingText, threadId);
             return;
         }
 
@@ -857,7 +1101,7 @@
             Guid.NewGuid().ToString("N"),
             AwBotUiHelpers.IsZh ? "你" : "You",
             "user",
-            text,
+            outgoingText,
             DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)));
         DraftMessage = "";
         Revision++;

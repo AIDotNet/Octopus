@@ -1297,6 +1297,36 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             ?? _bots.GetBackingProject(bot).Items.FirstOrDefault(i => string.Equals(i.Id, chatId, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Persists a per-session MCP server allowlist onto a local Bot chat and its backing item without modifying
+    /// global MCP configuration (#529).
+    /// </summary>
+    public bool UpdateChatMcpServers(string botId, string chatId, IReadOnlyList<string>? mcpServers)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(chatId))
+        {
+            return false;
+        }
+
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var chat = bot?.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+        if (bot is null || chat is null)
+        {
+            return false;
+        }
+
+        chat.McpServers = mcpServers is not null ? [.. mcpServers] : null;
+        if (FindBackingChatItem(botId, chatId) is { } backing)
+        {
+            backing.Launch ??= new AgentLaunchOptions();
+            backing.Launch.McpServers = mcpServers is not null ? [.. mcpServers] : null;
+        }
+
+        _botStore.Flush();
+        SyncSnapshots();
+        return true;
+    }
+
     public BotGroupDefinition? CreateGroup(CreateBotGroupRequest request)
     {
         ThrowIfDisposed();

@@ -842,6 +842,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Optional custom MCP server resolver invoked when starting an ACP session.</summary>
     public Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? McpServerResolver { get; set; }
 
+    /// <summary>
+    /// Optional provider of all candidate user/team/legacy MCP servers eligible for this session before per-session
+    /// allowlist filtering (#529).
+    /// </summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? CandidateMcpServersProvider
+    {
+        get => Bridge.CandidateMcpServersProvider;
+        set => Bridge.CandidateMcpServersProvider = value;
+    }
+
     /// <summary>Optional provider of extra session-scoped MCP servers (e.g. bot schedule/team/collab servers).</summary>
     public Func<IReadOnlyList<AcpMcpServerConfig>>? ExtraMcpServersProvider { get; set; }
 
@@ -1093,6 +1103,128 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Reconnects the current ACP session (preserving the session id) to refresh live models and config options.</summary>
     public Task<AcpSessionStartResult> RefreshModelsAsync(CancellationToken cancellationToken = default) =>
         StartAsync(resumeSessionId: SessionId ?? ConfiguredResumeSessionId, cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// Enables or disables a single MCP server for this session only without mutating global MCP configuration (#529).
+    /// Returns the updated session MCP allowlist to persist on the session item / Bot chat.
+    /// </summary>
+    public IReadOnlyList<string> SetSessionMcpServerEnabled(
+        string serverName,
+        bool enabled,
+        IReadOnlyList<AcpMcpServerConfig>? candidateServers = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+
+        var normalizedTarget = serverName.Trim();
+        var candidates = candidateServers ?? CandidateMcpServersProvider?.Invoke() ?? [];
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var disabledReason = isZh ? "已在当前会话禁用" : "Disabled in this session";
+        var reconnectReason = isZh ? "重连后生效" : "Applies on reconnect";
+        var connected = IsConnected;
+
+        var nextAllowed = new List<string>();
+        RunOnUi(() =>
+        {
+            var existingByName = new Dictionary<string, AwSessionMcpItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in State.SessionMcpServers)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Name))
+                {
+                    existingByName[item.Name] = item;
+                }
+            }
+
+            var updatedItems = new List<AwSessionMcpItem>(Math.Max(State.SessionMcpServers.Count, candidates.Count));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Preserve existing order while applying the toggle.
+            foreach (var item in State.SessionMcpServers)
+            {
+                if (string.IsNullOrWhiteSpace(item.Name) || !seen.Add(item.Name))
+                {
+                    continue;
+                }
+
+                if (!item.IsToggleable || AwAgentTurnBridge.IsBuiltInSessionMcp(item.Name))
+                {
+                    updatedItems.Add(item);
+                    continue;
+                }
+
+                var isTarget = string.Equals(item.Name, normalizedTarget, StringComparison.OrdinalIgnoreCase);
+                var nextEnabled = isTarget ? enabled : item.IsEnabled;
+                if (nextEnabled)
+                {
+                    nextAllowed.Add(item.Name);
+                }
+
+                updatedItems.Add(isTarget
+                    ? item with
+                    {
+                        IsEnabled = nextEnabled,
+                        State = nextEnabled ? (connected ? "skipped" : "loaded") : "disabled",
+                        Reason = nextEnabled ? (connected ? reconnectReason : null) : disabledReason,
+                    }
+                    : item);
+            }
+
+            // Include any candidate server not yet present in State.SessionMcpServers.
+            foreach (var candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate.Name)
+                    || AwAgentTurnBridge.IsBuiltInSessionMcp(candidate.Name)
+                    || !seen.Add(candidate.Name))
+                {
+                    continue;
+                }
+
+                var isTarget = string.Equals(candidate.Name, normalizedTarget, StringComparison.OrdinalIgnoreCase);
+                var nextEnabled = isTarget
+                    ? enabled
+                    : (SessionMcpServerNames is null
+                        || SessionMcpServerNames.Contains(candidate.Name, StringComparer.OrdinalIgnoreCase));
+                if (nextEnabled)
+                {
+                    nextAllowed.Add(candidate.Name);
+                }
+
+                updatedItems.Add(new AwSessionMcpItem(
+                    Name: candidate.Name,
+                    Transport: string.IsNullOrWhiteSpace(candidate.Transport) ? "stdio" : candidate.Transport,
+                    State: nextEnabled ? (connected ? "skipped" : "loaded") : "disabled",
+                    Reason: nextEnabled ? (connected ? reconnectReason : null) : disabledReason,
+                    IsEnabled: nextEnabled,
+                    IsToggleable: true,
+                    IsBuiltIn: false));
+            }
+
+            SessionMcpServerNames = nextAllowed;
+
+            State.SessionMcpServers.Clear();
+            foreach (var item in updatedItems)
+            {
+                State.SessionMcpServers.Add(item);
+            }
+
+            State.McpServerCount = updatedItems.Count(static m => m.IsEnabled && !m.IsFailed);
+            State.HasMcpIssues = updatedItems.Any(static m => m.IsFailed);
+            State.HasPendingSessionMcpChanges = connected;
+        });
+
+        return nextAllowed;
+    }
+
+    /// <summary>Reconnects the active ACP session so updated per-session MCP toggles take effect (#529).</summary>
+    public async Task ApplySessionMcpChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RunOnUi(() => State.HasPendingSessionMcpChanges = false);
+        if (IsConnected)
+        {
+            _ = await RefreshModelsAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Lists past sessions for this agent and working directory, combining live ACP <c>session/list</c> entries

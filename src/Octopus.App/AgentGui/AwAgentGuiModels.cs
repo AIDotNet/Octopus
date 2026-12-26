@@ -119,13 +119,18 @@ public sealed record AwSessionMcpItem(
     string Name,
     string Transport,
     string State,
-    string? Reason = null)
+    string? Reason = null,
+    bool IsEnabled = true,
+    bool IsToggleable = true,
+    bool IsBuiltIn = false)
 {
     public bool IsLoaded => string.Equals(State, "loaded", StringComparison.OrdinalIgnoreCase);
 
     public bool IsFailed => string.Equals(State, "failed", StringComparison.OrdinalIgnoreCase);
 
-    public bool IsSkipped => !IsLoaded && !IsFailed;
+    public bool IsDisabled => string.Equals(State, "disabled", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSkipped => !IsLoaded && !IsFailed && !IsDisabled;
 }
 
 /// <summary>One past session row displayed in the AgentGui header session history popover (#213).</summary>
@@ -4458,6 +4463,12 @@ public sealed partial class AwComposerState : ObservableObject
     private string? _selectedCustomAgentId;
 
     [ObservableProperty]
+    private string? _selectedUnifiedModeId;
+
+    [ObservableProperty]
+    private bool _showUnifiedModes;
+
+    [ObservableProperty]
     private string _selectedPermissionId = "default";
 
     [ObservableProperty]
@@ -4796,7 +4807,7 @@ public sealed partial class AwComposerState : ObservableObject
 
     public bool HasMultipleModes => ModeChoices.Count > 1;
 
-    public bool ShowAgentPicker => (ShowModeSelector && ModeChoices.Count > 1) || HasCustomAgents;
+    public bool ShowAgentPicker => (ShowModeSelector && ModeChoices.Count > 1) || HasCustomAgents || ShowUnifiedModes;
 
     public bool HasAccountBadge => !string.IsNullOrWhiteSpace(AccountBadgeLabel);
 
@@ -5063,6 +5074,11 @@ public sealed partial class AwComposerState : ObservableObject
         OnPropertyChanged(nameof(ShowAgentPicker));
     }
 
+    partial void OnShowUnifiedModesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowAgentPicker));
+    }
+
     partial void OnAccountBadgeLabelChanged(string value)
     {
         OnPropertyChanged(nameof(HasAccountBadge));
@@ -5135,6 +5151,7 @@ public sealed partial class AwComposerState : ObservableObject
     public void SelectMode(string id)
     {
         SelectedCustomAgentId = null;
+        SelectedUnifiedModeId = null;
         SelectedModeId = id;
         for (var i = 0; i < ModeChoices.Count; i++)
         {
@@ -5159,8 +5176,21 @@ public sealed partial class AwComposerState : ObservableObject
         }
     }
 
+    public void ClearCustomAgentSelection()
+    {
+        SelectedCustomAgentId = null;
+        for (var i = 0; i < CustomAgentChoices.Count; i++)
+        {
+            if (CustomAgentChoices[i].IsSelected)
+            {
+                CustomAgentChoices[i] = CustomAgentChoices[i] with { IsSelected = false };
+            }
+        }
+    }
+
     public void SelectCustomAgent(string id)
     {
+        SelectedUnifiedModeId = null;
         SelectedCustomAgentId = id;
         for (var i = 0; i < CustomAgentChoices.Count; i++)
         {
@@ -6173,6 +6203,9 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     [ObservableProperty]
     private bool _hasMcpIssues;
+
+    [ObservableProperty]
+    private bool _hasPendingSessionMcpChanges;
 
     [ObservableProperty]
     private long _contextUsedTokens;

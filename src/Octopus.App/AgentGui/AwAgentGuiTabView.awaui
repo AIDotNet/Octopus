@@ -32,6 +32,8 @@
                                        OnCopyConversation="@OnCopyConversation"
                                        OnOpenMcp="@OnOpenMcp"
                                        OnOpenMcpSettings="@OnOpenMcpSettings"
+                                       OnToggleSessionMcp="@OnToggleSessionMcp"
+                                       OnApplySessionMcpChanges="@OnApplySessionMcpChanges"
                                        OnOpenCollab="@OnOpenCollab"
                                        OnForkSession="@OnForkSession"
                                        OnOpenPlan="@OnOpenPlan"
@@ -535,6 +537,10 @@
 
     public Action? OnOpenMcpSettings { get; set; }
 
+    public Action<string, bool>? OnToggleSessionMcp { get; set; }
+
+    public Action? OnApplySessionMcpChanges { get; set; }
+
     public Action? OnOpenCollab { get; set; }
 
     public Action? OnForkSession { get; set; }
@@ -742,6 +748,8 @@
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
         OnOpenMcpSettings = next.OnOpenMcpSettings;
+        OnToggleSessionMcp = next.OnToggleSessionMcp;
+        OnApplySessionMcpChanges = next.OnApplySessionMcpChanges;
         OnOpenCollab = next.OnOpenCollab;
         OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;

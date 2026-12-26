@@ -482,19 +482,57 @@
                             </span>
                         </PopoverTrigger>
                         <PopoverContent Class="@("aw-composer-popover-content")">
-                            <div style="width: 260px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
-                                @if (State.ShowModeSelector && State.ModeChoices.Count > 0)
+                            <div style="width: 260px; max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
+                                @if (State.ShowUnifiedModes)
                                 {
+                                    var unifiedModes = AwUnifiedModeCatalog.ResolveOptions(State);
                                     <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
                                         @AppLangResources.Get(AppLangResourceKind.AgentGuiModeLabel)
                                     </text>
+                                    @foreach (var unified in unifiedModes)
+                                    {
+                                        var capturedUnified = unified;
+                                        var tooltipText = capturedUnified.IsSupported
+                                            ? capturedUnified.Description
+                                            : (capturedUnified.DisabledReason ?? capturedUnified.Description);
+                                        <AwA.Arc.Tooltip @key="@capturedUnified.Id" Content="@tooltipText">
+                                            <div class="@(capturedUnified.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                                 style="@(capturedUnified.IsSupported ? "" : "opacity: 0.45; cursor: default;")"
+                                                 data-slot="composer-unified-mode-choice"
+                                                 data-choice-id="@capturedUnified.Id"
+                                                 data-disabled="@(capturedUnified.IsSupported ? "false" : "true")"
+                                                 title="@tooltipText"
+                                                 @onclick="@(_ => { if (capturedUnified.IsSupported) HandleSelectUnifiedMode(capturedUnified.Id); })">
+                                                <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;">@capturedUnified.Label</text>
+                                                @if (capturedUnified.IsSelected)
+                                                {
+                                                    <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                }
+                                            </div>
+                                        </AwA.Arc.Tooltip>
+                                    }
+                                }
+
+                                @if (State.ShowModeSelector && State.ModeChoices.Count > 0)
+                                {
+                                    @if (State.ShowUnifiedModes)
+                                    {
+                                        <div style="height: 1px; background-color: var(--arc-border-subtle); margin: 2px 4px;"></div>
+                                    }
+                                    else
+                                    {
+                                        <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
+                                            @AppLangResources.Get(AppLangResourceKind.AgentGuiModeLabel)
+                                        </text>
+                                    }
                                     @foreach (var choice in State.ModeChoices)
                                     {
                                         var capturedChoice = choice;
                                         <div @key="@capturedChoice.Id"
-                                             class="@(capturedChoice.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                             class="@(capturedChoice.IsSelected && string.IsNullOrWhiteSpace(State.SelectedUnifiedModeId) ? "aw-mention-row selected" : "aw-mention-row")"
                                              data-slot="composer-mode-choice"
                                              data-choice-id="@capturedChoice.Id"
+                                             title="@capturedChoice.Description"
                                              @onclick="@(_ => HandleSelectMode(capturedChoice.Id))">
                                             <div style="display: flex; flex-direction: column; gap: 1px;">
                                                 <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedChoice.Label</text>
@@ -503,7 +541,7 @@
                                                     <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedChoice.Description</text>
                                                 }
                                             </div>
-                                            @if (capturedChoice.IsSelected)
+                                            @if (capturedChoice.IsSelected && string.IsNullOrWhiteSpace(State.SelectedUnifiedModeId))
                                             {
                                                 <Icon Document="@ArcIcons.Check" Size="12px" />
                                             }
@@ -524,22 +562,37 @@
                                              style="display: flex; flex-direction: row; align-items: center; gap: 4px;"
                                              data-slot="composer-custom-agent-row"
                                              data-agent-id="@capturedAgent.Id">
-                                            <div class="@(capturedAgent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
-                                                 style="flex: 1;"
-                                                 title="@capturedAgent.Description"
-                                                 @onclick="@(_ => HandleSelectCustomAgent(capturedAgent.Id))">
-                                                <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;">
-                                                    <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedAgent.Label</text>
-                                                    @if (capturedAgent.HasDescription)
+                                            @if (capturedAgent.HasDescription)
+                                            {
+                                                <div style="flex: 1; min-width: 0;">
+                                                    <AwA.Arc.Tooltip Content="@capturedAgent.Description">
+                                                        <div class="@(capturedAgent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                                             style="width: 100%;"
+                                                             data-slot="composer-custom-agent-item"
+                                                             title="@capturedAgent.Description"
+                                                             @onclick="@(_ => HandleSelectCustomAgent(capturedAgent.Id))">
+                                                            <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">@capturedAgent.Label</text>
+                                                            @if (capturedAgent.IsSelected)
+                                                            {
+                                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                            }
+                                                        </div>
+                                                    </AwA.Arc.Tooltip>
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <div class="@(capturedAgent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                                     style="flex: 1; min-width: 0;"
+                                                     data-slot="composer-custom-agent-item"
+                                                     @onclick="@(_ => HandleSelectCustomAgent(capturedAgent.Id))">
+                                                    <text style="font-size: var(--arc-type-xs); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">@capturedAgent.Label</text>
+                                                    @if (capturedAgent.IsSelected)
                                                     {
-                                                        <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedAgent.Description</text>
+                                                        <Icon Document="@ArcIcons.Check" Size="12px" />
                                                     }
                                                 </div>
-                                                @if (capturedAgent.IsSelected)
-                                                {
-                                                    <Icon Document="@ArcIcons.Check" Size="12px" />
-                                                }
-                                            </div>
+                                            }
                                             <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiEditCustomAgent)">
                                                 <ArcButton Variant="ButtonVariant.Ghost"
                                                            Size="ControlSize.Small"
@@ -3687,6 +3740,20 @@
     {
         _backendChangedDuringPicker = true;
         OnBackendSelected?.Invoke(engineId, backendRef);
+    }
+
+    private void HandleSelectUnifiedMode(string unifiedModeId)
+    {
+        if (AwUnifiedModeCatalog.TrySelectUnifiedMode(State, unifiedModeId, out _, out var mappedPermissionId))
+        {
+            if (!string.IsNullOrWhiteSpace(mappedPermissionId))
+            {
+                OnPermissionChanged?.Invoke(mappedPermissionId);
+            }
+
+            IsModePickerOpen = false;
+            Invalidate();
+        }
     }
 
     private void HandleSelectMode(string id)

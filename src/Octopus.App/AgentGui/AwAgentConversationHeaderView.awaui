@@ -759,33 +759,68 @@
                 {
                     @foreach (var mcp in State.SessionMcpServers)
                     {
-                        var stateLabel = mcp.IsLoaded
-                            ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateLoaded)
-                            : (mcp.IsFailed
-                                ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateFailed)
-                                : AppLangResources.Get(AppLangResourceKind.SessionMcpStateSkipped));
-                        var stateColor = mcp.IsLoaded
-                            ? "var(--arc-success)"
-                            : (mcp.IsFailed ? "var(--arc-danger)" : "var(--arc-warning)");
-                        <div @key="@mcp.Name" class="aw-mcp-card" data-slot="agent-session-mcp-row">
+                        var capturedMcp = mcp;
+                        var stateLabel = capturedMcp.IsDisabled
+                            ? (IsZh ? "已禁用" : "Disabled")
+                            : capturedMcp.IsLoaded
+                                ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateLoaded)
+                                : (capturedMcp.IsFailed
+                                    ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateFailed)
+                                    : AppLangResources.Get(AppLangResourceKind.SessionMcpStateSkipped));
+                        var stateColor = capturedMcp.IsDisabled
+                            ? "var(--arc-text-muted)"
+                            : capturedMcp.IsLoaded
+                                ? "var(--arc-success)"
+                                : (capturedMcp.IsFailed ? "var(--arc-danger)" : "var(--arc-warning)");
+                        <div @key="@capturedMcp.Name"
+                             class="aw-mcp-card"
+                             style="@(capturedMcp.IsDisabled ? "opacity: 0.72;" : "")"
+                             data-slot="agent-session-mcp-row"
+                             data-mcp-name="@capturedMcp.Name"
+                             data-mcp-enabled="@(capturedMcp.IsEnabled ? "true" : "false")"
+                             data-mcp-state="@capturedMcp.State">
                             <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;">
-                                <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@mcp.Name</text>
-                                <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px;">
-                                    @if (!string.IsNullOrWhiteSpace(mcp.Transport))
+                                <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">@capturedMcp.Name</text>
+                                <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; flex-shrink: 0;">
+                                    @if (!string.IsNullOrWhiteSpace(capturedMcp.Transport))
                                     {
-                                        <span class="aw-acp-pill"><text>@mcp.Transport</text></span>
+                                        <span class="aw-acp-pill"><text>@capturedMcp.Transport</text></span>
                                     }
                                     <text style="@($"font-size: 10.5px; font-weight: 600; color: {stateColor};")">@stateLabel</text>
+                                    @if (capturedMcp.IsToggleable && OnToggleSessionMcp is not null)
+                                    {
+                                        <span data-slot="agent-session-mcp-toggle" data-mcp-name="@capturedMcp.Name">
+                                            <Switch Checked="@capturedMcp.IsEnabled"
+                                                    CheckedChanged="@(enabled => OnToggleSessionMcp?.Invoke(capturedMcp.Name, enabled))" />
+                                        </span>
+                                    }
                                 </span>
                             </div>
-                            @if (!string.IsNullOrWhiteSpace(mcp.Reason))
+                            @if (!string.IsNullOrWhiteSpace(capturedMcp.Reason))
                             {
-                                <text style="font-size: 10.5px; color: var(--arc-warning);">@mcp.Reason</text>
+                                <text style="@($"font-size: 10.5px; color: {(capturedMcp.IsDisabled ? "var(--arc-text-muted)" : "var(--arc-warning)")};")">@capturedMcp.Reason</text>
                             }
                         </div>
                     }
                 }
             </div>
+            @if (State.HasPendingSessionMcpChanges)
+            {
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--arc-border-subtle); background-color: var(--arc-surface-muted);"
+                     data-slot="agent-session-mcp-pending-banner">
+                    <text style="font-size: 11px; color: var(--arc-text-secondary); flex: 1;">
+                        @(IsZh ? "已仅对当前会话生效，重连后应用" : "Saved for this session; reconnect to apply")
+                    </text>
+                    @if (OnApplySessionMcpChanges is not null)
+                    {
+                        <ArcButton Variant="ButtonVariant.Primary"
+                                   Size="ControlSize.Small"
+                                   OnClick="@(_ => { ClosePopover(); OnApplySessionMcpChanges?.Invoke(); })">
+                            <text>@(IsZh ? "应用并重连" : "Apply & reconnect")</text>
+                        </ArcButton>
+                    }
+                </div>
+            }
         }
     </AwArcPopupSurface>
 
@@ -874,6 +909,10 @@
     public Action? OnOpenMcp { get; set; }
 
     public Action? OnOpenMcpSettings { get; set; }
+
+    public Action<string, bool>? OnToggleSessionMcp { get; set; }
+
+    public Action? OnApplySessionMcpChanges { get; set; }
 
     public Action? OnOpenCollab { get; set; }
 
@@ -1035,6 +1074,8 @@
         && (OnCopyConversation is not null) == (next.OnCopyConversation is not null)
         && (OnOpenMcp is not null) == (next.OnOpenMcp is not null)
         && (OnOpenMcpSettings is not null) == (next.OnOpenMcpSettings is not null)
+        && (OnToggleSessionMcp is not null) == (next.OnToggleSessionMcp is not null)
+        && (OnApplySessionMcpChanges is not null) == (next.OnApplySessionMcpChanges is not null)
         && (OnOpenCollab is not null) == (next.OnOpenCollab is not null)
         && (OnForkSession is not null) == (next.OnForkSession is not null)
         && (OnOpenPlan is not null) == (next.OnOpenPlan is not null)
@@ -1077,6 +1118,8 @@
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
         OnOpenMcpSettings = next.OnOpenMcpSettings;
+        OnToggleSessionMcp = next.OnToggleSessionMcp;
+        OnApplySessionMcpChanges = next.OnApplySessionMcpChanges;
         OnOpenCollab = next.OnOpenCollab;
         OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;
@@ -1196,6 +1239,7 @@
             or nameof(AwAgentGuiTabState.ShowMcpCountBadge)
             or nameof(AwAgentGuiTabState.McpServerCount)
             or nameof(AwAgentGuiTabState.HasMcpIssues)
+            or nameof(AwAgentGuiTabState.HasPendingSessionMcpChanges)
             or nameof(AwAgentGuiTabState.HasDiagnostics)
             or nameof(AwAgentGuiTabState.DiagnosticsText)
             or nameof(AwAgentGuiTabState.ShowDiagnostics)

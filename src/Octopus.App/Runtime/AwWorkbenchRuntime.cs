@@ -8113,6 +8113,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             CollabParentLabel = parentTitle,
         };
 
+        state.Composer.ShowUnifiedModes = true;
         PopulateAgentCatalogEngines(state, definition, item);
         PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);
@@ -8222,12 +8223,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             HasMultiAgentHistory = item.AgentSegments is { Count: > 1 },
             SessionMcpServerNames = item.Launch?.McpServers,
             McpServerResolver = (agentId, cwd) => ResolveSessionMcpServers(agentId, cwd, project, item),
+            CandidateMcpServersProvider = () => ResolveCandidateSessionMcpServers(state.AgentId, workingDir, project),
             CollabMcpProvider = () => AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<CollabMcpServer>() : null,
             BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
             ExtraMcpServersProvider = isBotProject
                 ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
                 : null,
         };
+        SeedInitialSessionMcpServers(state, project, item, workingDir);
         controller.PrepareBackendBeforeConnectAsync = ct => PrepareAgentControllerBackendAsync(controller, project, item, ct);
         controller.ReleaseConflictingHostSessionAsync = ReleaseIdleHeadlessConversationAsync;
 
@@ -8350,6 +8353,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     : () => _ = controller.ResetForFreshSessionAsync(CancellationToken.None),
                 OnCopyConversation = () => CopyAgentConversation(state),
                 OnOpenMcpSettings = () => OpenSettings("mcp"),
+                OnToggleSessionMcp = (mcpName, enabled) => HandleToggleSessionMcp(controller, project, item, isBotProject, botId, mcpName, enabled),
+                OnApplySessionMcpChanges = () => _ = controller.ApplySessionMcpChangesAsync(CancellationToken.None),
                 OnOpenCollab = () =>
                 {
                     if (!LayoutState.ShowSecondarySidebar)
@@ -8547,6 +8552,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             CollabParentLabel = parentTitle,
         };
 
+        state.Composer.ShowUnifiedModes = true;
         PopulateAgentCatalogEngines(state, definition, item);
         PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);
@@ -8695,6 +8701,117 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             viewFactory: CreateHeadlessAgentView,
             onHostVisibleChanged: visible => state.SetHostVisible(visible),
             onFocus: () => state.Composer.RequestFocus());
+    }
+
+    /// <summary>
+    /// Resolves all candidate user/team/legacy MCP servers eligible for <paramref name="agentId"/> in
+    /// <paramref name="workingDirectory"/> before applying any per-session allowlist filter (#529).
+    /// </summary>
+    internal IReadOnlyList<AcpMcpServerConfig> ResolveCandidateSessionMcpServers(
+        string agentId,
+        string workingDirectory,
+        Project? project = null)
+    {
+        var effectiveProject = project ?? _projects.Current;
+        var results = new List<AcpMcpServerConfig>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var agentSettings = _settings.Current.Agents;
+        var teamConfig = AwAppHost.TryGetExisting<ITeamConfigService>();
+        var effectiveRecords = teamConfig is not null
+            ? teamConfig.ResolveEffectiveMcpServers(effectiveProject, workingDirectory)
+            : agentSettings.McpServers;
+        var injector = AwAppHost.TryGetExisting<McpConfigInjector>() ?? new McpConfigInjector();
+        foreach (var cfg in injector.ResolveForAgent(effectiveRecords, agentId, workingDirectory, sessionMcpNames: null))
+        {
+            if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
+            {
+                results.Add(cfg);
+            }
+        }
+
+        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames: null))
+        {
+            if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
+            {
+                results.Add(cfg);
+            }
+        }
+
+        return results;
+    }
+
+    private void SeedInitialSessionMcpServers(
+        AwAgentGuiTabState state,
+        Project project,
+        ProjectItem item,
+        string workingDirectory)
+    {
+        var candidates = ResolveCandidateSessionMcpServers(state.AgentId, workingDirectory, project);
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        var allowlist = item.Launch?.McpServers;
+        var allowSet = allowlist is not null
+            ? new HashSet<string>(allowlist, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var disabledReason = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "已在当前会话禁用"
+            : "Disabled in this session";
+
+        state.SessionMcpServers.Clear();
+        var enabledCount = 0;
+        foreach (var candidate in candidates)
+        {
+            var isEnabled = allowSet is null || allowSet.Contains(candidate.Name);
+            if (isEnabled)
+            {
+                enabledCount++;
+            }
+
+            var isBuiltIn = AwAgentTurnBridge.IsBuiltInSessionMcp(candidate.Name);
+            state.SessionMcpServers.Add(new Octopus.App.AgentGui.AwSessionMcpItem(
+                Name: candidate.Name,
+                Transport: string.IsNullOrWhiteSpace(candidate.Transport) ? "stdio" : candidate.Transport,
+                State: isEnabled ? "loaded" : "disabled",
+                Reason: isEnabled ? null : disabledReason,
+                IsEnabled: isEnabled,
+                IsToggleable: !isBuiltIn,
+                IsBuiltIn: isBuiltIn));
+        }
+
+        state.McpServerCount = enabledCount;
+        state.HasMcpIssues = false;
+    }
+
+    private void HandleToggleSessionMcp(
+        AwAcpSessionController controller,
+        Project project,
+        ProjectItem item,
+        bool isBotProject,
+        string? botId,
+        string mcpName,
+        bool enabled)
+    {
+        var candidates = ResolveCandidateSessionMcpServers(controller.State.AgentId, controller.State.WorkingDirectory, project);
+        var updatedAllowed = controller.SetSessionMcpServerEnabled(mcpName, enabled, candidates);
+        var persistedList = new List<string>(updatedAllowed);
+
+        item.Launch ??= new AgentLaunchOptions();
+        item.Launch.McpServers = persistedList;
+
+        if (isBotProject && !string.IsNullOrWhiteSpace(botId))
+        {
+            _botBridge?.UpdateChatMcpServers(botId, item.Id, persistedList);
+        }
+        else if (_projects.FindItem(item.Id) is { } liveProjectItem)
+        {
+            liveProjectItem.Launch ??= new AgentLaunchOptions();
+            liveProjectItem.Launch.McpServers = [.. persistedList];
+            _ = _projects.FlushAsync();
+        }
     }
 
     /// <summary>
@@ -10868,6 +10985,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private readonly ConcurrentDictionary<string, (IReadOnlyList<AwChoiceItem> Choices, long TickMs)> _customAgentsCache =
         new(StringComparer.Ordinal);
+
+    /// <summary>Populates discovered custom agents and enables unified modes on an external session state such as a remote Bot conversation (#528).</summary>
+    public void PopulateCustomAgentsForState(AwAgentGuiTabState state, string? workingDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        state.Composer.ShowUnifiedModes = true;
+        PopulateCustomAgentsCached(state, workingDirectory ?? string.Empty);
+    }
 
     private void PopulateCustomAgentsCached(AwAgentGuiTabState state, string workingDirectory)
     {

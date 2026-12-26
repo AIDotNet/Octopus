@@ -645,6 +645,8 @@
         };
         Adapter.BindToTabView(view);
         Runtime?.BindLocalActions(view, _sessionState);
+        _sessionState.Composer.ShowUnifiedModes = true;
+        Runtime?.PopulateCustomAgentsForState(_sessionState, Bot?.WorkingDirectory);
         _sessionState.Header.SessionTitle = Bot?.Chats
             .FirstOrDefault(chat => string.Equals(chat.Id, EffectiveItemId, StringComparison.Ordinal))?.DisplayTitle ?? string.Empty;
         if (!CanClearChat)

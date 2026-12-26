@@ -408,6 +408,12 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Attaches catalog metadata so ACP permission/mode folding matches the agent definition.</summary>
     public void SetAgentDefinition(AgentDefinition? definition) => _agentDefinition = definition;
 
+    /// <summary>
+    /// Optional provider of all candidate user/team/legacy MCP servers eligible for this session before per-session
+    /// allowlist filtering, so disabled servers remain visible in the session MCP popover (#529).
+    /// </summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? CandidateMcpServersProvider { get; set; }
+
     /// <summary>The subagents of this session.</summary>
     internal AwSubagentTracker Subagents => _subagents;
 
@@ -1093,6 +1099,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             _state.SessionMcpServers.Clear();
+            var attachedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (start.McpAttachments.Count > 0)
             {
                 foreach (var mcp in start.McpAttachments)
@@ -1106,11 +1113,16 @@ public sealed class AwAgentTurnBridge : IDisposable
                     var transport = !string.IsNullOrWhiteSpace(mcp.EffectiveTransport)
                         ? mcp.EffectiveTransport
                         : mcp.RequestedTransport;
+                    var isBuiltIn = IsBuiltInSessionMcp(mcp.Name);
+                    attachedNames.Add(mcp.Name);
                     _state.SessionMcpServers.Add(new AwSessionMcpItem(
                         Name: mcp.Name,
                         Transport: transport,
                         State: stateText,
-                        Reason: mcp.Reason));
+                        Reason: mcp.Reason,
+                        IsEnabled: true,
+                        IsToggleable: !isBuiltIn,
+                        IsBuiltIn: isBuiltIn));
                 }
 
                 _state.McpServerCount = start.McpAttachments.Count(static m => m.State == AcpMcpAttachmentState.Loaded);
@@ -1121,6 +1133,34 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.McpServerCount = 0;
                 _state.HasMcpIssues = false;
             }
+
+            // Keep candidate MCP servers that are disabled for this session visible so users can re-enable them (#529).
+            if (CandidateMcpServersProvider is { } candidateProvider)
+            {
+                var disabledReason = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                    ? "已在当前会话禁用"
+                    : "Disabled in this session";
+                foreach (var candidate in candidateProvider())
+                {
+                    if (string.IsNullOrWhiteSpace(candidate.Name)
+                        || IsBuiltInSessionMcp(candidate.Name)
+                        || !attachedNames.Add(candidate.Name))
+                    {
+                        continue;
+                    }
+
+                    _state.SessionMcpServers.Add(new AwSessionMcpItem(
+                        Name: candidate.Name,
+                        Transport: string.IsNullOrWhiteSpace(candidate.Transport) ? "stdio" : candidate.Transport,
+                        State: "disabled",
+                        Reason: disabledReason,
+                        IsEnabled: false,
+                        IsToggleable: true,
+                        IsBuiltIn: false));
+                }
+            }
+
+            _state.HasPendingSessionMcpChanges = false;
 
             _state.ErrorBanner = null;
             _state.IsAuthRequired = false;
@@ -6893,6 +6933,11 @@ public sealed class AwAgentTurnBridge : IDisposable
         && string.IsNullOrWhiteSpace(item.SessionNotice)
         && item.ToolCalls.Count == 0
         && item.Attachments.Count == 0;
+
+    internal static bool IsBuiltInSessionMcp(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && (string.Equals(name, "octopus-collab", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("octopus-bot", StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsAgentSlashCommandPrompt(string? prompt)
     {
