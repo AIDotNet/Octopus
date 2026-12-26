@@ -513,7 +513,7 @@ public sealed class AwCustomTitleBar : Component
         };
 
         var list = new NodeList();
-        foreach (var (cssClass, edge, region) in edges)
+        foreach (var (cssClass, edge, _) in edges)
         {
             var grip = new Div
             {
@@ -522,12 +522,13 @@ public sealed class AwCustomTitleBar : Component
                 {
                     if (e.Button == PointerButtons.Left)
                     {
+                        e.StopPropagation();
                         chrome.BeginDragResize(edge);
                     }
                 },
             };
             grip.Attributes["data-resize-edge"] = edge.ToString();
-            grip.Attributes["data-window-region"] = region;
+            grip.Attributes["data-window-region"] = "client";
             list.Add(grip);
         }
 

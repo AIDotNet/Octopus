@@ -584,6 +584,10 @@ public sealed class OctopusAwApplication : Application
         ChromeController?.Dispose();
         ChromeController = null;
 
+        // Uninstall the native system tray icon while the UI thread/dispatcher is still active
+        // so background disposal during AwAppHost.Reset() never touches AppKit NSStatusItem off-thread (#532).
+        PlatformServices?.Tray.Dispose();
+
         // The native event loop has already stopped when OnExit runs; detach the UI dispatcher
         // so background disposal tasks never deadlock waiting on a dead message pump.
         PlatformServices?.Dispatcher.Shutdown();

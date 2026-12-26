@@ -25,10 +25,12 @@ public sealed class AwWindowChromeController : IDisposable
     public AwWindowChromeController(
         Window? window = null,
         WindowCaptionStyle? captionStyleOverride = null,
-        bool? supportsSnapLayoutsOverride = null)
+        bool? supportsSnapLayoutsOverride = null,
+        bool? usesClientResizeGripsOverride = null)
     {
         CaptionStyle = captionStyleOverride ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
         SupportsSnapLayouts = supportsSnapLayoutsOverride ?? OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        UsesClientResizeGrips = usesClientResizeGripsOverride ?? OperatingSystem.IsWindows();
         if (window is not null)
         {
             Window = window;
@@ -52,6 +54,14 @@ public sealed class AwWindowChromeController : IDisposable
     /// Snap Layouts flyout. False on Windows 10 and Linux so maximize button clicks stay on the standard client path (#483).
     /// </summary>
     public bool SupportsSnapLayouts { get; }
+
+    /// <summary>
+    /// True on Windows where <see cref="WindowDecorations.None"/> creates a <c>WS_POPUP</c> window without
+    /// <c>WS_THICKFRAME</c>: Win32 <c>DefWindowProc</c> ignores <c>WM_NCHITTEST</c> resize borders and hides
+    /// resize cursors on such windows, so perimeter edges must resolve as <see cref="WindowHitTestKind.Client"/>
+    /// and route through the mounted <c>.octopus-resize-grip-*</c> overlays (<see cref="BeginDragResize"/>) (#531).
+    /// </summary>
+    public bool UsesClientResizeGrips { get; }
 
     public double TopRowHeight { get; set; } = DefaultTopRowHeight;
 
@@ -190,14 +200,22 @@ public sealed class AwWindowChromeController : IDisposable
             var top = clientPoint.Y >= 0f && clientPoint.Y < border;
             var bottom = clientPoint.Y <= size.Height && clientPoint.Y >= size.Height - border;
 
-            if (top && left) return WindowHitTestKind.ResizeNorthWest;
-            if (top && right) return WindowHitTestKind.ResizeNorthEast;
-            if (bottom && left) return WindowHitTestKind.ResizeSouthWest;
-            if (bottom && right) return WindowHitTestKind.ResizeSouthEast;
-            if (top) return WindowHitTestKind.ResizeNorth;
-            if (bottom) return WindowHitTestKind.ResizeSouth;
-            if (left) return WindowHitTestKind.ResizeWest;
-            if (right) return WindowHitTestKind.ResizeEast;
+            if (top || bottom || left || right)
+            {
+                if (UsesClientResizeGrips && window.Decorations == WindowDecorations.None)
+                {
+                    return WindowHitTestKind.Client;
+                }
+
+                if (top && left) return WindowHitTestKind.ResizeNorthWest;
+                if (top && right) return WindowHitTestKind.ResizeNorthEast;
+                if (bottom && left) return WindowHitTestKind.ResizeSouthWest;
+                if (bottom && right) return WindowHitTestKind.ResizeSouthEast;
+                if (top) return WindowHitTestKind.ResizeNorth;
+                if (bottom) return WindowHitTestKind.ResizeSouth;
+                if (left) return WindowHitTestKind.ResizeWest;
+                if (right) return WindowHitTestKind.ResizeEast;
+            }
         }
 
         // Keep the macOS traffic-light safe zone out of caption drag handling so native window buttons stay responsive.
@@ -419,7 +437,14 @@ public sealed class AwWindowChromeController : IDisposable
             return false;
         }
 
-        if (element.IsFocusable)
+        // Programmatic-only focus containers (tabindex="-1" on non-control shells such as octopus-shell) must not
+        // classify the entire top drag strip as Client when walking ancestors during WM_NCHITTEST (#531).
+        if (string.Equals(element.GetAttribute("data-slot"), "octopus-shell", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (element.IsFocusable && (element.IsFocusableByDefault || element.TabIndex is null or >= 0))
         {
             return true;
         }

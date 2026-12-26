@@ -1022,6 +1022,9 @@
     private AwPluginMarketplaceState? _ownedState;
     private AwPluginMarketplaceState? _subscribedState;
     private bool _mounted;
+    private string _renderedLanguage = AppLangResources.CurrentLanguage;
+    private bool _renderedIsMaximized;
+    private bool _renderedShowCustomCaptions;
 
     public AwPluginMarketplaceState? State
     {
@@ -1081,9 +1084,40 @@
     protected override void OnMount()
     {
         _mounted = true;
+        _renderedLanguage = AppLangResources.CurrentLanguage;
+        _renderedIsMaximized = Chrome?.IsMaximized ?? false;
+        _renderedShowCustomCaptions = Chrome?.ShowCustomCaptionButtons ?? false;
         AwPluginMarketplaceStyles.EnsureRegistered();
         EnsureSubscription();
         EffectiveState.EnsureLoaded();
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwPluginMarketplaceWorkspaceView o
+        && ReferenceEquals(o._state, _state)
+        && ReferenceEquals(o.Chrome, Chrome)
+        && o.ShowCollapsedSidebarTools == ShowCollapsedSidebarTools
+        && o.LeftChromeInset == LeftChromeInset
+        && o.RightChromeInset == RightChromeInset
+        && _renderedIsMaximized == (o.Chrome?.IsMaximized ?? false)
+        && _renderedShowCustomCaptions == (o.Chrome?.ShowCustomCaptionButtons ?? false)
+        && string.Equals(_renderedLanguage, AppLangResources.CurrentLanguage, StringComparison.Ordinal);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var o = (AwPluginMarketplaceWorkspaceView)other;
+        State = o._state;
+        Chrome = o.Chrome;
+        OnClose = o.OnClose;
+        OnOpenFilePicker = o.OnOpenFilePicker;
+        ShowCollapsedSidebarTools = o.ShowCollapsedSidebarTools;
+        LeftChromeInset = o.LeftChromeInset;
+        RightChromeInset = o.RightChromeInset;
+        TopLeadingContent = o.TopLeadingContent;
+        TopTrailingContent = o.TopTrailingContent;
+        _renderedLanguage = AppLangResources.CurrentLanguage;
+        _renderedIsMaximized = Chrome?.IsMaximized ?? false;
+        _renderedShowCustomCaptions = Chrome?.ShowCustomCaptionButtons ?? false;
     }
 
     protected override void OnUnmount()

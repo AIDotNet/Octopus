@@ -662,7 +662,9 @@ public sealed class ShellWorkspaceTests
             Decorations = WindowDecorations.None,
             Resizable = true,
         });
-        using var winChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.Windows);
+        using var winChrome = new AwWindowChromeController(
+            captionStyleOverride: WindowCaptionStyle.Windows,
+            usesClientResizeGripsOverride: false);
         winChrome.Attach(winWindow, WindowDecorations.None);
 
         Assert.Equal(WindowHitTestKind.ResizeNorthWest, winChrome.HitTest(new Point(2f, 2f)));
@@ -676,10 +678,23 @@ public sealed class ShellWorkspaceTests
         Assert.Equal(WindowHitTestKind.Caption, winChrome.HitTest(new Point(600f, 20f)));
         Assert.Equal(WindowHitTestKind.Client, winChrome.HitTest(new Point(600f, 120f)));
 
+        // Windows borderless (WS_POPUP without WS_THICKFRAME): perimeter edges must hit Client so mounted
+        // .octopus-resize-grip-* overlays show resize cursors and drive BeginDragResize (#531).
+        using var winClientGripChrome = new AwWindowChromeController(
+            captionStyleOverride: WindowCaptionStyle.Windows,
+            usesClientResizeGripsOverride: true);
+        winClientGripChrome.Attach(winWindow, WindowDecorations.None);
+        Assert.Equal(WindowHitTestKind.Client, winClientGripChrome.HitTest(new Point(2f, 2f)));
+        Assert.Equal(WindowHitTestKind.Client, winClientGripChrome.HitTest(new Point(1198f, 798f)));
+        Assert.Equal(WindowHitTestKind.Client, winClientGripChrome.HitTest(new Point(600f, 2f)));
+        Assert.Equal(WindowHitTestKind.Client, winClientGripChrome.HitTest(new Point(2f, 400f)));
+        Assert.Equal(WindowHitTestKind.Caption, winClientGripChrome.HitTest(new Point(600f, 20f)));
+
         // Maximized window disables edge resize borders
         winWindow.WindowState = WindowState.Maximized;
         Assert.Equal(WindowHitTestKind.Caption, winChrome.HitTest(new Point(600f, 2f)));
         Assert.Equal(WindowHitTestKind.Client, winChrome.HitTest(new Point(2f, 400f)));
+        Assert.Equal(WindowHitTestKind.Caption, winClientGripChrome.HitTest(new Point(600f, 2f)));
 
         // macOS ExtendClientArea keeps native traffic-light safe zone as Client and drag strip as Caption
         var macWindow = new Window(new WindowOptions

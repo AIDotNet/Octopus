@@ -1276,6 +1276,27 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         return backingItem is not null;
     }
 
+    /// <summary>
+    /// Returns the backing <see cref="ProjectItem"/> (including its resolved <see cref="AgentLaunchOptions"/>
+    /// inherited from the Bot's saved provider/model/permission settings) for a local Bot chat (#533).
+    /// </summary>
+    public ProjectItem? FindBackingChatItem(string botId, string chatId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(chatId))
+        {
+            return null;
+        }
+
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        if (bot is null)
+        {
+            return null;
+        }
+
+        return _bots.FindItem(chatId)
+            ?? _bots.GetBackingProject(bot).Items.FirstOrDefault(i => string.Equals(i.Id, chatId, StringComparison.Ordinal));
+    }
+
     public BotGroupDefinition? CreateGroup(CreateBotGroupRequest request)
     {
         ThrowIfDisposed();

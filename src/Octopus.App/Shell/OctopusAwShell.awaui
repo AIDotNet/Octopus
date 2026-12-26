@@ -5426,7 +5426,20 @@
             agentId,
             activate: true,
             workingDirectory: ResolveBotWorkingDirectory(bot, chat),
-            acpSessionId: ResolveBotChatSessionId(chat));
+            acpSessionId: ResolveBotChatSessionId(chat),
+            launch: ResolveBotChatLaunchOptions(bot, chat, agentId, chatId));
+    }
+
+    private Octopus.Core.Agents.AgentLaunchOptions? ResolveBotChatLaunchOptions(
+        BotDefinition? bot,
+        BotChat? chat,
+        string? agentId,
+        string chatId)
+    {
+        var backingItem = bot is not null
+            ? Runtime?.BotBridge?.FindBackingChatItem(bot.Id, chatId)
+            : null;
+        return AwBotDockController.ResolveChatLaunchOptions(bot, chat, agentId, backingItem?.Launch);
     }
 
     private static BotChat? ResolvePreferredBotChat(BotDefinition bot)
@@ -5802,7 +5815,8 @@
             agentId,
             activate: true,
             workingDirectory: ResolveBotWorkingDirectory(bot, chat),
-            acpSessionId: ResolveBotChatSessionId(chat));
+            acpSessionId: ResolveBotChatSessionId(chat),
+            launch: ResolveBotChatLaunchOptions(bot, chat, agentId, chatId));
         BumpRender();
     }
 
@@ -5824,7 +5838,8 @@
             agentId,
             activate: true,
             workingDirectory: ResolveBotWorkingDirectory(bot, created),
-            acpSessionId: ResolveBotChatSessionId(created));
+            acpSessionId: ResolveBotChatSessionId(created),
+            launch: ResolveBotChatLaunchOptions(bot, created, agentId, chatId));
         BumpRender();
     }
 

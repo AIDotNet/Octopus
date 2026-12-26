@@ -1,5 +1,7 @@
 using AwA.Arc.Dock;
 using AwAUI.UI;
+using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.Workspace;
@@ -115,7 +117,8 @@ public sealed class AwBotDockController : IDisposable
         string? agentId = "claude",
         bool activate = true,
         string? workingDirectory = null,
-        string? acpSessionId = null) =>
+        string? acpSessionId = null,
+        AgentLaunchOptions? launch = null) =>
         _inner.OpenItem(
             new ProjectItem
             {
@@ -125,8 +128,105 @@ public sealed class AwBotDockController : IDisposable
                 AgentId = agentId,
                 WorkingDirectory = !string.IsNullOrWhiteSpace(workingDirectory) ? workingDirectory : _backingProject.Path,
                 AcpSessionId = string.IsNullOrWhiteSpace(acpSessionId) ? null : acpSessionId,
+                Launch = CloneLaunchOptions(launch),
             },
             activate);
+
+    /// <summary>
+    /// Resolves effective <see cref="AgentLaunchOptions"/> for a Bot chat tab, preferring the backing item's launch
+    /// options from <c>BotService</c> when present and inheriting the Bot's saved model, provider (<c>BackendRef</c>),
+    /// and permission mode when the chat does not override them (#533).
+    /// </summary>
+    public static AgentLaunchOptions? ResolveChatLaunchOptions(
+        BotDefinition? bot,
+        BotChat? chat,
+        string? resolvedAgentId,
+        AgentLaunchOptions? backingLaunch = null)
+    {
+        if (backingLaunch is not null)
+        {
+            return CloneLaunchOptions(backingLaunch);
+        }
+
+        if (bot is null && chat is null)
+        {
+            return null;
+        }
+
+        var agentMatchesBot = bot is not null
+            && (string.IsNullOrWhiteSpace(chat?.AgentId)
+                || string.Equals(resolvedAgentId, bot.AgentId, StringComparison.OrdinalIgnoreCase));
+
+        var effectiveModel = !string.IsNullOrWhiteSpace(chat?.Model)
+            ? chat.Model.Trim()
+            : (agentMatchesBot && !string.IsNullOrWhiteSpace(bot?.Model) ? bot.Model.Trim() : null);
+
+        var effectiveBackendRef = chat?.BackendRef is not null
+            ? chat.BackendRef
+            : (agentMatchesBot && !string.IsNullOrWhiteSpace(bot?.BackendRef) ? bot.BackendRef.Trim() : null);
+
+        var effectivePermission = !string.IsNullOrWhiteSpace(chat?.Permission)
+            ? chat.Permission.Trim()
+            : bot is null
+                ? null
+                : string.Equals(bot.PermissionMode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+                    ? PermissionModes.DontAsk
+                    : BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
+
+        var effort = string.IsNullOrWhiteSpace(chat?.Effort) ? null : chat.Effort.Trim();
+        var accountId = string.IsNullOrWhiteSpace(chat?.AccountId) ? null : chat.AccountId.Trim();
+        var sessionId = string.IsNullOrWhiteSpace(chat?.SessionId) ? null : chat.SessionId;
+        var env = chat?.Env is { Count: > 0 } ? new Dictionary<string, string>(chat.Env, StringComparer.Ordinal) : null;
+        var mcpServers = chat?.McpServers is { } mcps ? new List<string>(mcps) : null;
+
+        if (effectiveModel is null
+            && effectiveBackendRef is null
+            && effectivePermission is null
+            && effort is null
+            && chat?.Fast is null
+            && accountId is null
+            && sessionId is null
+            && env is null
+            && mcpServers is null)
+        {
+            return null;
+        }
+
+        return new AgentLaunchOptions
+        {
+            Model = effectiveModel,
+            BackendRef = effectiveBackendRef,
+            Permission = effectivePermission,
+            Effort = effort,
+            Fast = chat?.Fast,
+            AccountId = accountId,
+            SessionId = sessionId,
+            Env = env,
+            McpServers = mcpServers,
+        };
+    }
+
+    private static AgentLaunchOptions? CloneLaunchOptions(AgentLaunchOptions? source) =>
+        source is null
+            ? null
+            : new AgentLaunchOptions
+            {
+                Model = source.Model,
+                Effort = source.Effort,
+                Fast = source.Fast,
+                Permission = source.Permission,
+                AccountId = source.AccountId,
+                BackendRef = source.BackendRef,
+                TunnelProvider = source.TunnelProvider,
+                Surface = source.Surface,
+                Resume = source.Resume,
+                SessionId = source.SessionId,
+                Prompt = source.Prompt,
+                DraftText = source.DraftText,
+                DraftSkill = source.DraftSkill,
+                Env = source.Env is { Count: > 0 } ? new Dictionary<string, string>(source.Env, StringComparer.Ordinal) : null,
+                McpServers = source.McpServers is { } mcps ? [.. mcps] : null,
+            };
 
     public DockPane OpenHomeFileTab(string fileId, string fileName, bool activate = true, string? filePath = null) =>
         _inner.OpenItem(

@@ -963,6 +963,7 @@ public sealed class AwExplorerPanelView : Component
                 ProjectName = State.ResolvedProjectName,
                 ProjectPath = State.ProjectPath,
                 IsGitRepository = State.HasGitRepositories,
+                IsRemote = !State.CanSearchLocalFiles,
                 IsLoading = State.IsLoadingFiles,
                 IsSearching = State.IsSearching,
                 ShowGitStatus = State.ShowGitStatus,

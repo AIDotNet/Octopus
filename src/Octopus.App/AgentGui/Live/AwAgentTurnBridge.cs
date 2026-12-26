@@ -236,6 +236,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private bool _hasUnflushedThinking;
     private string? _turnErrorMessage;
     private bool _turnProducedVisibleOutput;
+    private bool _currentTurnIsSlashCommand;
     private bool _showingRetryStatusText;
     private DateTimeOffset? _turnStartedAtUtc;
     private AwTimelineMessageItem? _replayUserItem;
@@ -1373,6 +1374,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasUnflushedThinking = false;
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
+            _currentTurnIsSlashCommand = IsAgentSlashCommandPrompt(visibleUserText);
             _showingRetryStatusText = false;
             _turnStartedAtUtc = _timeProvider.GetUtcNow();
             _uiActiveTurnEpoch = epoch;
@@ -1447,10 +1449,12 @@ public sealed class AwAgentTurnBridge : IDisposable
             var stopReason = result?.StopReason;
             var recordedError = _turnErrorMessage;
             var producedVisibleOutput = _turnProducedVisibleOutput;
+            var isSlashCommand = _currentTurnIsSlashCommand;
             var turnDurationSeconds = ConsumeTurnDurationSecondsOnUi();
             var turnTotalTokens = result?.Usage?.TotalTokens ?? _state.SessionTotalTokens;
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
+            _currentTurnIsSlashCommand = false;
 
             if (!string.IsNullOrWhiteSpace(recordedError)
                 || string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase))
@@ -1472,6 +1476,8 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             // Some ACP adapters (e.g. MiMo Code / OpenCode) emit session.error internally and still finish the turn
             // with stopReason="end_turn" and zero content/tokens. Surface an error status instead of silently settling as Ready.
+            // Agent-handled internal slash commands (e.g. Codex `/rename`, `/compact`, `/clear`) legitimately complete
+            // cleanly with zero assistant text/tokens and must not surface an empty-turn error (#527).
             var isKnownNonErrorStop = string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(stopReason, "max_tokens", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(stopReason, "max_turn_requests", StringComparison.OrdinalIgnoreCase)
@@ -1482,21 +1488,29 @@ public sealed class AwAgentTurnBridge : IDisposable
                 && (result?.Usage?.TotalTokens ?? 0) == 0
                 && IsAssistantItemEmpty(activeAssistant))
             {
-                var emptyError = AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyTurnError);
-                _state.Messages.Remove(activeAssistant);
-                _state.Messages.Add(new AwTimelineMessageItem
+                if (isSlashCommand)
                 {
-                    Id = NextId("msg-error"),
-                    Kind = AwTimelineItemKind.Error,
-                    Text = emptyError,
-                    TimestampText = FormatTimestamp(),
-                });
-                _state.AppendDiagnosticLine(emptyError);
-                _state.ErrorBanner = emptyError;
-                _state.StatusText = FormatErrorStatusText(emptyError);
-                OnActivityChanged?.Invoke(ItemActivity.Error);
-                OnTurnFinished?.Invoke("error", false, turnDurationSeconds, turnTotalTokens, emptyError);
-                return;
+                    _state.Messages.Remove(activeAssistant);
+                    activeAssistant = null;
+                }
+                else
+                {
+                    var emptyError = AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyTurnError);
+                    _state.Messages.Remove(activeAssistant);
+                    _state.Messages.Add(new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-error"),
+                        Kind = AwTimelineItemKind.Error,
+                        Text = emptyError,
+                        TimestampText = FormatTimestamp(),
+                    });
+                    _state.AppendDiagnosticLine(emptyError);
+                    _state.ErrorBanner = emptyError;
+                    _state.StatusText = FormatErrorStatusText(emptyError);
+                    OnActivityChanged?.Invoke(ItemActivity.Error);
+                    OnTurnFinished?.Invoke("error", false, turnDurationSeconds, turnTotalTokens, emptyError);
+                    return;
+                }
             }
 
             if (activeAssistant is not null
@@ -4808,10 +4822,14 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 if (effortOpt.Options.Count > 0)
                 {
+                    var sortedOptions = Octopus.Agents.Providers.ModelEffortInference.SortByEffortRank(
+                        effortOpt.Options,
+                        static o => o.Value,
+                        static o => o.Name);
                     var selectedIdx = 0;
-                    for (var i = 0; i < effortOpt.Options.Count; i++)
+                    for (var i = 0; i < sortedOptions.Count; i++)
                     {
-                        var opt = effortOpt.Options[i];
+                        var opt = sortedOptions[i];
                         var label = string.IsNullOrWhiteSpace(opt.Name) ? opt.Value : opt.Name;
                         _effortOptionValues.Add(opt.Value);
                         _state.Composer.EffortLabels.Add(label);
@@ -4824,7 +4842,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                     _state.Composer.SelectedEffortIndex = selectedIdx;
                     _state.Composer.EnginePicker.EffortIndex = selectedIdx;
-                    _state.Composer.ShowEffortSelector = effortOpt.Options.Count > 1;
+                    _state.Composer.ShowEffortSelector = sortedOptions.Count > 1;
                 }
                 else
                 {
@@ -6875,6 +6893,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         && string.IsNullOrWhiteSpace(item.SessionNotice)
         && item.ToolCalls.Count == 0
         && item.Attachments.Count == 0;
+
+    internal static bool IsAgentSlashCommandPrompt(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return false;
+        }
+
+        var span = prompt.AsSpan().TrimStart();
+        return span.Length >= 2 && span[0] == '/' && !char.IsWhiteSpace(span[1]);
+    }
 
     internal static string FormatErrorStatusText(string? rawError)
     {

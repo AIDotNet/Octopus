@@ -165,7 +165,35 @@
     background-color: transparent;
     cursor: pointer;
     box-sizing: border-box;
-    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.octo-mp-row-action-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    background-color: var(--arc-foreground);
+    color: var(--arc-background);
+}
+
+.octo-mp-row-action-btn:hover {
+    opacity: 0.9;
+}
+
+.octo-mp-row-action-btn.disabled {
+    opacity: 0.55;
+    cursor: default;
 }
 
 .octo-mp-sidebar-row:hover {
@@ -740,7 +768,6 @@
     cursor: pointer;
     box-sizing: border-box;
     min-width: 0;
-    transition: background-color 160ms ease, border-color 160ms ease;
 }
 
 .octo-mp-card:hover {

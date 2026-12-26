@@ -3000,6 +3000,15 @@
 
     private void AttachStorageFiles(IReadOnlyList<StorageFile> files, bool restoreFocus = true)
     {
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var existing in State.Attachments)
+        {
+            if (!string.IsNullOrWhiteSpace(existing.FullPath))
+            {
+                seenPaths.Add(existing.FullPath);
+            }
+        }
+
         var added = false;
         foreach (var file in files)
         {
@@ -3008,21 +3017,28 @@
                 continue;
             }
 
-            var fullPath = file.Path;
-            var label = !string.IsNullOrWhiteSpace(file.Name)
-                ? file.Name
-                : (!string.IsNullOrWhiteSpace(fullPath) ? Path.GetFileName(fullPath) : "file");
-
-            if (string.IsNullOrWhiteSpace(fullPath))
+            var rawPath = file.Path;
+            if (string.IsNullOrWhiteSpace(rawPath))
             {
                 continue;
             }
 
+            var fullPath = TrimTrailingSeparators(rawPath);
+            if (!seenPaths.Add(fullPath))
+            {
+                continue;
+            }
+
+            var label = !string.IsNullOrWhiteSpace(file.Name)
+                ? file.Name
+                : (!string.IsNullOrWhiteSpace(fullPath) ? Path.GetFileName(fullPath) : "file");
+
+            var isImage = !Directory.Exists(fullPath) && IsImageFilePath(fullPath);
             State.AddAttachment(new AwAttachmentChip(
                 Id: "att-" + Guid.NewGuid().ToString("N")[..8],
-                Label: label,
+                Label: string.IsNullOrWhiteSpace(label) ? fullPath : label,
                 FullPath: fullPath,
-                IsImage: IsImageFilePath(fullPath)));
+                IsImage: isImage));
             added = true;
         }
 
@@ -3034,6 +3050,12 @@
                 RestoreComposerFocus(_composerCaretIndex);
             }
         }
+    }
+
+    private static string TrimTrailingSeparators(string path)
+    {
+        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length > 0 ? trimmed : path;
     }
 
     private void HandleDragEnter(global::AwAUI.UI.DragEvent e)
