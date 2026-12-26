@@ -24,6 +24,8 @@ public partial class ConversationPage
     private const double TargetRise = 72;
     internal const double CenterDeadZoneHalfWidth = 44;
 
+    private static double s_lastMeasuredDockHeight;
+
     private readonly Ref<Element> _timelineScroll = new();
     private readonly Ref<Element> _timeline = new();
     private readonly Ref<Element> _dock = new();
@@ -33,8 +35,10 @@ public partial class ConversationPage
     private readonly HoldArea _hold;
 
     private UIRoot? _root;
-    private double _bottomClearance = MinBottomClearance;
+    private double _measuredDockHeight = s_lastMeasuredDockHeight;
+    private double _bottomClearance = ComputeBottomClearance(s_lastMeasuredDockHeight, externalBottomInset: 0);
     private double _externalBottomInset;
+    private bool _isCovered;
     private Point _holdOrigin;
     private long? _holdPointer;
     private Ref<Element>? _suggestionEditor;
@@ -70,6 +74,22 @@ public partial class ConversationPage
     internal IReadOnlyList<string> OptionSheetCheckedLabels => [.. _optionRows.Where(row => row.IsChecked).Select(row => row.Label)];
     internal double TimelineBottomClearance => _bottomClearance;
     internal bool IsPinnedToBottom => _pin.IsPinned;
+    internal bool IsCovered => _isCovered;
+    internal bool IsClosed { get; private set; }
+    internal int CoveredCount { get; private set; }
+    internal int RevealedCount { get; private set; }
+
+    internal static void ResetCachedDockHeightForTests() => s_lastMeasuredDockHeight = 0;
+
+    protected override bool ShouldDeferRefresh => IsEmbedded && _isCovered;
+
+    private static double ComputeBottomClearance(double dockHeight, double externalBottomInset)
+    {
+        var dockClearance = dockHeight > 0
+            ? Math.Max(MinBottomClearance, Math.Ceiling(dockHeight) + DockMargin + DockWhitespace)
+            : MinBottomClearance;
+        return dockClearance + externalBottomInset;
+    }
 
     private double TopClearance => IsEmbedded ? 84 : 10;
 
@@ -88,18 +108,34 @@ public partial class ConversationPage
         Vm.OptionPickerRequested += OnOptionPickerRequested;
         Vm.AttachPickerRequested += OnAttachPickerRequested;
         Vm.ComposerFocusRequested += OnComposerFocusRequested;
-        Vm.TimelineChanged += Refresh;
         Vm.ScrollToBottomRequested += ScrollToBottomOnEntry;
         Vm.LoadingEarlierVisible += OnLoadingEarlierVisible;
         ScrollToBottomOnEntry();
     }
 
+    public override void OnCovered()
+    {
+        if (_isCovered) return;
+        _isCovered = true;
+        CoveredCount++;
+        if (HasModel) Vm.OnCovered();
+    }
+
+    public override void OnRevealed()
+    {
+        if (!_isCovered) return;
+        _isCovered = false;
+        RevealedCount++;
+        if (HasModel) Vm.OnRevealed();
+        FlushDeferredRefresh();
+    }
+
     protected override void Close()
     {
+        IsClosed = true;
         Vm.OptionPickerRequested -= OnOptionPickerRequested;
         Vm.AttachPickerRequested -= OnAttachPickerRequested;
         Vm.ComposerFocusRequested -= OnComposerFocusRequested;
-        Vm.TimelineChanged -= Refresh;
         Vm.ScrollToBottomRequested -= ScrollToBottomOnEntry;
         Vm.LoadingEarlierVisible -= OnLoadingEarlierVisible;
         _anchorEntry = null;
@@ -169,8 +205,13 @@ public partial class ConversationPage
     internal void SetExternalBottomInset(double inset)
     {
         var next = Math.Max(0, inset);
-        if (Math.Abs(_externalBottomInset - next) < 0.5) return;
+        var nextClearance = ComputeBottomClearance(_measuredDockHeight, next);
+        if (Math.Abs(_externalBottomInset - next) < 0.5 && Math.Abs(_bottomClearance - nextClearance) < 0.5)
+        {
+            return;
+        }
         _externalBottomInset = next;
+        _bottomClearance = nextClearance;
         Refresh();
     }
 
@@ -183,6 +224,7 @@ public partial class ConversationPage
 
     private void OnLayoutCompleted(UIRoot root)
     {
+        if (_isCovered) return;
         if (_anchorEntry is { } anchor && Vm.DisplayedEntries.Count > _anchorEntryCount)
         {
             _anchorEntry = null;
@@ -194,9 +236,15 @@ public partial class ConversationPage
         }
 
         var dockHeight = _dock.Current?.BoundingRect.Height ?? 0;
-        var clearance = (dockHeight > 0
-            ? Math.Max(MinBottomClearance, Math.Ceiling(dockHeight) + DockMargin + DockWhitespace)
-            : MinBottomClearance) + _externalBottomInset;
+        if (dockHeight > 0)
+        {
+            _measuredDockHeight = dockHeight;
+            if (!Vm.IsTaskListExpanded && !Vm.IsQueueExpanded && !Vm.IsMentionStripOpen && !Vm.IsCommandStripOpen)
+            {
+                s_lastMeasuredDockHeight = dockHeight;
+            }
+        }
+        var clearance = ComputeBottomClearance(_measuredDockHeight, _externalBottomInset);
         if (Math.Abs(_bottomClearance - clearance) > 0.5)
         {
             _bottomClearance = clearance;

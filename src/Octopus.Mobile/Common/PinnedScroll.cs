@@ -214,7 +214,7 @@ public sealed class PinnedScroll(double tolerance = 36)
 
     private void OnLayoutCompleted(UIRoot root)
     {
-        if (_scroll is not { } scroll) return;
+        if (_scroll is not { } scroll || scroll.ViewportSize.Height <= 0) return;
         var max = scroll.MaxOffset.Y;
         var offset = scroll.OffsetY;
         var pushed = Math.Max(0, _lastMax - max);

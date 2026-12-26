@@ -84,6 +84,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private string? _busyText;
     private UiTimer? _busyRetryTimer;
     private bool _isOpening;
+    private bool _isCovered;
     private bool _disposed;
     private int _visibleTailLimit = InitialVisibleEntries;
     // Inline @mentions of the draft (the same rules as the desktop composer: Octopus.App/Common/Mentions).
@@ -1612,7 +1613,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void StartBusyRetry()
     {
-        if (_busyRetryTimer is not null || !UiDispatcher.IsAttached || MobileHost.IsBackgrounded) return;
+        if (_busyRetryTimer is not null || !UiDispatcher.IsAttached || _isCovered || MobileHost.IsBackgrounded) return;
         _busyRetryTimer = new UiTimer(ConversationBusyException.RetryDelay, () => OpenAsync().SafeFireAndForget("CONV"));
         _busyRetryTimer.Start();
     }
@@ -2159,6 +2160,26 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         EnsureStatusPhraseTimer();
     }
 
+    internal void OnCovered()
+    {
+        if (_disposed || _isCovered) return;
+        _isCovered = true;
+        StopStatusPhraseTimer();
+        PauseBusyRetry();
+        Voice.Abort();
+    }
+
+    internal void OnRevealed()
+    {
+        if (_disposed || !_isCovered) return;
+        _isCovered = false;
+        EnsureStatusPhraseTimer();
+        if (_conversation is null && _busyText is not null && !MobileHost.IsBackgrounded)
+        {
+            OpenAsync().SafeFireAndForget("CONV");
+        }
+    }
+
     private void OnAppBackgrounded() => UiDispatcher.Post(() =>
     {
         StopStatusPhraseTimer();
@@ -2170,7 +2191,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnAppForegrounded() => UiDispatcher.Post(() =>
     {
         EnsureStatusPhraseTimer();
-        if (!_disposed && _conversation is null && _busyText is not null) OpenAsync().SafeFireAndForget("CONV");
+        if (!_disposed && !_isCovered && _conversation is null && _busyText is not null) OpenAsync().SafeFireAndForget("CONV");
     });
 
     private void OnPreferencesChanged()
@@ -2195,7 +2216,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void EnsureStatusPhraseTimer()
     {
         if (_disposed || !UiDispatcher.IsAttached || !UiDispatcher.CheckAccess()) return;
-        var need = IsWorking && !MobileHost.IsBackgrounded;
+        var need = IsWorking && !_isCovered && !MobileHost.IsBackgrounded;
         if (need && _statusPhraseTimer is null)
         {
             _statusPhraseTimer = new UiTimer { Interval = TimeSpan.FromSeconds(4) };

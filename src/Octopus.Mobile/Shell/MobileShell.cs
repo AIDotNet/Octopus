@@ -520,9 +520,9 @@ public sealed partial class MobileShell : Component, INavigator
     }
 
     private bool IsShowingSession(RemoteSession session) =>
-        (Top is ConversationPage { Vm: { } cvm } && ReferenceEquals(cvm.Session, session))
-        || (Top is TerminalPage { Vm: { } tvm } && ReferenceEquals(tvm.Session, session))
-        || (Top is SessionDetailPage { Vm: { } svm } && ReferenceEquals(svm.Session, session));
+        (Top is ConversationPage { Vm: { } cvm } && RemoteSession.HasSameIdentity(cvm.Session, session))
+        || (Top is TerminalPage { Vm: { } tvm } && RemoteSession.HasSameIdentity(tvm.Session, session))
+        || (Top is SessionDetailPage { Vm: { } svm } && RemoteSession.HasSameIdentity(svm.Session, session));
 
     private void ShowResolvedSession(RemoteSession session)
     {
@@ -698,7 +698,7 @@ public sealed partial class MobileShell : Component, INavigator
         }
         else if (forceConversation)
         {
-            if (Top is ConversationPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+            if (Top is ConversationPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
             Push(new ConversationPage { Vm = new ConversationViewModel(session, _workspace, this, _openBrowser) });
         }
         else
@@ -995,13 +995,13 @@ public sealed partial class MobileShell : Component, INavigator
         {
             MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
         }
-        if (Top is ConversationPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+        if (Top is ConversationPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
         Push(new ConversationPage { Vm = new ConversationViewModel(session, _workspace, this, _openBrowser) });
     }
 
     public void ShowSessionDetails(RemoteSession session)
     {
-        if (Top is SessionDetailPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+        if (Top is SessionDetailPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
         Push(new SessionDetailPage { Vm = new SessionDetailViewModel(session, _workspace, this) });
     }
 
@@ -1274,7 +1274,7 @@ public sealed partial class MobileShell : Component, INavigator
         {
             MobileDiagnostics.NotePage(top.GetType().Name);
         }
-        if (_stack?.Top is ConversationPage conversation)
+        if (kind == MobileNavigationKind.Pop && _stack?.Top is ConversationPage conversation)
         {
             conversation.ScrollToBottomOnEntry();
         }

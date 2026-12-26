@@ -16,13 +16,17 @@
                 <div data-name="WorkspaceChatView" class="@(Vm.IsChatWorkspaceTab ? "" : "hidden") p fill">
                     @* Layer 0a: Embedded Bot ConversationPage *@
                     <div data-name="ChatHost" class="@(Vm.HasActiveSession ? "" : "hidden") p fill">
-                        @if (EmbeddedConversation is { } conversation)
+                        @foreach (var cached in CachedConversations)
                         {
-                            @conversation
+                            <div @key="cached.Key.RenderKey" class="@(ReferenceEquals(cached.Page, EmbeddedConversation) ? "p fill" : "p fill hidden")">
+                                @cached.Page
+                            </div>
                         }
                         @if (EmbeddedTerminal is { } terminal)
                         {
-                            @terminal
+                            <div @key="EmbeddedTerminalKey" class="p fill">
+                                @terminal
+                            </div>
                         }
                     </div>
                     @* Compact sub-chat return pill when viewing a non-Home sub-chat inline *@

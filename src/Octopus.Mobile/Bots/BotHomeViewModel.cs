@@ -808,7 +808,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(ActiveBot, bot)) return;
         ActiveChat = homeChat;
         var session = homeChat.ToRemoteSession();
-        if (!ReferenceEquals(ActiveHomeSession, session))
+        if (!RemoteSession.HasSameIdentity(ActiveHomeSession, session))
         {
             ActiveHomeSession = session;
         }

@@ -738,7 +738,7 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
         ClearProjectSessions();
         foreach (var item in Session.Project.Sessions)
         {
-            ProjectSessions.Add(new SessionSwitchItemViewModel(item, ReferenceEquals(item, Session), SelectSession));
+            ProjectSessions.Add(new SessionSwitchItemViewModel(item, RemoteSession.HasSameIdentity(item, Session), SelectSession));
         }
         OnPropertyChanged(nameof(SessionsBadgeText));
     }
@@ -752,7 +752,7 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     private void SelectSession(RemoteSession target)
     {
         IsSessionsSheetOpen = false;
-        if (ReferenceEquals(target, Session)) return;
+        if (RemoteSession.HasSameIdentity(target, Session)) return;
         _navigator.ReplaceSession(target);
     }
 
@@ -761,7 +761,7 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
         UnwatchSiblings();
         foreach (var sibling in Session.Project.Sessions)
         {
-            if (ReferenceEquals(sibling, Session)) continue;
+            if (RemoteSession.HasSameIdentity(sibling, Session)) continue;
             sibling.PropertyChanged += OnSiblingChanged;
             _watchedSiblings.Add(sibling);
         }
