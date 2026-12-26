@@ -33,6 +33,71 @@ public static partial class ModelEffortInference
         ["auto"] = 10,
     };
 
+    /// <summary>
+    /// Returns the canonical ascending rank for a reasoning/thinking effort identifier or display label
+    /// (<c>off → none → minimal → low → medium → high → xhigh → max → ultra → persistent → auto</c>).
+    /// Unrecognized values return <see cref="int.MaxValue"/> so callers can preserve their relative order at the end.
+    /// </summary>
+    public static int GetEffortRank(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return int.MaxValue;
+        }
+
+        var canonical = NormalizeEffortToken(value);
+        if (canonical is not null && EffortRank.TryGetValue(canonical, out var rank))
+        {
+            return rank;
+        }
+
+        var trimmed = value.Trim();
+        return EffortRank.TryGetValue(trimmed, out rank) ? rank : int.MaxValue;
+    }
+
+    /// <summary>
+    /// Sorts effort options in canonical ascending order while preserving the relative order of any unrecognized items.
+    /// </summary>
+    public static List<T> SortByEffortRank<T>(
+        IReadOnlyList<T> items,
+        Func<T, string?> idSelector,
+        Func<T, string?>? labelSelector = null)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(idSelector);
+
+        if (items.Count <= 1)
+        {
+            return [.. items];
+        }
+
+        var result = new List<T>(items.Count);
+        var indexed = new (T Item, int Rank, int Index)[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var rank = GetEffortRank(idSelector(item));
+            if (rank == int.MaxValue && labelSelector is not null)
+            {
+                rank = GetEffortRank(labelSelector(item));
+            }
+            indexed[i] = (item, rank, i);
+        }
+
+        Array.Sort(indexed, static (a, b) =>
+        {
+            var cmp = a.Rank.CompareTo(b.Rank);
+            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+        });
+
+        result.Clear();
+        for (var i = 0; i < indexed.Length; i++)
+        {
+            result.Add(indexed[i].Item);
+        }
+        return result;
+    }
+
     private static readonly Lazy<Dictionary<string, IReadOnlyList<string>>> PresetEffortsById = new(() =>
     {
         Dictionary<string, IReadOnlyList<string>> map = [with(StringComparer.OrdinalIgnoreCase)];

@@ -245,6 +245,57 @@ public sealed class EngineCatalogTests : IDisposable
     }
 
     [Fact]
+    public void Efforts_sort_unsorted_upstream_options_in_canonical_ascending_rank()
+    {
+        var unsorted = new[]
+        {
+            new AgentOption { Id = "xhigh", Label = "Extra High" },
+            new AgentOption { Id = "high", Label = "High" },
+            new AgentOption { Id = "low", Label = "Low" },
+            new AgentOption { Id = "max", Label = "Max" },
+            new AgentOption { Id = "medium", Label = "Medium" },
+        };
+
+        var sortedWithoutProvider = EngineRules.NarrowEfforts(unsorted, provider: null, modelId: null);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], sortedWithoutProvider.Select(o => o.Id));
+
+        var provider = new ModelProviderRecord
+        {
+            Id = "kimi",
+            Name = "Kimi",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "Kimi-K3.2-Flash",
+                    Enabled = true,
+                    SupportedEfforts = ["xhigh", "high", "low", "max", "medium"],
+                },
+            ],
+        };
+
+        var narrowed = EngineRules.NarrowEfforts(unsorted, provider, "Kimi-K3.2-Flash");
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], narrowed.Select(o => o.Id));
+
+        var def = new AgentDefinition
+        {
+            Id = "qodercn",
+            Name = "Qoder CLI CN",
+            Capabilities = new AgentCapabilities
+            {
+                Effort = new EffortCapability
+                {
+                    Options = [.. unsorted],
+                },
+            },
+        };
+        var compiler = new AgentCommandCompiler(new TestShellBuilder());
+        var compiled = compiler.EffortOptionsFor(def, "Kimi-K3.2-Flash");
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], compiled.Select(o => o.Id));
+    }
+
+    [Fact]
     public async Task Search_matches_every_word_across_agents_and_providers()
     {
         var provider = await AddProviderAsync("DeepSeek", ProviderProtocol.Anthropic, true,

@@ -283,7 +283,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         }
         if (effort.PerModel is null || effort.PerModel.Count == 0)
         {
-            return effort.Options;
+            return ModelEffortInference.SortByEffortRank(effort.Options, static o => o.Id, static o => o.Label);
         }
         List<string>? allowed = null;
         if (!string.IsNullOrEmpty(model))
@@ -308,7 +308,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         {
             allowed = wildcard;
         }
-        return allowed is null ? effort.Options : effort.Options.Where(o => allowed.Contains(o.Id)).ToList();
+        var filtered = allowed is null ? effort.Options : effort.Options.Where(o => allowed.Contains(o.Id)).ToList();
+        return ModelEffortInference.SortByEffortRank(filtered, static o => o.Id, static o => o.Label);
     }
 
     public static bool MatchesModelFamilyToken(string model, string token)

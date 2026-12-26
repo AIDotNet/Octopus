@@ -100,18 +100,24 @@ public static class EngineRules
     /// </summary>
     public static IReadOnlyList<AgentOption> NarrowEfforts(IReadOnlyList<AgentOption> options, ModelProviderRecord? provider, string? modelId)
     {
-        if (provider is null || string.IsNullOrWhiteSpace(modelId))
+        if (options.Count == 0)
         {
             return options;
+        }
+
+        if (provider is null || string.IsNullOrWhiteSpace(modelId))
+        {
+            return ModelEffortInference.SortByEffortRank(options, static o => o.Id, static o => o.Label);
         }
         var spec = provider.Models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
         var supported = ModelEffortInference.ResolveEffectiveEfforts(spec?.Id ?? modelId, spec?.SupportedEfforts, provider.Protocol);
         if (supported.Count == 0)
         {
-            return options;
+            return ModelEffortInference.SortByEffortRank(options, static o => o.Id, static o => o.Label);
         }
         var allowed = new HashSet<string>(supported, StringComparer.OrdinalIgnoreCase);
         var narrowed = options.Where(o => allowed.Contains(o.Id)).ToList();
-        return narrowed.Count > 0 ? narrowed : options;
+        var effective = narrowed.Count > 0 ? narrowed : options;
+        return ModelEffortInference.SortByEffortRank(effective, static o => o.Id, static o => o.Label);
     }
 }
