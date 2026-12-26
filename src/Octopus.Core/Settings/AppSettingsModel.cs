@@ -377,6 +377,8 @@ public sealed class UpdateSettings
     public bool AllowRemoteUpdate { get; set; }
     /// <summary>Allow a remote update command with action=install to automatically restart Octopus once downloaded. Disabled by default.</summary>
     public bool AllowRemoteRestart { get; set; }
+    /// <summary>Automatically upgrade an installed official Octopus CLI to match the desktop channel after the desktop client updates (#491).</summary>
+    public bool AutoUpdateCliWithApp { get; set; } = true;
 }
 
 /// <summary>The layout style (density) of the desktop interface.</summary>

@@ -22,6 +22,8 @@ public static class UpdatesServiceCollectionExtensions
         services.AddSingleton(p => new UpdateDownloader(p.GetRequiredKeyedService<HttpClient>(UpdateHttp.Key)));
         services.AddSingleton<UpdateService>();
         services.AddSingleton<IUpdateService>(p => p.GetRequiredService<UpdateService>());
+        services.AddSingleton<CliUpdateService>();
+        services.AddSingleton<ICliUpdateService>(p => p.GetRequiredService<CliUpdateService>());
         return services;
     }
 }

@@ -243,6 +243,10 @@ public sealed class OctopusAwApplication : Application
                 {
                     updateService.Start();
                     justUpdated = updateService.JustUpdatedTo is not null;
+                    if (justUpdated && AwAppHost.TryGet<ICliUpdateService>() is { } cliUpdater)
+                    {
+                        _ = cliUpdater.TryFollowDesktopUpdateAsync();
+                    }
                 }
 
                 desktop.ShutdownMode = _shutdownMode;
