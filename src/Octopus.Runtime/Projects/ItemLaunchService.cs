@@ -381,9 +381,11 @@ public sealed class ItemLaunchService(
                     ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null, leaseId)
                     : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null);
             }
-            else if (!AgentExecutables.IsBareName(command.Executable))
+            else if (!AgentExecutables.IsBareName(command.Executable) || OperatingSystem.IsWindows())
             {
-                // An explicit absolute or child-cwd-relative path resolves without running shell startup.
+                // An explicit path resolves directly without shell startup; on Windows (where POSIX login-shell
+                // conditional launches are unavailable), resolve bare names against PATH/PATHEXT and attach only
+                // when the resolved file matches the exact scanned binary whose version was verified.
                 var launchExecutable = AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
                 var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
                     ? installation?.Version

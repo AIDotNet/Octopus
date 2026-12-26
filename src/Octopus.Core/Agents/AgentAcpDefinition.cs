@@ -37,7 +37,7 @@ public enum AcpPermissionStrategy
 /// </summary>
 public sealed class AgentAcpDefinition
 {
-    /// <summary>Transport kind: <c>stdio</c> (local subprocess), <c>ws</c>/<c>websocket</c>, or <c>http</c>/<c>streamable-http</c>.</summary>
+    /// <summary>Transport kind: <c>stdio</c> (local subprocess), <c>pi-rpc</c> (Pi native JSONL RPC), <c>ws</c>/<c>websocket</c>, or <c>http</c>/<c>streamable-http</c>.</summary>
     public string Transport { get; set; } = "stdio";
 
     /// <summary>Remote ACP endpoint URL when <see cref="Transport"/> is <c>ws</c>/<c>websocket</c> or <c>http</c>/<c>streamable-http</c>.</summary>

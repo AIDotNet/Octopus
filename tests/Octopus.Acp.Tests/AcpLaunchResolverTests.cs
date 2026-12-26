@@ -431,6 +431,56 @@ public class AcpLaunchResolverTests
             resolver.ResolveAsync(badHttpDef, null, new AgentSettings(), "/tmp/repo", PermissionModes.Default));
     }
 
+    [Fact]
+    public async Task Pi_native_acp_used_when_version_meets_minimum()
+    {
+        using var paths = new TempAppPaths();
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
+        var resolver = new AcpLaunchResolver(new FakeLocator(new() { ["pi"] = "/usr/local/bin/pi" }), new FakeLoginEnv());
+        var installation = new AgentInstallation { AgentId = "pi", Path = "/usr/local/bin/pi", Version = "0.99.0" };
+
+        Assert.True(resolver.CanLaunchAcp(definition, installation, new AgentSettings()));
+        var plan = await resolver.ResolveAsync(definition, installation, new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("/usr/local/bin/pi", plan.Executable);
+        Assert.Equal("pi-rpc", plan.Transport);
+    }
+
+    [Fact]
+    public async Task Pi_below_min_version_falls_back_to_pi_acp_adapter_with_stdio_transport()
+    {
+        using var paths = new TempAppPaths();
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
+        var resolver = new AcpLaunchResolver(
+            new FakeLocator(new() { ["pi"] = "/usr/local/bin/pi", ["pi-acp"] = "/usr/local/bin/pi-acp" }),
+            new FakeLoginEnv());
+        var installation = new AgentInstallation { AgentId = "pi", Path = "/usr/local/bin/pi", Version = "0.73.1" };
+        var settings = new AgentSettings { AcpAdapterPolicy = AcpAdapterPolicy.UseLocalRunners };
+
+        Assert.True(resolver.CanLaunchAcp(definition, installation, settings));
+        var plan = await resolver.ResolveAsync(definition, installation, settings, "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("/usr/local/bin/pi-acp", plan.Executable);
+        Assert.Equal("stdio", plan.Transport);
+    }
+
+    [Fact]
+    public async Task Pi_below_min_version_native_only_without_adapter_fails_with_upgrade_message()
+    {
+        using var paths = new TempAppPaths();
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
+        var resolver = new AcpLaunchResolver(
+            new FakeLocator(new() { ["pi"] = "/usr/local/bin/pi" }),
+            new FakeLoginEnv());
+        var installation = new AgentInstallation { AgentId = "pi", Path = "/usr/local/bin/pi", Version = "0.73.1" };
+        var settings = new AgentSettings { AcpAdapterPolicy = AcpAdapterPolicy.NativeOnly };
+
+        Assert.False(resolver.CanLaunchAcp(definition, installation, settings));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            resolver.ResolveAsync(definition, installation, settings, "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("0.73.1", ex.Message);
+        Assert.Contains("0.99.0", ex.Message);
+        Assert.Contains("upgrade", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class FakeLoginEnvWithVar(string key, string value) : ILoginEnvironment
     {
         public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>

@@ -155,6 +155,15 @@ public sealed class CollabCliMcpInjector(
                 args.Add("--additional-mcp-config");
                 args.Add($"@{artifactPath}");
                 break;
+            case AgentCliMcpModes.PiExtension:
+                artifactPath = WritePiExtension(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
+                if (artifactPath is null)
+                {
+                    return null;
+                }
+                args.Add("--extension");
+                args.Add(artifactPath);
+                break;
             default:
                 return null;
         }
@@ -520,6 +529,94 @@ public sealed class CollabCliMcpInjector(
         }
     }
 
+    private string? WritePiExtension(string itemId, string? leaseId, string forwarderPath)
+    {
+        string? tempPath = null;
+        try
+        {
+            var dir = EnsurePrivateDirectory();
+            if (dir is null)
+            {
+                return null;
+            }
+
+            var fileStem = $"{ArtifactStem(itemId, leaseId)}-pi";
+            var fileName = $"{fileStem}.mjs";
+            var path = Path.Combine(dir, fileName);
+            if (IsSymlinkOrReparsePoint(path) || IsLiveArtifactOfAnotherItem(fileName, itemId))
+            {
+                return null;
+            }
+
+            // Pi >= 0.99.0 loads session-only MCP servers via --extension and pi.registerMcpServer().
+            // Read the bearer token once from process.env, cache it on a global Symbol so /reload keeps working,
+            // and immediately delete process.env.OCTOPUS_COLLAB_TOKEN so bash tool subprocesses cannot read it.
+            var commandJson = JsonValue.Create(forwarderPath)!.ToJsonString();
+            var serverNameJson = JsonValue.Create(CollabMcpServer.ServerName)!.ToJsonString();
+            var urlEnvJson = JsonValue.Create(CollabMcpServer.UrlEnvVariable)!.ToJsonString();
+            var tokenEnvJson = JsonValue.Create(CollabMcpServer.TokenEnvVariable)!.ToJsonString();
+            var itemIdEnvJson = JsonValue.Create(CollabMcpServer.ItemIdEnvVariable)!.ToJsonString();
+
+            var script = $$"""
+                const CACHE_KEY = Symbol.for("octopus.collab.piExtension");
+                const SERVER_NAME = {{serverNameJson}};
+                const FORWARDER_COMMAND = {{commandJson}};
+                const URL_ENV = {{urlEnvJson}};
+                const TOKEN_ENV = {{tokenEnvJson}};
+                const ITEM_ID_ENV = {{itemIdEnvJson}};
+
+                // Pi treats leading '!' as a shell command and expands $NAME / ${NAME} in MCP env values.
+                function escapeConfigValue(value) {
+                  const escapedDollars = String(value).replace(/\$/g, () => "$$");
+                  return escapedDollars.startsWith("!") ? "$" + escapedDollars : escapedDollars;
+                }
+
+                function readCollabEnv() {
+                  const cached = globalThis[CACHE_KEY];
+                  if (cached) return cached;
+                  const url = process.env[URL_ENV];
+                  const token = process.env[TOKEN_ENV];
+                  const itemId = process.env[ITEM_ID_ENV];
+                  delete process.env[TOKEN_ENV];
+                  if (!url || !token || !itemId) return null;
+                  const env = {
+                    [URL_ENV]: escapeConfigValue(url),
+                    [TOKEN_ENV]: escapeConfigValue(token),
+                    [ITEM_ID_ENV]: escapeConfigValue(itemId),
+                  };
+                  globalThis[CACHE_KEY] = env;
+                  return env;
+                }
+
+                const collabEnv = readCollabEnv();
+
+                export default function (pi) {
+                  if (!collabEnv || typeof pi?.registerMcpServer !== "function") return;
+                  pi.registerMcpServer(SERVER_NAME, {
+                    command: FORWARDER_COMMAND,
+                    args: ["--mcp"],
+                    env: collabEnv,
+                    exposure: "direct",
+                  });
+                }
+                """.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
+
+            var content = Encoding.UTF8.GetBytes(script);
+            tempPath = Path.Combine(dir, $".{fileStem}.{Guid.NewGuid():N}.tmp");
+            WritePrivateAtomic(tempPath, path, content);
+            tempPath = null;
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            if (tempPath is not null)
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+            return null;
+        }
+    }
+
     private string? WriteCursorPlugin(string itemId, string? leaseId, string forwarderPath)
     {
         string? pluginDir = null;
@@ -695,6 +792,7 @@ public sealed class CollabCliMcpInjector(
         var stem = Sanitize(itemId);
         var configName = $"{stem}.json";
         var pluginName = $"{stem}-plugin";
+        var piExtName = $"{stem}-pi.mjs";
         if (CanDeleteUnrecordedDeterministicArtifact(configName, stem, itemId, registeredItems, ownedByOther))
         {
             DeleteArtifact(Path.Combine(dir, configName));
@@ -703,6 +801,10 @@ public sealed class CollabCliMcpInjector(
         if (CanDeleteUnrecordedDeterministicArtifact(pluginName, stem, itemId, registeredItems, ownedByOther))
         {
             DeleteArtifact(Path.Combine(dir, pluginName));
+        }
+        if (CanDeleteUnrecordedDeterministicArtifact(piExtName, stem, itemId, registeredItems, ownedByOther))
+        {
+            DeleteArtifact(Path.Combine(dir, piExtName));
         }
         if (registeredItems is not null && !stem.Contains('-'))
         {
@@ -1007,8 +1109,10 @@ public sealed class CollabCliMcpInjector(
             var defaultStem = ArtifactStem(otherItem, null);
             if (string.Equals(fileName, leaseStem + ".json", StringComparison.Ordinal)
                 || string.Equals(fileName, leaseStem + "-plugin", StringComparison.Ordinal)
+                || string.Equals(fileName, leaseStem + "-pi.mjs", StringComparison.Ordinal)
                 || string.Equals(fileName, defaultStem + ".json", StringComparison.Ordinal)
-                || string.Equals(fileName, defaultStem + "-plugin", StringComparison.Ordinal))
+                || string.Equals(fileName, defaultStem + "-plugin", StringComparison.Ordinal)
+                || string.Equals(fileName, defaultStem + "-pi.mjs", StringComparison.Ordinal))
             {
                 return true;
             }

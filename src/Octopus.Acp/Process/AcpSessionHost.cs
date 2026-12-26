@@ -140,6 +140,10 @@ public sealed class AcpProcessSessionFactory(AcpDialectRegistry dialects, IExecu
         {
             return new AcpRemoteSession(plan, dialect, callbacks);
         }
+        if (AcpLaunchResolver.IsPiRpcTransport(plan.Transport))
+        {
+            return new PiRpcSession(plan, dialect, callbacks, locator);
+        }
         return new AcpProcessSession(plan, dialect, callbacks, locator);
     }
 }
