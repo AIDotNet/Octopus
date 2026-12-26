@@ -308,4 +308,58 @@ public sealed class KeymapAndInputTests
         Assert.Equal(new ViewportPoint(79, 23), TerminalInputRouter.ClampToGrid(new ViewportPoint(500, 300), new TerminalSize(80, 24)));
         Assert.Equal(new ViewportPoint(0, 0), TerminalInputRouter.ClampToGrid(new ViewportPoint(-3, -1), new TerminalSize(80, 24)));
     }
+
+    [Theory]
+    [InlineData(TerminalKey.Digit2, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit3, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit4, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit8, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.A, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Minus, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit2, KeyMods.Shift, 3)]
+    public void KittyDisambiguate_DoesNotEncodeShiftPrintableKeys_536(TerminalKey key, KeyMods mods, byte kittyFlags)
+    {
+        using var encoder = new InputEncoder();
+        encoder.Apply(InputModes.Defaults with { KittyFlags = kittyFlags });
+        var buffer = new byte[64];
+        var input = TerminalInputRouter.WithCodepoint(new KeyInput(key, KeyAction.Press, mods));
+        var n = encoder.EncodeKey(input, buffer);
+        Assert.Equal(0, n);
+    }
+
+    [Fact]
+    public void KittyDisambiguate_PreservesModifiedFunctionalAndControlKeys_AndFlag8ReportsAll_536()
+    {
+        using var encoder = new InputEncoder();
+        var buffer = new byte[64];
+
+        // Flag 1 (disambiguate): Shift+Enter -> CSI 13;2u, Escape -> CSI 27u, plain Enter -> legacy \r
+        encoder.Apply(InputModes.Defaults with { KittyFlags = 1 });
+
+        var shiftEnter = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.Shift));
+        Assert.Equal("\x1b[13;2u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(shiftEnter, buffer)));
+
+        var escape = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Escape, KeyAction.Press, KeyMods.None));
+        Assert.Equal("\x1b[27u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(escape, buffer)));
+
+        var plainEnter = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.None));
+        Assert.Equal("\r", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(plainEnter, buffer)));
+
+        // Flag 8 (report all keys): Shift+2 IS encoded as CSI 50;2u
+        encoder.Apply(InputModes.Defaults with { KittyFlags = 8 });
+        var shift2 = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Digit2, KeyAction.Press, KeyMods.Shift));
+        Assert.Equal("\x1b[50;2u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(shift2, buffer)));
+    }
+
+    [Fact]
+    public void TerminalControl_DuplicateCommitGuard_TargetsOnlyPrintableHandledKeys_536()
+    {
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Space, KeyMods.None));
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Digit2, KeyMods.Shift));
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.A, KeyMods.Alt));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Enter, KeyMods.None));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Backspace, KeyMods.None));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.C, KeyMods.Ctrl));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.V, KeyMods.Super));
+    }
 }

@@ -6,9 +6,9 @@ using AwAUI.UI;
 namespace Octopus.App.Shell;
 
 /// <summary>
-/// Manages frameless / extended-client-area custom window chrome (<see cref="WindowDecorations.ExtendClientArea"/> on macOS,
-/// <see cref="WindowDecorations.None"/> on Windows/Linux) for desktop AwAUI windows:
-/// OS non-client hit testing (top drag strip, Windows 11 Snap Layouts, 8-edge resize borders),
+/// Manages frameless / extended-client-area custom window chrome (<see cref="WindowDecorations.ExtendClientArea"/> on macOS and Windows,
+/// <see cref="WindowDecorations.None"/> on Linux) for desktop AwAUI windows:
+/// OS non-client hit testing (top drag strip, Windows Aero Snap &amp; Windows 11 Snap Layouts, 8-edge resize borders),
 /// drag-move, 8-edge drag-resize, minimize/maximize-restore/close actions, and platform caption button geometry.
 /// 1:1 AwAUI counterpart of <c>Octopus.App.Shell.Chrome.WindowChrome</c>.
 /// </summary>
@@ -26,11 +26,13 @@ public sealed class AwWindowChromeController : IDisposable
         Window? window = null,
         WindowCaptionStyle? captionStyleOverride = null,
         bool? supportsSnapLayoutsOverride = null,
-        bool? usesClientResizeGripsOverride = null)
+        bool? usesClientResizeGripsOverride = null,
+        bool? preferExtendedClientAreaOverride = null)
     {
         CaptionStyle = captionStyleOverride ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
         SupportsSnapLayouts = supportsSnapLayoutsOverride ?? OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
         UsesClientResizeGrips = usesClientResizeGripsOverride ?? OperatingSystem.IsWindows();
+        PreferExtendedClientArea = preferExtendedClientAreaOverride ?? (CaptionStyle == WindowCaptionStyle.MacOS || OperatingSystem.IsWindows());
         if (window is not null)
         {
             Window = window;
@@ -40,14 +42,32 @@ public sealed class AwWindowChromeController : IDisposable
     }
 
     public static WindowDecorations PreferredFramelessDecorations =>
-        OperatingSystem.IsMacOS() ? WindowDecorations.ExtendClientArea : WindowDecorations.None;
+        GetPreferredFramelessDecorations(
+            OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows,
+            OperatingSystem.IsWindows());
 
     public static WindowDecorations GetPreferredFramelessDecorations(WindowCaptionStyle style) =>
-        style == WindowCaptionStyle.MacOS ? WindowDecorations.ExtendClientArea : WindowDecorations.None;
+        GetPreferredFramelessDecorations(style, isWindows: style == WindowCaptionStyle.Windows && OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// Returns <see cref="WindowDecorations.ExtendClientArea"/> on macOS and Windows so Windows retains
+    /// <c>WS_OVERLAPPEDWINDOW</c> (<c>WS_THICKFRAME</c> + <c>WS_MAXIMIZEBOX</c>) for native Aero Snap on drag,
+    /// native 8-edge resize borders, and Win11 Snap Layouts (#534), while Linux uses <see cref="WindowDecorations.None"/>.
+    /// </summary>
+    public static WindowDecorations GetPreferredFramelessDecorations(WindowCaptionStyle style, bool isWindows) =>
+        style == WindowCaptionStyle.MacOS || isWindows
+            ? WindowDecorations.ExtendClientArea
+            : WindowDecorations.None;
 
     public Window? Window { get; private set; }
 
     public WindowCaptionStyle CaptionStyle { get; }
+
+    /// <summary>
+    /// True on macOS and Windows where frameless windows default to <see cref="WindowDecorations.ExtendClientArea"/>
+    /// instead of <see cref="WindowDecorations.None"/> (#534).
+    /// </summary>
+    public bool PreferExtendedClientArea { get; }
 
     /// <summary>
     /// True on Windows 11+ where returning <see cref="WindowHitTestKind.MaximizeButton"/> enables the native
@@ -130,7 +150,7 @@ public sealed class AwWindowChromeController : IDisposable
     public void Attach(Window window, bool borderless = true)
     {
         var decorations = borderless
-            ? GetPreferredFramelessDecorations(CaptionStyle)
+            ? (PreferExtendedClientArea ? WindowDecorations.ExtendClientArea : WindowDecorations.None)
             : WindowDecorations.System;
         Attach(window, decorations);
     }

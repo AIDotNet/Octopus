@@ -57,6 +57,8 @@ public sealed class TerminalControl : Component
     private string[] _fontFamilyList = ParseFontFamilies(DefaultFontFamily);
     private bool _surfaceFocused;
     private string _imeCompositionText = string.Empty;
+    private bool _suppressNextSingleCharCommit;
+    private long _suppressCommitTick;
     private bool _scrollbarDragging;
     private float _scrollbarDragOffsetY;
     private long _paintCount;
@@ -1026,6 +1028,8 @@ public sealed class TerminalControl : Component
 
     private void OnSurfaceKeyDown(KeyEvent e)
     {
+        _suppressNextSingleCharCommit = false;
+
         var mods = TerminalPlatformInput.ToKeyMods(e.Modifiers);
         var key = TerminalPlatformInput.FromPhysicalKey(e.PhysicalKey);
         if (key == TerminalKey.Unknown) key = TerminalPlatformInput.FromLogicalKey(e.Key);
@@ -1036,6 +1040,11 @@ public sealed class TerminalControl : Component
 
         if (args.Handled)
         {
+            if (CanEmitDuplicateCommit(key, mods))
+            {
+                _suppressNextSingleCharCommit = true;
+                _suppressCommitTick = Environment.TickCount64;
+            }
             e.PreventDefault();
             e.StopPropagation();
             return;
@@ -1050,9 +1059,30 @@ public sealed class TerminalControl : Component
             && !char.IsControl(e.Text[0]))
         {
             TypeText(e.Text);
+            _suppressNextSingleCharCommit = true;
+            _suppressCommitTick = Environment.TickCount64;
             e.PreventDefault();
             e.StopPropagation();
         }
+    }
+
+    /// <summary>
+    /// On Windows, <c>WM_CHAR</c> is dispatched after <c>WM_KEYDOWN</c> even when <see cref="OnSurfaceKeyDown"/>
+    /// already encoded and handled a printable key (for example <see cref="TerminalKey.Space"/>, Option-as-Alt, or
+    /// Kitty flag 8). Track that handled keydown so the immediately following single-character commit is not sent twice (#536).
+    /// </summary>
+    internal static bool CanEmitDuplicateCommit(TerminalKey key, KeyMods mods) =>
+        key is >= TerminalKey.A and <= TerminalKey.Space
+        && !mods.HasFlag(KeyMods.Ctrl)
+        && !mods.HasFlag(KeyMods.Super);
+
+    internal bool ConsumeSuppressedCommit(string text)
+    {
+        if (!_suppressNextSingleCharCommit) return false;
+        _suppressNextSingleCharCommit = false;
+        var elapsed = Environment.TickCount64 - _suppressCommitTick;
+        if (elapsed < 0 || elapsed > 50) return false;
+        return text.Length == 1 || (text.Length == 2 && char.IsSurrogatePair(text[0], text[1]));
     }
 
     private void OnSurfaceKeyUp(KeyEvent e)
@@ -2179,6 +2209,7 @@ public sealed class TerminalControl : Component
 
         public void SetComposition(string text, TextInputRange selection)
         {
+            owner._suppressNextSingleCharCommit = false;
             owner._imeCompositionText = text ?? string.Empty;
             Selection = selection.Clamp(owner._imeCompositionText.Length);
             owner.InvalidateSurface();
@@ -2186,9 +2217,14 @@ public sealed class TerminalControl : Component
 
         public void Commit(string text)
         {
+            var wasComposing = owner._imeCompositionText.Length > 0;
             owner._imeCompositionText = string.Empty;
             Selection = TextInputRange.Caret(0);
             owner.InvalidateSurface();
+            if (!wasComposing && !string.IsNullOrEmpty(text) && owner.ConsumeSuppressedCommit(text))
+            {
+                return;
+            }
             if (!string.IsNullOrEmpty(text) && owner.IsRunning)
             {
                 owner.TypeText(text);

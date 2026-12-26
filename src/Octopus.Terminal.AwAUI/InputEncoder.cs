@@ -141,14 +141,20 @@ public sealed class InputEncoder : IDisposable
         }
 
         var mods = input.Mods & Relevant;
-        var hasMods = mods != KeyMods.None;
         var codepoint = input.UnshiftedCodepoint != 0 ? (int)input.UnshiftedCodepoint : ResolveKittyCodepoint(input.Key);
         if (codepoint <= 0) return -1;
 
-        var needsKitty = hasMods
-            || input.Key is TerminalKey.Escape or TerminalKey.Enter or TerminalKey.Tab or TerminalKey.Backspace
-            || input.Action != KeyAction.Press
-            || (_modes.KittyFlags & 0x08) != 0;
+        var reportAllKeys = (_modes.KittyFlags & 0x08) != 0;
+        var nonShiftMods = mods & ~KeyMods.Shift;
+        var isLegacyFunctional = input.Key is TerminalKey.Enter or TerminalKey.Tab or TerminalKey.Backspace;
+
+        // Per the Kitty keyboard protocol disambiguate mode (flag 1), printable keys with no modifiers or only Shift
+        // must flow through as plain text (e.g. Shift+2 -> '@'), and unmodified Enter/Tab/Backspace stay legacy,
+        // unless flag 8 ("report all keys as escape codes") is enabled (#536).
+        var needsKitty = reportAllKeys
+            || input.Key == TerminalKey.Escape
+            || (isLegacyFunctional && mods != KeyMods.None)
+            || nonShiftMods != KeyMods.None;
 
         if (!needsKitty) return -1;
 

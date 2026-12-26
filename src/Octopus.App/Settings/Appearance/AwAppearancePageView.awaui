@@ -80,7 +80,7 @@
                                     Max="24"
                                     Step="1" />
                 </div>
-                <div style="width: 112px;">
+                <div style="width: 150px;">
                     <AwA.Arc.NumberField Value="@FontSize"
                                          ValueChanged="OnFontSizeChanged"
                                          Min="8"

@@ -166,6 +166,22 @@ public class SshHostTesterTests
         Assert.Equal(SshHostProblem.TestCommand, issue.Problem);
     }
 
+    [Fact]
+    public void Saved_ssh_host_test_draft_targets_config_alias_while_telnet_keeps_host_and_port_537()
+    {
+        var sshHost = new SshHost("prod-box", "10.0.0.10", "ubuntu", 2222, "~/.ssh/id_ed25519", "bastion", SshHostProtocol.Ssh, Editable: true, TestCommand: "preflight");
+        var sshArgs = SshHostTester.Arguments(sshHost.ToTestDraft());
+
+        Assert.Equal(["--", "prod-box", "preflight"], sshArgs.TakeLast(3));
+        Assert.DoesNotContain("-p", sshArgs);
+        Assert.DoesNotContain("-i", sshArgs);
+
+        var telnetHost = new SshHost("router", "192.168.1.1", null, 2323, null, null, SshHostProtocol.Telnet);
+        var telnetDraft = telnetHost.ToTestDraft();
+        Assert.Equal("192.168.1.1", telnetDraft.HostName);
+        Assert.Equal("2323", telnetDraft.Port);
+    }
+
     private sealed class ThrowingRunner : IProcessRunner
     {
         public Task<ProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, IReadOnlyDictionary<string, string>? environment = null, string? workingDirectory = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>

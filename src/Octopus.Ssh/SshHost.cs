@@ -34,6 +34,16 @@ public sealed record SshHost(
         ProxyJump,
         Protocol,
         TestCommand);
+
+    /// <summary>
+    /// The draft used to test an already-saved host. For SSH/Mosh this keeps only the alias so OpenSSH resolves
+    /// the full <c>Host</c> block in <c>~/.ssh/config</c> (including <c>PubkeyAcceptedAlgorithms</c>,
+    /// <c>IdentitiesOnly</c>, <c>ProxyCommand</c>, and multiple <c>IdentityFile</c> entries) (#537).
+    /// Telnet connects over TCP directly so it retains <see cref="HostName"/> and <see cref="Port"/>.
+    /// </summary>
+    public SshHostDraft ToTestDraft() => Protocol == SshHostProtocol.Telnet
+        ? ToDraft()
+        : new SshHostDraft(Alias, Protocol: Protocol, TestCommand: TestCommand);
 }
 
 /// <summary>

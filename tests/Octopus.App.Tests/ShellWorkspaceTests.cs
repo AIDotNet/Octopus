@@ -625,26 +625,52 @@ public sealed class ShellWorkspaceTests
         Assert.True(macNoneChrome.ShowCustomCaptionButtons);
         Assert.True(macNoneChrome.ShowResizeGrips);
 
-        // 3. Windows / Linux WindowDecorations.None: frameless, 0 left inset, custom top-right Min/Max/Close, 8-edge resize grips
-        var winWindow = new Window(new WindowOptions
+        // 3. Windows ExtendClientArea (#534): frameless with native WS_OVERLAPPEDWINDOW Aero Snap & 8-edge resize, 0 left inset, custom top-right Min/Max/Close
+        Assert.Equal(WindowDecorations.ExtendClientArea, AwWindowChromeController.GetPreferredFramelessDecorations(WindowCaptionStyle.Windows, isWindows: true));
+        Assert.Equal(WindowDecorations.None, AwWindowChromeController.GetPreferredFramelessDecorations(WindowCaptionStyle.Windows, isWindows: false));
+
+        var winExtendedWindow = new Window(new WindowOptions
         {
-            Title = "Win Test",
+            Title = "Win Extended Test",
             Size = new Size(1280, 800),
             Decorations = WindowDecorations.System,
         });
-        using var winChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.Windows);
-        winChrome.Attach(winWindow, borderless: true);
+        using var winExtendedChrome = new AwWindowChromeController(
+            captionStyleOverride: WindowCaptionStyle.Windows,
+            preferExtendedClientAreaOverride: true,
+            usesClientResizeGripsOverride: true);
+        winExtendedChrome.Attach(winExtendedWindow, borderless: true);
 
-        Assert.Equal(WindowDecorations.None, winWindow.Decorations);
-        Assert.True(winChrome.IsFrameless);
-        Assert.Equal(0.0, winChrome.LeftTrafficLightInset);
-        Assert.True(winChrome.ShowCustomCaptionButtons);
-        Assert.True(winChrome.ShowResizeGrips);
+        Assert.Equal(WindowDecorations.ExtendClientArea, winExtendedWindow.Decorations);
+        Assert.True(winExtendedChrome.IsFrameless);
+        Assert.Equal(0.0, winExtendedChrome.LeftTrafficLightInset);
+        Assert.True(winExtendedChrome.ShowCustomCaptionButtons);
+        Assert.False(winExtendedChrome.ShowResizeGrips);
+        Assert.Equal(WindowHitTestKind.ResizeNorthWest, winExtendedChrome.HitTest(new Point(2f, 2f)));
+        Assert.Equal(WindowHitTestKind.Caption, winExtendedChrome.HitTest(new Point(200f, 16f)));
 
-        winWindow.WindowState = WindowState.Maximized;
-        Assert.False(winChrome.ShowResizeGrips);
+        // 4. Linux / explicit WindowDecorations.None: frameless, 0 left inset, custom top-right Min/Max/Close, 8-edge resize grips
+        var linuxWindow = new Window(new WindowOptions
+        {
+            Title = "Linux None Test",
+            Size = new Size(1280, 800),
+            Decorations = WindowDecorations.System,
+        });
+        using var linuxChrome = new AwWindowChromeController(
+            captionStyleOverride: WindowCaptionStyle.Windows,
+            preferExtendedClientAreaOverride: false);
+        linuxChrome.Attach(linuxWindow, borderless: true);
 
-        // 4. Detached session window uses frameless decorations + NonClientHitTest
+        Assert.Equal(WindowDecorations.None, linuxWindow.Decorations);
+        Assert.True(linuxChrome.IsFrameless);
+        Assert.Equal(0.0, linuxChrome.LeftTrafficLightInset);
+        Assert.True(linuxChrome.ShowCustomCaptionButtons);
+        Assert.True(linuxChrome.ShowResizeGrips);
+
+        linuxWindow.WindowState = WindowState.Maximized;
+        Assert.False(linuxChrome.ShowResizeGrips);
+
+        // 5. Detached session window uses frameless decorations + NonClientHitTest
         var detachedModel = new DetachedSessionWindowModel("det-1", DetachedSessionKind.ProjectAgent, "Claude", "Octopus", agentId: "claude");
         var detachedWindow = DetachedSessionWindowHost.CreateDetachedWindow(detachedModel, new Div());
         Assert.Equal(AwWindowChromeController.PreferredFramelessDecorations, detachedWindow.Decorations);
