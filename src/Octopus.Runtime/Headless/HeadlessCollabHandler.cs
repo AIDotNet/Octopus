@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.App.Collab;
+using Octopus.App.Collab.Snapshots;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
@@ -31,6 +33,8 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
     private readonly Func<IRuntimeSessionHost?> _sessions;
     private readonly TimeProvider _timeProvider;
     private readonly IUsageBudgetGuard? _budgetGuard;
+    private readonly IAgentBackendResolver? _backendResolver;
+    private readonly string _hostMode;
     private readonly object _gate = new();
     private readonly Dictionary<string, TrackedTask> _tasks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrackedThread> _threads = new(StringComparer.Ordinal);
@@ -40,7 +44,39 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
     private long _nextSeq;
 
     private sealed record TrackedTask(
-        string TaskId, string ThreadId, string TargetItemId, string CallerItemId, string? WorkspaceId = null, string? DeviceId = null);
+        string TaskId, string ThreadId, string TargetItemId, string CallerItemId, string? WorkspaceId = null, string? DeviceId = null)
+    {
+        public string TargetAgentId { get; set; } = "";
+        public string Title { get; set; } = "";
+        public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
+        public string? Outcome { get; set; }
+        public string? ReportedSummary { get; set; }
+        public string? BatchId { get; set; }
+        public string? Stage { get; set; }
+        public string? DeliveryId { get; set; }
+        public string? ActiveDeliveryId { get; set; }
+        public string? ResultDeliveryId { get; set; }
+        public string? WorktreeBranch { get; set; }
+        public string? WorkingDirectory { get; set; }
+        public string Isolation { get; set; } = "shared";
+        public string Permission { get; set; } = PermissionModes.Default;
+        public string Surface { get; set; } = "gui";
+        public string? Model { get; set; }
+        public string? Effort { get; set; }
+        public string? SourceSnapshotId { get; set; }
+        public string? SourceSnapshotFingerprint { get; set; }
+        public string? SourceSnapshotHead { get; set; }
+        public string? DedupKey { get; set; }
+        public bool IndependentJudgeRequested { get; set; }
+        public bool IndependentJudgeConfirmed { get; set; }
+        public string? IndependentJudgeConfirmationEventId { get; set; }
+        public string? ReceiptJson { get; set; }
+        public string? ArtifactWorkspacePath { get; set; }
+        public ProjectWorkspace? ArtifactWorkspace { get; set; }
+        public string? ArtifactWorkspaceId { get; set; }
+        public string? ArtifactWorkspaceBranch { get; set; }
+        public Octopus.FileSystem.FileSystemObjectIdentity? ArtifactWorkspaceIdentity { get; set; }
+    }
 
     private sealed class TrackedThread
     {
@@ -72,7 +108,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         string? Outcome,
         string? Summary,
         DateTimeOffset Timestamp,
-        HashSet<string> VisibleToItemIds);
+        HashSet<string> VisibleToItemIds,
+        string? EventId = null,
+        string? DeliveryId = null,
+        string? PayloadJson = null);
 
     private sealed class EventWaiter
     {
@@ -96,7 +135,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         IAppPaths? paths = null,
         ICollabDevices? devices = null,
         IDeviceWorkspaces? deviceWorkspaces = null,
-        IDeviceDispatchGate? dispatchGate = null)
+        IDeviceDispatchGate? dispatchGate = null,
+        string hostMode = "headless",
+        IModelProviderService? modelProviders = null,
+        IAgentBackendResolver? backendResolver = null)
     {
         _dispatchGate = dispatchGate;
         _git = git;
@@ -110,6 +152,12 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         _settings = settings;
         _sessions = sessions;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _hostMode = string.IsNullOrWhiteSpace(hostMode) ? "headless" : hostMode.Trim();
+        _modelProviders = modelProviders;
+        _backendResolver = backendResolver;
+        _snapshots = git is not null ? new CollabSourceSnapshotService(git) : null;
+        _ledgerStore = new CollabLedgerStore(paths);
+        LoadPersistedLedger();
     }
 
     /// <summary>Number of <c>await_events</c> calls currently blocked waiting for an update.</summary>
@@ -137,11 +185,17 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         {
             "list_peers" => HandleListPeers(callerItemId),
             "read_session" => await HandleReadSessionAsync(arguments, cancellationToken).ConfigureAwait(false),
+            "read_delegated_artifact" => HandleReadDelegatedArtifact(callerItemId, arguments, cancellationToken),
             "send_message" => await HandleSendMessageAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "delegate_task" => await HandleDelegateTaskAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
-            "cancel_task" => await HandleCancelTaskAsync(callerItemId, arguments).ConfigureAwait(false),
-            "reply_thread" => HandleReplyThread(callerItemId, arguments),
+            "prepare_source_snapshot" => await HandlePrepareSourceSnapshotAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "release_source_snapshot" => HandleReleaseSourceSnapshot(callerItemId, arguments),
+            "cancel_task" => await HandleCancelTaskAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "reply_thread" => await HandleReplyThreadAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "await_events" => await HandleAwaitEventsAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "batch_open" => await HandleBatchOpenAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "batch_seal" => await HandleBatchSealAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "batch_resume" => await HandleBatchResumeAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "workspace_status" => await HandleWorkspaceStatusAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "fetch_workspace" => await HandleFetchWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "remove_workspace" => await HandleRemoveWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
@@ -196,13 +250,21 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             {
                 if (item.Kind != ProjectItemKind.Agent || item.Id == callerItemId || item.TabClosed) continue;
                 var target = _sessions()?.FindCollabBridge(item.Id);
+                var itemDef = item.AgentId is not null ? _catalog.Find(item.AgentId) : null;
+                var vendor = ResolveVendorEvidence(itemDef, item.Launch?.BackendRef, target?.LaunchedEvidence);
                 var session = new JsonObject
                 {
                     ["item_id"] = item.Id,
+                    ["session_id"] = item.Id,
                     ["agent_id"] = item.AgentId,
                     ["title"] = item.DisplayTitle,
+                    ["surface"] = item.Surface == AgentSurface.Gui ? "gui" : "terminal",
+                    ["working_directory"] = target?.WorkingDirectory ?? item.WorkingDirectory ?? project.Path,
                     ["busy"] = target?.IsBusy ?? IsFollowed(item.Id),
                     ["connected"] = target?.IsConnected ?? false,
+                    ["model_vendor"] = vendor.Vendor,
+                    ["model_vendor_source"] = vendor.Source,
+                    ["backend_ref_kind"] = vendor.BackendKind,
                 };
                 DescribePlace(session, project, item);
                 sessions.Add((JsonNode)session);
@@ -210,15 +272,23 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         }
 
         var agents = new JsonArray();
+        var effectiveProject = project ?? _projects.Current;
         foreach (var def in _catalog.Definitions)
         {
-            if (!_settings.Current.Agents.ProfileOf(def.Id).Enabled) continue;
+            var profile = _settings.Current.Agents.ProfileOf(def.Id);
+            if (!profile.Enabled) continue;
             if (_scanner.Find(def.Id) is null) continue;
+            var preferredBackend = ResolvePreferredBackendRef(def, profile, effectiveProject);
+            var vendor = ResolveVendorEvidence(def, preferredBackend);
             agents.Add((JsonNode)new JsonObject
             {
                 ["id"] = def.Id,
                 ["name"] = def.Name,
                 ["supports_acp"] = def.SupportsAcp,
+                ["default_surface"] = def.SupportsAcp ? "gui" : "terminal",
+                ["model_vendor"] = vendor.Vendor,
+                ["model_vendor_source"] = vendor.Source,
+                ["backend_ref_kind"] = vendor.BackendKind,
             });
         }
 
@@ -261,6 +331,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         if (project is null || item is null) return Error($"Target session '{targetId}' was not found.");
 
         var threadId = Str(args, "thread_id") ?? NewId("thr");
+        var expectReply = Flag(args, "expect_reply") ?? true;
         if (DeviceOf(targetId) is { } deviceId)
         {
             return await SendDeviceMessageAsync(callerItemId, deviceId, targetId, threadId, message, ct).ConfigureAwait(false);
@@ -269,21 +340,93 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
         if (bridge is null) return Error($"Target session '{targetId}' cannot receive collaboration messages.");
 
-        var envelope = CollabEnvelope.PeerMessage(callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle, threadId, message);
+        string? followUpDeliveryId = null;
+        TrackedTask? followUpTask = null;
+        string? followUpTaskId = null;
+        var priorTaskStatus = CollabTaskStatus.Running;
+        lock (_gate)
+        {
+            if (_threads.TryGetValue(threadId, out var existingThread)
+                && !string.IsNullOrWhiteSpace(existingThread.TaskId)
+                && _tasks.TryGetValue(existingThread.TaskId, out var task)
+                && string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)
+                && string.Equals(task.TargetItemId, targetId, StringComparison.Ordinal)
+                && task.Status is not (CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled))
+            {
+                followUpTaskId = task.TaskId;
+            }
+        }
+
+        using var taskFollowUpGate = followUpTaskId is null
+            ? null
+            : await _operationGates.AcquireAsync($"task:{followUpTaskId}", ct).ConfigureAwait(false);
+
+        string? priorActiveDeliveryId = null;
+        if (followUpTaskId is not null)
+        {
+            lock (_gate)
+            {
+                if (_tasks.TryGetValue(followUpTaskId, out var task)
+                    && task.Status is not (CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled))
+                {
+                    followUpTask = task;
+                    priorActiveDeliveryId = task.ActiveDeliveryId;
+                    priorTaskStatus = task.Status;
+                    // Only rotate/open a delivery when the message expects a reply or no delivery is currently open;
+                    // fire-and-forget notices must not invalidate an already active follow-up delivery.
+                    if (expectReply || string.IsNullOrWhiteSpace(task.ActiveDeliveryId))
+                    {
+                        followUpDeliveryId = NewId("dlv");
+                        task.ActiveDeliveryId = followUpDeliveryId;
+                    }
+
+                    if (task.Status == CollabTaskStatus.WaitingApproval)
+                    {
+                        task.Status = CollabTaskStatus.Running;
+                    }
+                }
+            }
+        }
+
+        var promptBody = followUpDeliveryId is not null
+            ? $"{message}\n\n[Delivery #{followUpDeliveryId}]"
+            : message;
+        var envelope = CollabEnvelope.PeerMessage(callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle, threadId, promptBody);
         // Reserve the thread before delivering so a reply_thread called during the peer's turn
         // knows both participants and marks the initiator as a recipient.
-        var reservation = ReserveThread(threadId, taskId: null, callerItemId, targetId);
+        var reservation = ReserveThread(threadId, taskId: followUpTask?.TaskId, callerItemId, targetId);
         var queued = bridge.IsBusy || bridge.IsAwaitingIdle;
         var delivered = false;
         try
         {
-            delivered = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, cancellationToken: ct).ConfigureAwait(false);
+            var deliveryRequest = new CollabDeliveryRequest(
+                PromptText: envelope,
+                ThreadId: threadId,
+                TaskId: followUpTask?.TaskId,
+                DeliveryId: followUpDeliveryId,
+                ExpectReply: expectReply);
+            delivered = await bridge.DeliverCollabPromptAsync(deliveryRequest, cancellationToken: ct).ConfigureAwait(false);
         }
         finally
         {
             if (!delivered)
             {
                 ReleaseReservation(reservation, rollback: true);
+                if (followUpTask is not null)
+                {
+                    lock (_gate)
+                    {
+                        // Only roll back if this exact follow-up reservation is still current.
+                        if (string.Equals(followUpTask.ActiveDeliveryId, followUpDeliveryId, StringComparison.Ordinal))
+                        {
+                            followUpTask.ActiveDeliveryId = priorActiveDeliveryId;
+                            if (followUpTask.Status == CollabTaskStatus.Running)
+                            {
+                                followUpTask.Status = priorTaskStatus;
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -299,12 +442,19 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             seq = RecordEventLocked(
                 kind: "send_message",
                 threadId: threadId,
-                taskId: null,
+                taskId: followUpTask?.TaskId,
                 fromItemId: callerItemId,
                 targetItemId: targetId,
                 outcome: null,
                 summary: message,
-                includeSenderAsRecipient: false);
+                includeSenderAsRecipient: false,
+                deliveryId: followUpDeliveryId);
+        }
+
+        var followUpPersisted = true;
+        if (followUpTask is not null)
+        {
+            followUpPersisted = PersistLedger();
         }
 
         var response = new JsonObject
@@ -312,8 +462,17 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             ["delivered"] = true,
             ["thread_id"] = threadId,
             ["item_id"] = targetId,
+            ["expect_reply"] = expectReply,
             ["seq"] = seq,
         };
+        if (!followUpPersisted)
+        {
+            response["persisted"] = false;
+        }
+        if (followUpDeliveryId is not null)
+        {
+            response["delivery_id"] = followUpDeliveryId;
+        }
         if (queued)
         {
             response["queued"] = true;
@@ -335,10 +494,60 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             return Error("Unknown isolation. Use shared, worktree or read_only.");
         }
 
-        // Prompts written for @-mentions name the agent "target".
+        var strictIsolation = Flag(args, "strict_isolation") ?? false;
+        if (args is not null && args.TryGetPropertyValue("strict_isolation", out var strictNode) && strictNode is not null
+            && Flag(args, "strict_isolation") is null)
+        {
+            return Error("strict_isolation must be a boolean (true or false).");
+        }
+
+        var rawSurface = Str(args, "surface");
+        if (rawSurface is not null && !string.Equals(rawSurface, "gui", StringComparison.OrdinalIgnoreCase))
+        {
+            return Error("Only 'gui' surface is supported for ACP delegation.");
+        }
+
+        var requestedPermission = ValidateOptionalPermission(Str(args, "permission") ?? Str(args, "permission_mode"), out var permissionError);
+        if (permissionError is not null)
+        {
+            return Error(permissionError);
+        }
+
+        var batchId = Str(args, "batch_id");
+        var stage = Str(args, "stage");
+        var dedupKey = Str(args, "idempotency_key") ?? Str(args, "dedup_key");
         var requestedAgent = Str(args, "agent_id") ?? Str(args, "target");
+        var sourceSnapshotId = Str(args, "source_snapshot_id");
+        var expectIndependentJudge = Flag(args, "expect_independent_judge") ?? false;
+        if (args is not null && args.TryGetPropertyValue("expect_independent_judge", out var judgeNode) && judgeNode is not null
+            && Flag(args, "expect_independent_judge") is null)
+        {
+            return Error("expect_independent_judge must be a boolean (true or false).");
+        }
+
+        // Strict isolation guard runs before target resolution, worktree creation, or session creation and never degrades.
+        if (strictIsolation && !_hostCanSubstantiateStrictIsolation)
+        {
+            return Error("""{"error":"isolation_unavailable","message":"Strict isolation was requested, but this host cannot guarantee that a delegate stays inside its workspace. Worktree, read_only and shared isolation are best-effort. Retry with strict_isolation omitted or false if best-effort isolation is acceptable."}""");
+        }
+
         if ((Str(args, "device") ?? Str(args, "device_id")) is { } device)
         {
+            if (batchId is not null)
+            {
+                return Error("batch_id is not supported for delegations to other computers; delegate locally within the batch.");
+            }
+
+            if (sourceSnapshotId is not null)
+            {
+                return Error(SnapshotError("source_snapshot_unavailable", "source_snapshot_id is local-only and cannot be used with device delegation."));
+            }
+
+            if (expectIndependentJudge)
+            {
+                return Error(IndependentJudgeError("expect_independent_judge is valid only for a newly spawned local GUI read_only delegate with source_snapshot_id."));
+            }
+
             return await DelegateToDeviceAsync(callerItemId, project, device, requestedAgent, requestedIsolation, prompt, args, ct).ConfigureAwait(false);
         }
 
@@ -348,136 +557,708 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         }
 
         var agentId = requestedAgent ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
-        var def = _catalog.Find(agentId);
-        if (def is null || !def.SupportsAcp) return Error($"Agent '{agentId}' is not available for ACP delegation.");
+        var requestedModel = Str(args, "model");
+        var requestedEffort = Str(args, "effort");
+        var requestedTitle = Str(args, "title");
+        var requestedThreadId = Str(args, "thread_id");
+        var delegateFingerprint = BuildRequestFingerprint(
+            agentId,
+            prompt,
+            batchId,
+            stage,
+            requestedIsolation?.ToString(),
+            requestedPermission,
+            requestedModel,
+            requestedEffort,
+            requestedTitle,
+            requestedThreadId,
+            sourceSnapshotId,
+            expectIndependentJudge ? "1" : "0",
+            strictIsolation ? "1" : "0");
 
-        // Checked before the session is added, so a blocked delegation leaves no empty session behind.
-        if (_budgetGuard?.CheckLaunch(def.Id, project.Path, isBackground: true) is { Allowed: false } blocked)
+        using var dedupGate = dedupKey is null
+            ? null
+            : await _operationGates.AcquireAsync($"idem:{callerItemId}:delegate_task:{dedupKey}", ct).ConfigureAwait(false);
+
+        if (dedupKey is not null)
         {
-            return Error($"Usage budget limit reached: {blocked.BlockedReason}");
-        }
-
-        var caller = _projects.FindItem(callerItemId);
-        var isolation = requestedIsolation ?? _settings.Current.Agents.Collab.DefaultIsolation;
-        ProjectWorkspace? worktree = null;
-        string? note = null;
-        if (isolation == CollabIsolationMode.Worktree)
-        {
-            (worktree, var worktreeError) = await CreateLocalWorktreeAsync(project, caller, BranchFor(def.Id), ct).ConfigureAwait(false);
-            if (worktree is null)
+            JsonObject? replayReceipt = null;
+            var needsRetryPersist = false;
+            lock (_gate)
             {
-                // Asked for by name, a worktree is a promise; as the user's default it only applies where git allows it.
-                if (requestedIsolation is not null) return Error($"Could not create a git worktree: {worktreeError}");
-                isolation = CollabIsolationMode.Shared;
-                note = $"No git worktree could be made ({worktreeError}); the delegate shares your working directory.";
-            }
-        }
-
-        var title = Str(args, "title") ?? $"[Collab] {def.Name}";
-        var taskId = NewId("task");
-        var threadId = Str(args, "thread_id") ?? NewId("thr");
-
-        var item = new ProjectItem
-        {
-            Kind = ProjectItemKind.Agent,
-            AgentId = def.Id,
-            Title = title,
-            Surface = AgentSurface.Gui,
-            ParentItemId = callerItemId,
-            CollabIsolation = IsolationKey(isolation),
-            WorkspaceId = worktree?.Id ?? caller?.WorkspaceId,
-            WorkingDirectory = worktree?.Path ?? caller?.WorkingDirectory,
-            Launch = new AgentLaunchOptions
-            {
-                Model = Str(args, "model"),
-                Effort = Str(args, "effort"),
-                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
-            },
-        };
-        // The user stays in the session that delegated; the new one shows up nested under it.
-        await HostDispatcher.InvokeAsync(() => _projects.AddItem(project, item, activate: false), CancellationToken.None).ConfigureAwait(false);
-
-        var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
-        var accepted = false;
-        ThreadReservation? reservation = null;
-        if (bridge is not null)
-        {
-            var envelope = CollabEnvelope.PeerTask(taskId, callerItemId, caller?.DisplayTitle, threadId, $"{prompt}{DescribeIsolation(isolation, worktree)}");
-            reservation = ReserveThread(threadId, taskId, callerItemId, item.Id, registerTask: true, workspaceId: worktree?.Id);
-            try
-            {
-                accepted = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, taskId: taskId, cancellationToken: ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (!accepted)
+                if (_idempotency.TryGetValue((callerItemId, "delegate_task", dedupKey), out var priorEntry))
                 {
-                    ReleaseReservation(reservation, rollback: true);
+                    if (priorEntry.Fingerprint is not null
+                        && !string.Equals(priorEntry.Fingerprint, delegateFingerprint, StringComparison.Ordinal))
+                    {
+                        return Error($"idempotency_key '{dedupKey}' was already used for a different delegate_task request.");
+                    }
+
+                    if (JsonNode.Parse(priorEntry.PayloadJson) is JsonObject priorReceipt)
+                    {
+                        replayReceipt = priorReceipt;
+                        needsRetryPersist = priorReceipt["persisted"]?.GetValue<bool>() == false;
+                    }
                 }
             }
-        }
 
-        if (!accepted)
-        {
-            if (worktree is not null) await DiscardUnusedWorktreeAsync(project, item, worktree).ConfigureAwait(false);
-            return Error(bridge is null ? $"Could not start agent session for '{def.Id}'." : "Delegated agent session did not accept the task.");
-        }
-
-        long seq;
-        lock (_gate)
-        {
-            if (reservation is not null)
+            if (replayReceipt is not null)
             {
-                ReleaseReservationLocked(reservation, rollback: false);
+                if (needsRetryPersist && PersistLedger())
+                {
+                    replayReceipt.Remove("persisted");
+                    lock (_gate)
+                    {
+                        _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(replayReceipt.ToJsonString(), delegateFingerprint);
+                    }
+                }
+
+                replayReceipt["deduplicated"] = true;
+                return Ok(replayReceipt);
+            }
+        }
+
+        var batchGate = batchId is null
+            ? null
+            : await _operationGates.AcquireAsync($"batch:{callerItemId}:{batchId}", ct).ConfigureAwait(false);
+        try
+        {
+            if (batchId is not null)
+            {
+                lock (_gate)
+                {
+                    if (!_batches.TryGetValue(batchId, out var batch)
+                        || !string.Equals(batch.CallerItemId, callerItemId, StringComparison.Ordinal))
+                    {
+                        return Error($"Batch '{batchId}' was not found or is not owned by this session.");
+                    }
+
+                    if (!batch.AcceptsMembers)
+                    {
+                        return Error($"Batch '{batchId}' is {batch.State.ToKey()} and no longer accepts new members.");
+                    }
+                }
             }
 
-            seq = RecordEventLocked(
-                kind: "delegate_task",
-                threadId: threadId,
-                taskId: taskId,
-                fromItemId: callerItemId,
-                targetItemId: item.Id,
-                outcome: null,
-                summary: prompt,
-                includeSenderAsRecipient: false);
-        }
+            var def = _catalog.Find(agentId);
+            if (def is null || !def.SupportsAcp) return Error($"Agent '{agentId}' is not available for ACP delegation.");
 
-        var response = new JsonObject
-        {
-            ["task_id"] = taskId,
-            ["thread_id"] = threadId,
-            ["item_id"] = item.Id,
-            ["agent_id"] = def.Id,
-            ["status"] = "queued",
-            ["isolation"] = IsolationKey(isolation),
-            // Worktrees and plan mode steer the agent; they do not confine its process.
-            ["isolation_enforced"] = false,
-            ["seq"] = seq,
-        };
-        if (worktree is not null)
-        {
-            response["workspace_id"] = worktree.Id;
-            response["worktree_branch"] = worktree.Branch;
-            response["working_directory"] = worktree.Path;
-            response["base_commit"] = worktree.InitialHead;
-            note = "The worktree starts from your last commit; uncommitted changes are not in it. Nothing is merged automatically.";
-        }
+            // Checked before the session is added, so a blocked delegation leaves no empty session behind.
+            if (_budgetGuard?.CheckLaunch(def.Id, project.Path, isBackground: true) is { Allowed: false } blocked)
+            {
+                return Error($"Usage budget limit reached: {blocked.BlockedReason}");
+            }
 
-        if (note is not null) response["note"] = note;
-        return Ok(response);
+            var caller = _projects.FindItem(callerItemId);
+            var isolation = requestedIsolation ?? _settings.Current.Agents.Collab.DefaultIsolation;
+            if (strictIsolation && isolation == CollabIsolationMode.Shared)
+            {
+                return Error("""{"error":"isolation_unavailable","message":"strict_isolation=true cannot be used with shared isolation."}""");
+            }
+
+            var effectivePermission = requestedPermission
+                ?? (isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : PermissionModes.Default);
+            var agentSupportsEnforcedPlan = def.Acp?.PermissionModes is { Count: > 0 } permModes
+                && (permModes.ContainsKey(PermissionModes.Plan)
+                    || (permModes.TryGetValue(PermissionModes.Default, out var defaultAcpMode)
+                        && defaultAcpMode.Contains("read-only", StringComparison.OrdinalIgnoreCase)));
+
+            CollabSourceSnapshotState? sourceSnapshot = null;
+            if (sourceSnapshotId is not null)
+            {
+                if (isolation == CollabIsolationMode.Shared)
+                {
+                    return Error(SnapshotError("source_snapshot_unavailable", "source_snapshot_id requires worktree or read_only isolation; shared isolation is refused."));
+                }
+
+                if (_snapshots is null)
+                {
+                    return Error(SnapshotError("source_snapshot_unavailable", "Source snapshots are not available on this host."));
+                }
+
+                sourceSnapshot = _snapshots.Find(sourceSnapshotId);
+                if (sourceSnapshot is null || !string.Equals(sourceSnapshot.OwnerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    return Error(SnapshotError("source_snapshot_unavailable", "The source snapshot id is unknown, retired, released, or owned by another session."));
+                }
+            }
+
+            var taskId = NewId("task");
+            var threadId = Str(args, "thread_id") ?? NewId("thr");
+            var deliveryId = NewId("dlv");
+
+            JsonObject? independentJudgeReceipt = null;
+            IndependentJudgePlan? judgePlan = null;
+            string? pinnedJudgeBackendRef = null;
+            if (expectIndependentJudge)
+            {
+                if (sourceSnapshot is null
+                    || isolation != CollabIsolationMode.ReadOnly
+                    || !string.Equals(effectivePermission, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase)
+                    || !agentSupportsEnforcedPlan)
+                {
+                    return Error(IndependentJudgeError("expect_independent_judge requires a newly spawned local GUI read_only delegate with source_snapshot_id, permission=\"plan\", and an agent that enforces ACP plan or read-only mode."));
+                }
+
+                var callerBridge = _sessions()?.FindCollabBridge(callerItemId);
+                var callerDef = caller?.AgentId is not null ? _catalog.Find(caller.AgentId) : null;
+                var callerFallbackBackend = callerDef is not null
+                    ? ResolvePreferredBackendRef(callerDef, _settings.Current.Agents.ProfileOf(callerDef.Id), project)
+                    : null;
+                var parentEvidence = callerBridge?.LaunchedEvidence is { } liveEvidence
+                    ? ResolveVendorEvidence(callerDef, liveEvidence.BackendRef, liveEvidence)
+                    : ResolveVendorEvidence(callerDef, caller?.Launch?.BackendRef ?? callerFallbackBackend);
+                var judgeProfile = _settings.Current.Agents.ProfileOf(def.Id);
+                pinnedJudgeBackendRef = ResolvePreferredBackendRef(def, judgeProfile, project);
+                var judgeEvidence = ResolveVendorEvidence(def, pinnedJudgeBackendRef);
+
+                independentJudgeReceipt = new JsonObject
+                {
+                    ["requested"] = true,
+                    ["parent_vendor"] = parentEvidence.Vendor,
+                    ["parent_vendor_source"] = parentEvidence.Source,
+                    ["parent_backend_ref_kind"] = parentEvidence.BackendKind,
+                    ["judge_vendor"] = judgeEvidence.Vendor,
+                    ["judge_vendor_source"] = judgeEvidence.Source,
+                    ["judge_backend_ref_kind"] = judgeEvidence.BackendKind,
+                };
+
+                if (parentEvidence.Vendor is null)
+                {
+                    independentJudgeReceipt["status"] = "refused";
+                    independentJudgeReceipt["reason"] = "parent_vendor_unknown";
+                    return Error(IndependentJudgeError("The caller has no verified model vendor. Start the caller with a backend whose vendor is known before requesting an independent judge.", independentJudgeReceipt));
+                }
+
+                if (judgeEvidence.Vendor is null)
+                {
+                    independentJudgeReceipt["status"] = "refused";
+                    independentJudgeReceipt["reason"] = "judge_vendor_unknown";
+                    return Error(IndependentJudgeError("The selected judge backend has no explicit verified vendor metadata, so it cannot be proven independent of this known-vendor parent.", independentJudgeReceipt));
+                }
+
+                if (string.Equals(parentEvidence.Vendor, judgeEvidence.Vendor, StringComparison.Ordinal))
+                {
+                    independentJudgeReceipt["status"] = "refused";
+                    independentJudgeReceipt["reason"] = "same_vendor";
+                    return Error(IndependentJudgeError($"The selected judge resolves to vendor '{judgeEvidence.Vendor}', the same vendor as the parent. Choose a different-vendor judge.", independentJudgeReceipt));
+                }
+
+                independentJudgeReceipt["status"] = "planned";
+                independentJudgeReceipt["confirmation"] = "pending_first_prompt";
+                judgePlan = new IndependentJudgePlan(
+                    TaskId: taskId,
+                    ThreadId: threadId,
+                    DeliveryId: deliveryId,
+                    TargetItemId: "",
+                    CallerItemId: callerItemId,
+                    ParentEvidence: parentEvidence,
+                    JudgeEvidence: judgeEvidence);
+            }
+
+            ProjectWorkspace? worktree = null;
+            string? note = null;
+            var needsWorktree = isolation == CollabIsolationMode.Worktree || sourceSnapshot is not null;
+            if (needsWorktree)
+            {
+                var baseRef = sourceSnapshot?.Info.Head;
+                (worktree, var worktreeError) = await CreateLocalWorktreeAsync(project, caller, BranchFor(def.Id), ct, baseRefOverride: baseRef).ConfigureAwait(false);
+                if (worktree is null)
+                {
+                    if (strictIsolation)
+                    {
+                        return Error(new JsonObject
+                        {
+                            ["error"] = "isolation_unavailable",
+                            ["message"] = $"Strict isolation could not create an isolated worktree: {worktreeError}",
+                        }.ToJsonString());
+                    }
+
+                    if (sourceSnapshot is not null)
+                    {
+                        return Error(SnapshotError("source_snapshot_unavailable", $"Could not create isolated worktree for source snapshot: {worktreeError}"));
+                    }
+
+                    // Asked for by name, a worktree is a promise; as the user's default it only applies where git allows it.
+                    if (requestedIsolation is not null) return Error($"Could not create a git worktree: {worktreeError}");
+                    isolation = CollabIsolationMode.Shared;
+                    note = $"No git worktree could be made ({worktreeError}); the delegate shares your working directory.";
+                }
+                else if (sourceSnapshot is not null)
+                {
+                    CollabSourceSnapshotMaterializeResult materialized;
+                    try
+                    {
+                        materialized = await _snapshots!.MaterializeAsync(sourceSnapshot.Info.SnapshotId, worktree.Path, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        await DiscardUnusedWorktreeAsync(project, new ProjectItem { Id = "discard-" + taskId, Kind = ProjectItemKind.Agent }, worktree, force: true).ConfigureAwait(false);
+                        throw;
+                    }
+
+                    if (!materialized.Succeeded)
+                    {
+                        var removed = await DiscardUnusedWorktreeAsync(project, new ProjectItem { Id = "discard-" + taskId, Kind = ProjectItemKind.Agent }, worktree, force: true).ConfigureAwait(false);
+                        var retainedNote = removed ? "" : $" Retained workspace at '{worktree.Path}'.";
+                        return Error(SnapshotError(
+                            materialized.ErrorKind ?? "source_snapshot_mismatch",
+                            (materialized.Error ?? "Could not materialize source snapshot into the delegate worktree.") + retainedNote));
+                    }
+                }
+            }
+
+            var effectiveWorkingDir = worktree?.Path ?? caller?.WorkingDirectory ?? project.Path;
+            var title = Str(args, "title") ?? $"[Collab] {def.Name}";
+
+            var item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = def.Id,
+                Title = title,
+                Surface = AgentSurface.Gui,
+                ParentItemId = callerItemId,
+                CollabIsolation = IsolationKey(isolation),
+                WorkspaceId = worktree?.Id ?? caller?.WorkspaceId,
+                WorkingDirectory = effectiveWorkingDir,
+                Launch = new AgentLaunchOptions
+                {
+                    Model = requestedModel,
+                    Effort = requestedEffort,
+                    Permission = effectivePermission,
+                    BackendRef = pinnedJudgeBackendRef,
+                },
+            };
+            // The user stays in the session that delegated; the new one shows up nested under it.
+            ICollabSessionBridge? bridge;
+            try
+            {
+                await HostDispatcher.InvokeAsync(() => _projects.AddItem(project, item, activate: false), CancellationToken.None).ConfigureAwait(false);
+                bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
+            }
+            catch
+            {
+                if (worktree is not null)
+                {
+                    await DiscardUnusedWorktreeAsync(project, item, worktree, force: sourceSnapshot is not null).ConfigureAwait(false);
+                }
+                else
+                {
+                    await HostDispatcher.InvokeAsync(() => _projects.RemoveItem(item.Id), CancellationToken.None).ConfigureAwait(false);
+                }
+
+                throw;
+            }
+
+            var accepted = false;
+            ThreadReservation? reservation = null;
+            var enrolledBatchMember = false;
+            if (bridge is not null)
+            {
+                var envelope = CollabEnvelope.PeerTask(
+                    taskId,
+                    callerItemId,
+                    caller?.DisplayTitle,
+                    threadId,
+                    $"{prompt}{DescribeIsolation(isolation, worktree)}\n\n[Delivery #{deliveryId}]");
+                reservation = ReserveThread(threadId, taskId, callerItemId, item.Id, registerTask: true, workspaceId: worktree?.Id);
+                lock (_gate)
+                {
+                    if (_tasks.TryGetValue(taskId, out var reservedTask))
+                    {
+                        reservedTask.TargetAgentId = def.Id;
+                        reservedTask.Title = title;
+                        reservedTask.Status = CollabTaskStatus.Running;
+                        reservedTask.BatchId = batchId;
+                        reservedTask.Stage = stage;
+                        reservedTask.DeliveryId = deliveryId;
+                        reservedTask.ActiveDeliveryId = deliveryId;
+                        reservedTask.WorktreeBranch = worktree?.Branch;
+                        reservedTask.WorkingDirectory = effectiveWorkingDir;
+                        reservedTask.Isolation = IsolationKey(isolation);
+                        reservedTask.Permission = effectivePermission;
+                        reservedTask.Surface = "gui";
+                        reservedTask.Model = requestedModel;
+                        reservedTask.Effort = requestedEffort;
+                        reservedTask.SourceSnapshotId = sourceSnapshot?.Info.SnapshotId;
+                        reservedTask.SourceSnapshotFingerprint = sourceSnapshot?.Info.Fingerprint;
+                        reservedTask.SourceSnapshotHead = sourceSnapshot?.Info.Head;
+                        reservedTask.DedupKey = dedupKey;
+                        reservedTask.IndependentJudgeRequested = expectIndependentJudge;
+                        if (worktree is not null)
+                        {
+                            reservedTask.ArtifactWorkspace = worktree;
+                            reservedTask.ArtifactWorkspaceId = worktree.Id;
+                            reservedTask.ArtifactWorkspaceBranch = worktree.Branch;
+                            if (TryCaptureWorkspaceIdentity(worktree.Path, out var canonicalPath, out var identity))
+                            {
+                                reservedTask.ArtifactWorkspacePath = canonicalPath;
+                                reservedTask.ArtifactWorkspaceIdentity = identity;
+                            }
+                        }
+                    }
+
+                    if (judgePlan is not null)
+                    {
+                        _judgePlansByTask[taskId] = judgePlan with { TargetItemId = item.Id };
+                    }
+
+                    if (batchId is not null && _batches.TryGetValue(batchId, out var batch) && batch.AcceptsMembers)
+                    {
+                        batch.Members.Add(new CollabBatchMember
+                        {
+                            TaskId = taskId,
+                            SessionId = item.Id,
+                            ThreadId = threadId,
+                            Stage = stage,
+                        });
+                        _batchByTask[taskId] = batchId;
+                        batch.UpdatedSeq = ++_nextSeq;
+                        enrolledBatchMember = true;
+                    }
+                }
+
+                // Release the batch gate once membership is enrolled so cancel_task and batch_seal do not deadlock
+                // waiting on a synchronous desktop turn in DeliverCollabPromptAsync.
+                batchGate?.Dispose();
+                batchGate = null;
+
+                try
+                {
+                    var request = new CollabDeliveryRequest(
+                        PromptText: envelope,
+                        ThreadId: threadId,
+                        TaskId: taskId,
+                        DeliveryId: deliveryId,
+                        ExpectReply: true);
+                    accepted = await bridge.DeliverCollabPromptAsync(request, cancellationToken: ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    var workerAlreadyReported = await RollbackOrPreserveFailedDelegationAsync(
+                        reservation, threadId, taskId, batchId, enrolledBatchMember).ConfigureAwait(false);
+                    if (!workerAlreadyReported)
+                    {
+                        if (worktree is not null)
+                        {
+                            // Never force-delete after prompt dispatch so worker-written files are never discarded.
+                            await DiscardUnusedWorktreeAsync(project, item, worktree, force: false).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await HostDispatcher.InvokeAsync(() => _projects.RemoveItem(item.Id), CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+
+                    throw;
+                }
+
+                if (!accepted)
+                {
+                    var workerAlreadyReported = await RollbackOrPreserveFailedDelegationAsync(
+                        reservation, threadId, taskId, batchId, enrolledBatchMember).ConfigureAwait(false);
+                    if (workerAlreadyReported)
+                    {
+                        // Worker already submitted a structured report before the turn returned false/cancelled; preserve it.
+                        accepted = true;
+                    }
+                }
+            }
+
+            if (!accepted)
+            {
+                var cleanupWarning = "";
+                if (worktree is not null)
+                {
+                    // Pre-dispatch (bridge is null) may force-remove the host-materialized snapshot copy; post-dispatch
+                    // uses force=false so worker output is never lost.
+                    var removed = await DiscardUnusedWorktreeAsync(project, item, worktree, force: bridge is null && sourceSnapshot is not null).ConfigureAwait(false);
+                    if (!removed)
+                    {
+                        cleanupWarning = $" Retained workspace at '{worktree.Path}'.";
+                    }
+                }
+                else
+                {
+                    await HostDispatcher.InvokeAsync(() => _projects.RemoveItem(item.Id), CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return Error((bridge is null ? $"Could not start agent session for '{def.Id}'." : "Delegated agent session did not accept the task.") + cleanupWarning);
+            }
+
+            var response = new JsonObject
+            {
+                ["task_id"] = taskId,
+                ["thread_id"] = threadId,
+                ["item_id"] = item.Id,
+                ["session_id"] = item.Id,
+                ["delivery_id"] = deliveryId,
+                ["agent_id"] = def.Id,
+                ["target"] = def.Id,
+                ["title"] = title,
+                ["surface"] = "gui",
+                ["status"] = "queued",
+                ["permission"] = effectivePermission,
+                ["permission_mode"] = effectivePermission,
+                ["isolation"] = IsolationKey(isolation),
+                ["strict_isolation"] = strictIsolation,
+                ["isolation_enforced"] = strictIsolation && _hostCanSubstantiateStrictIsolation,
+                ["working_directory"] = effectiveWorkingDir,
+                ["deduplicated"] = false,
+            };
+            if (requestedModel is not null) response["model"] = requestedModel;
+            if (requestedEffort is not null) response["effort"] = requestedEffort;
+            if (batchId is not null) response["batch_id"] = batchId;
+            if (worktree is not null)
+            {
+                response["workspace_id"] = worktree.Id;
+                response["worktree_branch"] = worktree.Branch;
+                response["working_directory"] = worktree.Path;
+                response["base_commit"] = worktree.InitialHead;
+                if (sourceSnapshot is null)
+                {
+                    note = "The worktree starts from your last commit; uncommitted changes are not in it. Nothing is merged automatically.";
+                }
+            }
+
+            if (sourceSnapshot is not null)
+            {
+                var snapObj = new JsonObject
+                {
+                    ["snapshot_id"] = sourceSnapshot.Info.SnapshotId,
+                    ["fingerprint"] = sourceSnapshot.Info.Fingerprint,
+                    ["head"] = sourceSnapshot.Info.Head,
+                    ["staged_patch_sha256"] = sourceSnapshot.Info.StagedPatchSha256,
+                    ["unstaged_patch_sha256"] = sourceSnapshot.Info.UnstagedPatchSha256,
+                    ["untracked_file_count"] = sourceSnapshot.Info.UntrackedFileCount,
+                    ["include_uncommitted"] = sourceSnapshot.Info.IncludeUncommitted,
+                    ["materialized"] = true,
+                };
+                if (isolation == CollabIsolationMode.ReadOnly
+                    && string.Equals(effectivePermission, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase)
+                    && agentSupportsEnforcedPlan)
+                {
+                    snapObj["read_only_enforcement"] = "worktree_copy_with_agent_plan_mode";
+                }
+
+                response["source_snapshot"] = snapObj;
+                response["source_snapshot_id"] = sourceSnapshot.Info.SnapshotId;
+                response["source_snapshot_fingerprint"] = sourceSnapshot.Info.Fingerprint;
+                response["source_snapshot_head"] = sourceSnapshot.Info.Head;
+            }
+
+            if (independentJudgeReceipt is not null)
+            {
+                response["independent_judge"] = independentJudgeReceipt;
+            }
+
+            if (note is not null) response["note"] = note;
+
+            long seq;
+            lock (_gate)
+            {
+                if (reservation is not null)
+                {
+                    ReleaseReservationLocked(reservation, rollback: false);
+                }
+
+                seq = RecordEventLocked(
+                    kind: "delegate_task",
+                    threadId: threadId,
+                    taskId: taskId,
+                    fromItemId: callerItemId,
+                    targetItemId: item.Id,
+                    outcome: null,
+                    summary: prompt,
+                    includeSenderAsRecipient: false,
+                    deliveryId: deliveryId);
+
+                response["seq"] = seq;
+                var receiptJson = response.ToJsonString();
+                if (_tasks.TryGetValue(taskId, out var storedTask))
+                {
+                    storedTask.ReceiptJson = receiptJson;
+                }
+
+                if (dedupKey is not null)
+                {
+                    _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(receiptJson, delegateFingerprint);
+                }
+            }
+
+            var persisted = PersistLedger();
+            if (!persisted)
+            {
+                response["persisted"] = false;
+                var updatedReceiptJson = response.ToJsonString();
+                lock (_gate)
+                {
+                    if (_tasks.TryGetValue(taskId, out var storedTask))
+                    {
+                        storedTask.ReceiptJson = updatedReceiptJson;
+                    }
+
+                    if (dedupKey is not null)
+                    {
+                        _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(updatedReceiptJson, delegateFingerprint);
+                    }
+                }
+            }
+
+            return Ok(response);
+        }
+        finally
+        {
+            batchGate?.Dispose();
+        }
     }
 
-    private async Task<JsonObject> HandleCancelTaskAsync(string callerItemId, JsonObject? args)
+    private async Task<bool> RollbackOrPreserveFailedDelegationAsync(
+        ThreadReservation? reservation,
+        string threadId,
+        string taskId,
+        string? batchId,
+        bool enrolledBatchMember)
+    {
+        var mutatedSealedBatch = false;
+        var settleSealedBatch = false;
+        string? settleReason = null;
+
+        lock (_gate)
+        {
+            var existingTask = _tasks.GetValueOrDefault(taskId);
+            var existingMember = batchId is not null && _batches.TryGetValue(batchId, out var bCheck)
+                ? bCheck.Members.FirstOrDefault(m => string.Equals(m.TaskId, taskId, StringComparison.Ordinal))
+                : null;
+            var alreadyReported = HasEventForTaskLocked(threadId, taskId)
+                || existingTask?.Outcome is not null
+                || existingMember?.Reported == true;
+
+            if (alreadyReported)
+            {
+                if (reservation is not null)
+                {
+                    ReleaseReservationLocked(reservation, rollback: false);
+                }
+
+                return true;
+            }
+
+            _judgePlansByTask.Remove(taskId);
+
+            if (enrolledBatchMember && batchId is not null && _batches.TryGetValue(batchId, out var batch))
+            {
+                if (!batch.AcceptsMembers)
+                {
+                    // Batch was already sealed while delivery was in flight; settle this member as failed instead of removing it.
+                    if (existingTask is not null)
+                    {
+                        existingTask.Status = CollabTaskStatus.Failed;
+                        existingTask.Outcome = "failed";
+                        existingTask.ActiveDeliveryId = null;
+                    }
+
+                    if (existingMember is not null)
+                    {
+                        existingMember.Reported = true;
+                        existingMember.TentativeReported = false;
+                        existingMember.ReportStatus = "failed";
+                        existingMember.ReportText = "Delegated prompt delivery failed after batch seal.";
+                        existingMember.ReportedAt = _timeProvider.GetUtcNow();
+                    }
+
+                    if (reservation is not null)
+                    {
+                        ReleaseReservationLocked(reservation, rollback: false);
+                    }
+
+                    mutatedSealedBatch = true;
+                    var eval = EvaluateBatchLocked(batch);
+                    if (eval.ShouldTrigger)
+                    {
+                        settleSealedBatch = true;
+                        settleReason = eval.Reason ?? "member_failed";
+                    }
+                }
+                else
+                {
+                    _batchByTask.Remove(taskId);
+                    batch.Members.RemoveAll(m => string.Equals(m.TaskId, taskId, StringComparison.Ordinal));
+                    if (reservation is not null)
+                    {
+                        ReleaseReservationLocked(reservation, rollback: true);
+                    }
+                }
+            }
+            else if (reservation is not null)
+            {
+                ReleaseReservationLocked(reservation, rollback: true);
+            }
+        }
+
+        if (mutatedSealedBatch)
+        {
+            PersistLedger();
+        }
+
+        if (settleSealedBatch && batchId is not null)
+        {
+            await TrySettleBatchAsync(batchId, settleReason ?? "member_failed", note: null, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return false;
+    }
+
+    private async Task<JsonObject> HandleCancelTaskAsync(string callerItemId, JsonObject? args, CancellationToken ct)
     {
         var taskId = Str(args, "task_id");
         if (string.IsNullOrWhiteSpace(taskId)) return Error("task_id is required.");
 
-        TrackedTask? tracked = null;
+        string? batchIdForGate = null;
         lock (_gate)
         {
-            if (_tasks.Remove(taskId, out var removed))
+            if (_tasks.TryGetValue(taskId, out var peek))
             {
-                tracked = removed;
+                if (!string.Equals(peek.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    return Error($"Task '{taskId}' was not delegated by this session.");
+                }
+
+                batchIdForGate = peek.BatchId;
+            }
+        }
+
+        using var batchGate = batchIdForGate is null
+            ? null
+            : await _operationGates.AcquireAsync($"batch:{callerItemId}:{batchIdForGate}", ct).ConfigureAwait(false);
+
+        TrackedTask? tracked = null;
+        string? owningBatchId = null;
+        var priorStatus = CollabTaskStatus.Running;
+        lock (_gate)
+        {
+            if (_tasks.TryGetValue(taskId, out var existing))
+            {
+                if (!string.Equals(existing.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    return Error($"Task '{taskId}' was not delegated by this session.");
+                }
+
+                if (existing.Status == CollabTaskStatus.Cancelled)
+                {
+                    return Error($"Task '{taskId}' is already cancelled.");
+                }
+
+                tracked = existing;
+                priorStatus = existing.Status;
+                existing.Status = CollabTaskStatus.Cancelled;
+                existing.Outcome = CollabExitReasons.CancelledByUser;
+                existing.ActiveDeliveryId = null;
+                owningBatchId = existing.BatchId;
+                if (owningBatchId is null)
+                {
+                    _tasks.Remove(taskId);
+                }
             }
         }
 
@@ -490,7 +1271,12 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         {
             if (await CancelDeviceTurnAsync(deviceId, tracked.TargetItemId).ConfigureAwait(false) is { } cancelError)
             {
-                lock (_gate) _tasks[taskId] = tracked;
+                lock (_gate)
+                {
+                    tracked.Status = priorStatus;
+                    _tasks[taskId] = tracked;
+                }
+
                 return Error(cancelError);
             }
         }
@@ -512,6 +1298,12 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             includeSenderAsRecipient: true,
             additionalVisibleItemId: tracked.CallerItemId);
 
+        if (owningBatchId is not null)
+        {
+            PersistLedger();
+            await TrySettleBatchAsync(owningBatchId, "member_cancelled", note: null, ct).ConfigureAwait(false);
+        }
+
         return Ok(new JsonObject
         {
             ["task_id"] = taskId,
@@ -521,7 +1313,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         });
     }
 
-    private JsonObject HandleReplyThread(string callerItemId, JsonObject? args)
+    private async Task<JsonObject> HandleReplyThreadAsync(string callerItemId, JsonObject? args, CancellationToken ct)
     {
         var threadId = Str(args, "thread_id");
         if (string.IsNullOrWhiteSpace(threadId))
@@ -529,13 +1321,72 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             return Error("thread_id is required.");
         }
 
-        var outcome = CollabResults.NormalizeOutcome(Str(args, "outcome") ?? Str(args, "status")) ?? CollabResults.Agreed;
+        var rawOutcome = Str(args, "outcome") ?? Str(args, "status");
+        var outcome = rawOutcome is null
+            ? CollabResults.Agreed
+            : CollabResults.NormalizeOutcome(rawOutcome);
+        if (outcome is null)
+        {
+            return Error($"Unknown outcome '{rawOutcome}'. Use agreed, blocked, continue, or needs_input.");
+        }
+
         var summary = Str(args, "summary") ?? Str(args, "message") ?? "";
         var explicitTaskId = Str(args, "task_id");
+        var explicitDeliveryId = Str(args, "delivery_id");
+        var idempotencyKey = Str(args, "idempotency_key");
+        var replyFingerprint = BuildRequestFingerprint(threadId, outcome, summary, explicitTaskId, explicitDeliveryId);
+
+        using var replyGate = idempotencyKey is null
+            ? null
+            : await _operationGates.AcquireAsync($"idem:{callerItemId}:reply_thread:{idempotencyKey}", ct).ConfigureAwait(false);
+
+        if (idempotencyKey is not null)
+        {
+            JsonObject? replayPayload = null;
+            var needsRetryPersist = false;
+            lock (_gate)
+            {
+                if (_idempotency.TryGetValue((callerItemId, "reply_thread", idempotencyKey), out var priorEntry))
+                {
+                    if (priorEntry.Fingerprint is not null
+                        && !string.Equals(priorEntry.Fingerprint, replyFingerprint, StringComparison.Ordinal))
+                    {
+                        return Error($"idempotency_key '{idempotencyKey}' was already used for a different reply_thread payload.");
+                    }
+
+                    if (JsonNode.Parse(priorEntry.PayloadJson) is JsonObject priorPayload)
+                    {
+                        replayPayload = priorPayload;
+                        needsRetryPersist = priorPayload["persisted"]?.GetValue<bool>() == false;
+                    }
+                }
+            }
+
+            if (replayPayload is not null)
+            {
+                if (needsRetryPersist && PersistLedger())
+                {
+                    replayPayload.Remove("persisted");
+                    lock (_gate)
+                    {
+                        _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(replayPayload.ToJsonString(), replyFingerprint);
+                    }
+                }
+
+                replayPayload["deduplicated"] = true;
+                return Ok(replayPayload);
+            }
+        }
 
         long seq;
         string? resolvedTaskId;
+        string? resolvedDeliveryId;
         string threadStatus;
+        string? owningBatchId = null;
+        var batchSealed = false;
+        var shouldSettleBatch = false;
+        string? settleReason = null;
+
         lock (_gate)
         {
             string? targetItemId = null;
@@ -564,6 +1415,91 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 resolvedTaskId = explicitTaskId;
             }
 
+            var task = !string.IsNullOrWhiteSpace(resolvedTaskId)
+                ? _tasks.GetValueOrDefault(resolvedTaskId)
+                : null;
+
+            if (task is not null)
+            {
+                // Only the assigned worker on the task's exact thread may mutate task, delivery, or batch state.
+                if (!string.Equals(task.TargetItemId, callerItemId, StringComparison.Ordinal)
+                    || !string.Equals(task.ThreadId, threadId, StringComparison.Ordinal))
+                {
+                    return Error($"Session '{callerItemId}' is not authorized to report outcome for task '{task.TaskId}' on thread '{threadId}'.");
+                }
+            }
+
+            if (task is not null)
+            {
+                if (string.IsNullOrWhiteSpace(task.ActiveDeliveryId))
+                {
+                    var label = string.IsNullOrWhiteSpace(explicitDeliveryId) ? "current delivery" : $"delivery_id '{explicitDeliveryId}'";
+                    return Error($"{label} is no longer open for thread '{threadId}'.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(explicitDeliveryId)
+                    && !string.Equals(task.ActiveDeliveryId, explicitDeliveryId, StringComparison.Ordinal))
+                {
+                    return Error($"delivery_id '{explicitDeliveryId}' does not match active delivery '{task.ActiveDeliveryId}'.");
+                }
+            }
+
+            resolvedDeliveryId = explicitDeliveryId ?? task?.ActiveDeliveryId;
+
+            if (task is not null)
+            {
+                owningBatchId = task.BatchId;
+                var isTerminal = outcome is CollabResults.Agreed or CollabResults.Blocked;
+                task.Outcome = outcome;
+                task.ReportedSummary = summary;
+                task.ResultDeliveryId = resolvedDeliveryId;
+
+                if (isTerminal)
+                {
+                    task.Status = CollabTaskStatus.Completed;
+                    task.ActiveDeliveryId = null;
+                }
+                else if (outcome == CollabResults.NeedsInput)
+                {
+                    task.Status = CollabTaskStatus.WaitingApproval;
+                    // Creation/current delivery is closed upon needs_input; final report must use the new delivery opened by coordinator follow-up.
+                    task.ActiveDeliveryId = null;
+                }
+                else
+                {
+                    task.Status = CollabTaskStatus.Running;
+                }
+
+                if (owningBatchId is not null && _batches.TryGetValue(owningBatchId, out var batch))
+                {
+                    batchSealed = !batch.AcceptsMembers;
+                    var member = batch.Members.FirstOrDefault(m => string.Equals(m.TaskId, task.TaskId, StringComparison.Ordinal));
+                    if (member is not null)
+                    {
+                        if (isTerminal)
+                        {
+                            member.Reported = true;
+                            member.TentativeReported = false;
+                            member.ReportStatus = outcome;
+                            member.ReportText = summary;
+                            member.ReportedAt = _timeProvider.GetUtcNow();
+                        }
+                        else if (outcome == CollabResults.NeedsInput)
+                        {
+                            member.ReportStatus = CollabResults.NeedsInput;
+                            member.ReportText = summary;
+                        }
+                    }
+
+                    var eval = EvaluateBatchLocked(batch);
+                    if (isTerminal && eval.ShouldTrigger)
+                    {
+                        shouldSettleBatch = true;
+                        settleReason = eval.Reason ?? "member_reported";
+                    }
+                }
+            }
+
             seq = RecordEventLocked(
                 kind: "reply_thread",
                 threadId: threadId,
@@ -572,8 +1508,25 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 targetItemId: targetItemId,
                 outcome: outcome,
                 summary: summary,
-                includeSenderAsRecipient: false);
+                includeSenderAsRecipient: false,
+                deliveryId: resolvedDeliveryId);
             threadStatus = _threads[threadId].Status;
+        }
+
+        var deliveryState = owningBatchId is null
+            ? "recorded"
+            : batchSealed ? "batched_waiting" : "batched_pending_seal";
+        bool? settlementSaved = null;
+
+        if (shouldSettleBatch && owningBatchId is not null)
+        {
+            var settlement = await TrySettleBatchAsync(owningBatchId, settleReason ?? "member_reported", note: null, ct).ConfigureAwait(false);
+            deliveryState = settlement.WakeDeliveryState ?? (settlement.WakeDelivered ? "delivered" : "failed");
+            settlementSaved = settlement.SettlementSaved;
+        }
+        else if (owningBatchId is not null || idempotencyKey is not null)
+        {
+            settlementSaved = PersistLedger();
         }
 
         var payload = new JsonObject
@@ -584,11 +1537,40 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             ["outcome"] = outcome,
             ["status"] = threadStatus,
             ["summary"] = summary,
+            ["delivery"] = deliveryState,
+            ["deduplicated"] = false,
             ["seq"] = seq,
         };
+        if (settlementSaved is { } saved)
+        {
+            payload["settlement_saved"] = saved;
+        }
+
         if (!string.IsNullOrWhiteSpace(resolvedTaskId))
         {
             payload["task_id"] = resolvedTaskId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(resolvedDeliveryId))
+        {
+            payload["delivery_id"] = resolvedDeliveryId;
+        }
+
+        if (idempotencyKey is not null)
+        {
+            lock (_gate)
+            {
+                _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(payload.ToJsonString(), replyFingerprint);
+            }
+
+            if (!PersistLedger())
+            {
+                payload["persisted"] = false;
+                lock (_gate)
+                {
+                    _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(payload.ToJsonString(), replyFingerprint);
+                }
+            }
         }
 
         return Ok(payload);
@@ -825,7 +1807,9 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         string? outcome,
         string? summary,
         bool includeSenderAsRecipient,
-        string? additionalVisibleItemId = null)
+        string? additionalVisibleItemId = null,
+        string? deliveryId = null,
+        string? payloadJson = null)
     {
         lock (_gate)
         {
@@ -838,7 +1822,9 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 outcome,
                 summary,
                 includeSenderAsRecipient,
-                additionalVisibleItemId);
+                additionalVisibleItemId,
+                deliveryId,
+                payloadJson);
         }
     }
 
@@ -851,7 +1837,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         string? outcome,
         string? summary,
         bool includeSenderAsRecipient,
-        string? additionalVisibleItemId = null)
+        string? additionalVisibleItemId = null,
+        string? deliveryId = null,
+        string? payloadJson = null,
+        string? eventId = null)
     {
         var now = _timeProvider.GetUtcNow();
         var seq = ++_nextSeq;
@@ -918,7 +1907,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             Outcome: outcome,
             Summary: summary,
             Timestamp: now,
-            VisibleToItemIds: visibleTo);
+            VisibleToItemIds: visibleTo,
+            EventId: eventId ?? $"evt_{seq}",
+            DeliveryId: deliveryId,
+            PayloadJson: payloadJson);
 
         _events.Add(evt);
         if (_events.Count > MaxRetainedEvents)
@@ -1023,9 +2015,34 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 item["outcome"] = evt.Outcome;
             }
 
+            if (!string.IsNullOrWhiteSpace(evt.EventId))
+            {
+                item["event_id"] = evt.EventId;
+            }
+
+            if (!string.IsNullOrWhiteSpace(evt.DeliveryId))
+            {
+                item["delivery_id"] = evt.DeliveryId;
+            }
+
             if (evt.Summary is not null)
             {
                 item["summary"] = evt.Summary;
+            }
+
+            if (!string.IsNullOrWhiteSpace(evt.PayloadJson))
+            {
+                try
+                {
+                    if (JsonNode.Parse(evt.PayloadJson) is { } parsedPayload)
+                    {
+                        item["payload"] = parsedPayload;
+                    }
+                }
+                catch
+                {
+                    item["payload_json"] = evt.PayloadJson;
+                }
             }
 
             eventsArray.Add((JsonNode)item);
@@ -1044,16 +2061,40 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         };
     }
 
-    private JsonObject HandleCapabilities() => Ok(new JsonObject
+    private JsonObject HandleCapabilities() => Ok(BuildCapabilitiesPayload());
+
+    private static bool TryCaptureWorkspaceIdentity(
+        string path,
+        out string canonicalPath,
+        out Octopus.FileSystem.FileSystemObjectIdentity identity)
     {
-        ["mode"] = "headless",
-        ["supports_delegation"] = true,
-        ["supports_cancel"] = true,
-        ["supports_await_events"] = true,
-        ["supports_remote_hosts"] = _devices is not null,
-        ["isolation_modes"] = new JsonArray("shared", "worktree", "read_only"),
-        ["strict_isolation"] = false,
-    });
+        canonicalPath = "";
+        identity = default;
+        if (string.IsNullOrWhiteSpace(path) || !Octopus.FileSystem.OwnedDirectoryReader.IsSupported)
+        {
+            return false;
+        }
+
+        try
+        {
+            var resolved = Octopus.App.Common.RealPath.Resolve(Path.GetFullPath(path)).TrimEnd(Path.DirectorySeparatorChar);
+            if (!Octopus.FileSystem.OwnedDirectoryReader.TryOpen(resolved, out var reader, out _) || reader is null)
+            {
+                return false;
+            }
+
+            using (reader)
+            {
+                canonicalPath = resolved;
+                identity = reader.Identity;
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     private static string? Str(JsonObject? obj, string key) =>
         obj?[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
@@ -1140,6 +2181,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
     {
         "list_peers",
         "read_session",
+        "read_delegated_artifact",
         "workspace_status",
         "await_events",
         "orchestrator_capabilities",
@@ -1218,14 +2260,19 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             "Read a concise summary of recent turns from a peer session.",
             new JsonObject { ["item_id"] = StrProp("Peer session item id.") },
             "item_id"));
+        array.Add((JsonNode)BuildReadDelegatedArtifactSchema());
+        array.Add((JsonNode)BuildPrepareSourceSnapshotSchema());
+        array.Add((JsonNode)BuildReleaseSourceSnapshotSchema());
         array.Add((JsonNode)Tool(
             "send_message",
             "Send a collaboration message to an existing peer session.",
             new JsonObject
             {
                 ["item_id"] = StrProp("Peer session item id."),
+                ["target_session_id"] = StrProp("Alias for item_id."),
                 ["message"] = StrProp("Message text."),
                 ["thread_id"] = StrProp("Optional thread id."),
+                ["expect_reply"] = BoolProp("Whether a reply is expected (default true). Use false for one-shot input notices."),
             },
             "item_id",
             "message"));
@@ -1235,16 +2282,30 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             new JsonObject
             {
                 ["prompt"] = StrProp("Task instructions."),
+                ["goal"] = StrProp("Alias for prompt."),
                 ["agent_id"] = StrProp("Target agent id."),
+                ["target"] = StrProp("Alias for agent_id."),
                 ["title"] = StrProp("Optional session title."),
+                ["batch_id"] = StrProp("Optional open batch_id owned by this session."),
+                ["stage"] = StrProp("Optional batch stage label."),
+                ["surface"] = StrProp("Optional UI surface (gui only). Default gui."),
+                ["permission"] = StrProp("Permission mode (default | acceptEdits | plan | auto | dontAsk | full)."),
+                ["permission_mode"] = StrProp("Alias for permission."),
                 ["model"] = StrProp("Optional model override; omit unless the user asked for one."),
                 ["effort"] = StrProp("Optional reasoning effort override; omit unless the user asked for one."),
                 ["isolation"] = StrProp("shared (your working directory) | worktree (new git branch and folder from your last commit) | read_only (plan mode). Default: the user's setting."),
+                ["strict_isolation"] = BoolProp("Opt in to host-enforced isolation. Fails closed with isolation_unavailable when unsupported."),
+                ["source_snapshot_id"] = StrProp("Optional snapshot id returned by prepare_source_snapshot for verified isolated delegation."),
+                ["expect_independent_judge"] = BoolProp("Require cross-vendor independent judge enforcement and durable prompt-write confirmation."),
+                ["idempotency_key"] = StrProp("Optional caller-scoped idempotency key for deduplicated retries."),
+                ["dedup_key"] = StrProp("Alias for idempotency_key."),
                 ["device"] = StrProp("Id or name of another computer from list_peers. The task runs there in a new git worktree of this project, from your last commit."),
-                ["permission"] = StrProp("With device only: permission mode there (default | acceptEdits | plan | auto | dontAsk | full). Default: the user's setting."),
                 ["auto_fetch"] = BoolProp("With device only: fetch the finished work into a local octopus/device/... branch. Default: the user's setting."),
             },
             "prompt"));
+        array.Add((JsonNode)BuildBatchOpenSchema());
+        array.Add((JsonNode)BuildBatchSealSchema());
+        array.Add((JsonNode)BuildBatchResumeSchema());
         array.Add((JsonNode)Tool(
             "workspace_status",
             "Inspect the git worktree of a task you delegated: head commit, uncommitted files, running sessions, whether its commits are on this computer.",
@@ -1271,8 +2332,12 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             {
                 ["thread_id"] = StrProp("Thread id."),
                 ["outcome"] = StrProp("agreed | continue | blocked | needs_input"),
+                ["status"] = StrProp("Legacy alias for outcome (agreed | continue | blocked)."),
                 ["summary"] = StrProp("Concise result summary."),
                 ["message"] = StrProp("Optional alias for summary."),
+                ["task_id"] = StrProp("Optional task id."),
+                ["delivery_id"] = StrProp("Optional active delivery id being settled."),
+                ["idempotency_key"] = StrProp("Optional caller-scoped idempotency key for deduplicated retries."),
             },
             "thread_id"));
         array.Add((JsonNode)Tool(

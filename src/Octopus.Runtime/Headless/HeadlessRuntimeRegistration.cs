@@ -304,7 +304,9 @@ public static class HeadlessRuntimeRegistration
             paths: sp.GetService<IAppPaths>(),
             devices: sp.GetService<ICollabDevices>(),
             deviceWorkspaces: sp.GetService<IDeviceWorkspaces>(),
-            dispatchGate: sp.GetService<IDeviceDispatchGate>()));
+            dispatchGate: sp.GetService<IDeviceDispatchGate>(),
+            modelProviders: sp.GetService<Octopus.Agents.Providers.IModelProviderService>(),
+            backendResolver: sp.GetService<IAgentBackendResolver>()));
 
         // Bots, Bot Groups (local + cross-host), Bot Scheduler, IM Channels, and Bot Schedule MCP server
         services.AddSingleton<BotHomeManager>();
@@ -385,7 +387,8 @@ public static class HeadlessRuntimeRegistration
             botScheduleMcp: () => sp.GetService<BotScheduleMcpServer>(),
             pluginMcp: () => sp.GetService<PluginMcpServer>(),
             collabMcp: () => sp.GetService<CollabMcpServer>(),
-            telemetry: sp.GetService<ISessionTelemetryService>()));
+            telemetry: sp.GetService<ISessionTelemetryService>(),
+            collabHandler: () => sp.GetService<HeadlessCollabHandler>()));
 
         services.AddSingleton<IRuntimeSessionHost>(sp =>
         {
