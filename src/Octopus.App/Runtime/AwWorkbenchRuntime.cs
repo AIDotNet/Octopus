@@ -845,6 +845,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _ = Task.Run(() => EnsureRemoteIdentitySafelyAsync(CancellationToken.None), CancellationToken.None);
         }
 
+        // Ensure the built-in octopus-collab loopback MCP server is attached and listening BEFORE
+        // SyncFromProjectServiceCore() restores persisted ACP sessions (e.g. agy/codex) so resumed sessions
+        // receive the live endpoint URL and fresh bearer token immediately on startup.
+        EnsureCollabMcpServerStarted();
+
         // Startup blocks the UI thread on this method, so nothing else touches the sidebar yet and a posted sync would come too late.
         SyncFromProjectServiceCore();
         SyncAccountState();
@@ -8225,15 +8230,51 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             SessionMcpServerNames = item.Launch?.McpServers,
             McpServerResolver = (agentId, cwd) => ResolveSessionMcpServers(agentId, cwd, project, item),
             CandidateMcpServersProvider = () => ResolveCandidateSessionMcpServers(state.AgentId, workingDir, project),
-            CollabMcpProvider = () => AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<CollabMcpServer>() : null,
+            CollabMcpProvider = EnsureCollabMcpServerStarted,
             BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
             ExtraMcpServersProvider = isBotProject
                 ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
                 : null,
+            CollabIsolation = item.CollabIsolation,
         };
         SeedInitialSessionMcpServers(state, project, item, workingDir);
         controller.PrepareBackendBeforeConnectAsync = ct => PrepareAgentControllerBackendAsync(controller, project, item, ct);
         controller.ReleaseConflictingHostSessionAsync = ReleaseIdleHeadlessConversationAsync;
+        controller.OnCollabPromptWritten = static (sessionItemId, taskId, threadId, deliveryId, generation) =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                collab.ConfirmIndependentJudgePromptWritten(sessionItemId, taskId, threadId, deliveryId, generation);
+            }
+        };
+        controller.OnCollabTurnSettled = static (sessionItemId, turnRef, succeeded, errorText) =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (turnRef is { ThreadId: { Length: > 0 } })
+                        {
+                            await collab.NotifyTurnEndedAsync(
+                                sessionItemId,
+                                turnRef.ThreadId,
+                                turnRef.TaskId,
+                                null,
+                                succeeded,
+                                errorText,
+                                CancellationToken.None).ConfigureAwait(false);
+                        }
+
+                        await collab.NotifySessionIdleAsync(sessionItemId, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
 
         // Restore any persisted multi-agent or forked timeline snapshot on open without blocking the UI thread
         // on live desktop (headless tests hydrate synchronously for deterministic assertions).
@@ -8874,7 +8915,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         if (agentSettings.Collab.Enabled
-            && AwAppHost.TryGetExisting<CollabMcpServer>() is { IsRunning: true } collabServer)
+            && EnsureCollabMcpServerStarted() is { IsRunning: true } collabServer)
         {
             var callerItemId = !string.IsNullOrWhiteSpace(item?.Id) ? item.Id : agentId;
             if (!string.IsNullOrWhiteSpace(callerItemId))
@@ -18051,6 +18092,38 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         StartBackgroundCoreServicesIfLive();
     }
 
+    private CollabMcpServer? EnsureCollabMcpServerStarted()
+    {
+        if (_disposed || !_settings.Current.Agents.Collab.Enabled || !AwAppHost.IsInitialized)
+        {
+            return null;
+        }
+
+        var collabServer = AwAppHost.TryGetExisting<CollabMcpServer>();
+        if (collabServer is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collabHandler)
+            {
+                collabServer.AttachHandler(collabHandler);
+            }
+
+            if (!collabServer.IsRunning)
+            {
+                collabServer.Start();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+
+        return collabServer;
+    }
+
     private void StartBackgroundCoreServicesIfLive()
     {
         if (_disposed || _backgroundCoreServicesStarted || !IsLiveDesktopPlatform)
@@ -18120,21 +18193,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
             }
 
-            if (AwAppHost.TryGetExisting<CollabMcpServer>() is { } collabServer)
-            {
-                try
-                {
-                    if (AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collabHandler)
-                    {
-                        collabServer.AttachHandler(collabHandler);
-                    }
-
-                    collabServer.Start();
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
-                {
-                }
-            }
+            EnsureCollabMcpServerStarted();
 
             if (AwAppHost.TryGetExisting<IProjectScheduleStore>() is { } scheduleStore)
             {
