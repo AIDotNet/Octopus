@@ -1615,6 +1615,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                             return;
                         }
 
+                        sessionEntry.Resyncing = false;
                         remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
                         remoteState.Session.Composer.EnginePicker.IsLoadingModels = false;
                         remoteState.ErrorBanner = ex.Message;
@@ -2563,6 +2564,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         var remoteState = sessionEntry.State;
         var session = remoteState.Session;
         remoteState.LifecycleState = AwRemoteLifecycleState.Connected;
+        sessionEntry.Sequence = snapshot.Sequence;
+        sessionEntry.HasSequence = true;
+        sessionEntry.Resyncing = false;
 
         var agentChanged = false;
         if (!string.IsNullOrWhiteSpace(snapshot.AgentId)
@@ -2624,6 +2628,38 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     {
         var session = sessionEntry.State.Session;
         sessionEntry.State.LifecycleState = AwRemoteLifecycleState.Connected;
+
+        if (sessionEntry.Resyncing)
+        {
+            return;
+        }
+
+        if (update.Sequence > 0)
+        {
+            if (sessionEntry.HasSequence)
+            {
+                if (update.Sequence <= sessionEntry.Sequence)
+                {
+                    return;
+                }
+
+                if (update.Sequence != sessionEntry.Sequence + 1)
+                {
+                    // The host skipped a number (for example on a Resync after the desktop app took the
+                    // live conversation back): attach again for a fresh snapshot instead of drifting.
+                    sessionEntry.Resyncing = true;
+                    if (Volatile.Read(ref sessionEntry.Attaching) == 0)
+                    {
+                        _ = AttachRemoteConversationAsync(sessionEntry, reconnect: false);
+                    }
+
+                    return;
+                }
+            }
+
+            sessionEntry.Sequence = update.Sequence;
+            sessionEntry.HasSequence = true;
+        }
 
         var agentChanged = false;
         if (!string.IsNullOrWhiteSpace(update.AgentId)
@@ -3365,6 +3401,15 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         public AwRemoteAgentGuiTabState State { get; } = state;
 
         public bool SyncingComposer { get; set; }
+
+        /// <summary>Sequence of the last applied snapshot or update; gaps mean updates were missed and a fresh attach is needed.</summary>
+        public long Sequence { get; set; }
+
+        /// <summary>True once a snapshot established <see cref="Sequence"/>; updates before that are applied without gap checks.</summary>
+        public bool HasSequence { get; set; }
+
+        /// <summary>True while a gap-triggered reattach is in flight; updates of the old attachment are ignored until its snapshot arrives.</summary>
+        public bool Resyncing { get; set; }
 
         /// <summary>The connection the conversation was last attached over; a different live one means it must attach again.</summary>
         public volatile RemoteHostClient? AttachedClient;
