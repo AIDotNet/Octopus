@@ -1412,6 +1412,31 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemModel(string itemId, string? model)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || item.Kind != ProjectItemKind.Agent)
+        {
+            return;
+        }
+        var value = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        if (string.Equals(item.Launch?.Model, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (value is not null)
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Model = value;
+        }
+        else
+        {
+            item.Launch?.Model = null;
+        }
+        Raise(ProjectChangeKind.Items, project, item);
+    }
+
     public void SetItemPermission(string itemId, string? permission)
     {
         var item = FindItem(itemId);

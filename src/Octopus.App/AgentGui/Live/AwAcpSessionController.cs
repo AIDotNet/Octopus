@@ -1050,6 +1050,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Raised when the user selects a permission mode in the composer so the host can persist it across restarts (#443).</summary>
     public event EventHandler<string>? PermissionChanged;
 
+    /// <summary>Raised when the user selects a model in the composer so the host can persist it on the session item.</summary>
+    public event EventHandler<string>? ModelChanged;
+
     /// <summary>
     /// Ensures the underlying ACP transport is connected, coalescing concurrent startup and send callers onto a
     /// single in-flight connect task so a tab never tears down and double-starts while initial connect is running.
@@ -1686,16 +1689,30 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             m => string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase));
         var explicitInitialModelId = string.IsNullOrWhiteSpace(ConfiguredInitialModelId) ? null : ConfiguredInitialModelId.Trim();
         var userRequestedModelId = explicitInitialModelId ?? pendingModelId;
+        var selectedModelId = string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim();
+        var configuredProfileModel = string.IsNullOrWhiteSpace(agentSettings?.ProfileOf(State.AgentId).Model)
+            ? null
+            : agentSettings!.ProfileOf(State.AgentId).Model!.Trim();
+        var configuredDefaultModel = string.IsNullOrWhiteSpace(agentSettings?.DefaultModel)
+            ? null
+            : agentSettings!.DefaultModel!.Trim();
+        var selectedIsConfiguredDefault = selectedModelId is not null
+            && ((configuredProfileModel is not null && string.Equals(selectedModelId, configuredProfileModel, StringComparison.OrdinalIgnoreCase))
+                || (configuredDefaultModel is not null && string.Equals(selectedModelId, configuredDefaultModel, StringComparison.OrdinalIgnoreCase)));
+        var managedProviderCatalogActive = hasActiveEngineCatalogModels
+            && AwAgentTurnBridge.IsManagedProviderBackendRef(ConfiguredBackendRef ?? State.Composer.RunningBackendRef);
+        // A catalog fallback shown before connecting is only a display placeholder for a native CLI: leaving
+        // InitialModelId null lets the agent start with its own configured default model.
         var rawInitialModelId = userRequestedModelId
-            ?? (hasStartedOnce || hasActiveEngineCatalogModels
-                ? (string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim())
+            ?? (hasStartedOnce || selectedIsConfiguredDefault || managedProviderCatalogActive
+                ? selectedModelId
                 : null);
         var effectiveInitialModelId = ApplyModelPrefixIfNeeded(rawInitialModelId, ModelPrefix);
         var preserveCustomModel = userRequestedModelId is not null
+            || selectedIsConfiguredDefault
             || hasStartedOnce
             || _reconnectingForCustomModel
-            || (hasActiveEngineCatalogModels
-                && AwAgentTurnBridge.IsManagedProviderBackendRef(ConfiguredBackendRef ?? State.Composer.RunningBackendRef));
+            || managedProviderCatalogActive;
         var explicitInitialEffortId = string.IsNullOrWhiteSpace(ConfiguredInitialEffortId) ? null : ConfiguredInitialEffortId.Trim();
         var initialEffortId = explicitInitialEffortId ?? ResolveSelectedEffortWireValue();
         var explicitInitialFastMode = ConfiguredInitialFastMode;
@@ -3852,6 +3869,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             if (!string.IsNullOrWhiteSpace(modelId))
             {
                 var normalized = modelId.Trim();
+                ModelChanged?.Invoke(this, normalized);
                 if (IsConnected)
                 {
                     ScheduleModelSwitch(normalized, allowReconnectOnCustomModel: !IsBusy);
