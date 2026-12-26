@@ -1150,6 +1150,25 @@
     user-select: text;
 }
 
+.aw-user-turn-footer {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-height: 22px;
+}
+
+.aw-msg-timestamp {
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--arc-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: none;
+    margin-left: 4px;
+}
+
 .aw-user-turn-actions {
     display: inline-flex;
     flex-direction: row;

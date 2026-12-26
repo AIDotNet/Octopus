@@ -136,7 +136,8 @@
                     }
                 </div>
 
-                <div class="aw-user-turn-actions">
+                <div class="aw-user-turn-footer">
+                    <div class="aw-user-turn-actions">
                     @if (OnQuoteMessage is not null)
                     {
                         var quoteTip = AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel);
@@ -278,6 +279,11 @@
                                 </Popover>
                             }
                         </span>
+                    }
+                    </div>
+                    @if (Item.HasTimestamp)
+                    {
+                        <text class="aw-msg-timestamp" data-slot="timeline-user-timestamp">@Item.TimestampText</text>
                     }
                 </div>
                 @if (_mountedTimelineCards.Count > 0)
@@ -843,6 +849,10 @@
                                     </Popover>
                                 }
                             </span>
+                        }
+                        @if (Item.HasTimestamp)
+                        {
+                            <text class="aw-msg-timestamp" data-slot="timeline-assistant-timestamp">@Item.TimestampText</text>
                         }
                     </div>
                 }

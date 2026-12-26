@@ -1476,6 +1476,10 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     [ObservableProperty]
     private string _timestampText = string.Empty;
 
+    public DateTimeOffset? TimestampUtc { get; set; }
+
+    public bool HasTimestamp => !string.IsNullOrWhiteSpace(TimestampText);
+
     [ObservableProperty]
     private string _text = string.Empty;
 
@@ -2561,6 +2565,11 @@ public enum AwMentionCategory
     Commands,
 }
 
+public sealed record AwPluginContextMentionReference(
+    string ProviderId,
+    string ItemId,
+    string DisplayLabel);
+
 public sealed record AwMentionRow(
     string Id,
     string Title,
@@ -2574,7 +2583,9 @@ public sealed record AwMentionRow(
     bool IsRunning = false,
     string? PluginSlashCommandId = null,
     bool IsBuiltIn = false,
-    string? SkillName = null);
+    string? SkillName = null,
+    string? PluginContextProviderId = null,
+    string? PluginContextItemId = null);
 
 public enum AwMentionDisplayRowKind
 {
@@ -3107,7 +3118,18 @@ public sealed partial class AwMentionPickerState : ObservableObject
         return 0;
     }
 
+    private IReadOnlyList<AwMentionRow> _pluginContextItems = [];
+
     public Func<IReadOnlyList<AwMentionRow>>? PluginSlashCommandsProvider { get; set; }
+
+    public void SetPluginContextItems(IReadOnlyList<AwMentionRow> items)
+    {
+        _pluginContextItems = items ?? [];
+        if (Mode == AwMentionPickerMode.Mention)
+        {
+            NotifyDerivedProperties();
+        }
+    }
 
     public void NotifySlashCommandsChanged()
     {
@@ -3231,6 +3253,14 @@ public sealed partial class AwMentionPickerState : ObservableObject
             if (buckets.TryGetValue(item.Category, out var list))
             {
                 list.Add(item);
+            }
+        }
+
+        if (_pluginContextItems.Count > 0 && buckets.TryGetValue(AwMentionCategory.Plugins, out var pluginBucket))
+        {
+            for (var i = 0; i < _pluginContextItems.Count; i++)
+            {
+                pluginBucket.Add(_pluginContextItems[i]);
             }
         }
 
@@ -5794,7 +5824,8 @@ public sealed record AwComposerSendPayload(
     // Set when the prompt did not come from the composer, so sending it leaves the unsent draft alone.
     bool KeepsDraft = false,
     // Already part of Text; kept apart to put the tags back when the prompt returns to the composer.
-    IReadOnlyList<string>? Skills = null);
+    IReadOnlyList<string>? Skills = null,
+    IReadOnlyList<AwPluginContextMentionReference>? PluginContextMentions = null);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.

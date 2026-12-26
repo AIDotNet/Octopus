@@ -21,6 +21,7 @@ using Octopus.App.Explorer;
 using Octopus.App.Fleet;
 using Octopus.App.Files.Live;
 using Octopus.App.Platform;
+using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
 using Octopus.App.Remote;
 using Octopus.App.Runtime;
@@ -211,7 +212,8 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>(),
             sp.GetRequiredService<AwDeferredPluginWorkbenchModule>(),
             sp.GetService<AwDeferredTextEditorBufferProvider>(),
-            gitService: sp.GetService<IGitService>()));
+            gitService: sp.GetService<IGitService>(),
+            pluginMcp: sp.GetService<PluginMcpServer>()));
 
         services.TryAddSingleton(static sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),

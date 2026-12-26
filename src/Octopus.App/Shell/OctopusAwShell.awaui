@@ -45,6 +45,7 @@
      tabindex="-1"
      data-slot="octopus-shell"
      data-render-version="@RenderVersion"
+     @onpointerdown="HandleShellPointerDown"
      @onkeydown="HandleShellKeyDown">
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
     <AwPluginOverlayLayer IsComposerHost="false" EffectsState="@EffectsState" />
@@ -271,6 +272,10 @@
                                         else
                                         {
                                             <AwProjectPanelView State="@EffectiveSidebarState" />
+                                        }
+                                        @if (Runtime?.PluginHost is { } sidebarPluginHost)
+                                        {
+                                            <AwPluginSidebarSectionsView PluginHost="@sidebarPluginHost" />
                                         }
                                     }
                                 </div>
@@ -755,6 +760,10 @@
                                     else
                                     {
                                         <AwProjectPanelView State="@EffectiveSidebarState" />
+                                    }
+                                    @if (Runtime?.PluginHost is { } floatingSidebarPluginHost)
+                                    {
+                                        <AwPluginSidebarSectionsView PluginHost="@floatingSidebarPluginHost" />
                                     }
                                 }
                             </div>
@@ -4535,11 +4544,53 @@
         SplitWorkspaceRight = HandleSplitActiveWorkspaceRight,
         PreviousTab = () => CycleActiveTab(-1),
         NextTab = () => CycleActiveTab(1),
+        NavigateBack = HandleNavigateBackTab,
+        NavigateForward = HandleNavigateForwardTab,
         SelectTab = SelectActiveTab,
         TogglePluginMarketplace = TogglePluginMarketplaceShortcut,
         NewBot = TriggerNewBotShortcut,
         DismissTopmostOverlay = TryDismissTopmostOverlay,
     };
+
+    private void HandleNavigateBackTab()
+    {
+        if (Runtime?.NavigateBackTab() == true)
+        {
+            BumpRender();
+        }
+    }
+
+    private void HandleNavigateForwardTab()
+    {
+        if (Runtime?.NavigateForwardTab() == true)
+        {
+            BumpRender();
+        }
+    }
+
+    private void HandleShellPointerDown(PointerEvent e)
+    {
+        // Support W3C auxiliary mouse Back (8) / Forward (16) button masks whenever the platform reports them (#524).
+        var rawButton = (int)e.Button;
+        if (rawButton == 8)
+        {
+            if (Runtime?.NavigateBackTab() == true)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                BumpRender();
+            }
+        }
+        else if (rawButton == 16)
+        {
+            if (Runtime?.NavigateForwardTab() == true)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                BumpRender();
+            }
+        }
+    }
 
     private void CreateNewDefaultAgentShortcut()
     {

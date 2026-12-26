@@ -85,6 +85,8 @@ public sealed class AwPluginRuntimeHostOptions
 
     public UserHome? UserHome { get; init; }
 
+    public PluginMcpServer? PluginMcpServer { get; init; }
+
     public Func<bool, string?, Task<string?>>? PathPicker { get; init; }
 }
 

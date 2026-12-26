@@ -98,6 +98,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private int _collabDeliveryInFlight;
     private int _promptSendInFlight;
     private long _lastActivityUtcTicks;
+    private int _pluginSessionStartedNotified;
+    private int _pluginSessionEndedNotified;
+    private string? _lastPluginState;
+    private bool _lastPluginWaitingApproval;
     private bool _isIdleSuspended;
     private bool _holdsProcessBoundWork;
     private bool _keepAlivePinned;
@@ -191,8 +195,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.IsModelPinned = (engineId, modelId) =>
             _settings?.Current.Agents.IsModelPinned(engineId, modelId) == true;
         Bridge.EvaluateToolMiddlewareBeforeAsync = (toolCall, ct) =>
-            PluginHost is { ToolMiddleware.HasMiddlewares: true } host
-                ? host.ToolMiddleware.EvaluateBeforeAsync(
+            PluginHost is { Agents.HasApprovalHooks: true } host
+                ? host.Agents.EvaluateApprovalHooksAsync(
                     ItemId,
                     State.AgentId,
                     State.WorkingDirectory,
@@ -216,12 +220,19 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     outputSummary);
             }
         };
+        Bridge.OnTurnStarted = modelId =>
+            PluginHost?.Agents.NotifyTurnStarted(ItemId, State.AgentId, modelId);
+        Bridge.OnTurnFinished = (stopReason, cancelled, durationSeconds, totalTokens, error) =>
+            PluginHost?.Agents.NotifyTurnFinished(ItemId, State.AgentId, stopReason, cancelled, durationSeconds, totalTokens, error);
+        Bridge.OnToolCalled = (toolName, toolKind, status) =>
+            PluginHost?.Agents.NotifyToolCalled(ItemId, State.AgentId, toolName, toolKind, status);
         Bridge.TitleUpdated += HandleBridgeTitleUpdated;
         Bridge.OnPlanRevisionFeedback = HandlePlanRevisionFeedback;
         Bridge.OnActivityChanged = activity =>
         {
             RecordActivity();
             _activityService?.ReportStatus(ItemId, activity);
+            NotifyPluginSessionState(activity);
         };
         if (_activityService is not null)
         {
@@ -329,6 +340,40 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         get => Volatile.Read(ref _keepAlivePinned);
         set => Volatile.Write(ref _keepAlivePinned, value);
+    }
+
+    private void NotifyPluginSessionState(ItemActivity activity)
+    {
+        var host = PluginHost;
+        if (host is null)
+        {
+            return;
+        }
+
+        var nextState = activity switch
+        {
+            ItemActivity.Working => "working",
+            ItemActivity.Waiting => "waiting",
+            ItemActivity.Error => "error",
+            _ => "ready",
+        };
+        var isWaitingApproval = activity == ItemActivity.Waiting || Bridge.HasPendingApprovals;
+        if (string.Equals(_lastPluginState, nextState, StringComparison.Ordinal)
+            && _lastPluginWaitingApproval == isWaitingApproval)
+        {
+            return;
+        }
+
+        _lastPluginState = nextState;
+        _lastPluginWaitingApproval = isWaitingApproval;
+        host.Agents.NotifySessionStateChanged(
+            ItemId,
+            State.AgentId,
+            nextState,
+            phase: nextState,
+            statusDetail: State.StatusText,
+            activeTool: null,
+            isWaitingApproval: isWaitingApproval);
     }
 
     /// <summary>Records wall-clock activity to reset the idle disconnect countdown (#431).</summary>
@@ -1614,6 +1659,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         RunOnUi(() => State.CanLogout = SupportsLogout);
         RefreshCustomAgents(_customAgentLocationsOverride);
         _collabBridge?.RegisterSession(this);
+        if (Interlocked.CompareExchange(ref _pluginSessionStartedNotified, 1, 0) == 0)
+        {
+            PluginHost?.Agents.NotifySessionStarted(ItemId, State.AgentId, State.AgentName, DisplayTitle, State.WorkingDirectory);
+        }
+
         SessionStarted?.Invoke(this, started);
         return started;
     }
@@ -2840,7 +2890,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                         AgentId = State.AgentId,
                         AuthorName = State.AgentName,
                         Text = $"{previousAgentName} → {State.AgentName}",
-                        TimestampText = DateTimeOffset.Now.ToString("HH:mm", CultureInfo.InvariantCulture),
+                        TimestampUtc = DateTimeOffset.UtcNow,
+                        TimestampText = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
                     });
                 });
             }
@@ -3274,6 +3325,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         if (_disposed)
         {
             return;
+        }
+
+        if (Interlocked.CompareExchange(ref _pluginSessionEndedNotified, 1, 0) == 0)
+        {
+            PluginHost?.Agents.NotifySessionEnded(ItemId, State.AgentId, "closed");
         }
 
         _disposed = true;

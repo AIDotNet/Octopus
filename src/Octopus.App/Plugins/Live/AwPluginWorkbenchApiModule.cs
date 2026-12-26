@@ -5,6 +5,7 @@ using Octopus.App.Activity;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
 using Octopus.App.Platform;
+using Octopus.Core.Agents;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Runtime;
 using Octopus.Runtime;
@@ -45,6 +46,8 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     private readonly AwPluginComposerHost? _composer;
     private readonly AwPluginTimelineHost? _timeline;
     private readonly AwPluginToolMiddlewareHost? _toolMiddleware;
+    private readonly AwPluginAgentHost? _agents;
+    private readonly PluginMcpServer? _pluginMcp;
 
     private readonly Lock _toastGate = new();
     private readonly List<AwPluginToastRecord> _toasts = [];
@@ -58,11 +61,14 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     private readonly ConcurrentDictionary<(string PluginId, string ProjectId), int> _projectBadges = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _telemetryListeners = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _layoutListeners = new();
+    private readonly ConcurrentDictionary<(string Event, PluginHost Plugin), byte> _sessionEventListeners = new();
+    private readonly SemaphoreSlim _agentLaunchGate = new(1, 1);
     private readonly Lock _clipboardGate = new();
     private string _fallbackClipboard = string.Empty;
     private volatile JsonObject _appState = new();
     private volatile JsonObject? _activeWorkspaceItem;
     private bool _telemetryWired;
+    private int _sessionEventsWired;
     private bool _disposed;
 
     public AwPluginWorkbenchApiModule(
@@ -85,7 +91,9 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         IPluginStateStore? stateStore = null,
         AwPluginComposerHost? composer = null,
         AwPluginTimelineHost? timeline = null,
-        AwPluginToolMiddlewareHost? toolMiddleware = null)
+        AwPluginToolMiddlewareHost? toolMiddleware = null,
+        AwPluginAgentHost? agents = null,
+        PluginMcpServer? pluginMcp = null)
     {
         _settings = settings;
         _stateStore = stateStore;
@@ -107,6 +115,8 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         _composer = composer;
         _timeline = timeline;
         _toolMiddleware = toolMiddleware;
+        _agents = agents;
+        _pluginMcp = pluginMcp;
 
         _appState = new JsonObject
         {
@@ -151,6 +161,10 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     public Func<string, string, Task<bool>>? SendPromptHandler { get; set; }
 
     public Func<string, Task<bool>>? CancelSessionHandler { get; set; }
+
+    public Func<AwPluginAgentLaunchRequest, CancellationToken, Task<string>>? LaunchAgentHandler { get; set; }
+
+    public Func<AwPluginAgentLaunchRequest, CancellationToken, Task<string>>? LaunchAgentOnSurfaceHandler { get; set; }
 
     public Func<JsonObject>? LayoutCurrentProvider { get; set; }
 
@@ -675,6 +689,21 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             call.Plugin.Grants.Require("bots");
             return Task.FromResult(PluginReply.Of(ListBotsProvider?.Invoke() ?? new JsonArray()));
         });
+        router.Notify("mcp.tool.meta", call =>
+        {
+            if (!call.Plugin.Grants.Has("mcp.tools"))
+            {
+                return;
+            }
+
+            _pluginMcp?.SetToolMeta(
+                call.Plugin,
+                call.RequiredString("id"),
+                call.String("name"),
+                call.String("description"),
+                AwPluginLiveHelpers.CloneProperty(call, "inputSchema") as JsonObject);
+        });
+        router.Notify("mcp.tool.remove", call => _pluginMcp?.RemoveToolMeta(call.Plugin, call.RequiredString("id")));
         router.Request("mcp.servers.list", (call, _) =>
         {
             if (!call.Plugin.Grants.Has("mcp.servers") && !call.Plugin.Grants.Has("mcp.tools"))
@@ -730,7 +759,7 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         router.Notify("timeline.card.unregister", call => _timeline?.UnregisterCard(call.Plugin, call.RequiredString("id")));
         router.Notify("timeline.card.refresh", call => _timeline?.RefreshCards(call.Plugin, call.String("id")));
 
-        // Agent tool middlewares (before/after)
+        // Agent tool middlewares (before/after) & programmatic agent launches
         router.Notify("agents.toolMiddleware.register", call =>
             _toolMiddleware?.Register(
                 call.Plugin,
@@ -739,6 +768,16 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
                 call.String("afterKey")));
         router.Notify("agents.toolMiddleware.unregister", call =>
             _toolMiddleware?.Unregister(call.Plugin, call.RequiredString("id")));
+        router.Request("agents.launch", (call, ct) =>
+        {
+            call.Plugin.Grants.Require("agents.launch");
+            return SerializeAgentLaunchAsync(call, requireSurface: false, ct);
+        });
+        router.Request("agents.launchOnSurface", (call, ct) =>
+        {
+            call.Plugin.Grants.Require("agents.launch");
+            return SerializeAgentLaunchAsync(call, requireSurface: true, ct);
+        });
 
         // Panels & sidebar
         router.Notify("panels.badge", call =>
@@ -1010,6 +1049,17 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         {
             _layoutListeners[plugin] = 0;
         }
+        else if (IsSessionLifecycleEvent(subscription.Event))
+        {
+            if (!plugin.Grants.Has("agents.sessions.read"))
+            {
+                plugin.Write(PluginLogLevel.Warn, $"{subscription.Event}: requires \"agents.sessions.read\" permission.");
+                return;
+            }
+
+            _sessionEventListeners[(subscription.Event, plugin)] = 0;
+            WireSessionEvents();
+        }
 
         _context.Subscribed(plugin, subscription);
         _textEditors.Subscribed(plugin, subscription);
@@ -1025,6 +1075,10 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         {
             _layoutListeners.TryRemove(plugin, out _);
         }
+        else if (IsSessionLifecycleEvent(subscription.Event))
+        {
+            _sessionEventListeners.TryRemove((subscription.Event, plugin), out _);
+        }
 
         _context.Unsubscribed(plugin, subscription);
         _textEditors.Unsubscribed(plugin, subscription);
@@ -1034,6 +1088,12 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     {
         _telemetryListeners.TryRemove(plugin, out _);
         _layoutListeners.TryRemove(plugin, out _);
+        foreach (var key in _sessionEventListeners.Keys.Where(k => ReferenceEquals(k.Plugin, plugin)).ToList())
+        {
+            _sessionEventListeners.TryRemove(key, out _);
+        }
+
+        _pluginMcp?.RemoveAll(plugin);
         _surfaces.DetachPlugin(plugin.Id);
         _statusBar.RemoveAll(plugin);
         _panels.RemoveBadgesFor(plugin);
@@ -1114,14 +1174,123 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             _telemetryWired = false;
         }
 
+        if (Interlocked.Exchange(ref _sessionEventsWired, 0) == 1 && _agents is not null)
+        {
+            _agents.SessionStarted -= OnAgentSessionStarted;
+            _agents.SessionEnded -= OnAgentSessionEnded;
+            _agents.SessionStateChanged -= OnAgentSessionStateChanged;
+            _agents.TurnStarted -= OnAgentTurnStarted;
+            _agents.TurnFinished -= OnAgentTurnFinished;
+            _agents.ToolCalled -= OnAgentToolCalled;
+        }
+
         _telemetryListeners.Clear();
         _layoutListeners.Clear();
+        _sessionEventListeners.Clear();
+        _agentLaunchGate.Dispose();
         foreach (var key in _dialogWaiters.Keys.ToList())
         {
             if (_dialogWaiters.TryRemove(key, out var waiter))
             {
                 waiter.TrySetResult(null);
             }
+        }
+    }
+
+    private static bool IsSessionLifecycleEvent(string eventName) =>
+        eventName is "sessions.started"
+            or "sessions.ended"
+            or "sessions.stateChanged"
+            or "sessions.turnStarted"
+            or "sessions.turnFinished"
+            or "sessions.toolCalled";
+
+    private void WireSessionEvents()
+    {
+        if (_agents is null || Interlocked.CompareExchange(ref _sessionEventsWired, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _agents.SessionStarted += OnAgentSessionStarted;
+        _agents.SessionEnded += OnAgentSessionEnded;
+        _agents.SessionStateChanged += OnAgentSessionStateChanged;
+        _agents.TurnStarted += OnAgentTurnStarted;
+        _agents.TurnFinished += OnAgentTurnFinished;
+        _agents.ToolCalled += OnAgentToolCalled;
+    }
+
+    private void OnAgentSessionStarted(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.started", payload);
+
+    private void OnAgentSessionEnded(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.ended", payload);
+
+    private void OnAgentSessionStateChanged(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.stateChanged", payload);
+
+    private void OnAgentTurnStarted(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.turnStarted", payload);
+
+    private void OnAgentTurnFinished(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.turnFinished", payload);
+
+    private void OnAgentToolCalled(object? sender, JsonObject payload) => BroadcastSessionEvent("sessions.toolCalled", payload);
+
+    private void BroadcastSessionEvent(string eventName, JsonObject payload)
+    {
+        if (_sessionEventListeners.IsEmpty)
+        {
+            return;
+        }
+
+        foreach (var (evt, target) in _sessionEventListeners.Keys)
+        {
+            if (string.Equals(evt, eventName, StringComparison.Ordinal) && target.Grants.Has("agents.sessions.read"))
+            {
+                target.Emit(eventName, payload.DeepClone());
+            }
+        }
+    }
+
+    private async Task<PluginReply> SerializeAgentLaunchAsync(
+        PluginCall call,
+        bool requireSurface,
+        CancellationToken cancellationToken)
+    {
+        var agentId = call.RequiredString("agentId");
+        AgentSurface? surface = null;
+        if (requireSurface)
+        {
+            surface = call.String("surface") switch
+            {
+                "gui" => AgentSurface.Gui,
+                "terminal" => AgentSurface.Terminal,
+                null => throw PluginApiException.Invalid("\"surface\" is required and must be \"gui\" or \"terminal\"."),
+                _ => throw PluginApiException.Invalid("\"surface\" must be \"gui\" or \"terminal\"."),
+            };
+        }
+
+        var handler = (requireSurface ? LaunchAgentOnSurfaceHandler : LaunchAgentHandler)
+            ?? throw PluginApiException.Unsupported(requireSurface ? "agents.launchOnSurface" : "agents.launch");
+
+        var request = new AwPluginAgentLaunchRequest(
+            agentId,
+            surface,
+            call.String("model"),
+            call.String("effort"),
+            call.String("prompt"),
+            call.String("workingDirectory"));
+
+        await _agentLaunchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var itemId = await handler(request, cancellationToken).ConfigureAwait(false);
+            if (_platformServices is not null)
+            {
+                await _platformServices.Dispatcher.InvokeAsync(static () => { }, cancellationToken).ConfigureAwait(false);
+            }
+
+            return PluginReply.Of(itemId);
+        }
+        finally
+        {
+            _agentLaunchGate.Release();
         }
     }
 

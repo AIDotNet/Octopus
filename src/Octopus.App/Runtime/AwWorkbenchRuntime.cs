@@ -144,6 +144,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private static readonly ConcurrentDictionary<AwWorkbenchRuntime, byte> LiveRuntimes = new();
 
     private readonly Dictionary<string, AwProjectDockController> _projectDocks = new(StringComparer.Ordinal);
+    private readonly AwTabNavigationHistory _tabNavigationHistory = new();
     private readonly List<string> _warmProjectOrder = [];
     private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
@@ -7554,6 +7555,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 if (pane is not null)
                 {
+                    _tabNavigationHistory.Record(project.Id, pane.Id);
                     SidebarState.ActiveSessionId = pane.Id;
                     if (_agentSessions.TryGetValue(pane.Id, out var activeController))
                     {
@@ -7571,6 +7573,35 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _projectDocks[project.Id] = dock;
         return dock;
+    }
+
+    /// <summary>Activates the previously visited open tab in the workbench navigation history (#524).</summary>
+    public bool NavigateBackTab() => _tabNavigationHistory.TryNavigateBack(TryActivateHistoryEntry);
+
+    /// <summary>Activates the next open tab in the workbench navigation history (#524).</summary>
+    public bool NavigateForwardTab() => _tabNavigationHistory.TryNavigateForward(TryActivateHistoryEntry);
+
+    private bool TryActivateHistoryEntry(AwTabHistoryEntry entry)
+    {
+        if (!_projectDocks.TryGetValue(entry.ProjectId, out var dock) || !dock.Panes.ContainsKey(entry.PaneId))
+        {
+            return false;
+        }
+
+        if (!string.Equals(_projects.Current?.Id, entry.ProjectId, StringComparison.Ordinal))
+        {
+            _projects.SetCurrent(entry.ProjectId);
+        }
+
+        if (!dock.ActivateTab(entry.PaneId))
+        {
+            return false;
+        }
+
+        _projects.ActivateItem(entry.PaneId);
+        SidebarState.ActiveSessionId = entry.PaneId;
+        NotifyStateChanged();
+        return true;
     }
 
     private AwBotDockController GetOrCreateBotDock(string? botId)
@@ -18367,7 +18398,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             };
         }
 
-        api.ActiveSessionProvider ??= () =>
+        api.ActiveSessionProvider ??= () => ReadPluginSessionSnapshotOnUi(() =>
         {
             var pane = ActiveProjectDock?.ActivePane;
             if (pane is null)
@@ -18375,36 +18406,63 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 return null;
             }
 
-            var obj = new System.Text.Json.Nodes.JsonObject();
-            obj["id"] = pane.Id;
-            obj["title"] = pane.Title;
             if (_agentSessions.TryGetValue(pane.Id, out var ctrl))
             {
-                obj["kind"] = "agent";
-                obj["agentId"] = ctrl.State.AgentId;
-                obj["isBusy"] = ctrl.IsBusy;
+                return BuildPluginSessionJson(pane.Id, ctrl, isActive: true);
             }
 
-            return obj;
-        };
+            var fallback = new System.Text.Json.Nodes.JsonObject();
+            fallback["itemId"] = pane.Id;
+            fallback["id"] = pane.Id;
+            fallback["title"] = pane.Title;
+            return fallback;
+        });
 
         if (api.ListSessionsProvider is null)
         {
-            api.ListSessionsProvider = () =>
+            api.ListSessionsProvider = () => ReadPluginSessionSnapshotOnUi(() =>
             {
+                var activeItemId = ActiveProjectDock?.ActivePane?.Id ?? _projects.Current?.ActiveItemId;
                 var arr = new System.Text.Json.Nodes.JsonArray();
                 foreach (var (id, ctrl) in _agentSessions)
                 {
-                    var obj = new System.Text.Json.Nodes.JsonObject();
-                    obj["id"] = id;
-                    obj["agentId"] = ctrl.State.AgentId;
-                    obj["title"] = _projects.FindItem(id)?.Title ?? ctrl.State.AgentName;
-                    obj["isBusy"] = ctrl.IsBusy;
-                    arr.Add((System.Text.Json.Nodes.JsonNode)obj);
+                    var isActive = string.Equals(id, activeItemId, StringComparison.Ordinal);
+                    System.Text.Json.Nodes.JsonNode node;
+                    try
+                    {
+                        node = BuildPluginSessionJson(id, ctrl, isActive);
+                    }
+                    catch (Exception ex)
+                    {
+                        var errObj = new System.Text.Json.Nodes.JsonObject();
+                        errObj["itemId"] = id;
+                        errObj["id"] = id;
+                        errObj["agentId"] = ctrl.State.AgentId;
+                        errObj["agentName"] = ctrl.State.AgentName;
+                        errObj["title"] = _projects.FindItem(id)?.Title ?? ctrl.State.AgentName;
+                        errObj["state"] = "error";
+                        errObj["isActive"] = isActive;
+                        errObj["isBusy"] = ctrl.IsBusy;
+                        errObj["isTurnActive"] = ctrl.Bridge.IsTurnActive;
+                        errObj["statusDetail"] = ex.Message;
+                        node = errObj;
+                    }
+
+                    arr.Add(node);
                 }
 
                 return arr;
-            };
+            });
+        }
+
+        if (api.LaunchAgentHandler is null)
+        {
+            api.LaunchAgentHandler = (request, ct) => LaunchPluginAgentAsync(request, requireExplicitSurface: false, ct);
+        }
+
+        if (api.LaunchAgentOnSurfaceHandler is null)
+        {
+            api.LaunchAgentOnSurfaceHandler = (request, ct) => LaunchPluginAgentAsync(request, requireExplicitSurface: true, ct);
         }
 
         if (api.AppendDraftHandler is null)
@@ -18540,6 +18598,238 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    private T ReadPluginSessionSnapshotOnUi<T>(Func<T> read)
+    {
+        if (_platformServices.Dispatcher.CheckAccess())
+        {
+            return read();
+        }
+
+        // Plugin handlers execute on the Jaunt worker thread while the UI thread never blocks on plugin calls.
+        T result = default!;
+        _platformServices.Dispatcher.InvokeAsync(() => result = read()).GetAwaiter().GetResult();
+        return result;
+    }
+
+    private System.Text.Json.Nodes.JsonObject BuildPluginSessionJson(
+        string itemId,
+        AwAcpSessionController ctrl,
+        bool isActive)
+    {
+        var state = ctrl.State;
+        var item = _projects.FindItem(itemId);
+        var project = _projects.FindProjectOf(itemId)
+            ?? (!string.IsNullOrWhiteSpace(ctrl.ProjectId)
+                ? _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, ctrl.ProjectId, StringComparison.Ordinal))
+                : null);
+        var tray = state.ActivityTray;
+        var pendingApprovals = ctrl.Bridge.PendingApprovals;
+        var hasPendingApproval = pendingApprovals.Count > 0 || state.BubbledApprovals.Count > 0;
+
+        string sessionState;
+        if (state.IsConnecting)
+        {
+            sessionState = "connecting";
+        }
+        else if (hasPendingApproval)
+        {
+            sessionState = "waiting";
+        }
+        else if (ctrl.IsBusy)
+        {
+            sessionState = "working";
+        }
+        else if (!string.IsNullOrWhiteSpace(state.ErrorBanner))
+        {
+            sessionState = "error";
+        }
+        else
+        {
+            sessionState = "ready";
+        }
+
+        System.Text.Json.Nodes.JsonObject? pendingApprovalJson = null;
+        if (pendingApprovals.Count > 0)
+        {
+            var first = pendingApprovals[0];
+            pendingApprovalJson = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = first.Id,
+                ["title"] = first.Title,
+                ["description"] = first.Description,
+                ["toolName"] = first.ToolName,
+            };
+        }
+
+        var workflowTotal = tray.WorkflowTotalCount;
+        var workflowDone = tray.WorkflowCompletedCount;
+        var subagentCount = tray.Subagents.Count;
+        var runningSubagents = subagentCount == 0 ? 0 : tray.Subagents.Count(static s => s.IsRunning);
+        var shellCount = tray.BackgroundShells.Count;
+        var runningShells = shellCount == 0 ? 0 : tray.BackgroundShells.Count(static s => s.IsRunning);
+
+        var workspace = project is not null && !string.IsNullOrWhiteSpace(item?.WorkspaceId)
+            ? _projects.FindWorkspace(project, item.WorkspaceId)
+            : null;
+        var obj = new System.Text.Json.Nodes.JsonObject
+        {
+            ["itemId"] = itemId,
+            ["id"] = itemId,
+            ["kind"] = "agent",
+            ["agentId"] = state.AgentId,
+            ["agentName"] = state.AgentName,
+            ["title"] = item?.Title ?? ctrl.DisplayTitle,
+            ["state"] = sessionState,
+            ["workingDirectory"] = state.WorkingDirectory,
+            ["isActive"] = isActive,
+            ["isBusy"] = ctrl.IsBusy,
+            ["isTurnActive"] = ctrl.Bridge.IsTurnActive,
+            ["supportsImageAttachments"] = state.Composer.SupportsImageAttachments,
+            ["supportsDraft"] = true,
+            ["lastActiveAt"] = ctrl.LastActivityAt.ToUnixTimeMilliseconds(),
+            ["projectId"] = project?.Id ?? ctrl.ProjectId,
+            ["projectName"] = project?.Name,
+            ["branch"] = workspace?.Branch,
+            ["modelId"] = ctrl.ActiveModelId,
+            ["phase"] = sessionState,
+            ["statusDetail"] = state.StatusText,
+            ["turnCount"] = state.SessionTurnCount,
+            ["toolCalls"] = state.SessionToolCallCount,
+            ["workflowDone"] = workflowDone,
+            ["workflowTotal"] = workflowTotal,
+            ["activeWorkflowTask"] = string.IsNullOrWhiteSpace(tray.ActiveWorkflowTaskTitle) ? null : tray.ActiveWorkflowTaskTitle,
+            ["subagentCount"] = subagentCount,
+            ["runningSubagentCount"] = runningSubagents,
+            ["backgroundShellCount"] = shellCount,
+            ["runningBackgroundShellCount"] = runningShells,
+            ["bubbledApprovalCount"] = state.BubbledApprovals.Count,
+            ["pendingApproval"] = pendingApprovalJson,
+            ["totalTokens"] = state.SessionTotalTokens,
+            ["estimatedCostUsd"] = state.SessionCostAmount,
+            ["contextUsed"] = state.ContextUsedTokens,
+            ["contextSize"] = state.ContextWindowTokens,
+        };
+        return obj;
+    }
+
+    private ProjectWorkspace? ResolvePluginLaunchWorkspace(Project project, string? workingDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory));
+            return project.Workspaces.FirstOrDefault(w =>
+                !w.IsOnOtherDevice()
+                && !string.IsNullOrWhiteSpace(w.Path)
+                && string.Equals(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(w.Path)),
+                    normalized,
+                    comparison));
+        }
+
+        if (project.ActiveItemId is { } activeId
+            && project.Items.FirstOrDefault(i => string.Equals(i.Id, activeId, StringComparison.Ordinal))?.WorkspaceId is { Length: > 0 } workspaceId)
+        {
+            return _projects.FindWorkspace(project, workspaceId);
+        }
+
+        return null;
+    }
+
+    private async Task<string> LaunchPluginAgentAsync(
+        AwPluginAgentLaunchRequest request,
+        bool requireExplicitSurface,
+        CancellationToken cancellationToken)
+    {
+        var project = _projects.Current
+            ?? throw new PluginApiException("NotFound", "No project is open.");
+        if (requireExplicitSurface && !ProjectLocation.IsOnThisComputer(project))
+        {
+            throw new PluginApiException("Unsupported", "Explicit agent surface launches are supported only in projects on this computer.");
+        }
+
+        var workingDirectory = PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, request.WorkingDirectory);
+        var workspace = ResolvePluginLaunchWorkspace(project, workingDirectory);
+        var options = new AgentLaunchOptions
+        {
+            Model = request.Model,
+            Effort = request.Effort,
+            Prompt = request.Prompt,
+            Surface = request.Surface,
+        };
+
+        if (!requireExplicitSurface && ProjectLocation.IsOnRemoteHost(project))
+        {
+            var remotePane = await OpenRemoteItemAsync(
+                project,
+                agentId: request.AgentId,
+                launch: options,
+                workspaceId: workspace?.Id,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (remotePane is null)
+            {
+                if (!string.IsNullOrWhiteSpace(LastRemoteItemError))
+                {
+                    throw new PluginApiException("Unavailable", LastRemoteItemError);
+                }
+
+                throw new PluginApiException("NotFound", "The agent could not be started on that computer.");
+            }
+
+            return remotePane.Id;
+        }
+
+        var definition = _agentCatalog.Find(request.AgentId)
+            ?? throw new PluginApiException("NotFound", $"The agent \"{request.AgentId}\" is not available.");
+        var sandboxes = EffectiveSandboxManager;
+        var sandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
+        var acpAvailable = !sandboxed || sandboxes!.SupportsAcpStdio(project, workspace);
+
+        AgentSurface targetSurface;
+        if (requireExplicitSurface)
+        {
+            var requestedSurface = request.Surface ?? AgentSurface.Gui;
+            var resolved = AgentSurfaceResolver.Resolve(definition, _settings.Current.Agents, requestedSurface, acpAvailable);
+            if (resolved != requestedSurface)
+            {
+                throw new PluginApiException(
+                    "Unsupported",
+                    $"The \"{requestedSurface.ToString().ToLowerInvariant()}\" surface is not supported for {request.AgentId} here.");
+            }
+
+            targetSurface = requestedSurface;
+        }
+        else
+        {
+            targetSurface = AgentSurfaceResolver.Resolve(definition, _settings.Current.Agents, explicitOverride: null, acpAvailable);
+        }
+
+        options.Surface = targetSurface;
+        string? openedId = null;
+        await _platformServices.Dispatcher.InvokeAsync(() =>
+        {
+            var pane = targetSurface == AgentSurface.Terminal
+                ? OpenAgentTerminalTab(
+                    definition.Id,
+                    launch: options,
+                    workingDirectory: workingDirectory,
+                    workspaceId: workspace?.Id)
+                : OpenAgentTab(
+                    definition.Id,
+                    workingDirectory: workingDirectory,
+                    workspaceId: workspace?.Id,
+                    launch: options);
+            openedId = pane?.Id;
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(openedId))
+        {
+            throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
+        }
+
+        return openedId;
+    }
+
     private async Task NotifyPluginProjectOpenedSafelyAsync(string? projectPath, CancellationToken cancellationToken)
     {
         if (_pluginHost is null || !_pluginHostStarted || _disposed)
@@ -18594,6 +18884,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (!payload.KeepsDraft)
         {
             RunOnUi(() => state.Composer.InputText = string.Empty);
+        }
+
+        if (payload.PluginContextMentions is { Count: > 0 } pluginContextMentions && _pluginHost is not null)
+        {
+            var enrichedText = payload.Text;
+            for (var i = 0; i < pluginContextMentions.Count; i++)
+            {
+                var mention = pluginContextMentions[i];
+                var resolved = await _pluginHost.Agents.ResolveContextAsync(
+                    mention.ProviderId,
+                    mention.ItemId,
+                    state.WorkingDirectory,
+                    state.AgentId,
+                    cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    enrichedText += resolved;
+                }
+            }
+
+            if (!string.Equals(enrichedText, payload.Text, StringComparison.Ordinal))
+            {
+                payload = payload with { Text = enrichedText };
+            }
         }
 
         await controller.WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);

@@ -1138,6 +1138,8 @@
     private bool _backendChangedDuringPicker;
     private bool _committedPickerSelection;
     private readonly List<CollabMentionReference> _pickedMentions = [];
+    private readonly List<AwPluginContextMentionReference> _pickedPluginContextMentions = [];
+    private CancellationTokenSource? _pluginContextQueryCts;
     private readonly List<string> _localPromptHistory = [];
     private int _localHistoryIndex = -1;
     private string _localHistoryDraft = string.Empty;
@@ -1389,6 +1391,7 @@
     protected override void OnUnmount()
     {
         CancelInFlightEnhancePrompt();
+        CancelPluginContextQuery();
         BlurComposerIfFocused();
         UnsubscribeState();
         UnsubscribePluginHost();
@@ -2233,10 +2236,14 @@
         if (atIdx >= 0)
         {
             var preserveCategory = State.MentionPicker.IsOpen && State.MentionPicker.Mode == AwMentionPickerMode.Mention;
-            State.MentionPicker.OpenMention(text[(atIdx + 1)..limit], preserveCategory: preserveCategory);
+            var mentionQuery = text[(atIdx + 1)..limit];
+            State.MentionPicker.OpenMention(mentionQuery, preserveCategory: preserveCategory);
+            TriggerPluginContextQuery(mentionQuery);
             return;
         }
 
+        CancelPluginContextQuery();
+        State.MentionPicker.SetPluginContextItems([]);
         if (State.MentionPicker.IsOpen)
         {
             State.MentionPicker.Close();
@@ -3167,6 +3174,7 @@
             ? AwComposerState.FormatQuotedPrompt(quotes, rawText)
             : rawText;
         var activeMentions = CollectActiveMentions(rawText);
+        var activePluginContextMentions = CollectActivePluginContextMentions(rawText);
         var skills = State.Skills;
         return new AwComposerSendPayload(
             Text: AwBuiltinSkills.Attach(composedText, skills),
@@ -3181,12 +3189,14 @@
             Mentions: activeMentions.Count > 0 ? activeMentions : null,
             Quotes: quotes,
             RawText: rawText,
-            Skills: skills.Count > 0 ? skills : null);
+            Skills: skills.Count > 0 ? skills : null,
+            PluginContextMentions: activePluginContextMentions.Count > 0 ? activePluginContextMentions : null);
     }
 
     private void ClearDraftAfterSubmit()
     {
         CancelInFlightEnhancePrompt();
+        CancelPluginContextQuery();
         State.ClearEnhancePromptState();
         State.InputText = string.Empty;
         State.DismissPromptSuggestion();
@@ -3195,6 +3205,8 @@
         State.SetSkills(null);
         State.ClearRestoredMentions();
         _pickedMentions.Clear();
+        _pickedPluginContextMentions.Clear();
+        State.MentionPicker.SetPluginContextItems([]);
         State.HasSessionMention = false;
         _isNavigatingHistory = false;
         _localHistoryIndex = -1;
@@ -3219,6 +3231,25 @@
 
     private void TrackPickedMention(AwMentionRow row)
     {
+        if (!string.IsNullOrWhiteSpace(row.PluginContextProviderId) && !string.IsNullOrWhiteSpace(row.PluginContextItemId))
+        {
+            var ctxRef = new AwPluginContextMentionReference(
+                row.PluginContextProviderId,
+                row.PluginContextItemId,
+                row.InsertText);
+            for (var i = 0; i < _pickedPluginContextMentions.Count; i++)
+            {
+                if (string.Equals(_pickedPluginContextMentions[i].ProviderId, ctxRef.ProviderId, StringComparison.Ordinal)
+                    && string.Equals(_pickedPluginContextMentions[i].ItemId, ctxRef.ItemId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            _pickedPluginContextMentions.Add(ctxRef);
+            return;
+        }
+
         CollabMentionReference? mention = row.Category switch
         {
             AwMentionCategory.Sessions => new CollabMentionReference(
@@ -3257,6 +3288,111 @@
         }
 
         _pickedMentions.Add(mention);
+    }
+
+    private List<AwPluginContextMentionReference> CollectActivePluginContextMentions(string text)
+    {
+        if (_pickedPluginContextMentions.Count == 0 || string.IsNullOrEmpty(text))
+        {
+            return [];
+        }
+
+        var result = new List<AwPluginContextMentionReference>(_pickedPluginContextMentions.Count);
+        for (var i = 0; i < _pickedPluginContextMentions.Count; i++)
+        {
+            var item = _pickedPluginContextMentions[i];
+            if (text.Contains(item.DisplayLabel, StringComparison.Ordinal))
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    private void CancelPluginContextQuery()
+    {
+        if (_pluginContextQueryCts is { } cts)
+        {
+            _pluginContextQueryCts = null;
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void TriggerPluginContextQuery(string query)
+    {
+        CancelPluginContextQuery();
+        var host = PluginHost;
+        if (host is null || !host.Agents.HasContextProviders)
+        {
+            State.MentionPicker.SetPluginContextItems([]);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _pluginContextQueryCts = cts;
+        var agentId = State.AgentId;
+        _ = QueryPluginContextProvidersAsync(host, query, agentId, cts);
+    }
+
+    private async Task QueryPluginContextProvidersAsync(
+        AwPluginRuntimeHost host,
+        string query,
+        string? agentId,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var suggestions = await host.Agents.QueryContextAsync(query, projectPath: null, agentId, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || !ReferenceEquals(_pluginContextQueryCts, cts))
+            {
+                return;
+            }
+
+            var rows = new List<AwMentionRow>(suggestions.Count);
+            for (var i = 0; i < suggestions.Count; i++)
+            {
+                var s = suggestions[i];
+                rows.Add(new AwMentionRow(
+                    Id: $"plugin-ctx:{s.ProviderId}:{s.ItemId}",
+                    Title: s.Label,
+                    InsertText: $"@{s.Trigger}:{s.ItemId}",
+                    Category: AwMentionCategory.Plugins,
+                    Subtitle: s.Detail ?? s.PluginName,
+                    BadgeText: s.Badge ?? $"@{s.Trigger}",
+                    PluginContextProviderId: s.ProviderId,
+                    PluginContextItemId: s.ItemId));
+            }
+
+            var dispatcher = Root?.Host?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.Post(() =>
+                {
+                    if (!cts.IsCancellationRequested && ReferenceEquals(_pluginContextQueryCts, cts))
+                    {
+                        State.MentionPicker.SetPluginContextItems(rows);
+                        Invalidate();
+                    }
+                });
+            }
+            else if (!cts.IsCancellationRequested && ReferenceEquals(_pluginContextQueryCts, cts))
+            {
+                State.MentionPicker.SetPluginContextItems(rows);
+                Invalidate();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private List<CollabMentionReference> CollectActiveMentions(string text)

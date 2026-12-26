@@ -237,6 +237,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private string? _turnErrorMessage;
     private bool _turnProducedVisibleOutput;
     private bool _showingRetryStatusText;
+    private DateTimeOffset? _turnStartedAtUtc;
     private AwTimelineMessageItem? _replayUserItem;
     private string? _replayUserMessageId;
     private AwTimelineMessageItem? _replayAssistantItem;
@@ -276,6 +277,15 @@ public sealed class AwAgentTurnBridge : IDisposable
     public Func<AcpToolCallUpdate, CancellationToken, Task<AwPluginToolVerdict>>? EvaluateToolMiddlewareBeforeAsync { get; set; }
 
     public Action<string, string?, bool, double?, string?>? OnToolMiddlewareAfter { get; set; }
+
+    /// <summary>Optional UI-thread callback invoked when a prompt turn starts (receives active model id).</summary>
+    public Action<string?>? OnTurnStarted { get; set; }
+
+    /// <summary>Optional UI-thread callback invoked when a prompt turn finishes (stopReason, cancelled, durationSeconds, totalTokens, error).</summary>
+    public Action<string?, bool, double, long, string?>? OnTurnFinished { get; set; }
+
+    /// <summary>Optional UI-thread callback invoked when a tool call is observed or changes status (toolName, toolKind, status).</summary>
+    public Action<string, string?, string?>? OnToolCalled { get; set; }
 
     internal Action? OnPlanCleared { get; set; }
 
@@ -584,13 +594,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 case "user":
                 {
+                    var entryTs = entry.Timestamp ?? document.SavedAt;
                     var userItem = new AwTimelineMessageItem
                     {
                         Id = NextId("msg-user"),
                         Kind = AwTimelineItemKind.User,
                         AuthorName = "You",
                         Text = entry.Text ?? string.Empty,
-                        TimestampText = formattedSavedAt,
+                        TimestampUtc = entryTs,
+                        TimestampText = FormatTimestamp(entryTs),
                     };
 
                     if (entry.Attachments is { Count: > 0 })
@@ -620,6 +632,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                         ? entry.AgentName
                         : (!string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : agentNameFallback);
 
+                    var entryTs = entry.Timestamp ?? document.SavedAt;
                     var assistantItem = new AwTimelineMessageItem
                     {
                         Id = NextId("msg-assistant"),
@@ -628,7 +641,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                         AuthorName = authorName,
                         ThinkingText = entry.Thought ?? string.Empty,
                         MarkdownText = entry.Text ?? string.Empty,
-                        TimestampText = formattedSavedAt,
+                        TimestampUtc = entryTs,
+                        TimestampText = FormatTimestamp(entryTs),
                         IsStreaming = false,
                     };
 
@@ -877,7 +891,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Kind = AwTimelineItemKind.Assistant,
                 AgentId = agentId,
                 AuthorName = agentName,
-                TimestampText = FormatTimestamp(timestamp),
+                TimestampUtc = timestamp,
+                TimestampText = FormatOptionalTimestamp(timestamp),
                 IsStreaming = false,
             };
             currentAssistant.EnableSegments(startPreparing: false);
@@ -901,7 +916,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                             Kind = AwTimelineItemKind.User,
                             AuthorName = "You",
                             Text = turn.Text,
-                            TimestampText = FormatTimestamp(turn.Timestamp),
+                            TimestampUtc = turn.Timestamp,
+                            TimestampText = FormatOptionalTimestamp(turn.Timestamp),
                         });
                     }
 
@@ -1293,13 +1309,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             CloseLingeringAssistantOnUi();
             _subagents.PruneFinished();
 
-            var timestamp = FormatTimestamp();
+            var nowUtc = _timeProvider.GetUtcNow();
+            var timestamp = FormatTimestamp(nowUtc);
             var userMsg = new AwTimelineMessageItem
             {
                 Id = NextId("msg-user"),
                 Kind = AwTimelineItemKind.User,
                 AuthorName = "You",
                 Text = visibleUserText,
+                TimestampUtc = nowUtc,
                 TimestampText = timestamp,
                 BeforeTurnCursorId = _latestSessionCursorId,
             };
@@ -1333,11 +1351,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Kind = AwTimelineItemKind.Assistant,
                 AgentId = _state.AgentId,
                 AuthorName = _state.AgentName,
+                TimestampUtc = nowUtc,
                 TimestampText = timestamp,
                 MarkdownStream = stream,
                 IsStreaming = true,
                 TimeProvider = _timeProvider,
-                TurnStartedAtUtc = _timeProvider.GetUtcNow(),
+                TurnStartedAtUtc = nowUtc,
             };
             assistantMsg.EnableSegments(startPreparing: true);
 
@@ -1355,6 +1374,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             _showingRetryStatusText = false;
+            _turnStartedAtUtc = _timeProvider.GetUtcNow();
             _uiActiveTurnEpoch = epoch;
             _state.SessionTurnCount++;
             _state.ErrorBanner = null;
@@ -1365,6 +1385,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
             Telemetry?.StartTurn();
             OnActivityChanged?.Invoke(ItemActivity.Working);
+            OnTurnStarted?.Invoke(_state.Composer.SelectedModelId);
         });
 
         return epoch;
@@ -1426,6 +1447,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             var stopReason = result?.StopReason;
             var recordedError = _turnErrorMessage;
             var producedVisibleOutput = _turnProducedVisibleOutput;
+            var turnDurationSeconds = ConsumeTurnDurationSecondsOnUi();
+            var turnTotalTokens = result?.Usage?.TotalTokens ?? _state.SessionTotalTokens;
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
 
@@ -1443,6 +1466,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 _state.StatusText = FormatErrorStatusText(summary);
                 OnActivityChanged?.Invoke(ItemActivity.Error);
+                OnTurnFinished?.Invoke("error", false, turnDurationSeconds, turnTotalTokens, rawError);
                 return;
             }
 
@@ -1471,6 +1495,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.ErrorBanner = emptyError;
                 _state.StatusText = FormatErrorStatusText(emptyError);
                 OnActivityChanged?.Invoke(ItemActivity.Error);
+                OnTurnFinished?.Invoke("error", false, turnDurationSeconds, turnTotalTokens, emptyError);
                 return;
             }
 
@@ -1493,10 +1518,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                 {
                     OnActivityChanged?.Invoke(ItemActivity.Idle);
                 }
+
+                OnTurnFinished?.Invoke("cancelled", true, turnDurationSeconds, turnTotalTokens, null);
             }
             else
             {
                 OnActivityChanged?.Invoke(ItemActivity.Idle);
+                OnTurnFinished?.Invoke(string.IsNullOrWhiteSpace(stopReason) ? "end_turn" : stopReason, false, turnDurationSeconds, turnTotalTokens, null);
             }
         });
     }
@@ -1562,6 +1590,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
+            var cancelDuration = ConsumeTurnDurationSecondsOnUi();
             if (OnTurnCancelledActivity is not null)
             {
                 OnTurnCancelledActivity.Invoke();
@@ -1570,6 +1599,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 OnActivityChanged?.Invoke(ItemActivity.Idle);
             }
+
+            OnTurnFinished?.Invoke("cancelled", true, cancelDuration, _state.SessionTotalTokens, null);
         });
     }
 
@@ -1625,7 +1656,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = FormatErrorStatusText(summary);
+            var failDuration = ConsumeTurnDurationSecondsOnUi();
             OnActivityChanged?.Invoke(ItemActivity.Error);
+            OnTurnFinished?.Invoke("error", false, failDuration, _state.SessionTotalTokens, errorMessage);
         });
     }
 
@@ -3441,6 +3474,13 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 SealActiveMarkdownSegmentOnUi(assistant);
                 _toolStartTimestamps[stepId] = _timeProvider.GetTimestamp();
+                if (OnToolCalled is { } onToolCalledNew)
+                {
+                    var notifiedToolName = !string.IsNullOrWhiteSpace(update.Name)
+                        ? update.Name
+                        : (!string.IsNullOrWhiteSpace(update.Title) ? update.Title : step.Title);
+                    onToolCalledNew(notifiedToolName, update.Kind ?? step.Kind, update.Status ?? effectiveStatus);
+                }
             }
 
             assistant.ToolCalls.Add(step);
@@ -3535,6 +3575,14 @@ public sealed class AwAgentTurnBridge : IDisposable
                     }
 
                     afterHook(toolName, update.Kind, !step.IsFailed, elapsedMs, string.IsNullOrWhiteSpace(outputSummary) ? null : outputSummary);
+                }
+
+                if (!isReplay && OnToolCalled is { } onToolCalled)
+                {
+                    var notifiedToolName = !string.IsNullOrWhiteSpace(update.Name)
+                        ? update.Name
+                        : (!string.IsNullOrWhiteSpace(update.Title) ? update.Title : step.Title);
+                    onToolCalled(notifiedToolName, update.Kind ?? step.Kind, update.Status);
                 }
             }
 
@@ -3661,11 +3709,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _v2AutonomousTurnActive = true;
                 _turnErrorMessage = null;
                 _turnProducedVisibleOutput = false;
+                _turnStartedAtUtc = _timeProvider.GetUtcNow();
                 _state.IsBusy = true;
                 _state.Composer.IsTurnActive = true;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
                 Telemetry?.StartTurn();
                 OnActivityChanged?.Invoke(ItemActivity.Working);
+                OnTurnStarted?.Invoke(_state.Composer.SelectedModelId);
             }
 
             return;
@@ -3697,6 +3747,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         _state.Composer.IsTurnActive = false;
 
         var recordedError = _turnErrorMessage;
+        var autonomousDuration = ConsumeTurnDurationSecondsOnUi();
         _turnErrorMessage = null;
         _turnProducedVisibleOutput = false;
         if (!string.IsNullOrWhiteSpace(recordedError)
@@ -3713,14 +3764,19 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.StatusText = FormatErrorStatusText(summary);
             OnActivityChanged?.Invoke(ItemActivity.Error);
+            if (wasAutonomousTurnActive || wasBusy)
+            {
+                OnTurnFinished?.Invoke("error", false, autonomousDuration, _state.SessionTotalTokens, rawError);
+            }
+
             return;
         }
 
         _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
         if (wasAutonomousTurnActive || wasBusy)
         {
-            if (string.Equals(stateEvt.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
-                && OnTurnCancelledActivity is not null)
+            var isCancelled = string.Equals(stateEvt.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase);
+            if (isCancelled && OnTurnCancelledActivity is not null)
             {
                 OnTurnCancelledActivity.Invoke();
             }
@@ -3728,7 +3784,25 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 OnActivityChanged?.Invoke(ItemActivity.Idle);
             }
+
+            OnTurnFinished?.Invoke(
+                isCancelled ? "cancelled" : (string.IsNullOrWhiteSpace(stateEvt.StopReason) ? "end_turn" : stateEvt.StopReason),
+                isCancelled,
+                autonomousDuration,
+                _state.SessionTotalTokens,
+                null);
         }
+    }
+
+    private double ConsumeTurnDurationSecondsOnUi()
+    {
+        if (_turnStartedAtUtc is not { } startedAt)
+        {
+            return 0;
+        }
+
+        _turnStartedAtUtc = null;
+        return Math.Max(0, (_timeProvider.GetUtcNow() - startedAt).TotalSeconds);
     }
 
     private void HandleAutonomousTurnTaskOnUi(AcpAsyncTaskEvent update)
@@ -6089,7 +6163,12 @@ public sealed class AwAgentTurnBridge : IDisposable
         $"{prefix}-{Interlocked.Increment(ref _sequenceCounter).ToString(CultureInfo.InvariantCulture)}";
 
     private string FormatTimestamp(DateTimeOffset? timestamp = null) =>
-        (timestamp?.ToLocalTime() ?? _timeProvider.GetLocalNow()).ToString("HH:mm", CultureInfo.InvariantCulture);
+        (timestamp is { } ts
+            ? TimeZoneInfo.ConvertTime(ts, _timeProvider.LocalTimeZone)
+            : _timeProvider.GetLocalNow()).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private string FormatOptionalTimestamp(DateTimeOffset? timestamp) =>
+        timestamp is { } ts ? FormatTimestamp(ts) : string.Empty;
 
     private static bool IsReplayContentEvent(AcpRuntimeEvent evt) =>
         evt is AcpUserMessageEvent
