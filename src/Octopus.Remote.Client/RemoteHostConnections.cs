@@ -1069,8 +1069,31 @@ public partial class RemoteHostConnections : IDisposable
                         throw new IOException("Local network access is unavailable.");
                     }
                     limit.CancelAfter(learned ? LanDialLimit : address.Scheme == RelayScheme ? relayLimit : ConnectLimit);
-                    var transport = await Dial(address, limit.Token).ConfigureAwait(false);
-                    var client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
+                    IMessageTransport transport;
+                    try
+                    {
+                        transport = await Dial(address, limit.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException oce) when (!all.Token.IsCancellationRequested)
+                    {
+                        throw new IOException(
+                            address.Scheme == RelayScheme
+                                ? "Timed out opening the relay tunnel."
+                                : "Timed out connecting to the host.",
+                            oce);
+                    }
+
+                    RemoteHostClient client;
+                    try
+                    {
+                        client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException oce) when (!all.Token.IsCancellationRequested)
+                    {
+                        await transport.DisposeAsync().ConfigureAwait(false);
+                        throw new IOException("The host did not finish the handshake in time.", oce);
+                    }
+
                     return (client, text, address);
                 }
                 catch (Exception e) when (e is HandshakeException or RemoteException or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)

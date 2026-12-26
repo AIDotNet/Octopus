@@ -861,6 +861,7 @@ public static class RelayDialer
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden when body?.Error == "machine_suspended" => throw new RelayException(RelayFailure.Unauthorized, "This cloud host is suspended."),
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => throw new RelayException(RelayFailure.Unauthorized, "The relay does not accept the access token."),
                     HttpStatusCode.NotFound => throw new RelayException(RelayFailure.HostOffline, "The host is not connected to the relay."),
+                    HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout => throw new RelayException(RelayFailure.Unreachable, $"The relay gateway is temporarily unavailable ({(int)response.StatusCode})."),
                     HttpStatusCode.ServiceUnavailable => throw new RelayException(RelayFailure.Busy, "Cloud capacity is currently full; try again shortly."),
                     HttpStatusCode.TooManyRequests when body?.Error == "quota" => throw new RelayException(RelayFailure.OverQuota, "The account has used up this month's traffic through the relay."),
                     HttpStatusCode.TooManyRequests when body?.Error == "too_many_wakes" => throw new RelayException(RelayFailure.Busy, "Too many cloud wake requests this hour; try again shortly."),
