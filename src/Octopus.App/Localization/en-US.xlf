@@ -3946,5 +3946,12 @@
     <unit id="TakeoverQuit"><segment><source>Quit anyway</source></segment></unit>
     <unit id="TakeoverRetry"><segment><source>Retry</source></segment></unit>
     <unit id="TakeoverTerminalOnly"><segment><source>This agent’s ACP mode does not use the managed provider. Start it in the terminal.</source></segment></unit>
+    <unit id="AgentSourcePnpm"><segment><source>pnpm</source></segment></unit>
+    <unit id="AgentSourceYarn"><segment><source>yarn</source></segment></unit>
+    <unit id="AgentSourceScoop"><segment><source>Scoop</source></segment></unit>
+    <unit id="AgentSourceWinget"><segment><source>winget</source></segment></unit>
+    <unit id="AgentManualUninstallTitle"><segment><source>Uninstall {0}</source></segment></unit>
+    <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source></segment></unit>
+    <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source></segment></unit>
   </file>
 </xliff>

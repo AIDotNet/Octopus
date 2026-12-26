@@ -8,6 +8,7 @@
 @using global::Octopus.App.Platform
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Settings
+@using global::Octopus.Platform
 @using global::Octopus.Storage
 
 <div class="octo-agents-defaults-shell" data-slot="settings-agents-page" data-lang="@LangVersion" data-rev="@Revision" data-tick="@TickRevision">
@@ -928,13 +929,10 @@
                                                                                 OnClick="@(_ => UseCopy(selected.Id, copy.Path))">
                                                                     <span data-slot="agent-copy-use">@AppLangResources.Get(AppLangResourceKind.AgentCopyUseThis)</span>
                                                                 </AwA.Arc.Button>
-                                                                @if (copySource.CanRemove)
-                                                                {
-                                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
-                                                                                    OnClick="@(_ => RemoveAgent(selected.Id, copy))">
-                                                                        <span data-slot="agent-copy-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentConfirmDeleteCopyAction)</span>
-                                                                    </AwA.Arc.Button>
-                                                                }
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                                                OnClick="@(_ => RemoveAgent(selected.Id, copy))">
+                                                                    <span data-slot="agent-copy-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentConfirmDeleteCopyAction)</span>
+                                                                </AwA.Arc.Button>
                                                             </div>
                                                         }
                                                     </div>
@@ -990,13 +988,21 @@
                                             <span>@AppLangResources.Get(AppLangResourceKind.AgentActionEditDefinition)</span>
                                         </AwA.Arc.Button>
                                         <div style="flex: 1;" />
-                                        @if (source.CanRemove)
+                                        @if (CanDeleteOrResetDefinition(selected.Id))
                                         {
+                                            var isOverride = IsBuiltInDefinition(selected.Id);
                                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
-                                                            OnClick="@(_ => RemoveAgent(selected.Id, specificCopy: null))">
-                                                <span data-slot="agent-cli-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentActionUninstall)</span>
+                                                            OnClick="@(_ => ConfirmDeleteOrResetDefinition(selected))">
+                                                <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                                <span data-slot="agent-definition-delete" style="color: var(--arc-danger);">
+                                                    @AppLangResources.Get(isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent)
+                                                </span>
                                             </AwA.Arc.Button>
                                         }
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                        OnClick="@(_ => RemoveAgent(selected.Id, specificCopy: null))">
+                                            <span data-slot="agent-cli-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentActionUninstall)</span>
+                                        </AwA.Arc.Button>
                                     </div>
                                 }
                                 else
@@ -1078,11 +1084,22 @@
                                         </div>
                                     </div>
 
-                                    <div class="octo-row-inline">
+                                    <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
                                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenAgentEditor(selected))">
                                             <Icon Document="@ArcIcons.Pencil" Size="12px" />
                                             <span>@AppLangResources.Get(AppLangResourceKind.AgentActionEditDefinition)</span>
                                         </AwA.Arc.Button>
+                                        @if (CanDeleteOrResetDefinition(selected.Id))
+                                        {
+                                            var isOverride = IsBuiltInDefinition(selected.Id);
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                            OnClick="@(_ => ConfirmDeleteOrResetDefinition(selected))">
+                                                <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                                <span data-slot="agent-definition-delete" style="color: var(--arc-danger);">
+                                                    @AppLangResources.Get(isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent)
+                                                </span>
+                                            </AwA.Arc.Button>
+                                        }
                                     </div>
                                 }
                             }
@@ -1886,7 +1903,67 @@
 
     private void RemoveAgent(string id, AgentInstallation? specificCopy)
     {
-        if (_updates is not null) _ = _updates.RemoveAsync(id, specificCopy);
+        if (_updates is not null)
+        {
+            _ = _updates.RemoveAsync(id, specificCopy);
+        }
+        else if (specificCopy?.Path is { Length: > 0 } copyPath)
+        {
+            AwSettingsServices.Resolve<IFileOpener>(null)?.Reveal(copyPath);
+        }
+        else if (EffectiveScanner?.Find(id) is { Path.Length: > 0 } active)
+        {
+            AwSettingsServices.Resolve<IFileOpener>(null)?.Reveal(active.Path);
+        }
+    }
+
+    private bool CanDeleteOrResetDefinition(string id) =>
+        EffectiveDefinitionStore?.HasUserFile(id) == true;
+
+    private bool IsBuiltInDefinition(string id) =>
+        EffectiveDefinitionStore?.IsBuiltIn(id) ?? AgentCatalog.FindBuiltInDefinition(id) is not null;
+
+    private void ConfirmDeleteOrResetDefinition(AgentCatalogRow entry) =>
+        _ = ConfirmDeleteOrResetDefinitionAsync(entry);
+
+    private async Task ConfirmDeleteOrResetDefinitionAsync(AgentCatalogRow entry)
+    {
+        if (EffectiveDefinitionStore is not { } store || !store.HasUserFile(entry.Id))
+        {
+            return;
+        }
+
+        var isOverride = IsBuiltInDefinition(entry.Id);
+        if (AwSettingsServices.Resolve<Octopus.App.Dialogs.AwDialogCoordinator>(null) is { } dialogs)
+        {
+            var title = AppLangResources.Format(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgentTitle : AppLangResourceKind.SettingsDeleteAgentTitle,
+                [entry.Name]);
+            var body = AppLangResources.Get(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgentDescription : AppLangResourceKind.SettingsDeleteAgentDescription);
+            var action = AppLangResources.Get(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent);
+            if (!await dialogs.ShowLongTextAsync(title, body, action).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            store.Delete(entry.Id);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted) OnAgentDefinitionDeleted(entry.Id);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted) ErrorBanner = ex.Message;
+            });
+        }
     }
 
     private void UseCopy(string id, string path)

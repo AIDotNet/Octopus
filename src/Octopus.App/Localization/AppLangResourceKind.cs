@@ -3998,4 +3998,11 @@ public enum AppLangResourceKind
     TakeoverQuit,
     TakeoverRetry,
     TakeoverTerminalOnly,
+    AgentSourcePnpm,
+    AgentSourceYarn,
+    AgentSourceScoop,
+    AgentSourceWinget,
+    AgentManualUninstallTitle,
+    AgentManualUninstallScriptBody,
+    AgentManualUninstallUnknownBody,
 }

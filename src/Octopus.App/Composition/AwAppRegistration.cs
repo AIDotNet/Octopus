@@ -173,7 +173,8 @@ internal static class AwAppRegistration
                     sidebar.Changed += handler;
                     return new SidebarSubscription(() => sidebar.Changed -= handler);
                 },
-                keySetup: sp.GetService<AgentKeySetupService>());
+                keySetup: sp.GetService<AgentKeySetupService>(),
+                opener: sp.GetService<IFileOpener>());
         });
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
         services.AddSingleton(static sp => new LayoutCustomizerState(sp.GetRequiredService<ISettingsStore>()));

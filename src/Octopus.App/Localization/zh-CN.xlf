@@ -3951,5 +3951,12 @@
     <unit id="TakeoverQuit"><segment><source>Quit anyway</source><target state="translated">仍然退出</target></segment></unit>
     <unit id="TakeoverRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="TakeoverTerminalOnly"><segment><source>This agent’s ACP mode does not use the managed provider. Start it in the terminal.</source><target state="translated">此智能体的 ACP 模式不使用接管配置，请在终端中启动。</target></segment></unit>
+    <unit id="AgentSourcePnpm"><segment><source>pnpm</source><target state="translated">pnpm</target></segment></unit>
+    <unit id="AgentSourceYarn"><segment><source>yarn</source><target state="translated">yarn</target></segment></unit>
+    <unit id="AgentSourceScoop"><segment><source>Scoop</source><target state="translated">Scoop</target></segment></unit>
+    <unit id="AgentSourceWinget"><segment><source>winget</source><target state="translated">winget</target></segment></unit>
+    <unit id="AgentManualUninstallTitle"><segment><source>Uninstall {0}</source><target state="translated">卸载 {0}</target></segment></unit>
+    <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">{0} 是通过官方脚本或独立二进制安装的，无法由包管理器自动卸载。你可以在文件管理器中打开安装位置手动删除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
+    <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">未能识别管理这份 {0} 的包管理器，无法自动卸载。你可以在文件管理器中打开所在位置手动移除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
   </file>
 </xliff>

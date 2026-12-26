@@ -43,8 +43,29 @@ public static partial class AgentUpgradePlanner
 
     private static AgentUpgradeSource? FindWindowsNpmSource(AgentDefinition definition, AgentInstallation installation)
     {
-        var path = installation.RealPath ?? installation.Path;
-        if (!path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || Path.GetDirectoryName(path) is not { } prefix)
+        var realPath = Normalize(installation.RealPath ?? installation.Path);
+        const string nodeModulesMarker = "/node_modules/";
+        var firstModules = realPath.IndexOf(nodeModulesMarker, StringComparison.OrdinalIgnoreCase);
+        if (firstModules > 0)
+        {
+            var prefixPart = realPath[..firstModules];
+            var relativePart = realPath[(firstModules + nodeModulesMarker.Length)..];
+            if (!relativePart.Contains(nodeModulesMarker, StringComparison.OrdinalIgnoreCase))
+            {
+                if (prefixPart.EndsWith("/lib", StringComparison.OrdinalIgnoreCase))
+                {
+                    prefixPart = prefixPart[..^4];
+                }
+                if (MatchSource(definition, AgentUpgradeManager.Npm, prefixPart, relativePart) is { } direct)
+                {
+                    return direct;
+                }
+            }
+        }
+
+        var path = installation.Path;
+        if ((!path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
+            || Path.GetDirectoryName(path) is not { } prefix)
         {
             return null;
         }
@@ -60,8 +81,10 @@ public static partial class AgentUpgradePlanner
             var body = Normalize(new string(buffer, 0, length));
             var matches = definition.Detect.InstallHints
                 .Select(hint => (Hint: hint, Package: SupportedPackage(definition.Id, AgentUpgradeManager.Npm, hint.Command)))
-                .Where(hint => hint.Package is not null && body.Contains(
-                    "%dp0%/node_modules/" + hint.Package + "/", StringComparison.OrdinalIgnoreCase))
+                .Where(hint => hint.Package is not null && (
+                    body.Contains("%dp0%/node_modules/" + hint.Package + "/", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("%~dp0/node_modules/" + hint.Package + "/", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("$basedir/node_modules/" + hint.Package + "/", StringComparison.OrdinalIgnoreCase)))
                 .ToArray();
             return matches.Length == 1 && matches[0].Package is { } package
                 ? new AgentUpgradeSource(AgentUpgradeManager.Npm, ToUpgradeHint(matches[0].Hint), package, Normalize(prefix))

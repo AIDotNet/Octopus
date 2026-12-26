@@ -31,6 +31,14 @@ public sealed class AgentSourcesTests
         "cargo uninstall demo", "cargo install demo --version 1.2.3 --force")]
     [InlineData("brew install acme/tap/demo", "/opt/homebrew/Cellar/demo/1.0.0/bin/demo", AgentSourceKind.Homebrew, "acme/tap/demo",
         "brew uninstall --formula acme/tap/demo", null)]
+    [InlineData("npm i -g @acme/demo", "/home/x/.local/share/pnpm/global/5/node_modules/@acme/demo/cli.js", AgentSourceKind.Pnpm, "@acme/demo",
+        "pnpm remove -g @acme/demo", "pnpm add -g @acme/demo@1.2.3")]
+    [InlineData("npm i -g demo", "/home/x/.config/yarn/global/node_modules/demo/cli.js", AgentSourceKind.Yarn, "demo",
+        "yarn global remove demo", "yarn global add demo@1.2.3")]
+    [InlineData("scoop install demo", "C:/Users/me/scoop/apps/demo/current/demo.exe", AgentSourceKind.Scoop, "demo",
+        "scoop uninstall demo", null)]
+    [InlineData("winget install Acme.Demo", "C:/Users/me/AppData/Local/Microsoft/WinGet/Packages/Acme.Demo/demo.exe", AgentSourceKind.Winget, "Acme.Demo",
+        "winget uninstall --id Acme.Demo", null)]
     [InlineData("curl -fsSL https://x/i.sh | bash", "/home/x/.demo/bin/demo", AgentSourceKind.Script, null, null, null)]
     public void A_source_is_recognised_and_builds_its_own_commands(
         string hint, string path, AgentSourceKind kind, string? package, string? remove, string? version)
@@ -42,6 +50,24 @@ public sealed class AgentSourcesTests
         Assert.Equal(version, AgentSources.VersionCommand(agent, source, "1.2.3"));
         Assert.Equal(remove is not null, source.CanRemove);
         Assert.Equal(version is not null, source.CanSwitchVersion);
+    }
+
+    [Fact]
+    public void Windows_direct_node_modules_installation_is_detected_as_removable_npm_source()
+    {
+        var agent = Agent("npm i -g @acme/demo");
+        var installation = new AgentInstallation
+        {
+            AgentId = "demo",
+            Path = @"C:\Users\me\AppData\Roaming\npm\demo.cmd",
+            RealPath = @"C:\Users\me\AppData\Roaming\npm\node_modules\@acme\demo\cli.js",
+            Version = "1.0.0",
+        };
+        var source = AgentSources.Detect(agent, installation, isWindows: true);
+        Assert.Equal(AgentSourceKind.Npm, source.Kind);
+        Assert.Equal("@acme/demo", source.Package);
+        Assert.True(source.CanRemove);
+        Assert.Equal("npm uninstall -g @acme/demo", AgentSources.RemoveCommand(source));
     }
 
     [Theory]

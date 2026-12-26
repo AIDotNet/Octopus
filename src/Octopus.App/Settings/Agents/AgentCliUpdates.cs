@@ -42,6 +42,7 @@ public sealed partial class AgentCliUpdates : IDisposable
     private readonly TimeProvider _clock;
     private readonly AcpAdapterInstaller? _adapter;
     private readonly AgentKeySetupService? _keySetup;
+    private readonly IFileOpener? _opener;
     private readonly IAgentJobQueue _jobs;
     private readonly bool _ownsQueue;
     private readonly IAppPaths? _paths;
@@ -78,7 +79,8 @@ public sealed partial class AgentCliUpdates : IDisposable
         IAppPaths? paths = null,
         Func<string, int>? activeSessions = null,
         Func<Action, IDisposable>? subscribeSessions = null,
-        AgentKeySetupService? keySetup = null)
+        AgentKeySetupService? keySetup = null,
+        IFileOpener? opener = null)
     {
         _catalog = catalog;
         _scanner = scanner;
@@ -89,6 +91,7 @@ public sealed partial class AgentCliUpdates : IDisposable
         _clock = clock;
         _adapter = adapter;
         _keySetup = keySetup;
+        _opener = opener;
         _paths = paths;
         _activeSessions = activeSessions;
 
@@ -555,7 +558,15 @@ public sealed partial class AgentCliUpdates : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         var ct = linked.Token;
         var plan = await _installer.PlanRemoveAsync(definition, target, ct).ConfigureAwait(false);
-        if (plan is null) return null;
+        if (plan is null)
+        {
+            var source = AgentSources.Detect(definition, target);
+            if (await ConfirmManualRemoveAsync(definition, target, source, ct).ConfigureAwait(false))
+            {
+                await _ui.InvokeAsync(() => _opener?.Reveal(target.Path), ct).ConfigureAwait(false);
+            }
+            return null;
+        }
 
         var isDuplicate = specificCopy is not null && active is not null && !string.Equals(specificCopy.Path, active.Path, StringComparison.Ordinal);
         if (!await ConfirmRemoveAsync(definition, target, active, plan, isDuplicate, ct).ConfigureAwait(false)) return null;
@@ -810,6 +821,22 @@ public sealed partial class AgentCliUpdates : IDisposable
         return _dialogs.ShowLongTextAsync(removeTitle, removeBody, AppLangResources.Get(AppLangResourceKind.AgentConfirmRemoveAction), ct);
     }
 
+    private Task<bool> ConfirmManualRemoveAsync(
+        AgentDefinition definition, AgentInstallation target, AgentSource source, CancellationToken ct)
+    {
+        if (_dialogs.IsOpen) return Task.FromResult(false);
+        var pathDisplay = !string.IsNullOrWhiteSpace(target.RealPath)
+            && !string.Equals(target.RealPath, target.Path, StringComparison.Ordinal)
+            ? $"{target.Path}\n→ {target.RealPath}"
+            : target.Path;
+        var title = AppLangResources.Format(AppLangResourceKind.AgentManualUninstallTitle, [definition.Name]);
+        var bodyKind = source.Kind == AgentSourceKind.Script
+            ? AppLangResourceKind.AgentManualUninstallScriptBody
+            : AppLangResourceKind.AgentManualUninstallUnknownBody;
+        var body = AppLangResources.Format(bodyKind, [definition.Name, pathDisplay]);
+        return _dialogs.ShowLongTextAsync(title, body, AppLangResources.Get(AppLangResourceKind.RevealInFileManager), ct);
+    }
+
     public string FormatJobMessage(AgentJobState job) => job.Status switch
     {
         AgentJobStatus.NeedsAdmin => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateNeedsAdmin),
@@ -856,18 +883,22 @@ public sealed partial class AgentCliUpdates : IDisposable
     {
         AgentSourceKind.Script => AppLangResources.Get(AppLangResourceKind.AgentSourceScript),
         AgentSourceKind.Npm => AppLangResources.Get(AppLangResourceKind.AgentSourceNpm),
+        AgentSourceKind.Pnpm => AppLangResources.Get(AppLangResourceKind.AgentSourcePnpm),
+        AgentSourceKind.Yarn => AppLangResources.Get(AppLangResourceKind.AgentSourceYarn),
         AgentSourceKind.Bun => AppLangResources.Get(AppLangResourceKind.AgentSourceBun),
         AgentSourceKind.Homebrew => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrew),
         AgentSourceKind.HomebrewCask => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrewCask),
         AgentSourceKind.Uv => AppLangResources.Get(AppLangResourceKind.AgentSourceUv),
         AgentSourceKind.Pipx => AppLangResources.Get(AppLangResourceKind.AgentSourcePipx),
         AgentSourceKind.Cargo => AppLangResources.Get(AppLangResourceKind.AgentSourceCargo),
+        AgentSourceKind.Scoop => AppLangResources.Get(AppLangResourceKind.AgentSourceScoop),
+        AgentSourceKind.Winget => AppLangResources.Get(AppLangResourceKind.AgentSourceWinget),
         _ => AppLangResources.Get(AppLangResourceKind.AgentSourceUnknown),
     };
 
     public static string FormatReleaseFeed(AgentDefinition definition, AgentSource source) => source.Kind switch
     {
-        AgentSourceKind.Npm or AgentSourceKind.Bun => "npm registry",
+        AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun => "npm registry",
         AgentSourceKind.Homebrew or AgentSourceKind.HomebrewCask => "brew outdated",
         AgentSourceKind.Uv or AgentSourceKind.Pipx => "PyPI",
         AgentSourceKind.Cargo => "crates.io",

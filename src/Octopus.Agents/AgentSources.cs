@@ -10,12 +10,16 @@ public enum AgentSourceKind
     /// <summary>The vendor's install script. It left no record of how to remove it or go back to another version.</summary>
     Script,
     Npm,
+    Pnpm,
+    Yarn,
     Bun,
     Homebrew,
     HomebrewCask,
     Uv,
     Pipx,
     Cargo,
+    Scoop,
+    Winget,
 }
 
 /// <summary>
@@ -31,7 +35,8 @@ public sealed record AgentSource(AgentSourceKind Kind, string? Package = null, s
 
     /// <summary>The package manager can install any published version. Homebrew only has the current one.</summary>
     public bool CanSwitchVersion => Package is not null
-        && Kind is AgentSourceKind.Npm or AgentSourceKind.Bun or AgentSourceKind.Uv or AgentSourceKind.Pipx or AgentSourceKind.Cargo;
+        && Kind is AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun
+            or AgentSourceKind.Uv or AgentSourceKind.Pipx or AgentSourceKind.Cargo;
 }
 
 /// <summary>Recognises the source of an installation from where its files are, and builds that source's commands.</summary>
@@ -40,6 +45,11 @@ public static partial class AgentSources
     private const string UvTools = "/uv/tools/";
     private const string PipxVenvs = "/pipx/venvs/";
     private const string BunModules = "/.bun/install/global/node_modules/";
+    private const string PnpmGlobal = "/pnpm/global/";
+    private const string YarnModules = "/yarn/global/node_modules/";
+    private const string ScoopApps = "/scoop/apps/";
+    private const string WinGetLinks = "/Microsoft/WinGet/Links/";
+    private const string WinGetPackages = "/Microsoft/WinGet/Packages/";
 
     public static AgentSource Detect(AgentDefinition definition, AgentInstallation installation) =>
         Detect(definition, installation, OperatingSystem.IsWindows());
@@ -48,7 +58,13 @@ public static partial class AgentSources
     {
         if (definition.Detect is null) return AgentSource.Unknown;
         var path = AgentUpgradePlanner.Normalize(installation.RealPath ?? installation.Path);
-        if (After(path, BunModules) is { } bun) return new(AgentSourceKind.Bun, Known(definition, NodePackage(bun), "npm", "bun"));
+        var linkPath = AgentUpgradePlanner.Normalize(installation.Path);
+        if (After(path, BunModules) is { } bun) return new(AgentSourceKind.Bun, Known(definition, NodePackage(bun), "npm", "bun", "pnpm", "yarn"));
+        if (After(path, PnpmGlobal) is { } pnpmAfter && After(pnpmAfter, "/node_modules/") is { } pnpmPkg)
+        {
+            return new(AgentSourceKind.Pnpm, Known(definition, NodePackage(pnpmPkg), "npm", "pnpm", "bun", "yarn"));
+        }
+        if (After(path, YarnModules) is { } yarn) return new(AgentSourceKind.Yarn, Known(definition, NodePackage(yarn), "npm", "yarn", "pnpm", "bun"));
         if (AgentUpgradePlanner.FindSource(definition, installation, isWindows) is { } managed)
         {
             return new(managed.Manager switch
@@ -59,7 +75,7 @@ public static partial class AgentSources
             }, managed.Package, managed.Prefix);
         }
         // Known managers whose package the definition does not list: the kind is still worth showing.
-        if (path.Contains("/node_modules/", StringComparison.Ordinal)) return new(AgentSourceKind.Npm);
+        if (path.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase)) return new(AgentSourceKind.Npm);
         if (path.Contains("/Caskroom/", StringComparison.Ordinal)) return new(AgentSourceKind.HomebrewCask);
         if (path.Contains("/Cellar/", StringComparison.Ordinal)) return new(AgentSourceKind.Homebrew);
         if (After(path, UvTools) is { } uv) return new(AgentSourceKind.Uv, Known(definition, FirstSegment(uv), "uv", "pip", "pipx"));
@@ -67,6 +83,18 @@ public static partial class AgentSources
         if (path.Contains("/.cargo/bin/", StringComparison.Ordinal))
         {
             return new(AgentSourceKind.Cargo, PackagesOf(definition, ["cargo"]).FirstOrDefault());
+        }
+        if (After(path, ScoopApps) is { } scoopApp)
+        {
+            var pkg = FirstSegment(scoopApp);
+            var known = Known(definition, pkg, "scoop")
+                ?? (pkg is not null && definition.Detect.Executables.Contains(pkg, StringComparer.OrdinalIgnoreCase) ? pkg : null);
+            return new(AgentSourceKind.Scoop, known);
+        }
+        if (path.Contains(WinGetPackages, StringComparison.OrdinalIgnoreCase)
+            || linkPath.Contains(WinGetLinks, StringComparison.OrdinalIgnoreCase))
+        {
+            return new(AgentSourceKind.Winget, PackagesOf(definition, ["winget"]).FirstOrDefault());
         }
         return definition.Detect.InstallHints.Any(IsScript) ? new(AgentSourceKind.Script) : AgentSource.Unknown;
     }
@@ -76,18 +104,22 @@ public static partial class AgentSources
         : AgentInstaller.FirstWord(hint.Command.Trim().StartsWith("sudo ", StringComparison.Ordinal) ? hint.Command.Trim()[5..] : hint.Command) switch
         {
             "npm" => AgentSourceKind.Npm,
+            "pnpm" => AgentSourceKind.Pnpm,
+            "yarn" => AgentSourceKind.Yarn,
             "bun" => AgentSourceKind.Bun,
             "brew" => hint.Command.Contains("--cask", StringComparison.Ordinal) ? AgentSourceKind.HomebrewCask : AgentSourceKind.Homebrew,
             "uv" => AgentSourceKind.Uv,
             "pipx" => AgentSourceKind.Pipx,
             "cargo" => AgentSourceKind.Cargo,
+            "scoop" => AgentSourceKind.Scoop,
+            "winget" => AgentSourceKind.Winget,
             _ => AgentSourceKind.Unknown,
         };
 
     /// <summary>Where the releases of this installation are published; null when nobody publishes a list.</summary>
     internal static AgentReleaseFeed? FeedOf(AgentDefinition definition, AgentSource source) => (source.Kind, source.Package) switch
     {
-        (AgentSourceKind.Npm or AgentSourceKind.Bun, { } package) => new AgentReleaseFeed { Kind = "npm", Package = package },
+        (AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun, { } package) => new AgentReleaseFeed { Kind = "npm", Package = package },
         (AgentSourceKind.Uv or AgentSourceKind.Pipx, { } package) => new AgentReleaseFeed { Kind = "pypi", Package = package },
         (AgentSourceKind.Cargo, { } package) => new AgentReleaseFeed { Kind = "crates", Package = package },
         (AgentSourceKind.Script, _) => definition.Detect.Latest,
@@ -96,22 +128,30 @@ public static partial class AgentSources
 
     internal static string? UpgradeCommand(AgentSource source) => (source.Kind, source.Package) switch
     {
+        (AgentSourceKind.Pnpm, { } package) => $"pnpm add -g {package}@latest",
+        (AgentSourceKind.Yarn, { } package) => $"yarn global upgrade {package}",
         (AgentSourceKind.Bun, { } package) => $"bun install -g {package}@latest",
         (AgentSourceKind.Uv, { } package) => $"uv tool upgrade {package}",
         (AgentSourceKind.Pipx, { } package) => $"pipx upgrade {package}",
         (AgentSourceKind.Cargo, { } package) => $"cargo install {package}",
+        (AgentSourceKind.Scoop, { } package) => $"scoop update {package}",
+        (AgentSourceKind.Winget, { } package) => $"winget upgrade --id {package}",
         _ => null,
     };
 
     internal static string? RemoveCommand(AgentSource source) => (source.Kind, source.Package) switch
     {
         (AgentSourceKind.Npm, { } package) => $"npm uninstall -g {package}",
+        (AgentSourceKind.Pnpm, { } package) => $"pnpm remove -g {package}",
+        (AgentSourceKind.Yarn, { } package) => $"yarn global remove {package}",
         (AgentSourceKind.Bun, { } package) => $"bun remove -g {package}",
         (AgentSourceKind.Homebrew, { } package) => $"brew uninstall --formula {package}",
         (AgentSourceKind.HomebrewCask, { } package) => $"brew uninstall --cask {package}",
         (AgentSourceKind.Uv, { } package) => $"uv tool uninstall {package}",
         (AgentSourceKind.Pipx, { } package) => $"pipx uninstall {package}",
         (AgentSourceKind.Cargo, { } package) => $"cargo uninstall {package}",
+        (AgentSourceKind.Scoop, { } package) => $"scoop uninstall {package}",
+        (AgentSourceKind.Winget, { } package) => $"winget uninstall --id {package}",
         _ => null,
     };
 
@@ -125,6 +165,8 @@ public static partial class AgentSources
         var command = source.Kind switch
         {
             AgentSourceKind.Npm => $"npm i -g {package}@{version}",
+            AgentSourceKind.Pnpm => $"pnpm add -g {package}@{version}",
+            AgentSourceKind.Yarn => $"yarn global add {package}@{version}",
             AgentSourceKind.Bun => $"bun install -g {package}@{version}",
             AgentSourceKind.Uv => $"uv tool install --force {package}=={version}",
             AgentSourceKind.Pipx => $"pipx install --force {package}=={version}",
@@ -196,8 +238,8 @@ public static partial class AgentSources
     [GeneratedRegex(@"\A[0-9A-Za-z][0-9A-Za-z.+_-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SafeVersion();
 
-    [GeneratedRegex(@"\A(?:sudo )?(?:npm (?:i|install|add) (?:-g|--global)|bun (?:install|add) (?:-g|--global)|uv tool install|pipx install" +
-        @"|(?:python3? -m )?pip3? install|cargo install) (?<package>(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*)" +
+    [GeneratedRegex(@"\A(?:sudo )?(?:npm (?:i|install|add) (?:-g|--global)|pnpm (?:i|install|add) (?:-g|--global)|yarn global add|bun (?:install|add) (?:-g|--global)|uv tool install|pipx install" +
+        @"|(?:python3? -m )?pip3? install|cargo install|scoop install|winget install(?: (?:--id|-e))*) (?<package>(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*)" +
         @"(?:\[[A-Za-z0-9,._-]+\])?(?:(?:@|==)[0-9A-Za-z.+_-]+)?(?=\s|\z)", RegexOptions.CultureInvariant)]
     private static partial Regex InstallPackage();
 
