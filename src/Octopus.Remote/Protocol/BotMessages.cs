@@ -53,6 +53,10 @@ public sealed class BotChatMessage
     public string Title { get; set; } = "";
     public string? AgentId { get; set; }
     public string? Subtitle { get; set; }
+    public string? ParentChatId { get; set; }
+    public string? DelegatedFromBotId { get; set; }
+    public string? DelegatedFromBotName { get; set; }
+    public string? DelegatedFromChatId { get; set; }
     /// <summary><c>idle</c>, <c>working</c>, <c>waiting</c>, or <c>error</c>.</summary>
     public string Activity { get; set; } = ItemActivities.Idle;
     /// <summary><c>gui</c> or <c>terminal</c>.</summary>

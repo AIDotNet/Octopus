@@ -87,6 +87,9 @@ public static class AwBotIcons
     public static SvgDocument StopSquare { get; } = SvgDocument.Parse(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>""");
 
+    public static SvgDocument CornerDownRight { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>""");
+
     public static SvgDocument? ResolveAvatarIcon(string? iconName)
     {
         var key = (iconName ?? string.Empty).Trim();

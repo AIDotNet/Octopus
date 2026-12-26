@@ -18,6 +18,8 @@
     var isActiveDeviceRemote = Bridge?.IsActiveDeviceRemote == true;
     var showHostFilter = hasRemoteBots || isActiveDeviceRemote;
     var remoteSyncBanner = ResolveRemoteSyncBanner();
+    var nesting = string.IsNullOrWhiteSpace(SearchQuery);
+    var delegationIndex = DelegationTreeIndex.Build(filteredBots, nesting);
 }
 
 <div class="octo-bots-sidebar" data-slot="bot-panel-view" data-bot-count="@bots.Count" data-lang="@LangVersion" data-rev="@Revision">
@@ -400,7 +402,7 @@
                             var botSelected = activeMode == "bot" && string.Equals(selectedBotId, capturedBot.Id, StringComparison.Ordinal);
                             var botExpanded = IsBotExpanded(capturedBot);
                             var statusKind = AwBotUiHelpers.GetBotStatusKind(capturedBot);
-                            var openChats = GetVisibleChats(capturedBot);
+                            var chatRows = botExpanded ? BuildChatRows(capturedBot, delegationIndex) : [];
                             var isRemote = AwBotUiHelpers.IsRemote(capturedBot);
 
                             <div @key="@capturedBot.Id" class="octo-bot-node" data-bot-id="@capturedBot.Id">
@@ -491,21 +493,40 @@
                                 @if (botExpanded)
                                 {
                                     <div class="octo-bot-children-rail">
-                                        @foreach (var chat in openChats)
+                                        @foreach (var row in chatRows)
                                         {
-                                            var capturedChat = chat;
-                                            var chatSelected = botSelected && string.Equals(selectedChatId, capturedChat.Id, StringComparison.Ordinal);
+                                            var capturedOwner = row.Owner;
+                                            var capturedChat = row.Chat;
+                                            var capturedDepth = row.Depth;
+                                            var runsInBot = row.RunsInBotName;
+                                            var isDelegated = capturedDepth > 0;
+                                            var chatSelected = activeMode == "bot"
+                                                && string.Equals(selectedBotId, capturedOwner.Id, StringComparison.Ordinal)
+                                                && string.Equals(selectedChatId, capturedChat.Id, StringComparison.Ordinal);
                                             var chatTitle = string.IsNullOrWhiteSpace(capturedChat.DisplayTitle)
                                                 ? "Home Chat"
                                                 : capturedChat.DisplayTitle;
                                             var chatSubtitle = !string.IsNullOrWhiteSpace(capturedChat.Subtitle)
                                                 ? capturedChat.Subtitle
                                                 : (capturedChat.Kind == BotChatKind.Home
-                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, capturedBot.Name)
+                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, capturedOwner.Name)
                                                     : null);
-                                            <ContextMenu @key="@capturedChat.Id" Items="@BuildChatContextMenu(capturedBot, capturedChat)">
-                                                <div class="@(chatSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
-                                                     data-chat-id="@capturedChat.Id">
+                                            var rowClass = (isDelegated, chatSelected) switch
+                                            {
+                                                (true, true) => "octo-bot-child-row delegated selected",
+                                                (true, false) => "octo-bot-child-row delegated",
+                                                (false, true) => "octo-bot-child-row selected",
+                                                (false, false) => "octo-bot-child-row",
+                                            };
+                                            var rowStyle = isDelegated ? $"margin-left: {capturedDepth * 14}px;" : string.Empty;
+                                            <ContextMenu @key="@($"{capturedOwner.Id}:{capturedChat.Id}")" Items="@BuildChatContextMenu(capturedOwner, capturedChat)">
+                                                <div class="@rowClass"
+                                                     style="@rowStyle"
+                                                     data-chat-id="@capturedChat.Id"
+                                                     data-owner-bot-id="@capturedOwner.Id"
+                                                     data-depth="@capturedDepth"
+                                                     data-delegated="@(isDelegated ? "true" : "false")"
+                                                     data-runs-in-bot="@(runsInBot ?? string.Empty)">
                                                     @if (string.Equals(RenamingKind, "chat", StringComparison.Ordinal) && string.Equals(RenamingId, capturedChat.Id, StringComparison.Ordinal))
                                                     {
                                                         <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;" data-slot="bot-inline-rename">
@@ -526,17 +547,38 @@
                                                     {
                                                         <div class="octo-row-inline"
                                                              style="flex: 1; min-width: 0; gap: 6px; align-items: center;"
-                                                             @onclick="@(() => HandleSelectChat(capturedBot.Id, capturedChat.Id))">
+                                                             data-slot="bot-chat-row-trigger"
+                                                             @onclick="@(() => HandleSelectChat(capturedOwner.Id, capturedChat.Id))">
+                                                            @if (isDelegated)
+                                                            {
+                                                                <div class="octo-bot-delegation-indicator" data-slot="bot-chat-delegation-icon">
+                                                                    <Icon Document="@AwBotIcons.CornerDownRight" Size="10.5px" />
+                                                                </div>
+                                                            }
                                                             <div class="octo-bot-child-icon">
-                                                                <Icon Document="@(capturedChat.Kind == BotChatKind.Home ? AwBotIcons.Home : ArcIcons.MessageSquare)" Size="11.5px" />
+                                                                <Icon Document="@ResolveChatIcon(capturedChat.Kind)" Size="11.5px" />
                                                             </div>
                                                             <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
                                                                 <text style="font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                                                     @chatTitle
                                                                 </text>
-                                                                @if (!string.IsNullOrWhiteSpace(chatSubtitle))
+                                                                @if (!string.IsNullOrWhiteSpace(runsInBot))
                                                                 {
-                                                                    <text style="font-size: 10.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                                    <div class="octo-bot-runs-in-row" data-slot="bot-chat-runs-in" data-runs-in-bot="@runsInBot">
+                                                                        <div class="octo-bot-runs-in-pill">
+                                                                            <div class="octo-bot-runs-in-dot"
+                                                                                 style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedOwner.Color)};")" />
+                                                                            <text class="octo-bot-runs-in-text">@AwBotUiHelpers.Format(AppLangResourceKind.BotChatRunsIn, runsInBot)</text>
+                                                                        </div>
+                                                                        @if (!string.IsNullOrWhiteSpace(chatSubtitle))
+                                                                        {
+                                                                            <text class="octo-bot-child-subtitle">@chatSubtitle</text>
+                                                                        }
+                                                                    </div>
+                                                                }
+                                                                else if (!string.IsNullOrWhiteSpace(chatSubtitle))
+                                                                {
+                                                                    <text class="octo-bot-child-subtitle">
                                                                         @chatSubtitle
                                                                     </text>
                                                                 }
@@ -559,7 +601,7 @@
 
                                                         <div class="octo-bot-row-hover-action"
                                                              data-action="close-bot-chat"
-                                                             @onclick="@(e => { e.StopPropagation(); HandleCloseChat(capturedBot.Id, capturedChat.Id); })">
+                                                             @onclick="@(e => { e.StopPropagation(); HandleCloseChat(capturedOwner.Id, capturedChat.Id); })">
                                                             <Icon Document="@ArcIcons.X" Size="11px" />
                                                         </div>
                                                     }
@@ -598,6 +640,159 @@
 @code {
     private sealed record CategorySection(string Category, IReadOnlyList<BotDefinition> Bots);
     private sealed record LocalGroupThread(string Id, string Title);
+    private sealed record ChatTreeRow(BotDefinition Owner, BotChat Chat, int Depth, string? RunsInBotName);
+
+    private sealed class DelegationTreeIndex
+    {
+        public static readonly DelegationTreeIndex Empty = new(null, null);
+
+        private readonly Dictionary<string, List<(BotDefinition Bot, BotChat Chat)>>? _childrenByParent;
+        private readonly HashSet<string>? _nestedChatIds;
+
+        private DelegationTreeIndex(
+            Dictionary<string, List<(BotDefinition Bot, BotChat Chat)>>? childrenByParent,
+            HashSet<string>? nestedChatIds)
+        {
+            _childrenByParent = childrenByParent;
+            _nestedChatIds = nestedChatIds;
+        }
+
+        public bool IsNested(string chatId) => _nestedChatIds is not null && _nestedChatIds.Contains(chatId);
+
+        public bool TryGetChildren(string chatId, out List<(BotDefinition Bot, BotChat Chat)> children)
+        {
+            if (_childrenByParent is not null && _childrenByParent.TryGetValue(chatId, out var list))
+            {
+                children = list;
+                return true;
+            }
+
+            children = [];
+            return false;
+        }
+
+        public static DelegationTreeIndex Build(IReadOnlyList<BotDefinition> bots, bool nesting)
+        {
+            if (!nesting || bots.Count == 0)
+            {
+                return Empty;
+            }
+
+            var hasAnyParent = false;
+            var visibleChatCount = 0;
+            for (var i = 0; i < bots.Count; i++)
+            {
+                var chats = bots[i].Chats;
+                for (var j = 0; j < chats.Count; j++)
+                {
+                    var chat = chats[j];
+                    if (!IsVisibleChat(chat))
+                    {
+                        continue;
+                    }
+
+                    visibleChatCount++;
+                    if (!string.IsNullOrWhiteSpace(chat.ParentChatId))
+                    {
+                        hasAnyParent = true;
+                    }
+                }
+            }
+
+            if (!hasAnyParent || visibleChatCount == 0)
+            {
+                return Empty;
+            }
+
+            var chatOwners = new Dictionary<string, (BotDefinition Bot, BotChat Chat)>(visibleChatCount, StringComparer.Ordinal);
+            for (var i = 0; i < bots.Count; i++)
+            {
+                var owner = bots[i];
+                var chats = owner.Chats;
+                for (var j = 0; j < chats.Count; j++)
+                {
+                    var chat = chats[j];
+                    if (IsVisibleChat(chat))
+                    {
+                        chatOwners[chat.Id] = (owner, chat);
+                    }
+                }
+            }
+
+            var acceptedParent = new Dictionary<string, string>(StringComparer.Ordinal);
+            var childrenByParent = new Dictionary<string, List<(BotDefinition Bot, BotChat Chat)>>(StringComparer.Ordinal);
+            var nestedChatIds = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var (owner, chat) in chatOwners.Values)
+            {
+                if (string.IsNullOrWhiteSpace(chat.ParentChatId))
+                {
+                    continue;
+                }
+
+                var parentId = chat.ParentChatId.Trim();
+                if (!chatOwners.ContainsKey(parentId))
+                {
+                    continue;
+                }
+
+                // Break self-loops and multi-hop cycles so no chat disappears or loops infinitely.
+                var createsCycle = false;
+                var cursor = parentId;
+                var hops = 0;
+                while (hops <= chatOwners.Count)
+                {
+                    if (string.Equals(cursor, chat.Id, StringComparison.Ordinal))
+                    {
+                        createsCycle = true;
+                        break;
+                    }
+
+                    if (!acceptedParent.TryGetValue(cursor, out var nextParent))
+                    {
+                        break;
+                    }
+
+                    cursor = nextParent;
+                    hops++;
+                }
+
+                if (createsCycle)
+                {
+                    continue;
+                }
+
+                acceptedParent[chat.Id] = parentId;
+                nestedChatIds.Add(chat.Id);
+                if (!childrenByParent.TryGetValue(parentId, out var siblings))
+                {
+                    siblings = [];
+                    childrenByParent[parentId] = siblings;
+                }
+
+                siblings.Add((owner, chat));
+            }
+
+            if (nestedChatIds.Count == 0)
+            {
+                return Empty;
+            }
+
+            foreach (var siblings in childrenByParent.Values)
+            {
+                if (siblings.Count > 1)
+                {
+                    siblings.Sort(static (a, b) =>
+                    {
+                        var cmp = b.Chat.LastActivityAt.CompareTo(a.Chat.LastActivityAt);
+                        return cmp != 0 ? cmp : string.CompareOrdinal(a.Chat.Id, b.Chat.Id);
+                    });
+                }
+            }
+
+            return new DelegationTreeIndex(childrenByParent, nestedChatIds);
+        }
+    }
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public IReadOnlyList<BotDefinition> Bots { get; set; } = [];
@@ -669,8 +864,8 @@
     private readonly Dictionary<string, List<LocalGroupThread>> _localGroupThreads = new(StringComparer.Ordinal);
     private AwBotRuntimeBridge? _subscribedBridge;
 
-    private static IReadOnlyList<BotTemplateDefinition> StarterTemplates =>
-        BotCatalog.Templates.Where(static t => !string.Equals(t.Id, "blank", StringComparison.OrdinalIgnoreCase)).ToList();
+    private static readonly IReadOnlyList<BotTemplateDefinition> StarterTemplates =
+        [.. BotCatalog.Templates.Where(static t => !string.Equals(t.Id, "blank", StringComparison.OrdinalIgnoreCase))];
 
     private IReadOnlyList<BotDefinition> EffectiveBots => Bridge is not null ? Bridge.Bots : Bots;
     private IReadOnlyList<AwBotGroupEntry> EffectiveGroups => Bridge is not null ? Bridge.Groups : Groups;
@@ -726,23 +921,41 @@
         _ => ArcIcons.Sparkles,
     };
 
+    private static SvgDocument ResolveChatIcon(BotChatKind kind) => kind switch
+    {
+        BotChatKind.Home => AwBotIcons.Home,
+        BotChatKind.Automation => AwBotIcons.CalendarClock,
+        BotChatKind.Connector => AwBotIcons.Plug,
+        BotChatKind.Channel => AwBotIcons.Radio,
+        _ => ArcIcons.MessageSquare,
+    };
+
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
     private void OnBridgeChanged(object? sender, EventArgs e) => Revision++;
 
     private IReadOnlyList<BotDefinition> GetFilteredBots(IReadOnlyList<BotDefinition> bots)
     {
-        var query = bots.Where(b =>
-            (HostFilter == "all"
-                || (HostFilter == "local" && !AwBotUiHelpers.IsRemote(b))
-                || (HostFilter == "remote" && AwBotUiHelpers.IsRemote(b)))
-            && (string.IsNullOrWhiteSpace(SearchQuery)
-                || b.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
-                || b.Chats.Any(c => c.DisplayTitle.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))));
+        var hasHostFilter = !string.Equals(HostFilter, "all", StringComparison.Ordinal);
+        var hasSearch = !string.IsNullOrWhiteSpace(SearchQuery);
+        var activeRemoteBridge = Bridge is { IsActiveDeviceRemote: true } b ? b : null;
 
-        if (Bridge is { IsActiveDeviceRemote: true } bridge)
+        if (!hasHostFilter && !hasSearch && activeRemoteBridge is null)
         {
-            query = query.OrderByDescending(b => bridge.MatchesActiveRemoteHost(b));
+            return bots;
+        }
+
+        var query = bots.Where(bot =>
+            (!hasHostFilter
+                || (HostFilter == "local" && !AwBotUiHelpers.IsRemote(bot))
+                || (HostFilter == "remote" && AwBotUiHelpers.IsRemote(bot)))
+            && (!hasSearch
+                || bot.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                || bot.Chats.Any(c => c.DisplayTitle.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))));
+
+        if (activeRemoteBridge is not null)
+        {
+            query = query.OrderByDescending(bot => activeRemoteBridge.MatchesActiveRemoteHost(bot));
         }
 
         return [.. query];
@@ -807,32 +1020,132 @@
 
     private static IReadOnlyList<CategorySection> GroupBotsByCategory(IReadOnlyList<BotDefinition> bots)
     {
-        var ungrouped = bots.Where(b => string.IsNullOrWhiteSpace(b.Group)).ToList();
-        var grouped = bots
-            .Where(b => !string.IsNullOrWhiteSpace(b.Group))
-            .GroupBy(b => b.Group!.Trim(), StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new CategorySection(g.Key, g.ToList()))
-            .ToList();
+        if (bots.Count == 0)
+        {
+            return [];
+        }
 
-        var result = new List<CategorySection>();
-        if (ungrouped.Count > 0)
+        List<BotDefinition>? ungrouped = null;
+        Dictionary<string, List<BotDefinition>>? byCategory = null;
+        for (var i = 0; i < bots.Count; i++)
+        {
+            var bot = bots[i];
+            if (string.IsNullOrWhiteSpace(bot.Group))
+            {
+                ungrouped ??= [];
+                ungrouped.Add(bot);
+            }
+            else
+            {
+                var key = bot.Group.Trim();
+                byCategory ??= new Dictionary<string, List<BotDefinition>>(StringComparer.OrdinalIgnoreCase);
+                if (!byCategory.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    byCategory[key] = list;
+                }
+
+                list.Add(bot);
+            }
+        }
+
+        if (byCategory is null)
+        {
+            return [new CategorySection("", ungrouped ?? bots)];
+        }
+
+        var result = new List<CategorySection>(byCategory.Count + (ungrouped is not null ? 1 : 0));
+        if (ungrouped is not null)
         {
             result.Add(new CategorySection("", ungrouped));
         }
 
-        result.AddRange(grouped);
+        foreach (var entry in byCategory.OrderBy(static kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            result.Add(new CategorySection(entry.Key, entry.Value));
+        }
+
         return result;
     }
 
     private IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry group) =>
         Bridge?.ResolveGroupMembers(group) ?? [.. bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
 
-    private static IReadOnlyList<BotChat> GetVisibleChats(BotDefinition bot) =>
-        [.. bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember && c.IsOpen && c.Status != BotChatStatus.Closed)];
+    private static bool IsVisibleChat(BotChat chat) =>
+        chat.Kind != BotChatKind.GroupMember && chat.IsOpen && chat.Status != BotChatStatus.Closed;
+
+    private static List<ChatTreeRow> BuildChatRows(BotDefinition rootBot, DelegationTreeIndex index)
+    {
+        var chats = rootBot.Chats;
+        if (chats.Count == 0)
+        {
+            return [];
+        }
+
+        var rootChats = new List<BotChat>(chats.Count);
+        for (var i = 0; i < chats.Count; i++)
+        {
+            var chat = chats[i];
+            if (!IsVisibleChat(chat) || index.IsNested(chat.Id))
+            {
+                continue;
+            }
+
+            rootChats.Add(chat);
+        }
+
+        if (rootChats.Count == 0)
+        {
+            return [];
+        }
+
+        var orderedRoots = rootChats.Count > 1
+            ? rootChats
+                .OrderBy(static c => c.Kind switch
+                {
+                    BotChatKind.Home => 0,
+                    BotChatKind.Channel => 1,
+                    _ => 2,
+                })
+                .ThenByDescending(static c => c.LastActivityAt)
+                .ToList()
+            : rootChats;
+
+        var rows = new List<ChatTreeRow>(orderedRoots.Count);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+
+        void AddRow(BotDefinition owner, BotChat chat, int depth)
+        {
+            if (!visited.Add(chat.Id))
+            {
+                return;
+            }
+
+            var runsInBotName = depth > 0 && !string.Equals(owner.Id, rootBot.Id, StringComparison.Ordinal)
+                ? owner.Name
+                : null;
+            rows.Add(new ChatTreeRow(owner, chat, depth, runsInBotName));
+
+            if (index.TryGetChildren(chat.Id, out var children))
+            {
+                for (var i = 0; i < children.Count; i++)
+                {
+                    var (childOwner, childChat) = children[i];
+                    AddRow(childOwner, childChat, depth + 1);
+                }
+            }
+        }
+
+        for (var i = 0; i < orderedRoots.Count; i++)
+        {
+            AddRow(rootBot, orderedRoots[i], 0);
+        }
+
+        return rows;
+    }
 
     private bool IsBotExpanded(BotDefinition bot) =>
-        bot.IsExpanded && !_collapsedBotIds.Contains(bot.Id);
+        (!string.IsNullOrWhiteSpace(SearchQuery) || bot.IsExpanded) && !_collapsedBotIds.Contains(bot.Id);
 
     private bool IsGroupExpanded(string groupId) => !_collapsedGroupIds.Contains(groupId);
 
