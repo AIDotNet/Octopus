@@ -182,44 +182,61 @@ public sealed class RemoteDesktopSurface : Component
     }
 
     /// <summary>Triggers a left click at the current virtual cursor (for mobile touchbars).</summary>
-    public void TapLeftClick() => _ = ClickAtCursorAsync(ButtonLeft);
+    public void TapLeftClick() => FireAndForgetInput(ClickAtCursorAsync(ButtonLeft));
 
     /// <summary>Triggers a right click at the current virtual cursor (for mobile touchbars).</summary>
-    public void TapRightClick() => _ = ClickAtCursorAsync(ButtonRight);
+    public void TapRightClick() => FireAndForgetInput(ClickAtCursorAsync(ButtonRight));
 
     /// <summary>Sends vertical wheel notches (+ up, - down) at the current virtual cursor.</summary>
     public void Scroll(int notches)
     {
         if (Client is null || notches == 0) return;
-        _ = SendWheelAtAsync((int)_cursorX, (int)_cursorY, notches > 0 ? ButtonWheelUp : ButtonWheelDown, Math.Min(8, Math.Abs(notches)));
+        FireAndForgetInput(SendWheelAtAsync((int)_cursorX, (int)_cursorY, notches > 0 ? ButtonWheelUp : ButtonWheelDown, Math.Min(8, Math.Abs(notches))));
     }
 
     /// <summary>Sends a key chord such as Ctrl+C / Ctrl+V / Esc / Tab.</summary>
     public void SendChord(params uint[] keySyms)
     {
         if (Client is not { } rfb || keySyms.Length == 0) return;
-        _ = SendChordAsync(rfb, keySyms);
+        FireAndForgetInput(SendChordAsync(rfb, keySyms));
     }
 
     /// <summary>Sends committed Unicode text (ASCII or CJK) into the remote desktop.</summary>
     public void SendText(string text)
     {
         if (Client is not { } rfb || string.IsNullOrEmpty(text)) return;
-        _ = rfb.SendTextAsync(text);
+        FireAndForgetInput(rfb.SendTextAsync(text));
     }
 
     /// <summary>Syncs clipboard text to the remote desktop and optionally pastes with Ctrl+V.</summary>
     public void SendClipboard(string text, bool andPaste = false)
     {
         if (Client is not { } client) return;
-        _ = SendClipboardAsync(client, text, andPaste);
+        FireAndForgetInput(SendClipboardAsync(client, text, andPaste));
     }
 
     /// <summary>Syncs a PNG image to the remote desktop clipboard (ODP v2 rich clipboard) and optionally pastes.</summary>
     public void SendClipboardImage(byte[] pngBytes, bool andPaste = false)
     {
         if (Client is not { } client || pngBytes is not { Length: > 0 }) return;
-        _ = SendClipboardImageAsync(client, pngBytes, andPaste);
+        FireAndForgetInput(SendClipboardImageAsync(client, pngBytes, andPaste));
+    }
+
+    private static void FireAndForgetInput(Task task)
+    {
+        if (task.IsCompletedSuccessfully) return;
+        _ = ObserveInputAsync(task);
+
+        static async Task ObserveInputAsync(Task pending)
+        {
+            try
+            {
+                await pending.ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+            {
+            }
+        }
     }
 
     private static async Task SendClipboardAsync(IDesktopClient client, string text, bool andPaste)
@@ -487,9 +504,9 @@ public sealed class RemoteDesktopSurface : Component
                 var rfb = self._subscribedClient;
                 if (rfb is not null)
                 {
-                    _ = rfb.RequestDesktopSizeAsync(
+                    FireAndForgetInput(rfb.RequestDesktopSizeAsync(
                         Volatile.Read(ref self._pendingResizeWidth),
-                        Volatile.Read(ref self._pendingResizeHeight));
+                        Volatile.Read(ref self._pendingResizeHeight)));
                 }
             }, this, 350, Timeout.Infinite);
         }
@@ -536,7 +553,7 @@ public sealed class RemoteDesktopSurface : Component
         if (elapsed >= PointerMoveMinIntervalMs)
         {
             RememberPointerPosition(rx, ry);
-            _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+            FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
             return;
         }
 
@@ -592,7 +609,7 @@ public sealed class RemoteDesktopSurface : Component
         _buttonMask |= ToRfbButtonBit(e.Button);
         RememberPointerPosition(rx, ry);
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -643,7 +660,7 @@ public sealed class RemoteDesktopSurface : Component
             var elapsed = Environment.TickCount64 - _trackpadDownTicks;
             if (!_trackpadMoved && elapsed < 320)
             {
-                _ = ClickAtCursorAsync(ButtonLeft);
+                FireAndForgetInput(ClickAtCursorAsync(ButtonLeft));
             }
 
             e.PreventDefault();
@@ -656,7 +673,7 @@ public sealed class RemoteDesktopSurface : Component
         _cursorX = rx;
         _cursorY = ry;
         RememberPointerPosition(rx, ry);
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -669,7 +686,7 @@ public sealed class RemoteDesktopSurface : Component
         if (_buttonMask != 0 && Client is { } rfb)
         {
             _buttonMask = 0;
-            _ = rfb.SendPointerEventAsync((int)_cursorX, (int)_cursorY, 0);
+            FireAndForgetInput(rfb.SendPointerEventAsync((int)_cursorX, (int)_cursorY, 0));
         }
     }
 
@@ -684,14 +701,14 @@ public sealed class RemoteDesktopSurface : Component
         {
             var notches = Math.Clamp((int)MathF.Ceiling(MathF.Abs(e.DeltaY) / 40f), 1, 6);
             var btn = e.DeltaY < 0f ? ButtonWheelUp : ButtonWheelDown;
-            _ = SendWheelAtAsync(rx, ry, btn, notches);
+            FireAndForgetInput(SendWheelAtAsync(rx, ry, btn, notches));
         }
 
         if (e.DeltaX != 0f)
         {
             var notches = Math.Clamp((int)MathF.Ceiling(MathF.Abs(e.DeltaX) / 40f), 1, 6);
             var btn = e.DeltaX < 0f ? ButtonWheelLeft : ButtonWheelRight;
-            _ = SendWheelAtAsync(rx, ry, btn, notches);
+            FireAndForgetInput(SendWheelAtAsync(rx, ry, btn, notches));
         }
 
         e.PreventDefault();
@@ -752,7 +769,7 @@ public sealed class RemoteDesktopSurface : Component
         {
             var keySym = ResolveKeySym(e);
             if (keySym != 0) _textHandledKeySyms.Add(keySym);
-            _ = rfb.SendTextAsync(e.Text);
+            FireAndForgetInput(rfb.SendTextAsync(e.Text));
             e.PreventDefault();
             e.StopPropagation();
             return;
@@ -761,7 +778,7 @@ public sealed class RemoteDesktopSurface : Component
         var sym = ResolveKeySym(e);
         if (sym != 0)
         {
-            _ = rfb.SendKeyEventAsync(sym, down: true);
+            FireAndForgetInput(rfb.SendKeyEventAsync(sym, down: true));
             e.PreventDefault();
             e.StopPropagation();
         }
@@ -919,7 +936,7 @@ public sealed class RemoteDesktopSurface : Component
             return;
         }
 
-        _ = rfb.SendKeyEventAsync(sym, down: false);
+        FireAndForgetInput(rfb.SendKeyEventAsync(sym, down: false));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -929,7 +946,7 @@ public sealed class RemoteDesktopSurface : Component
         _ = e;
         _textHandledKeySyms.Clear();
         if (Client is not { } rfb) return;
-        _ = ReleaseModifiersAsync(rfb);
+        FireAndForgetInput(ReleaseModifiersAsync(rfb));
     }
 
     private static async Task ReleaseModifiersAsync(IDesktopClient rfb)

@@ -3301,6 +3301,9 @@
     <unit id="CloudDesktopFloatingHint"><segment><source>Open in floating window</source></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source></segment></unit>
     <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source></segment></unit>
+    <unit id="CloudDesktopReconnecting"><segment><source>Reconnecting remote desktop…</source></segment></unit>
+    <unit id="CloudDesktopConnectionLost"><segment><source>Remote desktop connection was interrupted. Click Connect Desktop to reconnect.</source></segment></unit>
+    <unit id="CloudDesktopStreamEnded"><segment><source>Remote desktop session ended on the cloud host. Click Connect Desktop to reconnect.</source></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically. Below one day, visible tabs and agents that started background commands or scheduled wakeups are kept for 7 days.</source></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source></segment></unit>

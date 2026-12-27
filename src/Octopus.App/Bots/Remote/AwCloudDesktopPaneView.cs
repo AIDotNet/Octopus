@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AwA.Arc;
 using AwAUI.Imaging;
 using AwAUI.UI;
@@ -20,20 +21,34 @@ namespace Octopus.App.Bots.Remote;
 /// </summary>
 public sealed class AwCloudDesktopPaneView : Component
 {
+    private const int MaxAutoReconnectAttempts = 3;
+    private static readonly TimeSpan StableConnectionResetDuration = TimeSpan.FromSeconds(15);
+    private static readonly int[] DefaultAutoReconnectDelaysMs = [300, 1200, 3000];
+
     private RemoteDesktopSession? _session;
+    private Action<string?>? _sessionDisconnectedHandler;
     private RemoteHostClient? _sessionHostClient;
     private RemoteHostClient? _lastFailedHostClient;
     private RemoteDesktopSurface? _surface;
     private readonly CancellationTokenSource _lifecycleCts = new();
+    private readonly Lock _reconnectGate = new();
+    private CancellationTokenSource? _reconnectCts;
     private string _boundHostId = string.Empty;
     private bool _isConnecting;
+    private bool _isReconnecting;
     private bool _isWaking;
+    private bool _userStopped;
+    private bool _avoidDedicatedLane;
+    private int _autoReconnectAttempts;
+    private long _connectedSinceTickMs;
     private string? _errorMessage;
     private int _remoteWidth;
     private int _remoteHeight;
     private bool _unmounted;
     private AwCloudAutoStartService? _subscribedCloudService;
     private RemoteClientRuntime? _subscribedClientRuntime;
+
+    internal int[]? AutoReconnectDelaysMs { get; set; }
 
     public CloudBotTarget Target { get; set; } = CloudBotTarget.NotCloud;
     public RemoteHostClient? Client { get; set; }
@@ -73,6 +88,7 @@ public sealed class AwCloudDesktopPaneView : Component
         _subscribedClientRuntime?.StateChanged -= OnClientRuntimeStateChanged;
         _subscribedClientRuntime = null;
 
+        CancelPendingReconnect();
         try { _lifecycleCts.Cancel(); } catch (ObjectDisposedException) { }
         _lifecycleCts.Dispose();
         _ = DisconnectAsync();
@@ -95,13 +111,23 @@ public sealed class AwCloudDesktopPaneView : Component
         OnHeaderPointerMove = o.OnHeaderPointerMove;
         OnHeaderPointerUp = o.OnHeaderPointerUp;
         OnHeaderDoubleClick = o.OnHeaderDoubleClick;
+        if (o.AutoReconnectDelaysMs is not null)
+        {
+            AutoReconnectDelaysMs = o.AutoReconnectDelaysMs;
+        }
         if (hostChanged)
         {
+            CancelPendingReconnect();
             _errorMessage = null;
             _lastFailedHostClient = null;
+            _userStopped = false;
+            _avoidDedicatedLane = false;
+            _isReconnecting = false;
+            _autoReconnectAttempts = 0;
             SyncTarget();
         }
-        else if ((_session is null || _sessionHostClient?.Completion.IsCompleted == true) && !_isConnecting && !_isWaking && Target.IsCloud)
+        else if ((_session is null || _sessionHostClient?.Completion.IsCompleted == true)
+            && !_isConnecting && !_isReconnecting && !_isWaking && !_userStopped && Target.IsCloud)
         {
             var resolved = ResolveEffectiveClient();
             if (resolved is not null && (_errorMessage is null || !ReferenceEquals(resolved, _lastFailedHostClient)))
@@ -213,7 +239,7 @@ public sealed class AwCloudDesktopPaneView : Component
                 Children = new NodeList { new Icon { Document = ArcIcons.Square, Size = "13px" } },
             });
         }
-        else if (!_isConnecting && !_isWaking)
+        else if (!_isConnecting && !_isReconnecting && !_isWaking)
         {
             right.Children.Add(new ArcButton
             {
@@ -297,8 +323,13 @@ public sealed class AwCloudDesktopPaneView : Component
             };
         }
 
-        if (_isWaking || _isConnecting)
+        if (_isWaking || _isConnecting || _isReconnecting)
         {
+            var loadingText = _isWaking
+                ? AppLangResourceKind.CloudDesktopWaking
+                : _isReconnecting
+                    ? AppLangResourceKind.CloudDesktopReconnecting
+                    : AppLangResourceKind.CloudDesktopConnecting;
             return new Div
             {
                 Class = "octo-bots-workspace-empty",
@@ -306,7 +337,7 @@ public sealed class AwCloudDesktopPaneView : Component
                 Children =
                 {
                     new ProgressRing { Indeterminate = true, Size = 24f },
-                    new Text(AppLangResources.Get(_isWaking ? AppLangResourceKind.CloudDesktopWaking : AppLangResourceKind.CloudDesktopConnecting))
+                    new Text(AppLangResources.Get(loadingText))
                     {
                         Style = "font-size: 13px; color: var(--arc-text-secondary); margin-top: 8px;",
                     },
@@ -383,6 +414,7 @@ public sealed class AwCloudDesktopPaneView : Component
     {
         if (isConnected) return AppLangResources.Get(AppLangResourceKind.CloudDesktopConnected);
         if (_isWaking) return AppLangResources.Get(AppLangResourceKind.CloudDesktopWaking);
+        if (_isReconnecting) return AppLangResources.Get(AppLangResourceKind.CloudDesktopReconnecting);
         if (_isConnecting) return AppLangResources.Get(AppLangResourceKind.CloudDesktopConnecting);
         return AppLangResources.Get(AppLangResourceKind.CloudDesktopDisconnect);
     }
@@ -427,6 +459,13 @@ public sealed class AwCloudDesktopPaneView : Component
 
     private void HandleConnectOrWakeClick()
     {
+        CancelPendingReconnect();
+        _userStopped = false;
+        _avoidDedicatedLane = false;
+        _isReconnecting = false;
+        _autoReconnectAttempts = 0;
+        _lastFailedHostClient = null;
+
         var client = ResolveEffectiveClient();
         if (client is not null)
         {
@@ -518,7 +557,7 @@ public sealed class AwCloudDesktopPaneView : Component
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _errorMessage = ex.Message;
+            _errorMessage = FormatDisconnectError(ex.Message, DesktopStreamCloseKind.None);
         }
         finally
         {
@@ -555,7 +594,7 @@ public sealed class AwCloudDesktopPaneView : Component
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _errorMessage = ex.Message;
+            _errorMessage = FormatDisconnectError(ex.Message, DesktopStreamCloseKind.None);
             _isWaking = false;
             _isConnecting = false;
             PostInvalidate();
@@ -568,9 +607,9 @@ public sealed class AwCloudDesktopPaneView : Component
 
     private void OnCloudServiceChanged(object? sender, EventArgs e)
     {
-        if (_unmounted || !Target.IsCloud) return;
+        if (_unmounted || _userStopped || !Target.IsCloud) return;
         var client = ResolveEffectiveClient();
-        if (client is not null && _session is null && !_isConnecting)
+        if (client is not null && _session is null && !_isConnecting && !_isReconnecting)
         {
             _isWaking = false;
             _ = ConnectAsync(client);
@@ -597,14 +636,15 @@ public sealed class AwCloudDesktopPaneView : Component
 
     private void OnClientRuntimeStateChanged(string hostId)
     {
-        if (_unmounted || !Target.IsCloud || string.IsNullOrWhiteSpace(Target.HostDeviceId)) return;
+        if (_unmounted || _userStopped || !Target.IsCloud || string.IsNullOrWhiteSpace(Target.HostDeviceId)) return;
         if (!string.Equals(hostId, Target.HostDeviceId, StringComparison.Ordinal)) return;
         var client = ResolveEffectiveClient();
         var needsReconnect = _session is null || _sessionHostClient?.Completion.IsCompleted == true;
-        if (client is not null && needsReconnect && !_isConnecting)
+        if (client is not null && needsReconnect && !_isConnecting && !_isReconnecting)
         {
             _isWaking = false;
             _lastFailedHostClient = null;
+            _autoReconnectAttempts = 0;
             _ = ConnectAsync(client);
         }
     }
@@ -612,13 +652,40 @@ public sealed class AwCloudDesktopPaneView : Component
     private async Task ConnectAsync(RemoteHostClient client, bool allowReconnectRetry = true)
     {
         if (_isConnecting || _unmounted) return;
+        CancelPendingReconnect();
+        var (connected, error, closeKind) = await ConnectInternalAsync(
+            client,
+            allowReconnectRetry,
+            isAutoReconnect: false,
+            _lifecycleCts.Token).ConfigureAwait(false);
+        if (!connected && !_unmounted && !string.IsNullOrWhiteSpace(error))
+        {
+            _errorMessage = FormatDisconnectError(error, closeKind);
+            PostInvalidate();
+        }
+    }
+
+    private async Task<(bool Connected, string? ErrorMessage, DesktopStreamCloseKind CloseKind)> ConnectInternalAsync(
+        RemoteHostClient client,
+        bool allowReconnectRetry,
+        bool isAutoReconnect,
+        CancellationToken cancellationToken)
+    {
+        if (_isConnecting || _unmounted) return (false, null, DesktopStreamCloseKind.None);
         _isConnecting = true;
-        _errorMessage = null;
+        if (!isAutoReconnect)
+        {
+            _errorMessage = null;
+        }
+
         PostInvalidate();
 
         await DisconnectAsync().ConfigureAwait(false);
 
         var activeClient = client;
+        var disconnectedImmediately = false;
+        string? immediateDisconnectReason = null;
+        var immediateCloseKind = DesktopStreamCloseKind.None;
         try
         {
             if (activeClient.Completion.IsCompleted && allowReconnectRetry)
@@ -626,6 +693,7 @@ public sealed class AwCloudDesktopPaneView : Component
                 activeClient = await ReconnectCloudClientAsync().ConfigureAwait(false) ?? activeClient;
             }
 
+            var preferDedicated = !_avoidDedicatedLane;
             RemoteDesktopSession session;
             try
             {
@@ -634,56 +702,98 @@ public sealed class AwCloudDesktopPaneView : Component
                     width: 1280,
                     height: 800,
                     launchChrome: true,
-                    cancellationToken: _lifecycleCts.Token).ConfigureAwait(false);
+                    cancellationToken: cancellationToken,
+                    preferDedicatedLane: preferDedicated).ConfigureAwait(false);
             }
-            catch (IOException) when (allowReconnectRetry && activeClient.Completion.IsCompleted && !_unmounted)
+            catch (IOException) when (allowReconnectRetry && !_unmounted)
             {
-                // The underlying cloud tunnel closed mid-attach (e.g. half-open socket or relay reconnect):
-                // establish a fresh host connection once before surfacing a disconnect error.
-                var refreshed = await ReconnectCloudClientAsync().ConfigureAwait(false);
-                if (refreshed is null || ReferenceEquals(refreshed, activeClient))
+                // Either the parent cloud tunnel closed mid-attach or the dedicated desktop lane dropped during
+                // ODP handshake. Reconnect the parent host if needed; otherwise fall back to the live parent tunnel.
+                var retryPreferDedicated = preferDedicated;
+                if (activeClient.Completion.IsCompleted)
                 {
-                    throw;
+                    var refreshed = await ReconnectCloudClientAsync().ConfigureAwait(false);
+                    if (refreshed is null || ReferenceEquals(refreshed, activeClient))
+                    {
+                        throw;
+                    }
+
+                    activeClient = refreshed;
+                }
+                else if (preferDedicated)
+                {
+                    _avoidDedicatedLane = true;
+                    retryPreferDedicated = false;
                 }
 
-                activeClient = refreshed;
                 session = await RemoteDesktopSession.AttachAsync(
                     activeClient,
                     width: 1280,
                     height: 800,
                     launchChrome: true,
-                    cancellationToken: _lifecycleCts.Token).ConfigureAwait(false);
+                    cancellationToken: cancellationToken,
+                    preferDedicatedLane: retryPreferDedicated).ConfigureAwait(false);
             }
 
-            if (_unmounted)
+            if (_unmounted || _userStopped)
             {
                 await session.DisposeAsync().ConfigureAwait(false);
-                return;
+                return (false, null, DesktopStreamCloseKind.Local);
             }
 
+            Action<string?> onDisconnected = reason => OnRemoteDisconnected(session, reason);
+            _sessionDisconnectedHandler = onDisconnected;
             session.Rfb.DesktopResized += OnRemoteResized;
-            session.Rfb.Disconnected += OnRemoteDisconnected;
+            session.Rfb.Disconnected += onDisconnected;
             _session = session;
             _sessionHostClient = activeClient;
             _lastFailedHostClient = null;
+            _connectedSinceTickMs = Environment.TickCount64;
+            if (!isAutoReconnect)
+            {
+                _autoReconnectAttempts = 0;
+            }
+
             _remoteWidth = session.Framebuffer.Width;
             _remoteHeight = session.Framebuffer.Height;
 
             // Handle the race where the read loop already exited before Disconnected was subscribed.
             if (session.Rfb.IsDisconnected)
             {
-                OnRemoteDisconnected(session.Rfb.DisconnectReason);
+                disconnectedImmediately = true;
+                immediateDisconnectReason = session.Rfb.DisconnectReason;
+                immediateCloseKind = session.CloseKind;
+                if (isAutoReconnect)
+                {
+                    await DisconnectAsync().ConfigureAwait(false);
+                    return (false, immediateDisconnectReason, immediateCloseKind);
+                }
             }
+
+            return (!disconnectedImmediately, null, DesktopStreamCloseKind.None);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _lastFailedHostClient = activeClient;
-            _errorMessage = ex.Message;
+            if (ex is IOException && !_avoidDedicatedLane && !activeClient.Completion.IsCompleted)
+            {
+                _avoidDedicatedLane = true;
+            }
+
+            if (!isAutoReconnect)
+            {
+                _lastFailedHostClient = activeClient;
+            }
+
+            return (false, ex.Message, DesktopStreamCloseKind.None);
         }
         finally
         {
             _isConnecting = false;
             PostInvalidate();
+            if (disconnectedImmediately && !isAutoReconnect && !_unmounted && _session is { } immediateSession)
+            {
+                OnRemoteDisconnected(immediateSession, immediateDisconnectReason);
+            }
         }
     }
 
@@ -724,12 +834,17 @@ public sealed class AwCloudDesktopPaneView : Component
     private async Task DisconnectAsync()
     {
         var prev = Interlocked.Exchange(ref _session, null);
+        var prevHandler = Interlocked.Exchange(ref _sessionDisconnectedHandler, null);
         _sessionHostClient = null;
         _surface = null;
         if (prev is not null)
         {
             prev.Rfb.DesktopResized -= OnRemoteResized;
-            prev.Rfb.Disconnected -= OnRemoteDisconnected;
+            if (prevHandler is not null)
+            {
+                prev.Rfb.Disconnected -= prevHandler;
+            }
+
             await prev.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -744,13 +859,18 @@ public sealed class AwCloudDesktopPaneView : Component
         }
         catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException)
         {
-            _errorMessage = ex.Message;
+            _errorMessage = FormatDisconnectError(ex.Message, DesktopStreamCloseKind.None);
             PostInvalidate();
         }
     }
 
     private async Task StopRemoteDesktopAsync()
     {
+        _userStopped = true;
+        _avoidDedicatedLane = false;
+        CancelPendingReconnect();
+        _isReconnecting = false;
+        _autoReconnectAttempts = 0;
         var client = ResolveEffectiveClient();
         await DisconnectAsync().ConfigureAwait(false);
         if (client is not null)
@@ -761,7 +881,7 @@ public sealed class AwCloudDesktopPaneView : Component
             }
             catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException)
             {
-                _errorMessage = ex.Message;
+                _errorMessage = FormatDisconnectError(ex.Message, DesktopStreamCloseKind.None);
             }
         }
 
@@ -878,15 +998,211 @@ public sealed class AwCloudDesktopPaneView : Component
         PostInvalidate();
     }
 
-    private void OnRemoteDisconnected(string? reason)
+    private void OnRemoteDisconnected(RemoteDesktopSession session, string? reason)
     {
-        _ = DisconnectAsync();
-        if (!string.IsNullOrWhiteSpace(reason))
+        // Ignore stale disconnect callbacks from a session that was already replaced or disposed.
+        if (!ReferenceEquals(_session, session))
         {
-            _errorMessage = reason;
+            return;
         }
 
-        PostInvalidate();
+        var closeKind = session.CloseKind;
+        var protocol = session.Protocol;
+        var isDedicated = session.IsDedicated;
+        var connectedMs = _connectedSinceTickMs > 0 ? Environment.TickCount64 - _connectedSinceTickMs : 0;
+
+        Trace.TraceWarning(
+            $"[cloud-desktop] Disconnected host={Target.HostDeviceId} protocol={protocol} dedicated={isDedicated} " +
+            $"closeKind={closeKind} connectedMs={connectedMs} reason={reason ?? "none"}");
+
+        if (connectedMs >= (long)StableConnectionResetDuration.TotalMilliseconds)
+        {
+            _autoReconnectAttempts = 0;
+        }
+
+        _ = HandleUnexpectedDisconnectAsync(reason, closeKind, isDedicated);
+    }
+
+    private async Task HandleUnexpectedDisconnectAsync(string? reason, DesktopStreamCloseKind closeKind, bool wasDedicated)
+    {
+        await DisconnectAsync().ConfigureAwait(false);
+        if (_unmounted || _userStopped || !Target.IsCloud)
+        {
+            PostInvalidate();
+            return;
+        }
+
+        // If a dedicated desktop lane dropped while the parent host tunnel is still healthy, fall back directly to
+        // the parent tunnel on reconnect instead of repeatedly hitting a flaky direct/dedicated route.
+        if (wasDedicated
+            && closeKind != DesktopStreamCloseKind.RemoteStreamEnded
+            && ResolveEffectiveClient() is { Completion.IsCompleted: false })
+        {
+            _avoidDedicatedLane = true;
+        }
+
+        var delays = AutoReconnectDelaysMs ?? DefaultAutoReconnectDelaysMs;
+        var maxAttempts = Math.Min(MaxAutoReconnectAttempts, delays.Length);
+        var lastError = reason;
+        var lastCloseKind = closeKind;
+
+        var reconnectCts = ResetReconnectCts();
+        if (reconnectCts is null) return;
+
+        try
+        {
+            while (!_unmounted && !_userStopped && Target.IsCloud && _autoReconnectAttempts < maxAttempts)
+            {
+                var attemptIndex = _autoReconnectAttempts;
+                _autoReconnectAttempts++;
+                _isReconnecting = true;
+                _errorMessage = null;
+                PostInvalidate();
+
+                var delayMs = delays[attemptIndex];
+                if (delayMs > 0)
+                {
+                    await Task.Delay(delayMs, reconnectCts.Token).ConfigureAwait(false);
+                }
+
+                if (_unmounted || _userStopped || !Target.IsCloud || _session is not null || reconnectCts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var liveClient = ResolveEffectiveClient() ?? await ReconnectCloudClientAsync().ConfigureAwait(false);
+                if (liveClient is null)
+                {
+                    continue;
+                }
+
+                var (connected, error, errorCloseKind) = await ConnectInternalAsync(
+                    liveClient,
+                    allowReconnectRetry: false,
+                    isAutoReconnect: true,
+                    reconnectCts.Token).ConfigureAwait(false);
+                if (connected)
+                {
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(error))
+                {
+                    lastError = error;
+                    if (errorCloseKind != DesktopStreamCloseKind.None)
+                    {
+                        lastCloseKind = errorCloseKind;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            _isReconnecting = false;
+            ClearReconnectCts(reconnectCts);
+        }
+
+        if (!_unmounted && !_userStopped && _session is null)
+        {
+            _lastFailedHostClient = ResolveEffectiveClient();
+            _errorMessage = FormatDisconnectError(lastError, lastCloseKind);
+            PostInvalidate();
+        }
+    }
+
+    private CancellationTokenSource? ResetReconnectCts()
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource next;
+        lock (_reconnectGate)
+        {
+            if (_unmounted) return null;
+            try
+            {
+                next = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token);
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
+
+            previous = _reconnectCts;
+            _reconnectCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            previous.Dispose();
+        }
+
+        return next;
+    }
+
+    private void ClearReconnectCts(CancellationTokenSource expected)
+    {
+        var dispose = false;
+        lock (_reconnectGate)
+        {
+            if (ReferenceEquals(_reconnectCts, expected))
+            {
+                _reconnectCts = null;
+                dispose = true;
+            }
+        }
+
+        if (dispose)
+        {
+            expected.Dispose();
+        }
+    }
+
+    private void CancelPendingReconnect()
+    {
+        CancellationTokenSource? previous;
+        lock (_reconnectGate)
+        {
+            previous = _reconnectCts;
+            _reconnectCts = null;
+        }
+
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            previous.Dispose();
+        }
+    }
+
+    internal static string FormatDisconnectError(string? reason, DesktopStreamCloseKind closeKind)
+    {
+        var isRawStreamClose = string.IsNullOrWhiteSpace(reason)
+            || string.Equals(reason, "ODP stream closed by peer.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "RFB stream closed by peer.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The other side closed the connection.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The host connection has ended.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The host connection ended while opening the desktop.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The connection was closed.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The connection ended.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The connection is closed.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The connection ended before the answer arrived.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The connection timed out while sending.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The channel is closed.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The transport is closed.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "Desktop relay closed.", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "The desktop tunnel closed during route selection.", StringComparison.OrdinalIgnoreCase);
+
+        if (!isRawStreamClose)
+        {
+            return reason!;
+        }
+
+        return closeKind == DesktopStreamCloseKind.RemoteStreamEnded
+            ? AppLangResources.Get(AppLangResourceKind.CloudDesktopStreamEnded)
+            : AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost);
     }
 
     private void OnLanguageChanged(object? sender, string _) => PostInvalidate();

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
@@ -181,6 +182,166 @@ public sealed class DesktopDirectTests
         Assert.Equal([4, 5, 6], await client.ReceiveAsync(ct));
         Assert.False(a.IsDirect);
         Assert.False(b.IsDirect);
+    }
+
+    [Fact]
+    public async Task ReplayRefreshesDeadlinePerChunk_SoSlowRelayStillCompletesFailover()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (nodeA, nodeB) = InMemoryTransport.CreatePair();
+        var (relayA, relayB) = InMemoryTransport.CreatePair();
+        var slowRelayA = new DelayedPayloadSendTransport(relayA, TimeSpan.FromMilliseconds(90));
+        await using var a = new DesktopFailoverTransport(nodeA, slowRelayA, replayStepTimeout: TimeSpan.FromMilliseconds(220));
+        await using var b = new DesktopFailoverTransport(nodeB, relayB);
+
+        // Queue 4 unacknowledged records on the dropped direct path: total replay time (~360ms) exceeds the
+        // per-step deadline (220ms), but each individual write completes well within it.
+        nodeA.Outgoing = _ => null;
+        for (byte i = 1; i <= 4; i++)
+        {
+            await a.SendAsync(new byte[] { i }, ct);
+        }
+
+        await nodeA.DisposeAsync();
+        for (byte i = 1; i <= 4; i++)
+        {
+            var received = await b.ReceiveAsync(4, ct).AsTask().WaitAsync(Limit, ct);
+            Assert.NotNull(received);
+            Assert.Equal([i], received);
+        }
+
+        Assert.False(a.IsDirect);
+        Assert.False(b.IsDirect);
+    }
+
+    [Fact]
+    public async Task RemoteConnectionSendWatchdog_DoesNotKillConnectionDuringProgressingFailoverReplay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = DeviceIdentity.Create();
+        using var device = DeviceIdentity.Create();
+        var (nodeA, nodeB) = InMemoryTransport.CreatePair();
+        var (relayA, relayB) = InMemoryTransport.CreatePair();
+        var slowRelayA = new DelayedPayloadSendTransport(relayA, TimeSpan.FromMilliseconds(90));
+        await using var transportA = new DesktopFailoverTransport(nodeA, slowRelayA, replayStepTimeout: TimeSpan.FromMilliseconds(500));
+        await using var transportB = new DesktopFailoverTransport(nodeB, relayB);
+
+        var description = new DeviceDescription("Test", DeviceKind.Desktop);
+        var acceptTask = SecureChannel.AcceptAsync(transportB, host, description, new Door { Paired = { device.PublicKey } }, ct);
+        var clientChannel = await SecureChannel.ConnectAsync(
+            transportA,
+            device,
+            description,
+            PeerExpectation.Paired(host.PublicKey),
+            cancellationToken: ct);
+        var hostChannel = await acceptTask;
+
+        await using var clientConn = new RemoteConnection(clientChannel)
+        {
+            HeartbeatInterval = TimeSpan.FromMilliseconds(50),
+            ReceiveIdleTimeout = TimeSpan.FromSeconds(10),
+            SendTimeout = TimeSpan.FromMilliseconds(220),
+        };
+        await using var hostConn = new RemoteConnection(hostChannel)
+        {
+            HeartbeatInterval = TimeSpan.FromMilliseconds(50),
+            ReceiveIdleTimeout = TimeSpan.FromSeconds(10),
+        };
+        var receivedFrames = 0;
+        var allReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hostConn.DataReceived = (_, _) =>
+        {
+            if (Interlocked.Increment(ref receivedFrames) >= 5)
+            {
+                allReceived.TrySetResult();
+            }
+        };
+        clientConn.Start();
+        hostConn.Start();
+
+        // Queue 4 unacknowledged frames on direct, drop direct, then immediately send a 5th frame that waits
+        // on replay (~360ms total > 220ms SendTimeout, while each replayed record takes only 90ms).
+        nodeA.Outgoing = _ => null;
+        for (byte i = 1; i <= 4; i++)
+        {
+            await clientConn.SendDataAsync(FrameType.StreamData, 1, new byte[] { i }, ct);
+        }
+
+        await nodeA.DisposeAsync();
+        await clientConn.SendDataAsync(FrameType.StreamData, 1, new byte[] { 5 }, ct);
+        await allReceived.Task.WaitAsync(Limit, ct);
+        Assert.False(clientConn.Completion.IsCompleted);
+        Assert.False(hostConn.Completion.IsCompleted);
+    }
+
+    [Fact]
+    public async Task RemoteConnection_ReceiveLoopCancelsClosedBeforeSlowTransportDispose()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = DeviceIdentity.Create();
+        using var device = DeviceIdentity.Create();
+        var (aRaw, bRaw) = InMemoryTransport.CreatePair();
+        var slowClose = new SlowClose(aRaw);
+
+        var description = new DeviceDescription("Test", DeviceKind.Desktop);
+        var acceptTask = SecureChannel.AcceptAsync(bRaw, host, description, new Door { Paired = { device.PublicKey } }, ct);
+        var clientChannel = await SecureChannel.ConnectAsync(
+            slowClose,
+            device,
+            description,
+            PeerExpectation.Paired(host.PublicKey),
+            cancellationToken: ct);
+        var hostChannel = await acceptTask;
+
+        await using var clientConn = new RemoteConnection(clientChannel)
+        {
+            HeartbeatInterval = Timeout.InfiniteTimeSpan,
+        };
+        await using var hostConn = new RemoteConnection(hostChannel)
+        {
+            HeartbeatInterval = Timeout.InfiniteTimeSpan,
+        };
+        clientConn.Start();
+        hostConn.Start();
+
+        try
+        {
+            // Close the peer so clientConn.ReceiveLoopAsync exits and enters SlowClose.DisposeAsync().
+            await hostConn.DisposeAsync();
+            await slowClose.Started.Task.WaitAsync(Limit, ct);
+
+            // While channel disposal is still running, clientConn must already be completed and reject sends
+            // with "The connection was closed." instead of racing against a disposed SecureChannel ("The channel is closed.").
+            Assert.True(clientConn.Completion.IsCompleted);
+            var ex = await Assert.ThrowsAsync<IOException>(async () =>
+                await clientConn.SendDataAsync(FrameType.StreamData, 1, new byte[] { 1 }, ct));
+            Assert.Equal("The connection was closed.", ex.Message);
+        }
+        finally
+        {
+            slowClose.Finish.TrySetResult();
+        }
+    }
+
+    private sealed class DelayedPayloadSendTransport(IMessageTransport inner, TimeSpan delay) : IMessageTransport
+    {
+        public async ValueTask SendAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
+        {
+            if (message.Length != sizeof(long))
+            {
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            }
+
+            await inner.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        }
+
+        public ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default) =>
+            inner.ReceiveAsync(maxLength, cancellationToken);
+
+        public ValueTask<RentedBuffer> ReceivePooledAsync(int maxLength, CancellationToken cancellationToken = default) =>
+            inner.ReceivePooledAsync(maxLength, cancellationToken);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
     private sealed class SlowClose(IMessageTransport inner) : IMessageTransport

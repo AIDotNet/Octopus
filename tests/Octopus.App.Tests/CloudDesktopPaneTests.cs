@@ -13,7 +13,12 @@ using Octopus.App.Sidebar;
 using Octopus.Core.Bots;
 using Octopus.Platform;
 using Octopus.Plugins.Security;
+using Octopus.Remote.Client;
 using Octopus.Remote.Desktop;
+using Octopus.Remote.Desktop.Odp;
+using Octopus.Remote.Protocol;
+using Octopus.Remote.Security;
+using Octopus.Remote.Transport;
 using Octopus.RemoteDesktop.AwAUI;
 using Xunit;
 
@@ -425,6 +430,338 @@ public sealed class CloudDesktopPaneTests
         {
             AwAppHost.Reset();
             AwAppHost.ConfigureOverrides = null;
+        }
+    }
+
+    [Fact]
+    public void CloudDesktopPane_FormatDisconnectError_LocalizesRawStreamCloseAndPreservesSpecificErrors()
+    {
+        var previousLang = AppLangResources.CurrentLanguage;
+        try
+        {
+            AppLangResources.SetLanguage("zh-CN");
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("ODP stream closed by peer.", DesktopStreamCloseKind.ConnectionLost));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopStreamEnded),
+                AwCloudDesktopPaneView.FormatDisconnectError("ODP stream closed by peer.", DesktopStreamCloseKind.RemoteStreamEnded));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("RFB stream closed by peer.", DesktopStreamCloseKind.None));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("The connection was closed.", DesktopStreamCloseKind.None));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("The channel is closed.", DesktopStreamCloseKind.ConnectionLost));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("Desktop relay closed.", DesktopStreamCloseKind.ConnectionLost));
+            Assert.Equal(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopConnectionLost),
+                AwCloudDesktopPaneView.FormatDisconnectError("The connection timed out while sending.", DesktopStreamCloseKind.ConnectionLost));
+            Assert.Equal(
+                "Xvnc failed to start on display :1.",
+                AwCloudDesktopPaneView.FormatDisconnectError("Xvnc failed to start on display :1.", DesktopStreamCloseKind.None));
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previousLang);
+        }
+    }
+
+    [Fact]
+    public async Task CloudDesktopPane_AutoReconnects_WhenOdpStreamClosesUnexpectedly_WhileHostRemainsOnline()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fakeHost = new FakeOdpRemoteHost(closeFirstSessionAfterHello: true, failAllAttachesAfterFirst: false);
+        await using var hostClient = await fakeHost.ConnectAsync(ct);
+
+        using var testApp = AwTestApp.Fresh();
+        var target = new CloudBotTarget(
+            IsCloud: true,
+            HostDeviceId: fakeHost.HostId,
+            MachineId: "cm_reconnect",
+            TeamId: null,
+            DesktopEnabled: true,
+            IsHibernated: false,
+            CloudState: "running");
+
+        using var handle = testApp.MountNode(
+            new AwCloudDesktopPaneView
+            {
+                Target = target,
+                Client = hostClient,
+                AutoReconnectDelaysMs = [20, 20],
+            },
+            new Size(900, 600));
+
+        WaitUntil(() =>
+        {
+            testApp.PumpFrames();
+            var pane = FindBySlot(handle.Root.RootElement, "cloud-desktop-pane");
+            return fakeHost.AttachCount >= 2 && pane?.GetAttribute("data-connected") == "true";
+        }, ct);
+
+        Assert.Equal(2, fakeHost.AttachCount);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "cloud-desktop-stage"));
+    }
+
+    [Fact]
+    public async Task CloudDesktopPane_FallsBackToParentTunnel_WhenDedicatedLaneDrops()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fakeHost = new FakeOdpRemoteHost(
+            closeFirstSessionAfterHello: false,
+            failAllAttachesAfterFirst: false,
+            enableDedicatedLane: true,
+            dropDedicatedLaneAfterHello: true);
+        await using var hostClient = await fakeHost.ConnectAsync(ct);
+
+        using var testApp = AwTestApp.Fresh();
+        var target = new CloudBotTarget(
+            IsCloud: true,
+            HostDeviceId: fakeHost.HostId,
+            MachineId: "cm_fallback",
+            TeamId: null,
+            DesktopEnabled: true,
+            IsHibernated: false,
+            CloudState: "running");
+
+        using var handle = testApp.MountNode(
+            new AwCloudDesktopPaneView
+            {
+                Target = target,
+                Client = hostClient,
+                AutoReconnectDelaysMs = [10, 10],
+            },
+            new Size(900, 600));
+
+        WaitUntil(() =>
+        {
+            testApp.PumpFrames();
+            var pane = FindBySlot(handle.Root.RootElement, "cloud-desktop-pane");
+            return fakeHost.ParentAttachCount >= 1 && pane?.GetAttribute("data-connected") == "true";
+        }, ct);
+
+        Assert.Equal(1, fakeHost.DedicatedLaneAttachCount);
+        Assert.Equal(1, fakeHost.ParentAttachCount);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "cloud-desktop-stage"));
+    }
+
+    [Fact]
+    public async Task CloudDesktopPane_ShowsLocalizedError_WhenAutoReconnectExhausts()
+    {
+        var previousLang = AppLangResources.CurrentLanguage;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            AppLangResources.SetLanguage("zh-CN");
+            using var fakeHost = new FakeOdpRemoteHost(closeFirstSessionAfterHello: true, failAllAttachesAfterFirst: true);
+            await using var hostClient = await fakeHost.ConnectAsync(ct);
+
+            using var testApp = AwTestApp.Fresh();
+            var target = new CloudBotTarget(
+                IsCloud: true,
+                HostDeviceId: fakeHost.HostId,
+                MachineId: "cm_exhaust",
+                TeamId: null,
+                DesktopEnabled: true,
+                IsHibernated: false,
+                CloudState: "running");
+
+            using var handle = testApp.MountNode(
+                new AwCloudDesktopPaneView
+                {
+                    Target = target,
+                    Client = hostClient,
+                    AutoReconnectDelaysMs = [10, 10],
+                },
+                new Size(900, 600));
+
+            WaitUntil(() =>
+            {
+                testApp.PumpFrames();
+                return fakeHost.AttachCount >= 3
+                    && FindBySlot(handle.Root.RootElement, "cloud-desktop-disconnected") is not null;
+            }, ct);
+
+            var disconnectedText = CollectText(FindBySlot(handle.Root.RootElement, "cloud-desktop-disconnected")!);
+            Assert.DoesNotContain("ODP stream closed by peer.", disconnectedText, StringComparison.Ordinal);
+            Assert.Contains(
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopStreamEnded),
+                disconnectedText,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previousLang);
+        }
+    }
+
+    private sealed class FakeOdpRemoteHost : IDisposable
+    {
+        private readonly DeviceIdentity _host = DeviceIdentity.Create();
+        private readonly DeviceIdentity _device = DeviceIdentity.Create();
+        private readonly bool _closeFirstSessionAfterHello;
+        private readonly bool _failAllAttachesAfterFirst;
+        private readonly bool _enableDedicatedLane;
+        private readonly bool _dropDedicatedLaneAfterHello;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly List<Task> _serverTasks = [];
+        private int _attachCount;
+        private int _parentAttachCount;
+        private int _dedicatedLaneAttachCount;
+
+        public FakeOdpRemoteHost(
+            bool closeFirstSessionAfterHello,
+            bool failAllAttachesAfterFirst,
+            bool enableDedicatedLane = false,
+            bool dropDedicatedLaneAfterHello = false)
+        {
+            _closeFirstSessionAfterHello = closeFirstSessionAfterHello;
+            _failAllAttachesAfterFirst = failAllAttachesAfterFirst;
+            _enableDedicatedLane = enableDedicatedLane;
+            _dropDedicatedLaneAfterHello = dropDedicatedLaneAfterHello;
+        }
+
+        public string HostId => _host.Id;
+        public int AttachCount => Volatile.Read(ref _attachCount);
+        public int ParentAttachCount => Volatile.Read(ref _parentAttachCount);
+        public int DedicatedLaneAttachCount => Volatile.Read(ref _dedicatedLaneAttachCount);
+
+        public async Task<RemoteHostClient> ConnectAsync(CancellationToken ct)
+        {
+            var (deviceTransport, hostTransport) = InMemoryTransport.CreatePair();
+            _serverTasks.Add(ServeAsync(hostTransport, isDedicatedLane: false, _stop.Token));
+            var client = await RemoteHostClient.ConnectAsync(
+                deviceTransport,
+                _device,
+                new DeviceDescription("Controller", DeviceKind.Desktop),
+                PeerExpectation.Paired(_host.PublicKey),
+                new HelloMessage(),
+                cancellationToken: ct);
+            if (_enableDedicatedLane)
+            {
+                client.DesktopDialer = async laneCt =>
+                {
+                    var (laneDevice, laneHost) = InMemoryTransport.CreatePair();
+                    lock (_serverTasks) _serverTasks.Add(ServeAsync(laneHost, isDedicatedLane: true, _stop.Token));
+                    var lane = await RemoteHostClient.ConnectAsync(
+                        laneDevice,
+                        _device,
+                        new DeviceDescription("Controller", DeviceKind.Desktop),
+                        PeerExpectation.Paired(_host.PublicKey),
+                        new HelloMessage(),
+                        cancellationToken: laneCt);
+                    return (lane, lane);
+                };
+            }
+
+            return client;
+        }
+
+        private async Task ServeAsync(IMessageTransport transport, bool isDedicatedLane, CancellationToken ct)
+        {
+            var channel = await SecureChannel.AcceptAsync(
+                transport,
+                _host,
+                new DeviceDescription("Cloud", DeviceKind.Cloud),
+                new AllowPairedDoor(_device.PublicKey),
+                ct);
+            await using var connection = new RemoteConnection(channel);
+            RemoteHello.Answer(connection, new HelloMessage { HostInfo = new HostInfoMessage { Name = "Cloud" } });
+            var json = RemoteJsonContext.Default;
+            connection.Handle(RemoteMethods.DesktopAttach, json.DesktopAttachMessage, json.DesktopAttachResultMessage, (request, handlerCt) =>
+            {
+                _ = handlerCt;
+                var n = Interlocked.Increment(ref _attachCount);
+                if (isDedicatedLane) Interlocked.Increment(ref _dedicatedLaneAttachCount);
+                else Interlocked.Increment(ref _parentAttachCount);
+                _ = Task.Run(async () =>
+                {
+                    if (n > 1 && _failAllAttachesAfterFirst)
+                    {
+                        await Task.Delay(10, ct);
+                        await connection.SendDataAsync(FrameType.StreamEnd, request.Channel, new byte[] { 0 }.AsMemory(), ct);
+                        return;
+                    }
+
+                    using var encoder = new OdpEncoder(64);
+                    using var hello = new MemoryStream();
+                    await encoder.WriteServerHelloAsync(
+                        hello,
+                        640,
+                        480,
+                        "Cloud",
+                        OdpCapabilities.TileCache | OdpCapabilities.ZlibTile | OdpCapabilities.FrameAck,
+                        ct);
+                    await connection.SendDataAsync(FrameType.StreamData, request.Channel, hello.ToArray().AsMemory(), ct);
+                    if (isDedicatedLane && _dropDedicatedLaneAfterHello)
+                    {
+                        await Task.Delay(25, ct);
+                        await connection.DisposeAsync();
+                        return;
+                    }
+
+                    if (n == 1 && _closeFirstSessionAfterHello)
+                    {
+                        await Task.Delay(30, ct);
+                        await connection.SendDataAsync(FrameType.StreamEnd, request.Channel, new byte[] { 0 }.AsMemory(), ct);
+                    }
+                }, CancellationToken.None);
+
+                return Task.FromResult(new DesktopAttachResultMessage
+                {
+                    SessionId = $"desk-{n}",
+                    Width = 640,
+                    Height = 480,
+                    ChromeRunning = true,
+                    Protocol = "odp2",
+                });
+            });
+            connection.Handle(RemoteMethods.DesktopDetach, json.DesktopDetachMessage, json.Nothing, (_, _) => Task.FromResult(new Nothing()));
+            connection.Start();
+            try { await connection.Completion.WaitAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            Task[] tasks;
+            lock (_serverTasks) tasks = [.. _serverTasks];
+            try { Task.WhenAll(tasks).Wait(TimeSpan.FromSeconds(3)); } catch { }
+            _stop.Dispose();
+            _device.Dispose();
+            _host.Dispose();
+        }
+
+        private sealed class AllowPairedDoor(DevicePublicKey allowed) : IAcceptPolicy
+        {
+            public AcceptDecision Decide(PeerOffer offer) =>
+                offer.Key.Equals(allowed) ? AcceptDecision.Accept : AcceptDecision.Reject(HandshakeStatus.UnknownDevice);
+        }
+    }
+
+    private static string CollectText(Element element)
+    {
+        var sb = new System.Text.StringBuilder();
+        Append(element);
+        return sb.ToString();
+
+        void Append(Element node)
+        {
+            if (node is TextElement text && !string.IsNullOrEmpty(text.Content))
+            {
+                sb.Append(text.Content);
+            }
+
+            foreach (var child in node.Children)
+            {
+                Append(child);
+            }
         }
     }
 

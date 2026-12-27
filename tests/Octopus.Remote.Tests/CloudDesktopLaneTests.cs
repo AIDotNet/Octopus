@@ -85,6 +85,65 @@ public sealed class CloudDesktopLaneTests
         Assert.False(bot.Completion.IsCompleted);
     }
 
+    [Fact]
+    public async Task DesktopStream_ReportsConnectionLost_WhenDedicatedLaneDrops()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var cloud = new Cloud();
+        var bot = await cloud.ConnectAsync(ct);
+        await using var desktop = await bot.AttachDesktopAsync(cancellationToken: ct).WaitAsync(Limit, ct);
+        var header = new byte[3];
+        await desktop.Input.ReadExactlyAsync(header, ct).AsTask().WaitAsync(Limit, ct);
+
+        await cloud.DropDesktopLaneAsync().WaitAsync(Limit, ct);
+
+        var buf = new byte[1];
+        Assert.Equal(0, await desktop.Input.ReadAsync(buf, ct).AsTask().WaitAsync(Limit, ct));
+        Assert.Equal(DesktopStreamCloseKind.ConnectionLost, desktop.CloseKind);
+        Assert.False(bot.Completion.IsCompleted);
+    }
+
+    [Fact]
+    public async Task DesktopStream_ReportsRemoteStreamEnded_WhenHostSendsStreamEnd()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var cloud = new Cloud();
+        var bot = await cloud.ConnectAsync(ct);
+        await using var desktop = await bot.AttachDesktopAsync(cancellationToken: ct).WaitAsync(Limit, ct);
+        var header = new byte[3];
+        await desktop.Input.ReadExactlyAsync(header, ct).AsTask().WaitAsync(Limit, ct);
+
+        await cloud.EndDesktopStreamAsync(ct).WaitAsync(Limit, ct);
+
+        var buf = new byte[1];
+        Assert.Equal(0, await desktop.Input.ReadAsync(buf, ct).AsTask().WaitAsync(Limit, ct));
+        Assert.Equal(DesktopStreamCloseKind.RemoteStreamEnded, desktop.CloseKind);
+    }
+
+    [Fact]
+    public async Task DesktopStream_ReportsLocal_WhenDisposedByClient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var cloud = new Cloud();
+        var bot = await cloud.ConnectAsync(ct);
+        var desktop = await bot.AttachDesktopAsync(cancellationToken: ct).WaitAsync(Limit, ct);
+        await desktop.DisposeAsync();
+        Assert.Equal(DesktopStreamCloseKind.Local, desktop.CloseKind);
+    }
+
+    [Fact]
+    public async Task PreferDedicatedLaneFalse_AttachesDirectlyOnParentConnectionWithoutDialingLane()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var cloud = new Cloud();
+        var bot = await cloud.ConnectAsync(ct);
+        await using var desktop = await bot.AttachDesktopAsync(preferDedicatedLane: false, cancellationToken: ct).WaitAsync(Limit, ct);
+        Assert.False(desktop.IsDedicated);
+        Assert.Equal("lane-1", desktop.SessionId);
+        Assert.Equal(1, cloud.Dials);
+        Assert.Equal(1, cloud.Attaches);
+    }
+
     private sealed class Cloud : IRelayGate, IAsyncDisposable
     {
         private readonly DeviceIdentity _host = DeviceIdentity.Create();
@@ -92,6 +151,8 @@ public sealed class CloudDesktopLaneTests
         private readonly ConcurrentBag<Task> _servers = [];
         private readonly CancellationTokenSource _stop = new();
         private readonly RemoteHostConnections _connections;
+        private RemoteConnection? _laneConnection;
+        private uint _lastDesktopChannel;
         private int _dials;
         private int _attaches;
 
@@ -115,6 +176,22 @@ public sealed class CloudDesktopLaneTests
         public Task<RemoteHostClient> ConnectAsync(CancellationToken ct) => _connections.ConnectCloudAsync(_host.Id, ct).WaitAsync(Limit, ct);
         public Task DisconnectAsync() => _connections.DisconnectAsync(_host.Id);
 
+        public async Task DropDesktopLaneAsync()
+        {
+            if (Volatile.Read(ref _laneConnection) is { } conn)
+            {
+                await conn.DisposeAsync();
+            }
+        }
+
+        public async Task EndDesktopStreamAsync(CancellationToken ct)
+        {
+            if (Volatile.Read(ref _laneConnection) is { } conn && _lastDesktopChannel != 0)
+            {
+                await conn.SendDataAsync(FrameType.StreamEnd, _lastDesktopChannel, new byte[] { 0 }.AsMemory(), ct);
+            }
+        }
+
         private Task<IMessageTransport> DialAsync(Uri address, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -132,6 +209,7 @@ public sealed class CloudDesktopLaneTests
             var channel = await SecureChannel.AcceptAsync(transport, _host, new DeviceDescription("Cloud", DeviceKind.Desktop),
                 new Door { Paired = { _device.PublicKey } }, ct);
             await using var connection = new RemoteConnection(channel);
+            if (number > 1) Volatile.Write(ref _laneConnection, connection);
             RemoteHello.Answer(connection, new HelloMessage { HostInfo = new HostInfoMessage { Name = "Cloud" } });
             var json = RemoteJsonContext.Default;
             connection.Handle(RemoteMethods.AgentCatalog, json.AgentCatalogRequestMessage, json.AgentListMessage,
@@ -140,6 +218,7 @@ public sealed class CloudDesktopLaneTests
             {
                 Interlocked.Increment(ref _attaches);
                 if (DenyAttach) throw new RemoteException(RemoteMethods.NotAllowed, "Not entitled");
+                _lastDesktopChannel = request.Channel;
                 await connection.SendDataAsync(FrameType.StreamData, request.Channel, new byte[] { (byte)number, 3, 4 }.AsMemory(), token);
                 return new DesktopAttachResultMessage { SessionId = $"lane-{number}", Protocol = "odp2" };
             });

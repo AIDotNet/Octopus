@@ -1689,9 +1689,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
         bool launchChrome = true,
         string? initialUrl = null,
         CancellationToken cancellationToken = default,
-        string? preferredProtocol = "odp2")
+        string? preferredProtocol = "odp2",
+        bool preferDedicatedLane = true)
     {
-        var lane = await OpenDesktopLaneAsync(cancellationToken).ConfigureAwait(false);
+        var lane = preferDedicatedLane
+            ? await OpenDesktopLaneAsync(cancellationToken).ConfigureAwait(false)
+            : null;
         var client = lane ?? this;
         try
         {
@@ -2185,6 +2188,15 @@ public sealed class RemoteLspStream : IAsyncDisposable
     }
 }
 
+/// <summary>Why a <see cref="RemoteDesktopStream"/> stopped delivering frames.</summary>
+public enum DesktopStreamCloseKind
+{
+    None = 0,
+    Local = 1,
+    RemoteStreamEnded = 2,
+    ConnectionLost = 3,
+}
+
 /// <summary>Encrypted ODP or RFB stream. A dedicated lane lives only as long as its parent and this attachment.</summary>
 public sealed class RemoteDesktopStream : IAsyncDisposable
 {
@@ -2196,6 +2208,7 @@ public sealed class RemoteDesktopStream : IAsyncDisposable
     private readonly Channel<PooledChunk> _incoming = Channel.CreateUnbounded<PooledChunk>(new UnboundedChannelOptions { SingleReader = true });
     private readonly InboundStream _input;
     private string? _sessionId;
+    private int _closeKind;
     private int _disposed;
 
     internal RemoteDesktopStream(RemoteHostClient client, uint channel, RemoteHostClient? parent)
@@ -2209,6 +2222,7 @@ public sealed class RemoteDesktopStream : IAsyncDisposable
 
     public bool IsDedicated => _parent is not null;
     public bool IsDirect => _client.IsDesktopDirect;
+    public DesktopStreamCloseKind CloseKind => (DesktopStreamCloseKind)Volatile.Read(ref _closeKind);
     public TimeSpan? LastRtt => _client.LastRtt;
     public Task<TimeSpan> PingAsync(CancellationToken cancellationToken = default) => _client.PingAsync(cancellationToken);
     public string SessionId => _sessionId ?? "";
@@ -2242,15 +2256,21 @@ public sealed class RemoteDesktopStream : IAsyncDisposable
         }
         else if (type == FrameType.StreamEnd)
         {
+            Interlocked.CompareExchange(ref _closeKind, (int)DesktopStreamCloseKind.RemoteStreamEnded, (int)DesktopStreamCloseKind.None);
             _incoming.Writer.TryComplete();
         }
     }
 
-    internal void OnConnectionLost() => _incoming.Writer.TryComplete();
+    internal void OnConnectionLost()
+    {
+        Interlocked.CompareExchange(ref _closeKind, (int)DesktopStreamCloseKind.ConnectionLost, (int)DesktopStreamCloseKind.None);
+        _incoming.Writer.TryComplete();
+    }
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Interlocked.CompareExchange(ref _closeKind, (int)DesktopStreamCloseKind.Local, (int)DesktopStreamCloseKind.None);
         _incoming.Writer.TryComplete();
         _input.ReturnBufferedChunks();
         try

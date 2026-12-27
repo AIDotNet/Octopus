@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading.Channels;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -1448,6 +1449,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 _onUserInput?.Invoke();
                 if (!desktop.EnqueueInput(payload.Span))
                 {
+                    Trace.TraceWarning($"[remote-host] Desktop input queue overflow on channel {header.Channel} (session {desktop.SessionId}); closing desktop stream.");
                     if (_desktopByChannel.TryRemove(header.Channel, out var overflowed))
                     {
                         _desktopBySession.TryRemove(overflowed.SessionId, out _);
@@ -2786,8 +2788,9 @@ internal sealed class HostConnection : IAsyncDisposable
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Trace.TraceWarning($"[remote-host] Desktop input drain failed on channel {channel} (session {sessionId}): {ex.GetType().Name}: {ex.Message}");
                 owner._desktopBySession.TryRemove(sessionId, out _);
                 owner._desktopByChannel.TryRemove(channel, out _);
                 await DisposeAsync().ConfigureAwait(false);

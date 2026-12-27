@@ -16,7 +16,7 @@ internal sealed class DesktopOffer
 }
 
 /// <summary>Both peers authenticate over the ordinary tunnel before enabling the independent desktop route.</summary>
-public sealed class CloudDesktopTransport : IMessageTransport
+public sealed class CloudDesktopTransport : IMessageTransport, ISendProgressTransport
 {
     private readonly IMessageTransport _relay;
     private readonly Func<CancellationToken, Task<IMessageTransport?>>? _connect;
@@ -39,6 +39,7 @@ public sealed class CloudDesktopTransport : IMessageTransport
     }
 
     public bool IsDirect => _active is DesktopFailoverTransport { IsDirect: true };
+    public long LastSendProgressTick => _active is ISendProgressTransport progress ? progress.LastSendProgressTick : 0;
 
     // The selection itself is encrypted. Host and device must agree before either writes the first protocol hello.
     public async Task ActivateAsync(SecureChannel channel, CancellationToken cancellationToken)

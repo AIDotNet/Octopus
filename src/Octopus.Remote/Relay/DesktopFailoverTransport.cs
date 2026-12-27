@@ -7,12 +7,13 @@ namespace Octopus.Remote.Relay;
 /// Ordered node stream with an already-authorized standby. Only cumulative receipts cross the relay until a failure.
 /// A final receipt in each direction freezes the cutover point; replay the missing ciphertext, never the desktop RPCs.
 /// </summary>
-internal sealed class DesktopFailoverTransport : IMessageTransport
+internal sealed class DesktopFailoverTransport : IMessageTransport, ISendProgressTransport
 {
     private const int MaxPendingBytes = 8 * 1024 * 1024;
     private const int MaxPendingMessages = 1024;
     private static readonly TimeSpan ReceiptInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(3);
+    private readonly TimeSpan _replayStepTimeout;
     private readonly IMessageTransport _direct;
     private readonly IMessageTransport _relay;
     private readonly TimeProvider _time;
@@ -29,19 +30,23 @@ internal sealed class DesktopFailoverTransport : IMessageTransport
     private TaskCompletionSource? _room;
     private int _pendingBytes;
     private bool _switching;
+    private long _lastSendProgressTick;
     private int _disposed;
 
-    internal DesktopFailoverTransport(IMessageTransport direct, IMessageTransport relay, TimeProvider? time = null)
+    internal DesktopFailoverTransport(IMessageTransport direct, IMessageTransport relay, TimeProvider? time = null, TimeSpan? replayStepTimeout = null)
     {
         _direct = direct;
         _relay = relay;
         _time = time ?? TimeProvider.System;
+        _replayStepTimeout = replayStepTimeout ?? TimeSpan.FromSeconds(10);
         _reader = ReadReceiptsAsync();
         _writer = SendReceiptsAsync();
         _directCleanup = CloseDirectAfterReplayAsync();
     }
 
     internal bool IsDirect => !_switch.IsCancellationRequested;
+    public long LastSendProgressTick => Volatile.Read(ref _lastSendProgressTick);
+    private void RecordSendProgress() => Volatile.Write(ref _lastSendProgressTick, Environment.TickCount64);
 
     public async ValueTask SendAsync(ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
     {
@@ -76,7 +81,11 @@ internal sealed class DesktopFailoverTransport : IMessageTransport
             }
             // A failed write may have reached the other end. Only its final receipt can decide whether to resend.
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _switch.Token);
-            try { await _direct.SendAsync(message, linked.Token).ConfigureAwait(false); }
+            try
+            {
+                await _direct.SendAsync(message, linked.Token).ConfigureAwait(false);
+                RecordSendProgress();
+            }
             catch (Exception ex) when (IsDisconnect(ex))
             {
                 BeginSwitch();
@@ -87,6 +96,7 @@ internal sealed class DesktopFailoverTransport : IMessageTransport
         }
         if (!await _writer.WaitAsync(cancellationToken).ConfigureAwait(false)) throw new IOException("Desktop relay closed.");
         await _relay.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        RecordSendProgress();
     }
 
     public async ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default)
@@ -149,6 +159,7 @@ internal sealed class DesktopFailoverTransport : IMessageTransport
                         _pendingBytes -= delivered.Length;
                         _acknowledged++;
                         _lastProgress = _time.GetTimestamp();
+                        RecordSendProgress();
                         _room?.TrySetResult();
                         _room = null;
                     }
@@ -197,13 +208,19 @@ internal sealed class DesktopFailoverTransport : IMessageTransport
 
             // The sign bit marks the last control record. Everything afterwards has the unmodified relay framing.
             if (_stop.IsCancellationRequested) return false;
-            _stop.CancelAfter(TimeSpan.FromSeconds(10));
+            _stop.CancelAfter(_replayStepTimeout);
             lock (_gate) BinaryPrimitives.WriteInt64LittleEndian(receipt, ~_received);
             await _relay.SendAsync(receipt, _stop.Token).ConfigureAwait(false);
+            RecordSendProgress();
             if (!await _reader.ConfigureAwait(false)) return false;
+            RecordSendProgress();
             while (_pending.TryDequeue(out var missing))
             {
+                // Refresh per replayed record so draining a large multi-megabyte replay window over a slower relay
+                // completes as long as writes keep making forward progress.
+                _stop.CancelAfter(_replayStepTimeout);
                 using (missing) await _relay.SendAsync(missing.Memory, _stop.Token).ConfigureAwait(false);
+                RecordSendProgress();
             }
             _stop.CancelAfter(Timeout.InfiniteTimeSpan);
             return true;

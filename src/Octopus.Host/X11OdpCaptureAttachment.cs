@@ -230,13 +230,31 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             var captureTask = Task.Run(() => PumpCaptureLoopAsync(ct), CancellationToken.None);
             var clipboardTask = Task.Run(() => PumpClipboardMonitorAsync(ct), CancellationToken.None);
 
-            await Task.WhenAny(inputTask, captureTask).ConfigureAwait(false);
+            var first = await Task.WhenAny(inputTask, captureTask).ConfigureAwait(false);
+            if (!ct.IsCancellationRequested)
+            {
+                var role = ReferenceEquals(first, captureTask) ? "capture" : "input";
+                if (first.IsFaulted && first.Exception is { } agg)
+                {
+                    var inner = agg.GetBaseException();
+                    Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} {role} loop failed: {inner.GetType().Name}: {inner.Message}");
+                }
+                else if (ReferenceEquals(first, captureTask))
+                {
+                    Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} capture loop stopped.");
+                }
+            }
+
             await _cts.CancelAsync().ConfigureAwait(false);
             try { await Task.WhenAll(inputTask, captureTask, clipboardTask).ConfigureAwait(false); }
             catch (Exception) { }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or OperationCanceledException)
         {
+            if (!ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} closed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
         finally
         {
@@ -264,7 +282,15 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
             lock (_x11Gate)
             {
-                if (!IsDisplayUsable) break;
+                if (!IsDisplayUsable)
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} lost X11 display {_displayName}.");
+                    }
+
+                    break;
+                }
                 if (XGetWindowAttributes(_display, _rootWindow, out var attrs) != 0
                     && attrs.Width > 0
                     && attrs.Height > 0
