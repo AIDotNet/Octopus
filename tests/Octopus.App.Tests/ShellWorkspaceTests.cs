@@ -21,7 +21,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class ShellWorkspaceTests
+public sealed partial class ShellWorkspaceTests
 {
     [Fact]
     public void Full_shell_mounts_titlebar_rail_sidebar_workspace_and_toggles_layout_slots()
@@ -3318,7 +3318,7 @@ public sealed class ShellWorkspaceTests
         Assert.DoesNotContain(itemA.Id, emittedActiveIds);
     }
 
-    private sealed class MountCountingProbeComponent(string id) : Component
+    private sealed partial class MountCountingProbeComponent(string id) : Component
     {
         public int MountCount { get; private set; }
 

@@ -1306,6 +1306,7 @@ public sealed class AwFileTabView : Component
                 {
                     new Checkbox
                     {
+                        Key = string.Create(CultureInfo.InvariantCulture, $"md-check-{lineNumber}"),
                         Checked = item.IsChecked,
                         Label = item.Text,
                         Disabled = State.IsReadOnly,

@@ -250,7 +250,7 @@ public sealed class AwExplorerTabStrip : Component
 
             var buttonChildren = new NodeList
             {
-                new Icon { Document = item.Icon, Size = "13px" },
+                new Icon { Key = $"{item.Key}:icon", Document = item.Icon, Size = "13px" },
                 labelClip,
             };
 

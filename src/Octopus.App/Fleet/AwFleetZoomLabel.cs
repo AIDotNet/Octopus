@@ -3,7 +3,7 @@ using AwAUI.UI;
 namespace Octopus.App.Fleet;
 
 /// <summary>The zoom in percent. It follows the camera by itself, so that zooming does not rebuild the page.</summary>
-internal sealed class AwFleetZoomLabel : Component
+internal sealed partial class AwFleetZoomLabel : Component
 {
     private string _shown = "";
 

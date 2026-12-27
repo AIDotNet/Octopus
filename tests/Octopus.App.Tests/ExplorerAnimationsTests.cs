@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class ExplorerAnimationsTests
+public sealed partial class ExplorerAnimationsTests
 {
     [Fact]
     public void AwExplorerTabStrip_renders_all_tabs_expands_only_active_label_and_preserves_data_slots()
@@ -601,7 +601,7 @@ public sealed class ExplorerAnimationsTests
         }
     }
 
-    private sealed class TransitionHostComponent : Component
+    private sealed partial class TransitionHostComponent : Component
     {
         public Ref<Element> Target { get; } = new();
 
@@ -704,7 +704,7 @@ public sealed class ExplorerAnimationsTests
         return null;
     }
 
-    private sealed class StripHarnessComponent : Component
+    private sealed partial class StripHarnessComponent : Component
     {
         public IReadOnlyList<AwExplorerTabItem> Items { get; set; } = [];
         public string ActiveKey { get; set; } = string.Empty;
@@ -712,10 +712,11 @@ public sealed class ExplorerAnimationsTests
         public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
         public Action<AwExplorerTabStrip>? OnStripCreated { get; set; }
         private AwExplorerTabStrip? _strip;
+        private string? _activeKeyOverride;
 
         public void SetActiveKey(string key)
         {
-            ActiveKey = key;
+            _activeKeyOverride = key;
             Invalidate();
         }
 
@@ -724,7 +725,7 @@ public sealed class ExplorerAnimationsTests
             var next = new AwExplorerTabStrip
             {
                 Items = Items,
-                ActiveKey = ActiveKey,
+                ActiveKey = _activeKeyOverride ?? ActiveKey,
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,
             };
@@ -742,7 +743,7 @@ public sealed class ExplorerAnimationsTests
         }
     }
 
-    private sealed class WorkspaceHarnessComponent : Component
+    private sealed partial class WorkspaceHarnessComponent : Component
     {
         public AwProjectDockController? ProjectDock { get; set; }
         public AwBotDockController? BotDock { get; set; }
@@ -751,22 +752,28 @@ public sealed class ExplorerAnimationsTests
         public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
         public Action<AwWorkspaceView>? OnViewCreated { get; set; }
         private AwWorkspaceView? _view;
+        private bool _hasOverride;
+        private AwProjectDockController? _projectDockOverride;
+        private bool _isBotModeOverride;
 
         public void SwitchTo(AwProjectDockController? projectDock, bool isBotMode)
         {
-            ProjectDock = projectDock;
-            IsBotMode = isBotMode;
+            _hasOverride = true;
+            _projectDockOverride = projectDock;
+            _isBotModeOverride = isBotMode;
             Invalidate();
         }
 
         protected override Node Build()
         {
+            var projectDock = _hasOverride ? _projectDockOverride : ProjectDock;
+            var isBotMode = _hasOverride ? _isBotModeOverride : IsBotMode;
             var next = new AwWorkspaceView
             {
-                ProjectDock = ProjectDock,
+                ProjectDock = projectDock,
                 BotDock = BotDock,
-                IsBotMode = IsBotMode,
-                HasProject = ProjectDock is not null,
+                IsBotMode = isBotMode,
+                HasProject = projectDock is not null,
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,
             };
@@ -780,7 +787,7 @@ public sealed class ExplorerAnimationsTests
         }
     }
 
-    private sealed class CollapseHarnessComponent : Component
+    private sealed partial class CollapseHarnessComponent : Component
     {
         public bool IsExpanded { get; set; }
         public bool LazyMount { get; set; }
@@ -788,10 +795,11 @@ public sealed class ExplorerAnimationsTests
         public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
         public Action<AwSmoothCollapse>? OnCollapseCreated { get; set; }
         private AwSmoothCollapse? _collapse;
+        private bool? _isExpandedOverride;
 
         public void SetExpanded(bool expanded)
         {
-            IsExpanded = expanded;
+            _isExpandedOverride = expanded;
             Invalidate();
         }
 
@@ -799,7 +807,7 @@ public sealed class ExplorerAnimationsTests
         {
             var next = new AwSmoothCollapse
             {
-                IsExpanded = IsExpanded,
+                IsExpanded = _isExpandedOverride ?? IsExpanded,
                 LazyMount = LazyMount,
                 DataSlot = "collapse-harness-outer",
                 ClockOverride = ClockOverride,

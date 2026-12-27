@@ -8,7 +8,7 @@ namespace Octopus.App.AgentGui;
 /// from markup. This always-mounted zero-size div takes the focus back instead; keydown on it
 /// bubbles to the tab root's @onkeydown handler, keeping its shortcuts and Esc alive after close.
 /// </summary>
-public sealed class AwPromptTocFocusSink : Component
+public sealed partial class AwPromptTocFocusSink : Component
 {
     public Ref<Element> ElementRef { get; set; } = new();
 

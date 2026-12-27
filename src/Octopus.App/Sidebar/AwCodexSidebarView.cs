@@ -243,6 +243,7 @@ public sealed class AwCodexSidebarView : Component
                     new Text(capturedProject.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
                     new ArcButton
                     {
+                        Key = $"new-session:{capturedProject.Id}",
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
                         OnClick = e =>

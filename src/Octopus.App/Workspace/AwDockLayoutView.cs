@@ -922,7 +922,7 @@ public sealed class AwDockLayoutView : Component
                         e.StopPropagation();
                         ClosePane(capturedPane);
                     },
-                    Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                    Children = [new Icon { Key = $"tab-close-icon:{pane.Id}", Document = ArcIcons.X, Size = "11px" }],
                 };
                 tabContent.Add(closeBtn);
             }
@@ -1648,7 +1648,7 @@ public sealed class AwDockLayoutView : Component
                     rowChildren.Add(new Div
                     {
                         Class = "octopus-dock-tabs-popover-check",
-                        Children = [new Icon { Document = ArcIcons.Check, Size = "12px" }],
+                        Children = [new Icon { Key = $"tab-pop-check:{candidate.Id}", Document = ArcIcons.Check, Size = "12px" }],
                     });
                 }
 
@@ -1670,7 +1670,7 @@ public sealed class AwDockLayoutView : Component
                             e.StopPropagation();
                             ClosePane(candidate);
                         },
-                        Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                        Children = [new Icon { Key = $"tab-pop-close:{candidate.Id}", Document = ArcIcons.X, Size = "11px" }],
                     });
                 }
 

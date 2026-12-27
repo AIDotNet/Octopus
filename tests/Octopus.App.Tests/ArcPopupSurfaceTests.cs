@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class ArcPopupSurfaceTests
+public sealed partial class ArcPopupSurfaceTests
 {
     [Fact]
     public void AwArcPopupSurface_RunsArcMenuInAndPresenceGateArcMenuOut_WithManualClock()
@@ -292,7 +292,7 @@ public sealed class ArcPopupSurfaceTests
         Assert.True(rightR < 60, $"Expected dark checked thumb on right (x={rightThumbX}), got R={rightR}.");
     }
 
-    private sealed class SwitchInPopupHarness : Component
+    private sealed partial class SwitchInPopupHarness : Component
     {
         private bool _open;
         private bool _checked = true;
@@ -355,7 +355,7 @@ public sealed class ArcPopupSurfaceTests
         };
     }
 
-    private sealed class SiblingTickerStub : Component
+    private sealed partial class SiblingTickerStub : Component
     {
         private int _frame;
 
@@ -371,7 +371,7 @@ public sealed class ArcPopupSurfaceTests
         };
     }
 
-    private sealed class PopupHarness : Component
+    private sealed partial class PopupHarness : Component
     {
         private bool _open;
         private string? _payload;
@@ -418,7 +418,7 @@ public sealed class ArcPopupSurfaceTests
         }
     }
 
-    private sealed class PortaledPopupOverWebViewHarness : Component
+    private sealed partial class PortaledPopupOverWebViewHarness : Component
     {
         private bool _open;
         private string? _payload;

@@ -147,7 +147,7 @@ internal static class ScreenQueries
 }
 
 /// <summary>Shows what a test builds, and builds it again when the test has changed something.</summary>
-internal sealed class Stage(Func<Node?> build) : Component
+internal sealed partial class Stage(Func<Node?> build) : Component
 {
     protected override Node Build() => new Div { Style = "display: grid; width: 100%; height: 100%;", Children = build() is { } content ? [content] : [] };
 

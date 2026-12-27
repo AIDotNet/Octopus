@@ -7,7 +7,7 @@ namespace Octopus.App.Bots.Remote;
 /// A conversation of a Bot on another device in a window of its own. Nothing renders that window from outside, so this
 /// follows the Bot and the connection to its device, which a reconnect replaces.
 /// </summary>
-public sealed class AwDetachedRemoteBotView : Component
+public sealed partial class AwDetachedRemoteBotView : Component
 {
     public AwWorkbenchRuntime? Runtime { get; set; }
 

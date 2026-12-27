@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class SidebarDragAndParityTests
+public sealed partial class SidebarDragAndParityTests
 {
     [Fact]
     public void SidebarState_drag_operations_reorder_group_move_ungroup_and_reorder_sessions()
@@ -1324,9 +1324,10 @@ public sealed class SidebarDragAndParityTests
         return null;
     }
 
-    private sealed class ProjectGroupHarnessComponent : Component
+    private sealed partial class ProjectGroupHarnessComponent : Component
     {
         private AwProjectGroupView? _groupView;
+        private AwProjectGroupItem? _groupOverride;
 
         public required AwProjectGroupItem Group { get; set; }
 
@@ -1342,16 +1343,17 @@ public sealed class SidebarDragAndParityTests
 
         public void SetExpanded(bool expanded)
         {
-            Group = Group with { IsExpanded = expanded };
+            _groupOverride = (_groupOverride ?? Group) with { IsExpanded = expanded };
             Invalidate();
         }
 
         protected override Node Build()
         {
+            var group = _groupOverride ?? Group;
             var next = new AwProjectGroupView
             {
-                Key = $"rail-group-{Group.Id}",
-                Group = Group,
+                Key = $"rail-group-{group.Id}",
+                Group = group,
                 Members = Members,
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,

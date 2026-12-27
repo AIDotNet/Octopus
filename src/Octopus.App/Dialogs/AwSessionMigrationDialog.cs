@@ -269,7 +269,7 @@ public sealed class AwSessionMigrationDialogView : Component
                                 ? [new Div { Style = "width:6px;height:6px;border-radius:3px;background-color:var(--arc-accent);" }]
                                 : [],
                         },
-                        new AgentIcon { AgentId = captured.Agent.Id, AgentName = captured.Agent.Name, Size = 18 },
+                        new AgentIcon { Key = $"icon:{captured.Agent.Id}", AgentId = captured.Agent.Id, AgentName = captured.Agent.Name, Size = 18 },
                         new Span
                         {
                             Style = "flex:1;min-width:0;font-size:var(--arc-type-sm,13px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
@@ -277,6 +277,7 @@ public sealed class AwSessionMigrationDialogView : Component
                         },
                         new Badge
                         {
+                            Key = $"kind:{captured.Agent.Id}",
                             Variant = badgeVariant,
                             Children = [new Text(kindText)],
                         },

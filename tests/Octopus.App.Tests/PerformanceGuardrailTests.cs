@@ -35,7 +35,7 @@ namespace Octopus.App.Tests;
 /// large virtualized timeline (500+ messages), 5-way concurrent streaming build-count &amp; frame-time budget,
 /// and multi-tab <see cref="AwWarmAgentDocking"/> control instance reuse without destroy/recreate churn.
 /// </summary>
-public sealed class PerformanceGuardrailTests
+public sealed partial class PerformanceGuardrailTests
 {
     private const int LargeTimelineMessageCount = 520;
     private const int ConcurrentStreamCount = 5;
@@ -1227,7 +1227,7 @@ public sealed class PerformanceGuardrailTests
         }
     }
 
-    private sealed class CountingShellHost : Component
+    private sealed partial class CountingShellHost : Component
     {
         private int _unrelatedTick;
 
@@ -1269,7 +1269,7 @@ public sealed class PerformanceGuardrailTests
         }
     }
 
-    private sealed class CountingStreamHost : Component
+    private sealed partial class CountingStreamHost : Component
     {
         public IReadOnlyList<AwTimelineMessageItem> Items { get; set; } = [];
 

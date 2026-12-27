@@ -733,6 +733,7 @@ public sealed class AwFolderBrowserDialogView : Component
                 {
                     rowChildren.Add(new Badge
                     {
+                        Key = $"existing:{captured.Path}",
                         Variant = BadgeVariant.Secondary,
                         Children = [new Text(AppLangResources.Get(AppLangResourceKind.FolderBrowserExistingProjectBadge))],
                     });

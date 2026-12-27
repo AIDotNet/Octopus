@@ -19,7 +19,7 @@ internal sealed class FleetAmbience
 }
 
 /// <summary>What moves by itself in the room, laid over its picture. A new picture brings new parts; only this view is built again then.</summary>
-internal sealed class AwFleetAmbientView : Component
+internal sealed partial class AwFleetAmbientView : Component
 {
     private IReadOnlyList<FleetRoomSprite> _shown = [];
 

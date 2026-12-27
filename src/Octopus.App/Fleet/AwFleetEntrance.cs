@@ -6,7 +6,7 @@ namespace Octopus.App.Fleet;
 /// Lets another element fade in when this component is mounted; a new key plays it again. Only the finished picture of the element
 /// is moved and faded, so nothing inside it is built, laid out or painted more often.
 /// </summary>
-internal sealed class AwFleetEntrance : Component
+internal sealed partial class AwFleetEntrance : Component
 {
     private readonly FleetTween _tween = new();
 

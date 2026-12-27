@@ -476,7 +476,7 @@ public sealed partial class RemoteBotConversationParityTests
         Assert.Null(update.LookAroundEnabled);
     }
 
-    private sealed class HeaderOwner(AwAgentGuiTabState state) : Component
+    private sealed partial class HeaderOwner(AwAgentGuiTabState state) : Component
     {
         private Action? _clear;
 

@@ -377,6 +377,7 @@ public sealed class AwSchedulesPanelView : Component
                     {
                         new Badge
                         {
+                            Key = $"run-status:{run.RunId}",
                             Variant = ResolveRunBadgeVariant(run.StatusLabel),
                             Children = new NodeList { new Text(run.StatusLabel) },
                         },
@@ -392,13 +393,14 @@ public sealed class AwSchedulesPanelView : Component
                     {
                         headerChildren.Add(new ArcButton
                         {
+                            Key = $"run-open:{run.RunId}",
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
                             OnClick = _ => OnOpenRunSession?.Invoke(capturedRun),
                             Rest = new AttributeDictionary { ["data-slot"] = "schedule-run-open-session-btn" },
                             Children = new NodeList
                             {
-                                new Icon { Document = ArcIcons.ExternalLink, Size = "11px" },
+                                new Icon { Key = $"run-open-icon:{run.RunId}", Document = ArcIcons.ExternalLink, Size = "11px" },
                                 new Span
                                 {
                                     Style = "margin-left: 3px;",

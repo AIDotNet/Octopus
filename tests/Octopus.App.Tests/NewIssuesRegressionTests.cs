@@ -19,7 +19,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class NewIssuesRegressionTests
+public sealed partial class NewIssuesRegressionTests
 {
     [Fact]
     public void TrayService_marshals_background_dispose_and_hide_to_ui_dispatcher_and_skips_off_thread_dispose_after_shutdown()
@@ -419,7 +419,7 @@ public sealed class NewIssuesRegressionTests
         }
     }
 
-    private sealed class TestDragHost(Node left, Node right) : Component
+    private sealed partial class TestDragHost(Node left, Node right) : Component
     {
         protected override Node Build() =>
             new Div

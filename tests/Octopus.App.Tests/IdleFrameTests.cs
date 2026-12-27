@@ -7,7 +7,7 @@ using Xunit;
 namespace Octopus.App.Tests;
 
 /// <summary>A window with nothing going on must stop drawing: frames requested forever cost CPU, GPU and battery.</summary>
-public sealed class IdleFrameTests
+public sealed partial class IdleFrameTests
 {
     private static AwAgentGuiTabState CreateConversation(string workingDir, int messageCount)
     {
@@ -113,7 +113,7 @@ public sealed class IdleFrameTests
         }
     }
 
-    private sealed class HiddenPanelHost : Component
+    private sealed partial class HiddenPanelHost : Component
     {
         public required State<bool> Hidden { get; init; }
 

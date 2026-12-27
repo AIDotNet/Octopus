@@ -35,7 +35,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class SettingsPagesTests
+public sealed partial class SettingsPagesTests
 {
     [Fact]
     public async Task Providers_page_has_no_fake_rows_and_persists_crud_to_provider_and_secret_stores()
@@ -855,7 +855,7 @@ public sealed class SettingsPagesTests
         return null;
     }
 
-    private sealed class ScrollShiftProbe : Component
+    private sealed partial class ScrollShiftProbe : Component
     {
         private readonly Ref<Element> _scroller = new();
         private bool _insertHeader;

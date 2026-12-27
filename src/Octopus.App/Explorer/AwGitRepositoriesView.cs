@@ -1230,7 +1230,7 @@ public sealed class AwGitRepositoriesView : Component
             var (fileName, dirPath) = SplitPath(change.Path);
             var rowChildren = new NodeList
             {
-                new FileIconView { IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
+                new FileIconView { Key = $"conflict-icon:{change.Path}", IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
                 new Span
                 {
                     Class = "octopus-tree-name git-del",
@@ -1306,7 +1306,7 @@ public sealed class AwGitRepositoriesView : Component
                             e.StopPropagation();
                             OnOpenThreeWayMerge?.Invoke(repo, captured);
                         },
-                        Children = [new Icon { Document = AwExplorerIcons.GitMerge, Size = "12px" }],
+                        Children = [new Icon { Key = $"conflict-merge-icon:{change.Path}", Document = AwExplorerIcons.GitMerge, Size = "12px" }],
                     },
                 },
             });
@@ -1536,7 +1536,7 @@ public sealed class AwGitRepositoriesView : Component
                         e.StopPropagation();
                         OnOpenSourceFile?.Invoke(repo, captured);
                     },
-                    Children = [new Icon { Document = ArcIcons.FileText, Size = "12px" }],
+                    Children = [new Icon { Key = $"open-icon:{changePath}", Document = ArcIcons.FileText, Size = "12px" }],
                 });
             }
 
@@ -1549,7 +1549,7 @@ public sealed class AwGitRepositoriesView : Component
                     e.StopPropagation();
                     OnOpenDiff?.Invoke(repo, captured);
                 },
-                Children = [new Icon { Document = ArcIcons.Eye, Size = "12px" }],
+                Children = [new Icon { Key = $"diff-icon:{changePath}", Document = ArcIcons.Eye, Size = "12px" }],
             });
 
             if (!isStaged)
@@ -1577,7 +1577,7 @@ public sealed class AwGitRepositoriesView : Component
 
                         Invalidate();
                     },
-                    Children = [new Icon { Document = ArcIcons.Undo2, Size = "12px" }],
+                    Children = [new Icon { Key = $"discard-icon:{changePath}", Document = ArcIcons.Undo2, Size = "12px" }],
                 });
             }
 
@@ -1615,12 +1615,12 @@ public sealed class AwGitRepositoriesView : Component
 
                     Invalidate();
                 },
-                Children = [new Icon { Document = isStaged ? ArcIcons.Minus : ArcIcons.Plus, Size = "12px" }],
+                Children = [new Icon { Key = $"stage-icon:{changePath}", Document = isStaged ? ArcIcons.Minus : ArcIcons.Plus, Size = "12px" }],
             });
 
             var rowChildren = new NodeList
             {
-                new FileIconView { IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
+                new FileIconView { Key = $"file-icon:{changePath}", IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
                 new Span
                 {
                     Class = "octopus-tree-name",
@@ -1773,7 +1773,7 @@ public sealed class AwGitRepositoriesView : Component
                         {
                             Class = commit.IsExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
                             Style = "margin-top: 2px;",
-                            Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
+                            Children = { new Icon { Key = $"commit-chevron:{commit.ShortHash}", Document = ArcIcons.ChevronDown, Size = "12px" } },
                         },
                     },
                 });
@@ -1787,7 +1787,7 @@ public sealed class AwGitRepositoriesView : Component
                             Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 6px 4px 20px;",
                             Children =
                             {
-                                new ProgressRing { Indeterminate = true, Size = 10f },
+                                new ProgressRing { Key = $"commit-loading:{commit.ShortHash}", Indeterminate = true, Size = 10f },
                                 new Span
                                 {
                                     Class = "octopus-explorer-hint",

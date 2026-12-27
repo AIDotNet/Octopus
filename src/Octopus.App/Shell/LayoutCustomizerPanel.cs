@@ -474,6 +474,7 @@ public sealed class LayoutCustomizerPanel : Component
                         [
                             new ArcButton
                             {
+                                Key = $"sec-up:{sec.Id}",
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
                                 Disabled = !canUp,
@@ -482,6 +483,7 @@ public sealed class LayoutCustomizerPanel : Component
                             },
                             new ArcButton
                             {
+                                Key = $"sec-down:{sec.Id}",
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
                                 Disabled = !canDown,

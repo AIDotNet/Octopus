@@ -262,6 +262,7 @@ public sealed class AwAgentOrbitShowcase : Component
                 {
                     new AgentIcon
                     {
+                        Key = $"orbit-icon:{agent.Id}",
                         AgentId = agent.Id,
                         AgentName = agent.Name,
                         Size = 20,

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class MarketplaceAndRailParityTests
+public sealed partial class MarketplaceAndRailParityTests
 {
     [Fact]
     public void Plugin_marketplace_views_render_sidebar_workspace_tabs_and_skill_modal()
@@ -169,7 +169,7 @@ public sealed class MarketplaceAndRailParityTests
         Assert.Equal(0, exitCode);
     }
 
-    private sealed class TestDualHost(Component left, Component right) : Component
+    private sealed partial class TestDualHost(Component left, Component right) : Component
     {
         protected override Node Build() => new Div
         {

@@ -2062,7 +2062,7 @@ public sealed class AwAppearanceDialogView : Component
                     _imagePath = null;
                     Invalidate();
                 },
-                Children = [new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White }],
+                Children = [new PixelIconView { Key = stored, Icon = pixel, Size = 18, Foreground = Color.White }],
             });
         }
 

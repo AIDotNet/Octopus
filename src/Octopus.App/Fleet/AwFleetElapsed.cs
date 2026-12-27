@@ -3,7 +3,7 @@ using AwAUI.UI;
 namespace Octopus.App.Fleet;
 
 /// <summary>How long an agent has been working. It rides on the page's beat and is built again only when the text changes.</summary>
-internal sealed class AwFleetElapsed : Component
+internal sealed partial class AwFleetElapsed : Component
 {
     private IDisposable? _beat;
     private string _shown = "";

@@ -20,7 +20,7 @@ namespace Octopus.Terminal.AwAUI;
 /// primitives, and a zero-rebuild <see cref="DrawingSurface"/>. High-frequency PTY output only triggers
 /// <see cref="DrawingSurfaceElement.InvalidatePaint()"/> without rebuilding the component tree.
 /// </summary>
-public sealed class TerminalControl : Component
+public sealed partial class TerminalControl : Component
 {
     private const string DefaultFontFamily = "Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace";
     private const float ScrollbarWidth = 10f;
