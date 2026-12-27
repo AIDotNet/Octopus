@@ -24,8 +24,10 @@ public sealed partial class MSwitch : Component
             Role = Role.Switch,
             AriaLabel = Label,
             Children = [new Div { Class = "m-switch-track", Children = [new Div { Class = "m-switch-thumb" }] }],
-            OnClick = _ =>
+            OnPointerDown = KitParts.PreserveFocusOnPointerDown,
+            OnClick = e =>
             {
+                KitParts.CommitActiveComposition(e);
                 Haptics.Trigger(HapticKind.Selection);
                 CheckedChanged?.Invoke(!on);
             },

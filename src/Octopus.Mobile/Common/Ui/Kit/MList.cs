@@ -67,8 +67,10 @@ public sealed partial class MListItem : Component
             Disabled = Disabled,
             AriaLabel = Label,
             Children = row,
+            OnPointerDown = OnClick is null ? null : KitParts.PreserveFocusOnPointerDown,
             OnClick = OnClick is null ? null : e =>
             {
+                KitParts.CommitActiveComposition(e);
                 Haptics.Trigger(HapticKind.Selection);
                 OnClick(e);
             },

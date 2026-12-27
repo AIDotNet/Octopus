@@ -43,6 +43,7 @@ public sealed partial class MAlert : Component
             parts.Add(new Button
             {
                 AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Cancel),
+                OnPointerDown = KitParts.PreserveFocusOnPointerDown,
                 OnClick = _ => OnDismiss?.Invoke(),
                 Children = [KitParts.Icon(ArcIcons.X, "glyph")],
             }.With("tap m-alert-close"));
@@ -111,6 +112,7 @@ public sealed partial class MCopyButton : Component
     protected override Node Build() => new Button
     {
         AriaLabel = Label,
+        OnPointerDown = KitParts.PreserveFocusOnPointerDown,
         OnClick = _ => CopyAsync().SafeFireAndForget("CLIPBOARD"),
         Children =
         [

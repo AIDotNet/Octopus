@@ -21,8 +21,10 @@ public sealed partial class MIconButton : Component
         Disabled = Disabled,
         AriaLabel = Label,
         Children = Icon is null ? [] : [KitParts.Icon(Icon, "m-icon")],
+        OnPointerDown = KitParts.PreserveFocusOnPointerDown,
         OnClick = e =>
         {
+            KitParts.CommitActiveComposition(e);
             AwA.Arc.Mobile.Haptics.Trigger(AwA.Arc.Mobile.HapticKind.Light);
             OnClick?.Invoke(e);
         },
