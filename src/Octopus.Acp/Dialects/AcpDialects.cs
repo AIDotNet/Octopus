@@ -992,17 +992,103 @@ public sealed partial class GeminiAcpDialect : IAcpDialect
 /// <summary>GitHub Copilot CLI (<c>copilot --acp</c>, Orca <c>copilot-dialect.ts</c>).</summary>
 public sealed class CopilotAcpDialect : IAcpDialect
 {
+    private const string SubagentMetaNamespace = "github.com/copilot";
+    private const string AgentResponsePrefix = "Agent response (agent_id:";
+
     public string Id => "copilot";
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout"];
 
+    public string? ExtractSubagentStreamId(JsonElement update) =>
+        ReadSubagentAgentId(DialectJsonHelpers.Obj(update, "_meta"));
+
+    public AcpSessionNotice? ExtractMessageChunkNotice(string sessionUpdateKind, JsonElement update, string text)
+    {
+        // Copilot's ACP bridge forwards session.info events (skill budget warnings, model execution failures) as a
+        // standalone agent_message_chunk with no messageId; real assistant message deltas always carry a messageId.
+        if (!string.Equals(sessionUpdateKind, "agent_message_chunk", StringComparison.Ordinal)
+            || !string.IsNullOrWhiteSpace(DialectJsonHelpers.Str(update, "messageId"))
+            || string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        var severity = trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("Error ", StringComparison.OrdinalIgnoreCase)
+                ? "error"
+                : trimmed.StartsWith("Warning", StringComparison.OrdinalIgnoreCase)
+                    ? "warning"
+                    : "info";
+        return new AcpSessionNotice
+        {
+            Severity = severity,
+            Title = AcpSignInUrlRedactor.Redact(trimmed),
+            Meta = DialectJsonHelpers.Obj(update, "_meta")?.Clone(),
+        };
+    }
+
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {
-        if (update.RawOutput is not { ValueKind: JsonValueKind.Object } raw) return;
-        var detailed = DialectJsonHelpers.Str(raw, "detailedContent") ?? DialectJsonHelpers.Str(raw, "content");
-        if (!string.IsNullOrEmpty(detailed) && update.Stdout is null)
+        if (update.RawOutput is { ValueKind: JsonValueKind.Object } raw)
         {
-            update.Stdout = detailed;
+            var detailed = DialectJsonHelpers.Str(raw, "detailedContent") ?? DialectJsonHelpers.Str(raw, "content");
+            if (!string.IsNullOrEmpty(detailed) && update.Stdout is null)
+            {
+                update.Stdout = detailed;
+            }
         }
+
+        if (ReadSubagentAgentId(update.Meta) is { } innerAgentId)
+        {
+            // Tools executed inside a subagent carry its agentId under _meta["github.com/copilot"]; launch frames do not.
+            update.ParentToolCallId ??= innerAgentId;
+            return;
+        }
+
+        if (string.Equals(update.Name, "search_code_subagent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(update.Title, "search_code_subagent", StringComparison.OrdinalIgnoreCase))
+        {
+            update.Name ??= "search_code_subagent";
+            update.IsSubagentLaunch = true;
+            update.SubagentType ??= "search";
+            if (update.RawInput is { ValueKind: JsonValueKind.Object } input
+                && DialectJsonHelpers.Str(input, "query") is { Length: > 0 } query)
+            {
+                update.SubagentPrompt ??= query;
+                update.Description ??= FirstLineSummary(query);
+            }
+        }
+
+        // Synchronous task launches report the subagent's runtime id only inside the output text
+        // ("Agent response (agent_id: <id>): ..."); bind it so agentId-tagged frames resolve to this launch.
+        // Completion tool_call_update frames omit rawInput and isSubagentLaunch, so match on the output prefix.
+        if (string.IsNullOrEmpty(update.SubagentChildSessionId)
+            && update.Stdout is { } output
+            && output.StartsWith(AgentResponsePrefix, StringComparison.Ordinal))
+        {
+            var closeParen = output.IndexOf(')');
+            if (closeParen > AgentResponsePrefix.Length)
+            {
+                var childId = output[AgentResponsePrefix.Length..closeParen].Trim();
+                if (childId.Length > 0)
+                {
+                    update.SubagentChildSessionId = childId;
+                }
+            }
+        }
+    }
+
+    private static string? ReadSubagentAgentId(JsonElement? meta) =>
+        DialectJsonHelpers.Str(DialectJsonHelpers.Obj(meta, SubagentMetaNamespace), "agentId") is { Length: > 0 } agentId
+            ? agentId
+            : null;
+
+    private static string FirstLineSummary(string text)
+    {
+        var firstLine = text.Replace("\r\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault() ?? text.Trim();
+        return firstLine.Length > 100 ? firstLine[..100] + "…" : firstLine;
     }
 }
 
