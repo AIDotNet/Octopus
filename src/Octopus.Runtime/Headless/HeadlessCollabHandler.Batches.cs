@@ -417,6 +417,10 @@ public sealed partial class HeadlessCollabHandler
         return sb.ToString();
     }
 
+    private const int MaxRetainedTerminalTasks = 200;
+    private const int MaxRetainedTerminalBatches = 100;
+    private const int MaxRetainedIdempotencyEntries = 500;
+
     private bool PersistLedger()
     {
         // Serialize snapshot capture and atomic write together so an older snapshot can never overwrite a newer state.
@@ -425,10 +429,73 @@ public sealed partial class HeadlessCollabHandler
             CollabLedgerDocument snapshot;
             lock (_gate)
             {
+                PruneTerminalLedgerStateLocked();
                 snapshot = BuildLedgerDocumentLocked();
             }
 
             return _ledgerStore.TrySave(snapshot);
+        }
+    }
+
+    private void PruneTerminalLedgerStateLocked()
+    {
+        if (_batches.Count > MaxRetainedTerminalBatches)
+        {
+            var terminalBatches = _batches.Values
+                .Where(b => b.State == CollabBatchState.Settled
+                    && !_deferredBatchWakes.ContainsKey(b.BatchId)
+                    && !_batchWakeAttemptsInFlight.Contains(b.BatchId)
+                    && !string.Equals(b.WakeDeliveryState, "queued_for_idle", StringComparison.Ordinal))
+                .OrderBy(b => b.UpdatedSeq)
+                .ToList();
+            var excess = terminalBatches.Count - MaxRetainedTerminalBatches;
+            for (var i = 0; i < excess; i++)
+            {
+                var victim = terminalBatches[i];
+                _batches.Remove(victim.BatchId);
+                foreach (var member in victim.Members)
+                {
+                    _batchByTask.Remove(member.TaskId);
+                }
+            }
+        }
+
+        if (_tasks.Count > MaxRetainedTerminalTasks)
+        {
+            var activeBatchTasks = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var b in _batches.Values)
+            {
+                foreach (var m in b.Members)
+                {
+                    activeBatchTasks.Add(m.TaskId);
+                }
+            }
+
+            var terminalTasks = _tasks.Values
+                .Where(t => t.Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled
+                    && !activeBatchTasks.Contains(t.TaskId))
+                .ToList();
+            var excess = terminalTasks.Count - MaxRetainedTerminalTasks;
+            for (var i = 0; i < excess; i++)
+            {
+                var victimTask = terminalTasks[i];
+                _tasks.Remove(victimTask.TaskId);
+                if (!string.IsNullOrWhiteSpace(victimTask.ThreadId)
+                    && _threads.TryGetValue(victimTask.ThreadId, out var thread)
+                    && string.Equals(thread.TaskId, victimTask.TaskId, StringComparison.Ordinal))
+                {
+                    _threads.Remove(victimTask.ThreadId);
+                }
+            }
+        }
+
+        if (_idempotency.Count > MaxRetainedIdempotencyEntries)
+        {
+            var toRemove = _idempotency.Count - MaxRetainedIdempotencyEntries;
+            foreach (var key in _idempotency.Keys.Take(toRemove).ToList())
+            {
+                _idempotency.Remove(key);
+            }
         }
     }
 
@@ -1084,6 +1151,7 @@ public sealed partial class HeadlessCollabHandler
             {
                 task.Status = CollabTaskStatus.Failed;
                 task.Outcome = CollabExitReasons.ProcessExited;
+                task.ActiveDeliveryId = null;
                 task.ReportedSummary = string.IsNullOrWhiteSpace(error) ? "Turn failed." : error.Trim();
                 if (member is not null && !member.Reported)
                 {
@@ -1117,12 +1185,15 @@ public sealed partial class HeadlessCollabHandler
         }
     }
 
-    /// <summary>Marks unfinished tasks hosted by an exited session as failed and re-evaluates their owning batches.</summary>
+    /// <summary>Marks unfinished tasks hosted by an exited session as failed, retires owned snapshots, and re-evaluates owning batches.</summary>
     public async Task NotifySessionExitedAsync(string itemId, string? reason = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
 
+        _snapshots?.RetireOwner(itemId);
+
         List<string> batchesToEvaluate = [];
+        var changed = false;
         lock (_gate)
         {
             foreach (var task in _tasks.Values)
@@ -1132,7 +1203,9 @@ public sealed partial class HeadlessCollabHandler
 
                 task.Status = CollabTaskStatus.Failed;
                 task.Outcome = CollabExitReasons.ProcessExited;
+                task.ActiveDeliveryId = null;
                 task.ReportedSummary = string.IsNullOrWhiteSpace(reason) ? "Session exited before reporting." : reason.Trim();
+                changed = true;
 
                 if (_batchByTask.TryGetValue(task.TaskId, out var batchId) && _batches.TryGetValue(batchId, out var batch))
                 {
@@ -1160,6 +1233,11 @@ public sealed partial class HeadlessCollabHandler
                     includeSenderAsRecipient: false,
                     additionalVisibleItemId: task.CallerItemId);
             }
+        }
+
+        if (changed)
+        {
+            PersistLedger();
         }
 
         if (batchesToEvaluate.Count > 0)

@@ -847,8 +847,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         // Ensure the built-in octopus-collab loopback MCP server is attached and listening BEFORE
         // SyncFromProjectServiceCore() restores persisted ACP sessions (e.g. agy/codex) so resumed sessions
-        // receive the live endpoint URL and fresh bearer token immediately on startup.
-        EnsureCollabMcpServerStarted();
+        // receive the live endpoint URL and fresh bearer token immediately on startup. Avoid binding a loopback
+        // socket during headless unit tests unless persisted ACP tabs actually exist to be restored.
+        if (IsLiveDesktopPlatform || HasPersistedAcpItems())
+        {
+            EnsureCollabMcpServerStarted();
+        }
 
         // Startup blocks the UI thread on this method, so nothing else touches the sidebar yet and a posted sync would come too late.
         SyncFromProjectServiceCore();
@@ -8247,7 +8251,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 collab.ConfirmIndependentJudgePromptWritten(sessionItemId, taskId, threadId, deliveryId, generation);
             }
         };
-        controller.OnCollabTurnSettled = static (sessionItemId, turnRef, succeeded, errorText) =>
+        controller.OnCollabTurnEnded = static (sessionItemId, turnRef, succeeded, errorText) =>
         {
             if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
             {
@@ -8255,19 +8259,46 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     try
                     {
-                        if (turnRef is { ThreadId: { Length: > 0 } })
-                        {
-                            await collab.NotifyTurnEndedAsync(
-                                sessionItemId,
-                                turnRef.ThreadId,
-                                turnRef.TaskId,
-                                null,
-                                succeeded,
-                                errorText,
-                                CancellationToken.None).ConfigureAwait(false);
-                        }
-
+                        await collab.NotifyTurnEndedAsync(
+                            sessionItemId,
+                            turnRef.ThreadId,
+                            turnRef.TaskId,
+                            null,
+                            succeeded,
+                            errorText,
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
+        controller.OnCollabSessionIdle = static sessionItemId =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
                         await collab.NotifySessionIdleAsync(sessionItemId, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
+        controller.OnCollabSessionDisposed = static sessionItemId =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await collab.NotifySessionExitedAsync(sessionItemId, "Session closed", CancellationToken.None).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -18090,6 +18121,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         TriggerInitialAgentScanIfLive();
         StartBackgroundCoreServicesIfLive();
+    }
+
+    private bool HasPersistedAcpItems()
+    {
+        foreach (var project in _projects.Projects)
+        {
+            foreach (var item in project.Items)
+            {
+                if (item.Kind == ProjectItemKind.Agent && item.Surface == AgentSurface.Gui && !item.TabClosed)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private CollabMcpServer? EnsureCollabMcpServerStarted()

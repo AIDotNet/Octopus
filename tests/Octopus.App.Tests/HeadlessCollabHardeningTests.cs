@@ -581,6 +581,213 @@ public sealed class HeadlessCollabHardeningTests : IDisposable
         Assert.True(seal["wake_delivered"]!.GetValue<bool>());
     }
 
+    [Fact]
+    public async Task Read_only_isolation_rejects_explicit_non_plan_permissions()
+    {
+        foreach (var badPermission in new[] { "full", "auto", "acceptEdits", "default" })
+        {
+            var err = await CallAsync(_lead.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = "codex",
+                ["goal"] = "Must not run writable under read_only",
+                ["isolation"] = "read_only",
+                ["permission"] = badPermission,
+            }, expectError: true);
+            Assert.Contains("read_only", Text(err, "error"), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task Failed_or_exited_task_clears_active_delivery_and_rejects_late_reply_thread()
+    {
+        var open = await CallAsync(_lead.Id, "batch_open", new JsonObject { ["title"] = "Failed Task Late Reply" });
+        var batchId = Text(open, "batch_id");
+
+        var d1 = await CallAsync(_lead.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["goal"] = "Task that fails",
+            ["batch_id"] = batchId,
+            ["permission"] = "full",
+        });
+        var d2 = await CallAsync(_lead.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["goal"] = "Task whose session exits",
+            ["batch_id"] = batchId,
+            ["permission"] = "full",
+        });
+
+        await _handler.NotifyTurnEndedAsync(
+            Text(d1, "session_id"),
+            Text(d1, "thread_id"),
+            Text(d1, "task_id"),
+            finalText: null,
+            succeeded: false,
+            error: "transport crash",
+            cancellationToken: Ct);
+
+        await _handler.NotifySessionExitedAsync(
+            Text(d2, "session_id"),
+            reason: "process exited",
+            cancellationToken: Ct);
+
+        // Late replies carrying the original delivery_id must be rejected once the task failed or exited.
+        _ = await CallAsync(Text(d1, "session_id"), "reply_thread", new JsonObject
+        {
+            ["thread_id"] = Text(d1, "thread_id"),
+            ["delivery_id"] = Text(d1, "delivery_id"),
+            ["outcome"] = "agreed",
+            ["summary"] = "Late reply after failure",
+        }, expectError: true);
+
+        _ = await CallAsync(Text(d2, "session_id"), "reply_thread", new JsonObject
+        {
+            ["thread_id"] = Text(d2, "thread_id"),
+            ["delivery_id"] = Text(d2, "delivery_id"),
+            ["outcome"] = "agreed",
+            ["summary"] = "Late reply after exit",
+        }, expectError: true);
+    }
+
+    [Fact]
+    public async Task Desktop_read_only_plan_does_not_silently_fallback_to_non_readonly_default_mode()
+    {
+        using var session = AwTestApp.Fresh();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var state = new Octopus.App.AgentGui.AwAgentGuiTabState
+        {
+            AgentId = "kimi",
+            AgentName = "Kimi",
+            WorkingDirectory = "/tmp",
+        };
+        await using var controller = new Octopus.App.AgentGui.Live.AwAcpSessionController(
+            state,
+            transport,
+            catalog: _catalog,
+            settings: session.Settings,
+            itemId: "item-kimi-ro")
+        {
+            CollabIsolation = "read_only",
+            ConfiguredInitialPermissionId = PermissionModes.Plan,
+        };
+
+        // Kimi's catalog default mode is "default" (writable) and has no "plan" key.
+        // Startup under read_only + plan MUST fail closed instead of silently falling back to "default".
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.StartAsync(cancellationToken: Ct));
+        Assert.False(controller.IsConnected);
+    }
+
+    [Fact]
+    public async Task Desktop_deferred_batch_wake_delivers_cleanly_after_collab_delivery_finishes()
+    {
+        using var session = AwTestApp.Fresh();
+        var firstPromptStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstPrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var batchWakeReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = async (prompt, _, onWritten, _) =>
+            {
+                onWritten?.Invoke();
+                if (prompt.Contains("In-flight collab turn", StringComparison.Ordinal))
+                {
+                    firstPromptStarted.TrySetResult();
+                    await releaseFirstPrompt.Task.ConfigureAwait(false);
+                }
+                else if (prompt.StartsWith("[Octopus Collab Batch", StringComparison.Ordinal))
+                {
+                    batchWakeReceived.TrySetResult(prompt);
+                }
+
+                return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "end_turn" };
+            },
+        };
+        var state = new Octopus.App.AgentGui.AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = "/tmp",
+        };
+        await using var leadController = new Octopus.App.AgentGui.Live.AwAcpSessionController(
+            state,
+            transport,
+            catalog: _catalog,
+            settings: session.Settings,
+            itemId: _lead.Id);
+        var idleFlushCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        leadController.OnCollabSessionIdle = itemId =>
+        {
+            _ = Task.Run(async () =>
+            {
+                var wakeDeliveredBeforeFlush = batchWakeReceived.Task.IsCompleted;
+                await _handler.NotifySessionIdleAsync(itemId, CancellationToken.None).ConfigureAwait(false);
+                if (!wakeDeliveredBeforeFlush && batchWakeReceived.Task.IsCompleted)
+                {
+                    idleFlushCompleted.TrySetResult();
+                }
+            }, CancellationToken.None);
+        };
+        await leadController.StartAsync(cancellationToken: Ct);
+
+        _sessions.BridgeOverrides[_lead.Id] = leadController;
+
+        var open = await CallAsync(_lead.Id, "batch_open", new JsonObject
+        {
+            ["title"] = "Desktop Idle Wake Race",
+            ["join_policy"] = "all",
+            ["wake_policy"] = "idle_only",
+        });
+        var batchId = Text(open, "batch_id");
+
+        var delegated = await CallAsync(_lead.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["goal"] = "Worker task",
+            ["batch_id"] = batchId,
+            ["permission"] = "full",
+        });
+        await CallAsync(Text(delegated, "session_id"), "reply_thread", new JsonObject
+        {
+            ["thread_id"] = Text(delegated, "thread_id"),
+            ["delivery_id"] = Text(delegated, "delivery_id"),
+            ["outcome"] = "agreed",
+            ["summary"] = "Worker finished",
+        });
+
+        // Start a collab delivery on the coordinator so _collabDeliveryInFlight == 1 while batch_seal runs.
+        var inFlightDelivery = ((ICollabSessionBridge)leadController).DeliverCollabPromptAsync(
+            new CollabDeliveryRequest("In-flight collab turn", ThreadId: "thr-inflight", TaskId: "task-inflight"),
+            Ct);
+        await firstPromptStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        var seal = await CallAsync(_lead.Id, "batch_seal", new JsonObject
+        {
+            ["batch_id"] = batchId,
+            ["expected_count"] = 1,
+            ["idempotency_key"] = "seal-desktop-race",
+        });
+        Assert.Equal("queued_for_idle", Text(seal, "wake_delivery_state"));
+
+        // Release the in-flight collab turn; idle notification must fire AFTER _collabDeliveryInFlight clears
+        // and deliver the deferred wake cleanly instead of marking it failed.
+        releaseFirstPrompt.TrySetResult();
+        Assert.True(await inFlightDelivery.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+
+        var wakePrompt = await batchWakeReceived.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Contains(batchId, wakePrompt, StringComparison.Ordinal);
+        await idleFlushCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+        var reseal = await CallAsync(_lead.Id, "batch_seal", new JsonObject
+        {
+            ["batch_id"] = batchId,
+            ["expected_count"] = 1,
+            ["idempotency_key"] = "seal-desktop-race",
+        });
+        Assert.Equal("delivered", Text(reseal, "wake_delivery_state"));
+        Assert.True(reseal["wake_delivered"]!.GetValue<bool>());
+    }
+
     private Task<JsonObject> CallAsync(string callerId, string tool, JsonObject? args, bool expectError = false) =>
         CallAsync(_handler, callerId, tool, args, expectError);
 
@@ -624,6 +831,8 @@ public sealed class HeadlessCollabHardeningTests : IDisposable
     {
         private readonly Dictionary<string, ControllableBridge> _bridges = new(StringComparer.Ordinal);
 
+        public Dictionary<string, ICollabSessionBridge> BridgeOverrides { get; } = new(StringComparer.Ordinal);
+
         public Func<string, CollabDeliveryRequest, CancellationToken, Task<bool>>? OnDeliverAsync { get; set; }
 
         public ControllableBridge GetOrCreate(string itemId)
@@ -639,11 +848,13 @@ public sealed class HeadlessCollabHardeningTests : IDisposable
 
         public Func<Task>? CaptureForRelease(string itemId) => null;
         public Task WaitForReleaseAsync(string itemId) => Task.CompletedTask;
-        public bool IsSessionRunning(string itemId) => _bridges.ContainsKey(itemId);
+        public bool IsSessionRunning(string itemId) => BridgeOverrides.ContainsKey(itemId) || _bridges.ContainsKey(itemId);
         public IAgentConversationTarget? GetOrCreateConversationTarget(Project project, ProjectItem item) => null;
         public IAgentConversationTarget? FindConversationTarget(string itemId) => null;
-        public ICollabSessionBridge? GetOrCreateCollabBridge(Project project, ProjectItem item) => GetOrCreate(item.Id);
-        public ICollabSessionBridge? FindCollabBridge(string itemId) => _bridges.GetValueOrDefault(itemId);
+        public ICollabSessionBridge? GetOrCreateCollabBridge(Project project, ProjectItem item) =>
+            BridgeOverrides.TryGetValue(item.Id, out var over) ? over : GetOrCreate(item.Id);
+        public ICollabSessionBridge? FindCollabBridge(string itemId) =>
+            BridgeOverrides.TryGetValue(itemId, out var over) ? over : _bridges.GetValueOrDefault(itemId);
     }
 
     private sealed class ControllableBridge(string itemId, ControllableSessionHost host) : ICollabSessionBridge

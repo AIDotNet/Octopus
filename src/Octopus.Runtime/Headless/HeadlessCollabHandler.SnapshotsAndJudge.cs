@@ -106,7 +106,7 @@ public sealed partial class HeadlessCollabHandler
         var taskId = Str(args, "task_id");
         var path = Str(args, "path");
         var rawMax = Long(args, "max_bytes");
-        var limit = Math.Clamp((int)(rawMax ?? defaultLimit), 1, maximumLimit);
+        var limit = (int)Math.Clamp(rawMax ?? defaultLimit, 1L, maximumLimit);
 
         static JsonObject Refuse(string message) =>
             Error(new JsonObject { ["error"] = "artifact_unavailable", ["message"] = message }.ToJsonString());

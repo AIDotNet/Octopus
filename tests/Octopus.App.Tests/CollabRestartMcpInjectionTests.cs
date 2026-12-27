@@ -37,95 +37,105 @@ public sealed class CollabRestartMcpInjectionTests
         {
             var transports = new List<LiveAcpSessionTests.InMemoryFakeAgentTransport>();
             using var runtime = await StartRuntimeOverPathsAsync(paths, new RecordingTransportFactory(transports), ct);
-            runtime.Settings.Update(static s => s.Agents.Collab.Enabled = true);
-            await runtime.AddProjectAsync(projectDir, "repo-collab-restart", activate: true, ct);
+            try
+            {
+                runtime.Settings.Update(static s => s.Agents.Collab.Enabled = true);
+                await runtime.AddProjectAsync(projectDir, "repo-collab-restart", activate: true, ct);
 
-            var agyPane = runtime.OpenAgentTab("agy", workingDirectory: projectDir);
-            var codexPane = runtime.OpenAgentTab("codex", workingDirectory: projectDir);
-            Assert.NotNull(agyPane);
-            Assert.NotNull(codexPane);
-            agyItemId = agyPane.Id;
-            codexItemId = codexPane.Id;
+                var agyPane = runtime.OpenAgentTab("agy", workingDirectory: projectDir);
+                var codexPane = runtime.OpenAgentTab("codex", workingDirectory: projectDir);
+                Assert.NotNull(agyPane);
+                Assert.NotNull(codexPane);
+                agyItemId = agyPane.Id;
+                codexItemId = codexPane.Id;
 
-            var agyController = runtime.FindAgentSession(agyItemId);
-            var codexController = runtime.FindAgentSession(codexItemId);
-            Assert.NotNull(agyController);
-            Assert.NotNull(codexController);
+                var agyController = runtime.FindAgentSession(agyItemId);
+                var codexController = runtime.FindAgentSession(codexItemId);
+                Assert.NotNull(agyController);
+                Assert.NotNull(codexController);
 
-            await agyController.EnsureStartedAsync(cancellationToken: ct);
-            await codexController.EnsureStartedAsync(cancellationToken: ct);
+                await agyController.EnsureStartedAsync(cancellationToken: ct);
+                await codexController.EnsureStartedAsync(cancellationToken: ct);
 
-            var server1 = AwAppHost.TryGetExisting<CollabMcpServer>();
-            Assert.NotNull(server1);
-            Assert.True(server1.IsRunning);
-            run1Endpoint = server1.EndpointUrl;
+                var server1 = AwAppHost.TryGetExisting<CollabMcpServer>();
+                Assert.NotNull(server1);
+                Assert.True(server1.IsRunning);
+                run1Endpoint = server1.EndpointUrl;
 
-            var agyReq1 = transports.First(t => t.LastStartRequest?.AgentId == "agy").LastStartRequest!;
-            var codexReq1 = transports.First(t => t.LastStartRequest?.AgentId == "codex").LastStartRequest!;
-            var agyCollab1 = Assert.Single(agyReq1.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
-            var codexCollab1 = Assert.Single(codexReq1.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
+                var agyReq1 = transports.First(t => t.LastStartRequest?.AgentId == "agy").LastStartRequest!;
+                var codexReq1 = transports.First(t => t.LastStartRequest?.AgentId == "codex").LastStartRequest!;
+                var agyCollab1 = Assert.Single(agyReq1.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
+                var codexCollab1 = Assert.Single(codexReq1.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
 
-            Assert.Equal(run1Endpoint, agyCollab1.Url);
-            Assert.Equal(run1Endpoint, codexCollab1.Url);
-            run1AgyAuth = agyCollab1.Headers["Authorization"];
-            run1CodexAuth = codexCollab1.Headers["Authorization"];
-            Assert.True(server1.TryAuthenticateBearer(run1AgyAuth, out var agyOwner1) && agyOwner1 == agyItemId);
-            Assert.True(server1.TryAuthenticateBearer(run1CodexAuth, out var codexOwner1) && codexOwner1 == codexItemId);
+                Assert.Equal(run1Endpoint, agyCollab1.Url);
+                Assert.Equal(run1Endpoint, codexCollab1.Url);
+                run1AgyAuth = agyCollab1.Headers["Authorization"];
+                run1CodexAuth = codexCollab1.Headers["Authorization"];
+                Assert.True(server1.TryAuthenticateBearer(run1AgyAuth, out var agyOwner1) && agyOwner1 == agyItemId);
+                Assert.True(server1.TryAuthenticateBearer(run1CodexAuth, out var codexOwner1) && codexOwner1 == codexItemId);
 
-            await runtime.ProjectService.FlushAsync();
-            DisposeRuntimeHost(runtime);
+                await runtime.ProjectService.FlushAsync();
+            }
+            finally
+            {
+                DisposeRuntimeHost(runtime);
+            }
         }
 
         // Run 2: simulated restart/update over the same data directory (new CollabMcpServer port & tokens).
         {
             var transports = new List<LiveAcpSessionTests.InMemoryFakeAgentTransport>();
             using var runtime = await StartRuntimeOverPathsAsync(paths, new RecordingTransportFactory(transports), ct);
-
-            var server2 = AwAppHost.TryGetExisting<CollabMcpServer>();
-            Assert.NotNull(server2);
-            Assert.True(server2.IsRunning);
-            var run2Endpoint = server2.EndpointUrl;
-            Assert.False(string.IsNullOrWhiteSpace(run2Endpoint));
-
-            // The active restored tab (codex) must already be materialized on startup with live octopus-collab,
-            // and opening the other restored tab (agy) must also inject the live endpoint and fresh token.
-            var codexController = runtime.FindAgentSession(codexItemId);
-            Assert.NotNull(codexController);
-
-            var restoredAgyItem = runtime.ProjectService.FindItem(agyItemId);
-            Assert.NotNull(restoredAgyItem);
-            Assert.NotNull(runtime.ActiveProjectDock);
-            runtime.ActiveProjectDock.OpenItem(restoredAgyItem, activate: true);
-            var agyController = runtime.FindAgentSession(agyItemId);
-            Assert.NotNull(agyController);
-
-            await agyController.EnsureStartedAsync(agyController.ConfiguredResumeSessionId, ct);
-            await codexController.EnsureStartedAsync(codexController.ConfiguredResumeSessionId, ct);
-
-            var agyReq2 = transports.Last(t => t.LastStartRequest?.AgentId == "agy").LastStartRequest!;
-            var codexReq2 = transports.Last(t => t.LastStartRequest?.AgentId == "codex").LastStartRequest!;
-            var agyCollab2 = Assert.Single(agyReq2.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
-            var codexCollab2 = Assert.Single(codexReq2.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
-
-            Assert.Equal(run2Endpoint, agyCollab2.Url);
-            Assert.Equal(run2Endpoint, codexCollab2.Url);
-            var run2AgyAuth = agyCollab2.Headers["Authorization"];
-            var run2CodexAuth = codexCollab2.Headers["Authorization"];
-            Assert.NotEqual(run1AgyAuth, run2AgyAuth);
-            Assert.NotEqual(run1CodexAuth, run2CodexAuth);
-            Assert.True(server2.TryAuthenticateBearer(run2AgyAuth, out var agyOwner2) && agyOwner2 == agyItemId);
-            Assert.True(server2.TryAuthenticateBearer(run2CodexAuth, out var codexOwner2) && codexOwner2 == codexItemId);
-
-            // Auto-approval predicate for built-in octopus-collab tools must be active on restored sessions.
-            Assert.NotNull(agyController.Bridge.AutoApproveToolCall);
-            Assert.True(agyController.Bridge.AutoApproveToolCall!(new AcpToolCallUpdate
+            try
             {
-                ToolCallId = "tc-batch",
-                Name = "mcp(octopus-collab/batch_open)",
-                Kind = "other",
-            }));
+                var server2 = AwAppHost.TryGetExisting<CollabMcpServer>();
+                Assert.NotNull(server2);
+                Assert.True(server2.IsRunning);
+                var run2Endpoint = server2.EndpointUrl;
+                Assert.False(string.IsNullOrWhiteSpace(run2Endpoint));
 
-            DisposeRuntimeHost(runtime);
+                // The active restored tab (codex) must already be materialized on startup with live octopus-collab,
+                // and opening the other restored tab (agy) must also inject the live endpoint and fresh token.
+                var codexController = runtime.FindAgentSession(codexItemId);
+                Assert.NotNull(codexController);
+
+                var restoredAgyItem = runtime.ProjectService.FindItem(agyItemId);
+                Assert.NotNull(restoredAgyItem);
+                Assert.NotNull(runtime.ActiveProjectDock);
+                runtime.ActiveProjectDock.OpenItem(restoredAgyItem, activate: true);
+                var agyController = runtime.FindAgentSession(agyItemId);
+                Assert.NotNull(agyController);
+
+                await agyController.EnsureStartedAsync(agyController.ConfiguredResumeSessionId, ct);
+                await codexController.EnsureStartedAsync(codexController.ConfiguredResumeSessionId, ct);
+
+                var agyReq2 = transports.Last(t => t.LastStartRequest?.AgentId == "agy").LastStartRequest!;
+                var codexReq2 = transports.Last(t => t.LastStartRequest?.AgentId == "codex").LastStartRequest!;
+                var agyCollab2 = Assert.Single(agyReq2.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
+                var codexCollab2 = Assert.Single(codexReq2.McpServers ?? [], static s => string.Equals(s.Name, CollabMcpServer.ServerName, StringComparison.OrdinalIgnoreCase));
+
+                Assert.Equal(run2Endpoint, agyCollab2.Url);
+                Assert.Equal(run2Endpoint, codexCollab2.Url);
+                var run2AgyAuth = agyCollab2.Headers["Authorization"];
+                var run2CodexAuth = codexCollab2.Headers["Authorization"];
+                Assert.NotEqual(run1AgyAuth, run2AgyAuth);
+                Assert.NotEqual(run1CodexAuth, run2CodexAuth);
+                Assert.True(server2.TryAuthenticateBearer(run2AgyAuth, out var agyOwner2) && agyOwner2 == agyItemId);
+                Assert.True(server2.TryAuthenticateBearer(run2CodexAuth, out var codexOwner2) && codexOwner2 == codexItemId);
+
+                // Auto-approval predicate for built-in octopus-collab tools must be active on restored sessions.
+                Assert.NotNull(agyController.Bridge.AutoApproveToolCall);
+                Assert.True(agyController.Bridge.AutoApproveToolCall!(new AcpToolCallUpdate
+                {
+                    ToolCallId = "tc-batch",
+                    Name = "mcp(octopus-collab/batch_open)",
+                    Kind = "other",
+                }));
+            }
+            finally
+            {
+                DisposeRuntimeHost(runtime);
+            }
         }
     }
 

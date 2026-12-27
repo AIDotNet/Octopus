@@ -656,6 +656,13 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 return Error("""{"error":"isolation_unavailable","message":"strict_isolation=true cannot be used with shared isolation."}""");
             }
 
+            if (isolation == CollabIsolationMode.ReadOnly
+                && requestedPermission is not null
+                && !string.Equals(requestedPermission, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase))
+            {
+                return Error("isolation=\"read_only\" requires permission=\"plan\" (or omitting permission).");
+            }
+
             var effectivePermission = requestedPermission
                 ?? (isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : PermissionModes.Default);
             var agentSupportsEnforcedPlan = def.Acp?.PermissionModes is { Count: > 0 } permModes
@@ -1431,6 +1438,11 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
 
             if (task is not null)
             {
+                if (task.Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled)
+                {
+                    return Error($"Task '{task.TaskId}' is already {TaskStatusKey(task.Status)} and cannot accept further replies.");
+                }
+
                 if (string.IsNullOrWhiteSpace(task.ActiveDeliveryId))
                 {
                     var label = string.IsNullOrWhiteSpace(explicitDeliveryId) ? "current delivery" : $"delivery_id '{explicitDeliveryId}'";

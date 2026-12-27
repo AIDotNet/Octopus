@@ -8,9 +8,11 @@ using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Platform.Unix;
+using Octopus.Platform.Windows;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Octopus.Storage;
@@ -38,7 +40,9 @@ public sealed class HeadlessCollabSnapshotAndJudgeTests : IDisposable
         _settings.Update(static s => s.Agents.Collab.Enabled = true);
         _repo = Path.Combine(_paths.Root, "repo");
         Directory.CreateDirectory(_repo);
-        var locator = new UnixExecutableLocator();
+        IExecutableLocator locator = OperatingSystem.IsWindows()
+            ? new WindowsExecutableLocator()
+            : new UnixExecutableLocator();
         _git = locator.FindAll("git", Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
         _gitService = new GitService(new ProcessRunner(), locator, new FakeEnv());
         _catalog = new AgentCatalog(_paths);
@@ -195,10 +199,23 @@ public sealed class HeadlessCollabSnapshotAndJudgeTests : IDisposable
         byte[] binBytes = [0x00, 0xFF, 0x10, 0x20];
         await File.WriteAllBytesAsync(binPath, binBytes, Ct);
 
+        if (!OwnedDirectoryReader.IsSupported)
+        {
+            var unsupported = await CallAsync(_lead.Id, "read_delegated_artifact", new JsonObject
+            {
+                ["task_id"] = taskId,
+                ["path"] = "out/report.md",
+                ["max_bytes"] = 3_000_000_000L,
+            }, expectError: true);
+            Assert.Contains("artifact_unavailable", Text(unsupported, "error"), StringComparison.Ordinal);
+            return;
+        }
+
         var utf8 = await CallAsync(_lead.Id, "read_delegated_artifact", new JsonObject
         {
             ["task_id"] = taskId,
             ["path"] = "out/report.md",
+            ["max_bytes"] = 3_000_000_000L,
         });
         Assert.Equal(taskId, Text(utf8, "task_id"));
         Assert.Equal("out/report.md", Text(utf8, "path"));
