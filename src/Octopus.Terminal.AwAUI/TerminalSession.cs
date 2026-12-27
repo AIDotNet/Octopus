@@ -188,6 +188,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private int _inputModesDirty;
     private int _uiGateWaiters;
     private long _lastScrollbarOffset;
+    private int _lastViewportAtBottom = 1;
+    private int _lastHasSelection;
     private long _lastSearchUpdateTick;
     private int _searchDirty;
     private int _titlePostPending;
@@ -712,6 +714,10 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     }
 
     public InputModes ReadInputModes() => Read(c => c.ReadInputModes(), InputModes.Defaults);
+
+    internal bool IsViewportAtBottomCached => Volatile.Read(ref _lastViewportAtBottom) != 0;
+
+    internal bool HasSelectionCached => Volatile.Read(ref _lastHasSelection) != 0;
 
     public string ReadText() => Read(c => c.FormatPlainText(), string.Empty)!;
 
@@ -1540,7 +1546,10 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"[TerminalSession] PTY read loop terminated unexpectedly: {ex.GetType().Name}: {ex.Message}");
+        }
         finally
         {
             link.ReadFinished.TrySetResult();
@@ -1699,6 +1708,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 if (frame is not null)
                 {
                     Volatile.Write(ref _lastScrollbarOffset, frame.Scrollbar.Offset);
+                    Volatile.Write(ref _lastViewportAtBottom, frame.Scrollbar.IsAtBottom ? 1 : 0);
+                    Volatile.Write(ref _lastHasSelection, _core.HasSelection ? 1 : 0);
                     if (_commandBlocks.HasRunningBlock)
                     {
                         _commandBlocks.UpdateActiveEndRow(frame.Scrollbar.Offset + Math.Max(0, frame.Cursor.Row));

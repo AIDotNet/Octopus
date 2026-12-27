@@ -58,7 +58,13 @@ public sealed partial class TerminalControl : Component
     private bool _surfaceFocused;
     private string _imeCompositionText = string.Empty;
     private bool _suppressNextSingleCharCommit;
+    private string? _suppressedCommitText;
     private long _suppressCommitTick;
+    private string _recentCommittedText = string.Empty;
+    private long _recentCommitTick;
+    private int _lastImeCursorRow = -1;
+    private int _lastImeCursorCol = -1;
+    private bool _metricsGridSyncPending;
     private bool _scrollbarDragging;
     private float _scrollbarDragOffsetY;
     private long _paintCount;
@@ -159,6 +165,7 @@ public sealed partial class TerminalControl : Component
             if (string.Equals(_fontFamily, next, StringComparison.Ordinal)) return;
             _fontFamily = next;
             _fontFamilyList = ParseFontFamilies(next);
+            RecomputeMetrics();
             RefitGrid();
         }
     }
@@ -425,6 +432,7 @@ public sealed partial class TerminalControl : Component
     {
         if (dark == _dark && _session is not null) return;
         _dark = dark;
+        _rowCache.Clear();
         var palette = TerminalPalettes.For(_dark);
         if (_frame is { } frame && !ReferenceEquals(frame.Palette, palette))
         {
@@ -962,11 +970,13 @@ public sealed partial class TerminalControl : Component
             }
         }
 
-        // CJK IME preedit composition overlay anchored at the cursor cell.
+        // CJK IME preedit composition overlay anchored at the cursor cell, clamped to viewport width (#545).
         if (!string.IsNullOrEmpty(_imeCompositionText) && textEngine is not null)
         {
             var fg = ToColor(palette.Foreground);
             var bg = ToColor(palette.Background);
+            var maxRight = MathF.Max(box.X + _padding + cellW, box.Right - _padding - ScrollbarWidth);
+            var maxOverlayW = MathF.Max(cellW, maxRight - (box.X + _padding));
             var style = new ParagraphStyle
             {
                 TextStyle = new TextStyle
@@ -978,10 +988,15 @@ public sealed partial class TerminalControl : Component
                 MaxLines = 1,
             };
             var layout = textEngine.CreateLayout(_imeCompositionText, style);
-            var imeRect = new Rect(x, y, MathF.Max(cellW, layout.Width + 4f), cellH);
+            var overlayW = MathF.Min(maxOverlayW, MathF.Max(cellW, layout.Width + 4f));
+            var overlayX = MathF.Min(x, MathF.Max(box.X + _padding, maxRight - overlayW));
+            var imeRect = new Rect(overlayX, y, overlayW, cellH);
+            dc.Save();
+            dc.ClipRect(imeRect);
             dc.FillRect(imeRect, bg);
-            layout.Paint(dc, new Point(x + 2f, y));
+            layout.Paint(dc, new Point(overlayX + 2f, y));
             dc.DrawLine(new Point(imeRect.X, imeRect.Bottom - 1f), new Point(imeRect.Right, imeRect.Bottom - 1f), fg, ThinStroke);
+            dc.Restore();
         }
     }
 
@@ -1029,10 +1044,31 @@ public sealed partial class TerminalControl : Component
     private void OnSurfaceKeyDown(KeyEvent e)
     {
         _suppressNextSingleCharCommit = false;
+        _suppressedCommitText = null;
+
+        // While an IME preedit session is active, let the IME own key events rather than encoding raw keys into the PTY (#545).
+        if (_imeCompositionText.Length > 0)
+        {
+            return;
+        }
 
         var mods = TerminalPlatformInput.ToKeyMods(e.Modifiers);
         var key = TerminalPlatformInput.FromPhysicalKey(e.PhysicalKey);
         if (key == TerminalKey.Unknown) key = TerminalPlatformInput.FromLogicalKey(e.Key);
+
+        // macOS voice/IME utilities inject Unicode bursts via CGEventKeyboardSetUnicodeString with keyCode 0 (KeyA).
+        // Route non-ASCII or multi-char injected text directly as text so it is never mis-encoded as Alt+A (\x1ba) (#545).
+        if (IsRunning
+            && IsSyntheticUnicodeTextKeyEvent(key, mods, e.Text))
+        {
+            TypeText(e.Text!);
+            _suppressNextSingleCharCommit = true;
+            _suppressedCommitText = e.Text;
+            _suppressCommitTick = Environment.TickCount64;
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
 
         var input = new KeyInput(key, e.IsRepeat ? KeyAction.Repeat : KeyAction.Press, mods, Text: e.Text);
         var args = new TerminalKeyEventArgs(input, e.Modifiers);
@@ -1043,6 +1079,7 @@ public sealed partial class TerminalControl : Component
             if (CanEmitDuplicateCommit(key, mods))
             {
                 _suppressNextSingleCharCommit = true;
+                _suppressedCommitText = string.IsNullOrEmpty(e.Text) ? null : e.Text;
                 _suppressCommitTick = Environment.TickCount64;
             }
             e.PreventDefault();
@@ -1060,16 +1097,29 @@ public sealed partial class TerminalControl : Component
         {
             TypeText(e.Text);
             _suppressNextSingleCharCommit = true;
+            _suppressedCommitText = e.Text;
             _suppressCommitTick = Environment.TickCount64;
             e.PreventDefault();
             e.StopPropagation();
         }
     }
 
+    internal static bool IsSyntheticUnicodeTextKeyEvent(TerminalKey key, KeyMods mods, string? text)
+    {
+        if (string.IsNullOrEmpty(text) || char.IsControl(text[0])) return false;
+        if (mods.HasFlag(KeyMods.Ctrl) || mods.HasFlag(KeyMods.Super)) return false;
+        if (text.Length > 1 && !(text.Length == 2 && char.IsSurrogatePair(text[0], text[1])))
+        {
+            return true;
+        }
+        return key == TerminalKey.A && !mods.HasFlag(KeyMods.Alt) && text[0] > 0x7F;
+    }
+
     /// <summary>
-    /// On Windows, <c>WM_CHAR</c> is dispatched after <c>WM_KEYDOWN</c> even when <see cref="OnSurfaceKeyDown"/>
-    /// already encoded and handled a printable key (for example <see cref="TerminalKey.Space"/>, Option-as-Alt, or
-    /// Kitty flag 8). Track that handled keydown so the immediately following single-character commit is not sent twice (#536).
+    /// On Windows (<c>WM_CHAR</c>) and macOS (<c>Option+key</c> text delivery), a text commit can arrive immediately
+    /// after <see cref="OnSurfaceKeyDown"/> already encoded and handled the key (for example <see cref="TerminalKey.Space"/>,
+    /// Option-as-Alt producing <c>\x1ba</c> + <c>å</c>, or Kitty flag 8). Track that handled keydown so the immediately
+    /// following commit is not sent twice (#536, #545).
     /// </summary>
     internal static bool CanEmitDuplicateCommit(TerminalKey key, KeyMods mods) =>
         key is >= TerminalKey.A and <= TerminalKey.Space
@@ -1080,8 +1130,14 @@ public sealed partial class TerminalControl : Component
     {
         if (!_suppressNextSingleCharCommit) return false;
         _suppressNextSingleCharCommit = false;
+        var expected = _suppressedCommitText;
+        _suppressedCommitText = null;
         var elapsed = Environment.TickCount64 - _suppressCommitTick;
-        if (elapsed < 0 || elapsed > 50) return false;
+        if (elapsed < 0 || elapsed > 250) return false;
+        if (!string.IsNullOrEmpty(expected) && string.Equals(expected, text, StringComparison.Ordinal))
+        {
+            return true;
+        }
         return text.Length == 1 || (text.Length == 2 && char.IsSurrogatePair(text[0], text[1]));
     }
 
@@ -1593,8 +1649,11 @@ public sealed partial class TerminalControl : Component
             }
         }
 
-        if (_surfaceFocused)
+        if (_surfaceFocused
+            && (frame.Cursor.Row != _lastImeCursorRow || frame.Cursor.Column != _lastImeCursorCol))
         {
+            _lastImeCursorRow = frame.Cursor.Row;
+            _lastImeCursorCol = frame.Cursor.Column;
             _surfaceRef.Current?.NotifyTextInputStateChanged();
         }
 
@@ -1652,6 +1711,7 @@ public sealed partial class TerminalControl : Component
     private void OnPaletteChanged(object? sender, EventArgs e) => PostToUi(() =>
     {
         if (!IsMounted) return;
+        _rowCache.Clear();
         var palette = TerminalPalettes.For(_dark);
         if (_frame is { } frame && !ReferenceEquals(frame.Palette, palette))
         {
@@ -1724,6 +1784,7 @@ public sealed partial class TerminalControl : Component
 
     private void RecomputeMetrics(TextEngine? textEngine = null)
     {
+        var previous = _metrics;
         var engine = textEngine ?? (_surfaceRef.Current as DrawingSurfaceElement)?.TextEngine ?? Root?.TextEngine;
         if (engine is not null)
         {
@@ -1736,15 +1797,32 @@ public sealed partial class TerminalControl : Component
                 && Math.Abs(cached.LineHeightRatio - lh) < 0.0001)
             {
                 _metrics = cached.CellMetrics;
-                return;
             }
-
-            _resolvedMetricsFontFamily = _fontFamily;
-            _resolvedTextMetrics = TerminalTextMetrics.GetOrCreate(engine, _fontFamily, fs, lh);
-            _metrics = _resolvedTextMetrics.CellMetrics;
-            return;
+            else
+            {
+                _resolvedMetricsFontFamily = _fontFamily;
+                _resolvedTextMetrics = TerminalTextMetrics.GetOrCreate(engine, _fontFamily, fs, lh);
+                _metrics = _resolvedTextMetrics.CellMetrics;
+            }
         }
-        _metrics = CellMetrics.FromFont(_fontSize, _lineHeight);
+        else
+        {
+            _metrics = CellMetrics.FromFont(_fontSize, _lineHeight);
+        }
+
+        // When PaintSurface resolves real font metrics that differ from the fallback estimate, sync the PTY grid size (#545).
+        if (textEngine is not null
+            && !_metricsGridSyncPending
+            && (MathF.Abs(previous.CellWidth - _metrics.CellWidth) > 0.01f
+                || MathF.Abs(previous.CellHeight - _metrics.CellHeight) > 0.01f))
+        {
+            _metricsGridSyncPending = true;
+            PostToUi(() =>
+            {
+                _metricsGridSyncPending = false;
+                RecomputeGrid();
+            });
+        }
     }
 
     private bool IsOnScreen() => _hostVisible && IsMounted;
@@ -2227,11 +2305,80 @@ public sealed partial class TerminalControl : Component
             }
             if (!string.IsNullOrEmpty(text) && owner.IsRunning)
             {
+                owner.RecordCommittedText(text);
                 owner.TypeText(text);
             }
         }
 
-        public void ReplaceRange(TextInputRange range, string text) => Commit(text);
+        public void ReplaceRange(TextInputRange range, string text)
+        {
+            var replacement = text ?? string.Empty;
+            if (owner._imeCompositionText.Length > 0)
+            {
+                var clamped = range.Clamp(owner._imeCompositionText.Length);
+                var updated = string.Concat(
+                    owner._imeCompositionText.AsSpan(0, clamped.Start),
+                    replacement,
+                    owner._imeCompositionText.AsSpan(clamped.End));
+                Commit(updated);
+                return;
+            }
+
+            if (range.Length > 0)
+            {
+                // macOS Dictation / voice IMEs call insertText:replacementRange: to revise text already sent to the PTY.
+                // Strip any already-committed overlapping prefix instead of blindly duplicating characters (#545).
+                var deduped = owner.DeduplicateReplacementText(replacement);
+                if (deduped.Length == 0)
+                {
+                    return;
+                }
+                Commit(deduped);
+                return;
+            }
+
+            Commit(replacement);
+        }
+    }
+
+    internal void RecordCommittedText(string text)
+    {
+        const int maxHistory = 64;
+        var now = Environment.TickCount64;
+        if (now - _recentCommitTick > 3000)
+        {
+            _recentCommittedText = string.Empty;
+        }
+        _recentCommitTick = now;
+        var combined = _recentCommittedText + text;
+        _recentCommittedText = combined.Length > maxHistory ? combined[^maxHistory..] : combined;
+    }
+
+    internal string DeduplicateReplacementText(string replacement)
+    {
+        if (string.IsNullOrEmpty(replacement)) return string.Empty;
+        var now = Environment.TickCount64;
+        if (string.IsNullOrEmpty(_recentCommittedText) || now - _recentCommitTick > 3000)
+        {
+            return replacement;
+        }
+
+        if (_recentCommittedText.EndsWith(replacement, StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        // Find the longest suffix of _recentCommittedText that matches a prefix of replacement.
+        var maxOverlap = Math.Min(_recentCommittedText.Length, replacement.Length);
+        for (var len = maxOverlap; len > 0; len--)
+        {
+            if (_recentCommittedText.AsSpan(_recentCommittedText.Length - len).SequenceEqual(replacement.AsSpan(0, len)))
+            {
+                return replacement[len..];
+            }
+        }
+
+        return replacement;
     }
 }
 

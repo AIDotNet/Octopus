@@ -362,4 +362,58 @@ public sealed class KeymapAndInputTests
         Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.C, KeyMods.Ctrl));
         Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.V, KeyMods.Super));
     }
+
+    [Fact]
+    public async Task HandleText_WrapsBulkVoiceCommitInBracketedPaste_WhenEnabled_545()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            100,
+            () => false);
+        session.Start();
+        session.Use(c => c.Write("\u001b[?2004h"u8));
+
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { });
+
+        // Short single character stays raw.
+        router.HandleText("你");
+        // Long voice commit (>16 chars) wraps in bracketed paste so TUI applies it atomically.
+        const string voiceBurst = "这是一段通过语音输入一次性提交的较长中文文本用于验证批量合帧与防错位逻辑";
+        router.HandleText(voiceBurst);
+
+        for (var i = 0; i < 50 && !rec.Text().Contains(voiceBurst, StringComparison.Ordinal); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        var sent = rec.Text().Replace("\x1b", "ESC");
+        Assert.Equal($"你ESC[200~{voiceBurst}ESC[201~", sent);
+    }
+
+    [Fact]
+    public void SyntheticUnicodeKeyEvent_And_ReplaceRangeDeduplication_PreventGhostAndDuplicateChars_545()
+    {
+        Assert.True(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.None, "中"));
+        Assert.True(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Alt, "测试语音输入"));
+        Assert.False(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Alt, "å"));
+        Assert.False(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Ctrl, "测试"));
+
+        var control = new TerminalControl();
+        control.RecordCommittedText("打开开关");
+        Assert.Equal("掉再重新", control.DeduplicateReplacementText("开关掉再重新"));
+        Assert.Equal("", control.DeduplicateReplacementText("开关"));
+        Assert.Equal("新内容", control.DeduplicateReplacementText("新内容"));
+    }
 }
