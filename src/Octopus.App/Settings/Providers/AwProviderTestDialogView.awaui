@@ -1,0 +1,1021 @@
+@using global::System.Globalization
+@using global::System.Text
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Common
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
+
+<div class="octo-prov-test-modal"
+     data-slot="provider-test-dialog"
+     data-mode="@TestMode"
+     data-rev="@Revision"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
+
+    <!-- Header -->
+    <div class="octo-prov-test-hd">
+        <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+            <text style="font-size: 16px; font-weight: 600;">
+                @AwSettingsText.Bi($"测试 {ProviderDisplayName}", $"Test {ProviderDisplayName}")
+            </text>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi("使用当前地址与凭据直连上游；不经路由、不重试。", "Connects directly to the upstream endpoint using saved or draft credentials — no retries.")
+            </text>
+        </div>
+        <div class="octo-row-inline" style="gap: 8px; flex-shrink: 0;">
+            <AwA.Arc.SegmentedControl Value="@TestMode"
+                                      ValueChanged="OnTestModeChanged"
+                                      Options="@ModeOptions"
+                                      Size="ControlSize.Small" />
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-close" })"
+                            OnClick="@(_ => CloseDialog())">
+                <Icon Document="@ArcIcons.X" Size="14px" />
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (TestMode == "single")
+    {
+        <!-- Single-Model Deep Diagnostic Workbench -->
+        <div class="octo-prov-test-body" data-slot="provider-test-single">
+            <!-- Left Config Column -->
+            <div class="octo-prov-test-config">
+                <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("测试配置", "Test Configuration")</text>
+
+                <div class="octo-col" style="gap: 5px;">
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("测试模型", "Model")</text>
+                    @if (ProviderModelOptions.Count > 0)
+                    {
+                        <AwA.Arc.Select Value="@SelectedModelPreset"
+                                        ValueChanged="OnModelPresetSelected"
+                                        Options="@ProviderModelOptions"
+                                        Size="ControlSize.Small" />
+                    }
+                    <AwA.Arc.Input Value="@SingleModelId"
+                                   ValueChanged="@(v => SingleModelId = v)"
+                                   Placeholder="@AwSettingsText.Bi("输入或选择模型 ID", "Enter or select model ID")"
+                                   Size="ControlSize.Small" />
+                </div>
+
+                <div class="octo-col" style="gap: 5px;">
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("测试协议", "Protocol")</text>
+                    <AwA.Arc.Select Value="@SelectedProtocolKey"
+                                    ValueChanged="OnProtocolSelected"
+                                    Options="@ProtocolOptions"
+                                    Size="ControlSize.Small" />
+                    <text class="octo-settings-mono" style="font-size: 10.5px; color: var(--arc-text-muted); word-break: break-all;">
+                        @EffectiveTargetPreviewUrl
+                    </text>
+                </div>
+
+                <div class="octo-row-between">
+                    <text style="font-size: var(--arc-type-sm);">@AwSettingsText.Bi("流式响应", "Streaming (SSE)")</text>
+                    <AwA.Arc.Switch Checked="@UseStreaming" CheckedChanged="@(v => UseStreaming = v)" />
+                </div>
+
+                <div class="octo-col" style="gap: 5px;">
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("最大输出 tokens", "Max output tokens")</text>
+                    <AwA.Arc.Input Value="@MaxTokensText"
+                                   ValueChanged="@(v => MaxTokensText = v)"
+                                   Placeholder="256"
+                                   Size="ControlSize.Small" />
+                </div>
+
+                <div class="octo-col" style="gap: 5px;">
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("测试提示词（可选）", "Prompt (optional)")</text>
+                    <AwA.Arc.Textarea Value="@CustomPrompt"
+                                      ValueChanged="@(v => CustomPrompt = v)"
+                                      Rows="3"
+                                      Placeholder="@ProviderDiagnosticsService.DefaultPrompt" />
+                    <text class="octo-settings-row-desc" style="font-size: 11px;">
+                        @AwSettingsText.Bi("留空时使用默认提示词。", "Uses default prompt when left blank.")
+                    </text>
+                </div>
+
+                @if (CanEnableProbedProtocol)
+                {
+                    <div class="octo-col" style="gap: 6px; padding-top: 6px; border-top: 1px solid var(--arc-border-subtle);">
+                        <text class="octo-settings-row-desc" style="color: var(--arc-success);">
+                            @AwSettingsText.Bi("该协议尚未在提供商中启用，但实测可用。", "This protocol is not enabled on this provider yet, and it succeeded.")
+                        </text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-enable-protocol" })"
+                                        OnClick="@(_ => EnableProbedProtocol())">
+                            <span>@AwSettingsText.Bi($"启用 {ProviderProtocolNames.DisplayLabel(SelectedProtocol)} 协议", $"Enable {ProviderProtocolNames.DisplayLabel(SelectedProtocol)}")</span>
+                        </AwA.Arc.Button>
+                    </div>
+                }
+            </div>
+
+            <!-- Right Diagnostics Column -->
+            <div class="octo-prov-test-result">
+                <!-- Status Strip -->
+                <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        @if (IsSingleRunning)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("测试中…", "Testing…")</AwA.Arc.Badge>
+                        }
+                        else if (_singleOutcome is { Succeeded: true })
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("测试成功", "Succeeded")</AwA.Arc.Badge>
+                        }
+                        else if (_singleOutcome is { Succeeded: false })
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Danger">@AwSettingsText.Bi("测试失败", "Failed")</AwA.Arc.Badge>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("等待测试", "Idle")</AwA.Arc.Badge>
+                        }
+
+                        @if (CurrentStatusCode is { } code)
+                        {
+                            <AwA.Arc.Badge Variant="@(code is >= 200 and < 300 ? BadgeVariant.Secondary : BadgeVariant.Danger)">
+                                @($"HTTP {code}")
+                            </AwA.Arc.Badge>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(UsageSummaryText))
+                        {
+                            <text class="octo-settings-row-desc" style="font-family: var(--arc-font-mono); font-size: 11px;">@UsageSummaryText</text>
+                        }
+                    </div>
+
+                    @if (_singleOutcome is not null && !IsSingleRunning)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => StartSingleTest())">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                            <span>@AwSettingsText.Bi("重新测试", "Retest")</span>
+                        </AwA.Arc.Button>
+                    }
+                </div>
+
+                <!-- 4 Core Timing Metric Cards -->
+                <div class="octo-prov-metric-grid" data-slot="provider-test-metrics">
+                    <div class="octo-prov-metric-card">
+                        <text class="octo-prov-metric-label">@AwSettingsText.Bi("HTTP 响应", "HTTP Response")</text>
+                        <text class="octo-prov-metric-value" data-metric="http">@FormatMs(CurrentHttpMs)</text>
+                    </div>
+                    <div class="octo-prov-metric-card">
+                        <text class="octo-prov-metric-label">@AwSettingsText.Bi("首字等待", "First Token Wait")</text>
+                        <text class="octo-prov-metric-value" data-metric="wait">@FormatMs(CurrentWaitMs)</text>
+                    </div>
+                    <div class="octo-prov-metric-card">
+                        <text class="octo-prov-metric-label">@AwSettingsText.Bi("首字总延迟", "TTFT")</text>
+                        <text class="octo-prov-metric-value" data-metric="ttft">@FormatMs(CurrentTtftMs)</text>
+                    </div>
+                    <div class="octo-prov-metric-card">
+                        <text class="octo-prov-metric-label">@AwSettingsText.Bi("完整耗时", "Total Time")</text>
+                        <text class="octo-prov-metric-value" data-metric="total">@FormatMs(CurrentTotalMs)</text>
+                    </div>
+                </div>
+
+                <!-- 4-View Output Card -->
+                <div class="octo-prov-output-card" data-slot="provider-test-output">
+                    <div class="octo-prov-output-hd">
+                        <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("API 提供商回复", "Provider Response")</text>
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <AwA.Arc.SegmentedControl Value="@OutputTab"
+                                                      ValueChanged="@(v => OutputTab = v)"
+                                                      Options="@OutputTabOptions"
+                                                      Size="ControlSize.Small" />
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            Disabled="@(_singleOutcome is null && string.IsNullOrEmpty(LiveRawBody))"
+                                            Rest="@(new AttributeDictionary { ["title"] = AwSettingsText.Bi("复制当前视图（已脱敏）", "Copy current view (redacted)") })"
+                                            OnClick="@(_ => CopyCurrentOutput())">
+                                <Icon Document="@(CopiedFeedback ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+
+                    <div class="octo-prov-output-scroll">
+                        @if (_singleOutcome is null && !IsSingleRunning)
+                        {
+                            <div class="octo-col" style="margin: auto; align-items: center; gap: 6px; padding: 36px 0;">
+                                <Icon Document="@ArcIcons.Zap" Size="20px" />
+                                <text style="font-weight: 500;">@AwSettingsText.Bi("尚未测试", "Not tested yet")</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("点击下方「开始测试」，向上游发送一条真实请求。", "Click Start Test below to send a live request to the upstream endpoint.")</text>
+                            </div>
+                        }
+                        else if (OutputTab == "preview")
+                        {
+                            @if (_singleOutcome is { Succeeded: false, ErrorMessage: { Length: > 0 } errMsg })
+                            {
+                                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@errMsg" />
+                            }
+                            @if (!string.IsNullOrEmpty(CurrentThinkingText))
+                            {
+                                <div class="octo-prov-thinking-box" data-slot="provider-test-thinking">
+                                    <text class="octo-settings-row-desc" style="font-weight: 600;">@AwSettingsText.Bi("思考过程", "Reasoning / Thinking")</text>
+                                    <text class="octo-prov-output-pre" style="color: var(--arc-text-secondary);">@CurrentThinkingText</text>
+                                </div>
+                            }
+                            @if (!string.IsNullOrEmpty(CurrentPreviewText))
+                            {
+                                <text class="octo-prov-output-pre" data-slot="provider-test-preview-text">@CurrentPreviewText</text>
+                            }
+                            else if (IsSingleRunning)
+                            {
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("等待上游返回内容…", "Waiting for upstream tokens…")</text>
+                            }
+                            else if (_singleOutcome is { Succeeded: true })
+                            {
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("请求成功（空文本正文，可切到「原文」查看原始报文）。", "Request succeeded (empty text body; inspect Raw tab).")</text>
+                            }
+                        }
+                        else if (OutputTab == "raw")
+                        {
+                            <text class="octo-settings-row-desc" style="font-size: 11px;">
+                                @AwSettingsText.Bi(
+                                    $"上游响应正文（凭据已脱敏）· {CurrentContentType ?? "text/plain"}",
+                                    $"Upstream response body (credentials redacted) · {CurrentContentType ?? "text/plain"}")
+                            </text>
+                            <text class="octo-prov-output-pre" data-slot="provider-test-raw-text">
+                                @(!string.IsNullOrEmpty(CurrentRawBody) ? CurrentRawBody : AwSettingsText.Bi("（无内容）", "(empty)"))
+                            </text>
+                        }
+                        else if (OutputTab == "req")
+                        {
+                            @if (_singleOutcome is { } outcome)
+                            {
+                                <text class="octo-settings-mono" style="font-weight: 600; word-break: break-all;">@($"{outcome.RequestMethod} {outcome.SanitizedRequestUrl}")</text>
+                                <div class="octo-col" style="gap: 3px;">
+                                    @foreach (var h in outcome.RequestHeaders)
+                                    {
+                                        <text @key="@($"req-{h.Name}")" class="octo-prov-output-pre">@($"{h.Name}: {h.Value}")</text>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(outcome.RequestBodyJson))
+                                {
+                                    <text class="octo-settings-row-desc" style="padding-top: 6px; font-weight: 600;">@AwSettingsText.Bi("请求正文 (JSON)", "Request Body (JSON)")</text>
+                                    <text class="octo-prov-output-pre">@outcome.RequestBodyJson</text>
+                                }
+                            }
+                            else
+                            {
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("请求完成后展示脱敏请求头与正文。", "Sanitized request headers and payload appear after the request finishes.")</text>
+                            }
+                        }
+                        else if (OutputTab == "resp")
+                        {
+                            @if (_singleOutcome is { ResponseHeaders.Count: > 0 } outcome)
+                            {
+                                <div class="octo-col" style="gap: 3px;">
+                                    @foreach (var h in outcome.ResponseHeaders)
+                                    {
+                                        <text @key="@($"resp-{h.Name}")" class="octo-prov-output-pre">@($"{h.Name}: {h.Value}")</text>
+                                    }
+                                </div>
+                            }
+                            else
+                            {
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("暂无响应头。", "No response headers yet.")</text>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- Batch Model Testing Mode (#图4) -->
+        var batchCandidates = GetFilteredBatchCandidates();
+        var selectedCount = _batchSelectedIds.Count;
+        var failedCount = _batchOutcomes.Values.Count(static o => !o.Succeeded);
+        <div class="octo-prov-batch-body" data-slot="provider-test-batch">
+            <!-- Toolbar -->
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                <text class="octo-settings-row-desc" style="font-weight: 500; white-space: nowrap;">
+                    @AwSettingsText.Bi($"已选 {selectedCount} / {batchCandidates.Count}", $"Selected {selectedCount} / {batchCandidates.Count}")
+                </text>
+                <div style="flex: 1; min-width: 180px;" @onkeydown="OnBatchSearchKeyDown">
+                    <AwA.Arc.SearchField Value="@BatchSearchQuery"
+                                         ValueChanged="@(v => BatchSearchQuery = v)"
+                                         Placeholder="@AwSettingsText.Bi("搜索或输入模型 ID（回车加入测试）", "Search or type custom model ID (Enter to add)")"
+                                         Size="ControlSize.Small" />
+                </div>
+                @if (CanAddCustomBatchModel)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => AddCustomBatchModel())">
+                        <Icon Document="@ArcIcons.Plus" Size="12px" />
+                        <span>@AwSettingsText.Bi("加入此模型", "Add Model")</span>
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => SelectAllBatch(batchCandidates))">
+                    <span>@AwSettingsText.Bi("全选", "Select All")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearBatchSelection())">
+                    <span>@AwSettingsText.Bi("清空选择", "Clear")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="@(IsBatchConfigOpen ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => IsBatchConfigOpen = !IsBatchConfigOpen)">
+                    <span>@AwSettingsText.Bi("测试配置", "Config")</span>
+                </AwA.Arc.Button>
+            </div>
+
+            @if (IsBatchConfigOpen)
+            {
+                <div class="octo-prov-add-model-box" data-slot="provider-test-batch-config">
+                    <div style="width: 190px;">
+                        <AwA.Arc.Select Value="@SelectedProtocolKey"
+                                        ValueChanged="OnProtocolSelected"
+                                        Options="@ProtocolOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("流式", "Stream")</text>
+                        <AwA.Arc.Switch Checked="@UseStreaming" CheckedChanged="@(v => UseStreaming = v)" />
+                    </div>
+                    <div style="width: 100px;">
+                        <AwA.Arc.Input Value="@MaxTokensText" ValueChanged="@(v => MaxTokensText = v)" Placeholder="max_tokens" Size="ControlSize.Small" />
+                    </div>
+                    <div style="flex: 1; min-width: 150px;">
+                        <AwA.Arc.Input Value="@CustomPrompt" ValueChanged="@(v => CustomPrompt = v)" Placeholder="@ProviderDiagnosticsService.DefaultPrompt" Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+
+            @if (failedCount > 0 && !IsBatchRunning)
+            {
+                <div class="octo-row-between" style="gap: 8px;">
+                    <text class="octo-settings-row-desc" style="color: var(--arc-danger);">
+                        @AwSettingsText.Bi($"有 {failedCount} 个模型测试失败", $"{failedCount} model(s) failed")
+                    </text>
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RetestFailedBatch())">
+                            <span>@AwSettingsText.Bi("仅重测失败项", "Retry Failed")</span>
+                        </AwA.Arc.Button>
+                        @if (OnDisableModels is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => DisableFailedBatchModels())">
+                                <span>@AwSettingsText.Bi("停用不可用模型", "Disable Failed Models")</span>
+                            </AwA.Arc.Button>
+                        }
+                    </div>
+                </div>
+            }
+
+            <!-- Batch Models & Results List -->
+            <div class="octo-prov-batch-list">
+                @foreach (var modelId in batchCandidates)
+                {
+                    var capturedId = modelId;
+                    var isChecked = _batchSelectedIds.Contains(capturedId);
+                    var isRunningRow = _batchRunningIds.Contains(capturedId);
+                    _batchOutcomes.TryGetValue(capturedId, out var rowOutcome);
+
+                    <div @key="@($"batch-{capturedId}")"
+                         class="octo-prov-batch-row"
+                         data-slot="provider-batch-row"
+                         data-model-id="@capturedId"
+                         @onclick="@(() => ToggleBatchSelection(capturedId))">
+                        <div @onclick="@(e => e.StopPropagation())">
+                            <AwA.Arc.Checkbox Checked="@isChecked" CheckedChanged="@(v => SetBatchSelected(capturedId, v))" />
+                        </div>
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                            <text class="octo-settings-mono" style="font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedId</text>
+                            @if (rowOutcome is { Succeeded: false, ErrorMessage: { Length: > 0 } rowErr })
+                            {
+                                <text class="octo-settings-row-desc" style="color: var(--arc-danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@rowErr</text>
+                            }
+                            else if (rowOutcome is { Succeeded: true, PreviewText: { Length: > 0 } rowPreview })
+                            {
+                                <text class="octo-settings-row-desc" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@rowPreview.Replace('\n', ' ')</text>
+                            }
+                        </div>
+                        @if (isRunningRow)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("测试中…", "Testing…")</AwA.Arc.Badge>
+                        }
+                        else if (rowOutcome is not null)
+                        {
+                            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;" @onclick="@(e => e.StopPropagation())">
+                                @if (rowOutcome.Succeeded)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">
+                                        @($"TTFT {FormatMs(rowOutcome.TtftMs ?? rowOutcome.HttpResponseMs)} · {FormatMs(rowOutcome.TotalMs)}")
+                                    </AwA.Arc.Badge>
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Danger">
+                                        @(rowOutcome.StatusCode is { } sc ? $"HTTP {sc}" : AwSettingsText.Bi("失败", "Failed"))
+                                    </AwA.Arc.Badge>
+                                }
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => InspectBatchOutcome(capturedId, rowOutcome))">
+                                    <span>@AwSettingsText.Bi("详情", "Inspect")</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- Footer -->
+    <div class="octo-prov-test-footer">
+        <text class="octo-settings-row-desc">@AwSettingsText.Bi("真实请求，可能消耗额度", "Live upstream request; may consume quota.")</text>
+        <div class="octo-row-inline" style="gap: 8px;">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseDialog())">
+                <span>@AwSettingsText.Bi("关闭", "Close")</span>
+            </AwA.Arc.Button>
+            @if (TestMode == "single")
+            {
+                @if (IsSingleRunning)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => CancelActiveRun())">
+                        <span>@AwSettingsText.Bi("停止测试", "Stop")</span>
+                    </AwA.Arc.Button>
+                }
+                else
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                    Size="ControlSize.Small"
+                                    Disabled="@string.IsNullOrWhiteSpace(SingleModelId)"
+                                    Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-run" })"
+                                    OnClick="@(_ => StartSingleTest())">
+                        <Icon Document="@ArcIcons.Zap" Size="13px" />
+                        <span>@(_singleOutcome is null ? AwSettingsText.Bi("开始测试", "Start Test") : AwSettingsText.Bi("重新测试", "Retest"))</span>
+                    </AwA.Arc.Button>
+                }
+            }
+            else
+            {
+                @if (IsBatchRunning)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => CancelActiveRun())">
+                        <span>@AwSettingsText.Bi("停止批量测试", "Stop Batch")</span>
+                    </AwA.Arc.Button>
+                }
+                else
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                    Size="ControlSize.Small"
+                                    Disabled="@(_batchSelectedIds.Count == 0)"
+                                    Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-run-batch" })"
+                                    OnClick="@(_ => StartBatchTest())">
+                        <Icon Document="@ArcIcons.Zap" Size="13px" />
+                        <span>@AwSettingsText.Bi($"测试 {_batchSelectedIds.Count} 个模型", $"Test {_batchSelectedIds.Count} Model(s)")</span>
+                    </AwA.Arc.Button>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    public ModelProviderRecord Provider { get; set; } = new();
+    public ProviderProtocol? InitialProtocol { get; set; }
+    public string? InitialModelId { get; set; }
+    public string InitialMode { get; set; } = "single";
+    public string? DraftApiKey { get; set; }
+    public IProviderDiagnosticsService? DiagnosticsService { get; set; }
+    public Action<ProviderDiagnosticOutcome>? OnOutcomeRecorded { get; set; }
+    public Action<ProviderProtocol, string>? OnEnableProtocol { get; set; }
+    public Action<IReadOnlyList<string>>? OnDisableModels { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _testMode = "single";
+
+    [State]
+    private string _singleModelId = "";
+
+    [State]
+    private string _selectedModelPreset = "";
+
+    [State]
+    private string _selectedProtocolKey = nameof(ProviderProtocol.Anthropic);
+
+    [State]
+    private bool _useStreaming = true;
+
+    [State]
+    private string _maxTokensText = "256";
+
+    [State]
+    private string _customPrompt = "";
+
+    [State]
+    private string _outputTab = "preview";
+
+    [State]
+    private bool _isSingleRunning;
+
+    [State]
+    private bool _isBatchRunning;
+
+    [State]
+    private bool _isBatchConfigOpen;
+
+    [State]
+    private string _batchSearchQuery = "";
+
+    [State]
+    private bool _copiedFeedback;
+
+    [State]
+    private int _revision;
+
+    private ProviderDiagnosticOutcome? _singleOutcome;
+    private ProviderDiagnosticProgress? _liveProgress;
+    private string LiveRawBody => _liveProgress?.RawBody ?? "";
+    private readonly List<string> _customBatchModels = [];
+    private readonly HashSet<string> _batchSelectedIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _batchRunningIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ProviderDiagnosticOutcome> _batchOutcomes = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _activeCts;
+    private bool _mounted;
+
+    private IProviderDiagnosticsService? EffectiveDiagnostics => AwSettingsServices.Resolve(DiagnosticsService);
+
+    private string ProviderDisplayName => string.IsNullOrWhiteSpace(Provider.Name) ? Provider.Id : Provider.Name;
+
+    private ProviderProtocol SelectedProtocol =>
+        Enum.TryParse<ProviderProtocol>(SelectedProtocolKey, ignoreCase: true, out var p) ? p : Provider.Protocol;
+
+    private IReadOnlyList<SegmentedOption> ModeOptions =>
+    [
+        new("single", AwSettingsText.Bi("单模型", "Single")),
+        new("batch", AwSettingsText.Bi("批量模型", "Batch")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> OutputTabOptions =>
+    [
+        new("preview", AwSettingsText.Bi("预览", "Preview")),
+        new("raw", AwSettingsText.Bi("原文", "Raw")),
+        new("req", AwSettingsText.Bi("请求头", "Request")),
+        new("resp", AwSettingsText.Bi("响应头", "Response")),
+    ];
+
+    private IReadOnlyList<SelectOption> ProtocolOptions
+    {
+        get
+        {
+            ProviderProtocol[] all =
+            [
+                ProviderProtocol.Anthropic,
+                ProviderProtocol.OpenAIResponses,
+                ProviderProtocol.OpenAIChat,
+                ProviderProtocol.Gemini,
+            ];
+
+            var list = new List<SelectOption>(all.Length);
+            foreach (var proto in all)
+            {
+                var enabled = Provider.SupportsProtocol(proto)
+                    || (proto == ProviderProtocol.Gemini && Provider.SupportsProtocol(ProviderProtocol.GeminiOfficialKey));
+                var label = proto switch
+                {
+                    ProviderProtocol.Anthropic => "Anthropic Messages",
+                    ProviderProtocol.OpenAIResponses => "OpenAI Responses",
+                    ProviderProtocol.OpenAIChat => "OpenAI Chat Completions",
+                    _ => "Google Gemini",
+                };
+                if (!enabled)
+                {
+                    label += AwSettingsText.Bi("（试探）", " (Probe)");
+                }
+                list.Add(new SelectOption(proto.ToString(), label));
+            }
+            return list;
+        }
+    }
+
+    private IReadOnlyList<SelectOption> ProviderModelOptions
+    {
+        get
+        {
+            var opts = new List<SelectOption>();
+            foreach (var m in Provider.Models.Where(static m => !string.IsNullOrWhiteSpace(m.Id)))
+            {
+                var suffix = m.Enabled ? "" : AwSettingsText.Bi("（已停用）", " (disabled)");
+                opts.Add(new SelectOption(m.Id, $"{m.EffectiveLabel}{suffix}"));
+            }
+            return opts;
+        }
+    }
+
+    private string EffectiveTargetPreviewUrl
+    {
+        get
+        {
+            var proto = SelectedProtocol;
+            var rawBase = ProviderDiagnosticsService.ResolveEffectiveBaseUrl(Provider, proto);
+            if (!Uri.TryCreate(rawBase, UriKind.Absolute, out var uri))
+            {
+                return rawBase;
+            }
+            var model = string.IsNullOrWhiteSpace(SingleModelId) ? "<model>" : SingleModelId.Trim();
+            return "POST " + ProviderDiagnosticsService.SanitizeUrl(ProviderDiagnosticsService.BuildInferenceUrl(proto, uri, model, UseStreaming));
+        }
+    }
+
+    private bool CanEnableProbedProtocol =>
+        !IsSingleRunning
+        && _singleOutcome is { Succeeded: true }
+        && OnEnableProtocol is not null
+        && !Provider.SupportsProtocol(SelectedProtocol)
+        && !(SelectedProtocol == ProviderProtocol.Gemini && Provider.SupportsProtocol(ProviderProtocol.GeminiOfficialKey));
+
+    private int? CurrentStatusCode => IsSingleRunning ? _liveProgress?.StatusCode : _singleOutcome?.StatusCode;
+    private int? CurrentHttpMs => IsSingleRunning ? _liveProgress?.HttpResponseMs : _singleOutcome?.HttpResponseMs;
+    private int? CurrentWaitMs => IsSingleRunning ? _liveProgress?.FirstTokenWaitMs : _singleOutcome?.FirstTokenWaitMs;
+    private int? CurrentTtftMs => IsSingleRunning ? _liveProgress?.TtftMs : _singleOutcome?.TtftMs;
+    private int? CurrentTotalMs => IsSingleRunning ? _liveProgress?.TotalMs : _singleOutcome?.TotalMs;
+    private string CurrentPreviewText => IsSingleRunning ? (_liveProgress?.PreviewText ?? "") : (_singleOutcome?.PreviewText ?? "");
+    private string CurrentThinkingText => IsSingleRunning ? (_liveProgress?.ThinkingText ?? "") : (_singleOutcome?.ThinkingText ?? "");
+    private string CurrentRawBody => IsSingleRunning ? (_liveProgress?.RawBody ?? "") : (_singleOutcome?.RawBody ?? "");
+    private string? CurrentContentType => IsSingleRunning ? _liveProgress?.ResponseContentType : _singleOutcome?.ResponseContentType;
+
+    private string UsageSummaryText
+    {
+        get
+        {
+            if (_singleOutcome?.Usage is not { } u) return "";
+            var parts = new List<string>(3);
+            if (u.InputTokens is { } i) parts.Add($"in {i}");
+            if (u.OutputTokens is { } o) parts.Add($"out {o}");
+            if (_singleOutcome.TokensPerSecond is > 0 and var tps)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"{tps:0.#} tok/s"));
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private bool CanAddCustomBatchModel
+    {
+        get
+        {
+            var q = BatchSearchQuery.Trim();
+            if (q.Length == 0) return false;
+            return !Provider.Models.Any(m => string.Equals(m.Id, q, StringComparison.OrdinalIgnoreCase))
+                && !_customBatchModels.Any(m => string.Equals(m, q, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        TestMode = string.Equals(InitialMode, "batch", StringComparison.OrdinalIgnoreCase) ? "batch" : "single";
+
+        var proto = InitialProtocol
+            ?? Provider.GetEnabledEndpoints().FirstOrDefault()?.Protocol
+            ?? Provider.Protocol;
+        if (proto == ProviderProtocol.GeminiOfficialKey)
+        {
+            proto = ProviderProtocol.Gemini;
+        }
+        SelectedProtocolKey = proto.ToString();
+
+        var defaultModel = !string.IsNullOrWhiteSpace(InitialModelId)
+            ? InitialModelId.Trim()
+            : Provider.Models.FirstOrDefault(m => m.Enabled && m.SupportsProtocol(proto))?.Id
+                ?? Provider.Models.FirstOrDefault(static m => m.Enabled)?.Id
+                ?? Provider.Models.FirstOrDefault()?.Id
+                ?? "";
+        SingleModelId = defaultModel;
+        SelectedModelPreset = defaultModel;
+
+        foreach (var m in Provider.Models.Where(static m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)))
+        {
+            _batchSelectedIds.Add(m.Id.Trim());
+        }
+        if (_batchSelectedIds.Count == 0 && !string.IsNullOrWhiteSpace(defaultModel))
+        {
+            _batchSelectedIds.Add(defaultModel);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        CancelActiveRun();
+    }
+
+    private void OnKeyDown(KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            CloseDialog();
+        }
+    }
+
+    private void OnBatchSearchKeyDown(KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) && CanAddCustomBatchModel)
+        {
+            AddCustomBatchModel();
+        }
+    }
+
+    private void OnTestModeChanged(string mode)
+    {
+        TestMode = mode;
+        Revision++;
+    }
+
+    private void OnModelPresetSelected(string value)
+    {
+        SelectedModelPreset = value;
+        SingleModelId = value;
+    }
+
+    private void OnProtocolSelected(string value)
+    {
+        SelectedProtocolKey = value;
+        Revision++;
+    }
+
+    private void CloseDialog()
+    {
+        CancelActiveRun();
+        OnClose?.Invoke();
+    }
+
+    private void CancelActiveRun()
+    {
+        var cts = Interlocked.Exchange(ref _activeCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+            cts.Dispose();
+        }
+        IsSingleRunning = false;
+        IsBatchRunning = false;
+        _batchRunningIds.Clear();
+    }
+
+    private int ParseMaxTokens() =>
+        int.TryParse(MaxTokensText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? Math.Clamp(parsed, 1, 16384)
+            : 256;
+
+    public void StartSingleTest()
+    {
+        var modelId = SingleModelId.Trim();
+        if (string.IsNullOrWhiteSpace(modelId)) return;
+        if (EffectiveDiagnostics is not { } svc) return;
+
+        CancelActiveRun();
+        var cts = new CancellationTokenSource();
+        _activeCts = cts;
+        _singleOutcome = null;
+        _liveProgress = null;
+        IsSingleRunning = true;
+        Revision++;
+
+        var effectiveProto = SelectedProtocol == ProviderProtocol.Gemini && Provider.SupportsProtocol(ProviderProtocol.GeminiOfficialKey) && !Provider.SupportsProtocol(ProviderProtocol.Gemini)
+            ? ProviderProtocol.GeminiOfficialKey
+            : SelectedProtocol;
+
+        var request = new ProviderDiagnosticRequest(
+            Provider: Provider,
+            Protocol: effectiveProto,
+            ModelId: modelId,
+            Stream: UseStreaming,
+            MaxOutputTokens: ParseMaxTokens(),
+            Prompt: string.IsNullOrWhiteSpace(CustomPrompt) ? null : CustomPrompt,
+            OverrideApiKey: string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim());
+
+        _ = RunSingleTestAsync(svc, request, cts.Token);
+    }
+
+    private async Task RunSingleTestAsync(
+        IProviderDiagnosticsService svc,
+        ProviderDiagnosticRequest request,
+        CancellationToken ct)
+    {
+        var outcome = await svc.TestModelAsync(
+            request,
+            progress => AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted || ct.IsCancellationRequested) return;
+                _liveProgress = progress;
+                Revision++;
+            }),
+            ct).ConfigureAwait(false);
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            _singleOutcome = outcome;
+            IsSingleRunning = false;
+            OnOutcomeRecorded?.Invoke(outcome);
+            Revision++;
+        });
+    }
+
+    public void StartBatchTest(IReadOnlyList<string>? overrideModelIds = null)
+    {
+        if (EffectiveDiagnostics is not { } svc) return;
+        var targets = overrideModelIds is { Count: > 0 }
+            ? overrideModelIds.ToList()
+            : _batchSelectedIds.ToList();
+        if (targets.Count == 0) return;
+
+        CancelActiveRun();
+        var cts = new CancellationTokenSource();
+        _activeCts = cts;
+        IsBatchRunning = true;
+        foreach (var id in targets)
+        {
+            _batchOutcomes.Remove(id);
+        }
+        Revision++;
+
+        var effectiveProto = SelectedProtocol == ProviderProtocol.Gemini && Provider.SupportsProtocol(ProviderProtocol.GeminiOfficialKey) && !Provider.SupportsProtocol(ProviderProtocol.Gemini)
+            ? ProviderProtocol.GeminiOfficialKey
+            : SelectedProtocol;
+
+        var request = new ProviderBatchTestRequest(
+            Provider: Provider,
+            Protocol: effectiveProto,
+            ModelIds: targets,
+            Stream: UseStreaming,
+            MaxOutputTokens: ParseMaxTokens(),
+            Prompt: string.IsNullOrWhiteSpace(CustomPrompt) ? null : CustomPrompt,
+            OverrideApiKey: string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim(),
+            MaxConcurrency: 3);
+
+        _ = RunBatchTestAsync(svc, request, cts.Token);
+    }
+
+    private async Task RunBatchTestAsync(
+        IProviderDiagnosticsService svc,
+        ProviderBatchTestRequest request,
+        CancellationToken ct)
+    {
+        await svc.TestBatchAsync(
+            request,
+            evt => AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                if (evt.IsRunning)
+                {
+                    _batchRunningIds.Add(evt.ModelId);
+                }
+                else
+                {
+                    _batchRunningIds.Remove(evt.ModelId);
+                    if (evt.Outcome is { } outcome)
+                    {
+                        _batchOutcomes[evt.ModelId] = outcome;
+                        OnOutcomeRecorded?.Invoke(outcome);
+                    }
+                }
+                Revision++;
+            }),
+            ct).ConfigureAwait(false);
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            IsBatchRunning = false;
+            _batchRunningIds.Clear();
+            Revision++;
+        });
+    }
+
+    private List<string> GetFilteredBatchCandidates()
+    {
+        var all = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in _customBatchModels)
+        {
+            if (seen.Add(id)) all.Add(id);
+        }
+        foreach (var m in Provider.Models)
+        {
+            if (!string.IsNullOrWhiteSpace(m.Id) && seen.Add(m.Id.Trim()))
+            {
+                all.Add(m.Id.Trim());
+            }
+        }
+
+        var q = BatchSearchQuery.Trim();
+        if (q.Length == 0) return all;
+        return all.Where(id => id.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    private void AddCustomBatchModel()
+    {
+        var q = BatchSearchQuery.Trim();
+        if (q.Length == 0) return;
+        if (!_customBatchModels.Contains(q, StringComparer.OrdinalIgnoreCase))
+        {
+            _customBatchModels.Insert(0, q);
+        }
+        _batchSelectedIds.Add(q);
+        BatchSearchQuery = "";
+        Revision++;
+    }
+
+    private void ToggleBatchSelection(string id)
+    {
+        if (!_batchSelectedIds.Remove(id)) _batchSelectedIds.Add(id);
+        Revision++;
+    }
+
+    private void SetBatchSelected(string id, bool selected)
+    {
+        if (selected) _batchSelectedIds.Add(id);
+        else _batchSelectedIds.Remove(id);
+        Revision++;
+    }
+
+    private void SelectAllBatch(IReadOnlyList<string> candidates)
+    {
+        foreach (var id in candidates) _batchSelectedIds.Add(id);
+        Revision++;
+    }
+
+    private void ClearBatchSelection()
+    {
+        _batchSelectedIds.Clear();
+        Revision++;
+    }
+
+    private void RetestFailedBatch()
+    {
+        var failed = _batchOutcomes.Where(static kv => !kv.Value.Succeeded).Select(static kv => kv.Key).ToList();
+        if (failed.Count > 0) StartBatchTest(failed);
+    }
+
+    private void DisableFailedBatchModels()
+    {
+        var failed = _batchOutcomes.Where(static kv => !kv.Value.Succeeded).Select(static kv => kv.Key).ToList();
+        if (failed.Count > 0) OnDisableModels?.Invoke(failed);
+    }
+
+    private void InspectBatchOutcome(string modelId, ProviderDiagnosticOutcome outcome)
+    {
+        SingleModelId = modelId;
+        SelectedModelPreset = modelId;
+        _singleOutcome = outcome;
+        TestMode = "single";
+        OutputTab = outcome.Succeeded ? "preview" : "raw";
+        Revision++;
+    }
+
+    private void EnableProbedProtocol()
+    {
+        var proto = SelectedProtocol;
+        var baseUrl = ProviderDiagnosticsService.ResolveEffectiveBaseUrl(Provider, proto);
+        OnEnableProtocol?.Invoke(proto, baseUrl);
+        Revision++;
+    }
+
+    private void CopyCurrentOutput()
+    {
+        var text = OutputTab switch
+        {
+            "raw" => CurrentRawBody,
+            "req" when _singleOutcome is { } o => FormatRequestDump(o),
+            "resp" when _singleOutcome is { } o => string.Join('\n', o.ResponseHeaders.Select(static h => $"{h.Name}: {h.Value}")),
+            _ => string.IsNullOrEmpty(CurrentThinkingText)
+                ? CurrentPreviewText
+                : $"[Thinking]\n{CurrentThinkingText}\n\n[Reply]\n{CurrentPreviewText}",
+        };
+
+        if (!string.IsNullOrEmpty(text)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(text);
+            CopiedFeedback = true;
+            Revision++;
+        }
+    }
+
+    private static string FormatRequestDump(ProviderDiagnosticOutcome o)
+    {
+        var sb = new StringBuilder();
+        sb.Append(o.RequestMethod).Append(' ').AppendLine(o.SanitizedRequestUrl);
+        foreach (var h in o.RequestHeaders)
+        {
+            sb.Append(h.Name).Append(": ").AppendLine(h.Value);
+        }
+        if (!string.IsNullOrWhiteSpace(o.RequestBodyJson))
+        {
+            sb.AppendLine();
+            sb.AppendLine(o.RequestBodyJson);
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatMs(int? ms) => ms is { } v ? $"{v} ms" : "—";
+}

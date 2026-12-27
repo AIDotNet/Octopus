@@ -8,7 +8,8 @@ namespace Octopus.Agents.Providers;
 /// <summary>Native file formats only. Paths come from known clients, never imported provider records.</summary>
 internal sealed class NativeClientAdapters(
     ClientConfigPlan plan, IReadOnlyDictionary<string, string> environment, string home,
-    string root, string token, ProviderProtocol protocol, List<ManagedModelSpec> models, string model, TimeProvider clock)
+    string root, string token, ProviderProtocol protocol, List<ManagedModelSpec> models, string model, TimeProvider clock,
+    IReadOnlyDictionary<string, string>? slotModels = null)
 {
     private string Location(string variable, string fallback) => environment.TryGetValue(variable, out var path) && Path.IsPathFullyQualified(path)
         ? Path.GetFullPath(path) : Path.Combine(home, fallback);
@@ -53,10 +54,13 @@ internal sealed class NativeClientAdapters(
         if (settings.Get("env.ANTHROPIC_API_KEY") is not null) settings.Set("env.ANTHROPIC_API_KEY", "");
         settings.Set("env.ANTHROPIC_MODEL", model);
         settings.Set("env.ANTHROPIC_DEFAULT_MODEL", model);
-        settings.Set("env.ANTHROPIC_DEFAULT_OPUS_MODEL", Slot(ModelSlotTier.Flagship));
-        settings.Set("env.ANTHROPIC_DEFAULT_SONNET_MODEL", Slot(ModelSlotTier.Balanced));
-        settings.Set("env.ANTHROPIC_DEFAULT_HAIKU_MODEL", Slot(ModelSlotTier.Fast));
-        string Slot(ModelSlotTier tier) => models.Find(m => m.Tier == tier)?.Id ?? model;
+        settings.Set("env.ANTHROPIC_DEFAULT_OPUS_MODEL", Slot("flagship", ModelSlotTier.Flagship));
+        settings.Set("env.ANTHROPIC_DEFAULT_SONNET_MODEL", Slot("balanced", ModelSlotTier.Balanced));
+        settings.Set("env.ANTHROPIC_DEFAULT_HAIKU_MODEL", Slot("fast", ModelSlotTier.Fast));
+        string Slot(string key, ModelSlotTier tier) =>
+            slotModels is not null && slotModels.TryGetValue(key, out var explicitSlot) && !string.IsNullOrWhiteSpace(explicitSlot)
+                ? explicitSlot.Trim()
+                : models.Find(m => m.Tier == tier)?.Id ?? model;
     }
 
     private void Codex()

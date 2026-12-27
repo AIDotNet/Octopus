@@ -148,6 +148,59 @@ public static class ProviderProtocolNames
         ProviderProtocol.GeminiOfficialKey => "Gemini Official Key",
         _ => protocol.ToString(),
     };
+
+    public static string ShortLabel(ProviderProtocol protocol) => protocol switch
+    {
+        ProviderProtocol.Anthropic => "Anthropic",
+        ProviderProtocol.OpenAIResponses => "Responses",
+        ProviderProtocol.OpenAIChat => "Chat",
+        ProviderProtocol.Gemini => "Gemini",
+        ProviderProtocol.GeminiOfficialKey => "Gemini Key",
+        _ => protocol.ToString(),
+    };
+
+    public static bool TryParseConfigName(string? value, out ProviderProtocol protocol)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            protocol = ProviderProtocol.Anthropic;
+            return false;
+        }
+
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "anthropic":
+                protocol = ProviderProtocol.Anthropic;
+                return true;
+            case "openairesponses" or "openai-responses" or "openai_responses":
+                protocol = ProviderProtocol.OpenAIResponses;
+                return true;
+            case "openaichat" or "openai-chat" or "openai_chat":
+                protocol = ProviderProtocol.OpenAIChat;
+                return true;
+            case "gemini":
+                protocol = ProviderProtocol.Gemini;
+                return true;
+            case "geminiofficialkey" or "gemini-official-key" or "gemini_official_key":
+                protocol = ProviderProtocol.GeminiOfficialKey;
+                return true;
+            default:
+                protocol = ProviderProtocol.Anthropic;
+                return false;
+        }
+    }
+}
+
+/// <summary>One protocol endpoint hosted under a multi-protocol <see cref="ModelProviderRecord"/>.</summary>
+public sealed class ProviderProtocolEndpoint
+{
+    public ProviderProtocol Protocol { get; set; } = ProviderProtocol.Anthropic;
+    public string BaseUrl { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    /// <summary>Optional protocol-specific auth env var override (e.g. <c>ANTHROPIC_API_KEY</c> vs <c>ANTHROPIC_AUTH_TOKEN</c>).</summary>
+    public string? AuthEnvPreference { get; set; }
+    /// <summary>Optional non-secret custom HTTP headers applied in addition to provider-level headers.</summary>
+    public Dictionary<string, string> Headers { get; set; } = [];
 }
 
 /// <summary>Non-secret metadata for one managed model provider in <c>providers.json</c>. API keys live exclusively in <c>ISecretStore</c>.</summary>
@@ -159,6 +212,11 @@ public sealed class ModelProviderRecord
     public string? ModelVendor { get; set; }
     public ProviderProtocol Protocol { get; set; } = ProviderProtocol.Anthropic;
     public string BaseUrl { get; set; } = "";
+    /// <summary>
+    /// Authoritative list of protocol endpoints supported by this provider (all sharing the same API key).
+    /// When empty (legacy v1/v2 records), <see cref="Protocol"/> and <see cref="BaseUrl"/> act as the sole endpoint.
+    /// </summary>
+    public List<ProviderProtocolEndpoint> Endpoints { get; set; } = [];
     /// <summary>Optional override of which API key env var to inject for <c>env</c> agents (e.g. <c>ANTHROPIC_API_KEY</c> vs <c>ANTHROPIC_AUTH_TOKEN</c>).</summary>
     public string? AuthEnvPreference { get; set; }
     /// <summary>Non-secret custom HTTP headers forwarded alongside requests.</summary>
@@ -177,6 +235,202 @@ public sealed class ModelProviderRecord
     public List<ManagedModelSpec> Models { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ModelsSyncedAt { get; set; }
+
+    /// <summary>Returns all configured endpoints, falling back to the legacy single <see cref="Protocol"/>/<see cref="BaseUrl"/> pair.</summary>
+    public IReadOnlyList<ProviderProtocolEndpoint> GetEffectiveEndpoints()
+    {
+        if (Endpoints.Count == 0)
+        {
+            return
+            [
+                new ProviderProtocolEndpoint
+                {
+                    Protocol = Protocol,
+                    BaseUrl = BaseUrl,
+                    Enabled = true,
+                    AuthEnvPreference = AuthEnvPreference,
+                },
+            ];
+        }
+
+        var result = new List<ProviderProtocolEndpoint>(Endpoints.Count);
+        var seen = new HashSet<ProviderProtocol>();
+        foreach (var ep in Endpoints)
+        {
+            if (seen.Add(ep.Protocol))
+            {
+                result.Add(ep);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Returns enabled protocol endpoints for this provider.</summary>
+    public IReadOnlyList<ProviderProtocolEndpoint> GetEnabledEndpoints()
+    {
+        var effective = GetEffectiveEndpoints();
+        var result = new List<ProviderProtocolEndpoint>(effective.Count);
+        foreach (var ep in effective)
+        {
+            if (ep.Enabled)
+            {
+                result.Add(ep);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>True when this provider has an enabled endpoint speaking <paramref name="protocol"/>.</summary>
+    public bool SupportsProtocol(ProviderProtocol protocol)
+    {
+        foreach (var ep in GetEffectiveEndpoints())
+        {
+            if (ep.Enabled && ep.Protocol == protocol)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Looks up the endpoint matching <paramref name="protocol"/>.</summary>
+    public bool TryGetEndpoint(ProviderProtocol protocol, out ProviderProtocolEndpoint? endpoint, bool enabledOnly = true)
+    {
+        foreach (var ep in GetEffectiveEndpoints())
+        {
+            if (ep.Protocol == protocol && (!enabledOnly || ep.Enabled))
+            {
+                endpoint = ep;
+                return true;
+            }
+        }
+
+        endpoint = null;
+        return false;
+    }
+
+    /// <summary>Selects the highest-priority enabled endpoint supported by <paramref name="agentProtocolNames"/>.</summary>
+    public bool TryResolveEndpointFor(IReadOnlyList<string>? agentProtocolNames, out ProviderProtocolEndpoint? endpoint)
+    {
+        if (agentProtocolNames is { Count: > 0 })
+        {
+            foreach (var raw in agentProtocolNames)
+            {
+                if (ProviderProtocolNames.TryParseConfigName(raw, out var proto)
+                    && TryGetEndpoint(proto, out endpoint, enabledOnly: true))
+                {
+                    return true;
+                }
+            }
+        }
+
+        endpoint = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Projects this provider onto a single <paramref name="protocol"/> view so single-protocol consumers
+    /// (materializers, tunnel specs, inline clients) see the resolved endpoint URL, merged headers, and matching models.
+    /// </summary>
+    public ModelProviderRecord WithProtocolView(ProviderProtocol protocol)
+    {
+        TryGetEndpoint(protocol, out var ep, enabledOnly: false);
+        var mergedHeaders = new Dictionary<string, string>(Headers, StringComparer.Ordinal);
+        if (ep is { Headers.Count: > 0 })
+        {
+            foreach (var (k, v) in ep.Headers)
+            {
+                mergedHeaders[k] = v;
+            }
+        }
+
+        var filteredModels = new List<ManagedModelSpec>(Models.Count);
+        foreach (var model in Models)
+        {
+            if (model.SupportsProtocol(protocol))
+            {
+                filteredModels.Add(model);
+            }
+        }
+
+        return new ModelProviderRecord
+        {
+            Id = Id,
+            Name = Name,
+            ModelVendor = ModelVendor,
+            Protocol = protocol,
+            BaseUrl = ep is not null ? ep.BaseUrl : BaseUrl,
+            Endpoints = ep is not null
+                ? [new ProviderProtocolEndpoint { Protocol = ep.Protocol, BaseUrl = ep.BaseUrl, Enabled = ep.Enabled, AuthEnvPreference = ep.AuthEnvPreference, Headers = new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal) }]
+                : [],
+            AuthEnvPreference = !string.IsNullOrWhiteSpace(ep?.AuthEnvPreference) ? ep.AuthEnvPreference : AuthEnvPreference,
+            Headers = mergedHeaders,
+            Enabled = Enabled,
+            IsolateConfigDir = IsolateConfigDir,
+            AllowRemoteTunnel = AllowRemoteTunnel,
+            EnableAutoModeServer = EnableAutoModeServer,
+            ExternalId = ExternalId,
+            Source = Source,
+            Models = filteredModels,
+            CreatedAt = CreatedAt,
+            ModelsSyncedAt = ModelsSyncedAt,
+        };
+    }
+
+    /// <summary>Mirrors the primary enabled endpoint onto legacy <see cref="Protocol"/> and <see cref="BaseUrl"/> fields.</summary>
+    public void SyncLegacyFieldsFromEndpoints()
+    {
+        if (Endpoints.Count == 0)
+        {
+            return;
+        }
+
+        var primary = Endpoints.FirstOrDefault(static e => e.Enabled) ?? Endpoints[0];
+        Protocol = primary.Protocol;
+        BaseUrl = primary.BaseUrl;
+        if (primary.Protocol == ProviderProtocol.Anthropic && !string.IsNullOrWhiteSpace(primary.AuthEnvPreference))
+        {
+            AuthEnvPreference = primary.AuthEnvPreference;
+        }
+    }
+
+    /// <summary>Inserts or updates an endpoint for <paramref name="protocol"/> and keeps legacy fields synchronized.</summary>
+    public void UpsertEndpoint(ProviderProtocol protocol, string baseUrl, bool enabled = true, string? authEnvPreference = null)
+    {
+        if (Endpoints.Count == 0)
+        {
+            Endpoints.Add(new ProviderProtocolEndpoint
+            {
+                Protocol = Protocol,
+                BaseUrl = BaseUrl,
+                Enabled = true,
+                AuthEnvPreference = AuthEnvPreference,
+            });
+        }
+
+        var existing = Endpoints.FirstOrDefault(e => e.Protocol == protocol);
+        if (existing is not null)
+        {
+            existing.BaseUrl = baseUrl;
+            existing.Enabled = enabled;
+            if (authEnvPreference is not null)
+            {
+                existing.AuthEnvPreference = authEnvPreference;
+            }
+        }
+        else
+        {
+            Endpoints.Add(new ProviderProtocolEndpoint
+            {
+                Protocol = protocol,
+                BaseUrl = baseUrl,
+                Enabled = enabled,
+                AuthEnvPreference = authEnvPreference,
+            });
+        }
+
+        SyncLegacyFieldsFromEndpoints();
+    }
 }
 
 /// <summary>One model entry hosted under a <see cref="ModelProviderRecord"/>.</summary>
@@ -189,6 +443,11 @@ public sealed class ManagedModelSpec
     /// <summary>Supported reasoning effort levels (e.g. <c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c>, <c>max</c>, <c>ultra</c>, <c>persistent</c>); null/empty allows all.</summary>
     public List<string>? SupportedEfforts { get; set; }
     public int? ContextWindow { get; set; }
+    /// <summary>Optional protocol restriction for multi-protocol providers; null/empty means available across all enabled endpoints.</summary>
+    public List<ProviderProtocol>? Protocols { get; set; }
+
+    public bool SupportsProtocol(ProviderProtocol protocol) =>
+        Protocols is not { Count: > 0 } || Protocols.Contains(protocol);
 
     [JsonIgnore]
     public string EffectiveLabel => string.IsNullOrWhiteSpace(DisplayName) ? Id : DisplayName!;
@@ -209,7 +468,7 @@ public sealed class PinnedLaunchPreset
 /// <summary>The content of <c>&lt;DataDirectory&gt;/providers.json</c>. Contains zero API keys or secrets.</summary>
 public sealed class ProvidersDocument
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = 1;
     public List<ModelProviderRecord> Providers { get; set; } = [];
@@ -231,20 +490,47 @@ public sealed class RemoteTunnelProviderSpec
     public List<ManagedModelSpec> Models { get; set; } = [];
 }
 
-/// <summary>Helpers for constructing and parsing unified <c>BackendRef</c> strings (<c>account:*</c>, <c>provider:*</c>, <c>tunnel:*</c>).</summary>
+/// <summary>Helpers for constructing and parsing unified <c>BackendRef</c> strings (<c>account:*</c>, <c>provider:*</c>, <c>tunnel:*</c>, <c>pool:octopus</c>).</summary>
 public static class AgentBackendRefs
 {
     public const string AccountPrefix = "account:";
     public const string ProviderPrefix = "provider:";
     public const string TunnelPrefix = "tunnel:";
+    public const string PoolBackendRef = "pool:octopus";
 
     public static string Account(string accountId) => AccountPrefix + accountId;
     public static string Provider(string providerId) => ProviderPrefix + providerId;
     public static string Tunnel(string providerId) => TunnelPrefix + providerId;
 
+    public static bool IsPool(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && string.Equals(value.Trim(), PoolBackendRef, StringComparison.OrdinalIgnoreCase);
+
     public static bool TryParseAccount(string? value, out string accountId) => TryStripPrefix(value, AccountPrefix, out accountId);
     public static bool TryParseProvider(string? value, out string providerId) => TryStripPrefix(value, ProviderPrefix, out providerId);
     public static bool TryParseTunnel(string? value, out string providerId) => TryStripPrefix(value, TunnelPrefix, out providerId);
+
+    /// <summary>Formats a cross-provider model identifier routed through the unified local gateway (<c>providerId/modelId</c>).</summary>
+    public static string FormatRoutedModel(string providerId, string modelId) => $"{providerId.Trim()}/{modelId.Trim()}";
+
+    /// <summary>Splits a routed model identifier on its first <c>/</c> into candidate provider ID and upstream model ID.</summary>
+    public static bool TrySplitRoutedModel(string? value, out string providerId, out string modelId)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var trimmed = value.Trim();
+            var slash = trimmed.IndexOf('/');
+            if (slash > 0 && slash < trimmed.Length - 1)
+            {
+                providerId = trimmed[..slash];
+                modelId = trimmed[(slash + 1)..];
+                return true;
+            }
+        }
+
+        providerId = "";
+        modelId = "";
+        return false;
+    }
 
     private static bool TryStripPrefix(string? value, string prefix, out string id)
     {

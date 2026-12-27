@@ -356,11 +356,13 @@ public sealed class BotHomeManifest
     public string Slug { get; set; } = "";
     public string AgentId { get; set; } = "";
     public string? Model { get; set; }
+    public string? BackendRef { get; set; }
     public string HostDeviceKey { get; set; } = "local";
     public string Color { get; set; } = "";
     public bool IsPaused { get; set; }
     public string? HomeChatId { get; set; }
     public List<string> Connectors { get; set; } = [];
+    public List<Channels.BotChannelBinding> Channels { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

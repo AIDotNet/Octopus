@@ -5171,11 +5171,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 return;
             }
 
-            if (!hasExistingSelectedModel)
-            {
-                matched = _state.Composer.EnginePicker.Models[0];
-                _state.Composer.EnginePicker.Models[0] = matched with { IsSelected = true };
-            }
+            matched = _state.Composer.EnginePicker.Models[0];
+            _state.Composer.EnginePicker.Models[0] = matched with { IsSelected = true };
         }
 
         if (matched is not null)

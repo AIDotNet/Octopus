@@ -39,7 +39,7 @@
       "ANTHROPIC_API_KEY"
     ],
     "keySetup": {
-      "preset": "deepseek-openai",
+      "preset": "deepseek-anthropic",
       "env": "DEEPSEEK_API_KEY",
       "ownFiles": ["$DSH_HOME/.credentials.yaml", "~/.dsh/.credentials.yaml", "~/.dsh/.env"]
     }

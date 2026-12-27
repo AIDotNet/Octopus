@@ -234,7 +234,9 @@ internal static class AwAppRegistration
             sp.GetService<IBotGroupService>(),
             sp.GetRequiredService<AwSidebarState>(),
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
-            sp.GetService<TimeProvider>()));
+            sp.GetService<TimeProvider>(),
+            channelRuntime: sp.GetService<BotChannelRuntime>(),
+            secretStore: sp.GetService<ISecretStore>()));
 
         services.TryAddSingleton<SystemConnectivityMonitor>();
 

@@ -1433,6 +1433,424 @@
     background-color: var(--arc-accent-strong, var(--arc-foreground));
 }
 
+/* Multi-protocol pills & hosted agent strip on provider list items */
+.octo-prov-proto-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.octo-prov-proto-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1;
+}
+
+.octo-prov-proto-chip.active {
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-accent-strong);
+}
+
+.octo-prov-agent-dots {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    margin-left: 2px;
+}
+
+/* Detail tabs bar (Connection & Protocols / Agent Hosting / Models) */
+.octo-prov-tabs {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 18px;
+    padding: 0;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    margin-bottom: 4px;
+    flex-shrink: 0;
+}
+
+.octo-prov-tab {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 0 8px 0;
+    font-size: var(--arc-type-sm, 12.5px);
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    transition: color 100ms ease, border-color 100ms ease;
+}
+
+.octo-prov-tab:hover {
+    color: var(--arc-foreground);
+}
+
+.octo-prov-tab.active {
+    color: var(--arc-foreground);
+    font-weight: 600;
+    border-bottom: 2px solid var(--arc-foreground);
+}
+
+.octo-prov-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.octo-prov-tab.active .octo-prov-tab-badge {
+    background-color: var(--arc-accent-soft, var(--arc-surface-muted));
+    color: var(--arc-accent-strong, var(--arc-foreground));
+}
+
+/* Multi-protocol endpoint rows */
+.octo-prov-endpoint-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.octo-prov-endpoint-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+.octo-prov-endpoint-card.off {
+    opacity: 0.62;
+}
+
+.octo-prov-endpoint-hd {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Agent hosting rows inside Providers -> Hosting tab */
+.octo-prov-host-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+.octo-prov-host-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.octo-prov-host-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+/* Built-in ModelCatalog autocomplete suggestions */
+.octo-prov-catalog-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 7px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-prov-catalog-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.octo-prov-catalog-item:hover {
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+/* Local inference discovery strip */
+.octo-prov-local-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    margin: 4px 8px 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+/* Provider Diagnostics Test Modal (#图1-#图4) */
+.octo-prov-test-modal {
+    display: flex;
+    flex-direction: column;
+    width: 920px;
+    max-width: 94vw;
+    height: 620px;
+    max-height: 88vh;
+    border-radius: 12px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface);
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.octo-prov-test-hd {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px 12px 20px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    flex-shrink: 0;
+}
+
+.octo-prov-test-body {
+    display: flex;
+    flex-direction: row;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.octo-prov-test-config {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 286px;
+    min-width: 260px;
+    flex-shrink: 0;
+    padding: 16px 18px;
+    border-right: 1px solid var(--arc-border-subtle);
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+
+.octo-prov-test-result {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    gap: 12px;
+    padding: 14px 18px;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.octo-prov-metric-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.octo-prov-metric-card {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    box-sizing: border-box;
+}
+
+.octo-prov-metric-label {
+    font-size: 11px;
+    color: var(--arc-text-muted);
+}
+
+.octo-prov-metric-value {
+    font-family: var(--arc-font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-prov-output-card {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    overflow: hidden;
+}
+
+.octo-prov-output-hd {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    flex-shrink: 0;
+}
+
+.octo-prov-output-scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 12px;
+    overflow-y: auto;
+    gap: 10px;
+}
+
+.octo-prov-output-pre {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--arc-foreground);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.octo-prov-thinking-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+.octo-prov-test-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    flex-shrink: 0;
+}
+
+.octo-prov-batch-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    gap: 10px;
+    padding: 14px 20px;
+    overflow: hidden;
+}
+
+.octo-prov-batch-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-prov-batch-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    cursor: pointer;
+}
+
+.octo-prov-batch-row:hover {
+    background-color: var(--arc-surface);
+}
+
+/* Categorized Add Provider Modal */
+.octo-prov-add-modal {
+    display: flex;
+    flex-direction: column;
+    width: 720px;
+    max-width: 92vw;
+    max-height: 84vh;
+    border-radius: 12px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface);
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.octo-prov-add-grid {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.octo-prov-add-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 210px;
+    flex: 1 1 195px;
+    padding: 11px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: border-color 110ms ease, background-color 110ms ease;
+}
+
+.octo-prov-add-tile:hover {
+    border-color: var(--arc-accent-strong);
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
 /* Empty starter state (Plan B right pane) */
 .octo-prov-empty-wrap {
     padding: 22px;

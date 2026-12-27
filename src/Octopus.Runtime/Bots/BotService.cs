@@ -2746,6 +2746,7 @@ public sealed class BotService : IBotService
     {
         if (string.IsNullOrWhiteSpace(providerId)) return null;
         var trimmed = providerId.Trim();
+        if (AgentBackendRefs.IsPool(trimmed)) return AgentBackendRefs.PoolBackendRef;
         return trimmed.StartsWith(AgentBackendRefs.ProviderPrefix, StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith(AgentBackendRefs.AccountPrefix, StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith(AgentBackendRefs.TunnelPrefix, StringComparison.OrdinalIgnoreCase)

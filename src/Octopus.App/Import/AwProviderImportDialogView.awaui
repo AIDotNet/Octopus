@@ -1100,15 +1100,39 @@
         var secrets = EffectiveSecretStore;
         var service = EffectiveProviderService;
 
-        foreach (var item in items)
+        var effectiveItems = _payload is { IsAutoProtocolFanOut: true } && items.Count > 1
+            ? CollapseImportItems(items)
+            : items;
+
+        foreach (var item in effectiveItems)
         {
             var trimmedKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim();
+            var endpoints = item.Endpoints is { Count: > 0 }
+                ? item.Endpoints.Select(static e => new ProviderProtocolEndpoint
+                {
+                    Protocol = e.Protocol,
+                    BaseUrl = e.BaseUrl.Trim(),
+                    Enabled = e.Enabled,
+                    AuthEnvPreference = e.AuthEnvPreference,
+                    Headers = new Dictionary<string, string>(e.Headers, StringComparer.Ordinal),
+                }).ToList()
+                : new List<ProviderProtocolEndpoint>
+                {
+                    new()
+                    {
+                        Protocol = item.Protocol,
+                        BaseUrl = item.BaseUrl.Trim(),
+                        Enabled = true,
+                        AuthEnvPreference = item.AuthEnvPreference,
+                    },
+                };
             var record = new ModelProviderRecord
             {
                 Id = Guid.NewGuid().ToString("N")[..12],
                 Name = string.IsNullOrWhiteSpace(item.Name) ? (item.TargetHost ?? item.Protocol.ToString()) : item.Name.Trim(),
                 Protocol = item.Protocol,
                 BaseUrl = item.BaseUrl.Trim(),
+                Endpoints = endpoints,
                 AuthEnvPreference = item.AuthEnvPreference,
                 Headers = new Dictionary<string, string>(item.Headers, StringComparer.Ordinal),
                 Enabled = true,
@@ -1125,9 +1149,11 @@
                     Tier = m.Tier,
                     SupportedEfforts = m.SupportedEfforts is null ? null : [.. m.SupportedEfforts],
                     ContextWindow = m.ContextWindow,
+                    Protocols = m.Protocols is null ? null : [.. m.Protocols],
                 })],
                 CreatedAt = DateTimeOffset.UtcNow,
             };
+            record.SyncLegacyFieldsFromEndpoints();
 
             ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
             if (record.Protocol == ProviderProtocol.Anthropic)
@@ -1177,6 +1203,54 @@
         }
 
         return (created, fetchTargets);
+    }
+
+    private static List<ProviderImportItem> CollapseImportItems(List<ProviderImportItem> items)
+    {
+        var first = items[0];
+        var endpoints = new List<ProviderProtocolEndpoint>(items.Count);
+        var seen = new HashSet<ProviderProtocol>();
+        foreach (var item in items)
+        {
+            if (seen.Add(item.Protocol))
+            {
+                endpoints.Add(new ProviderProtocolEndpoint
+                {
+                    Protocol = item.Protocol,
+                    BaseUrl = item.BaseUrl.Trim(),
+                    Enabled = true,
+                    AuthEnvPreference = item.AuthEnvPreference,
+                });
+            }
+        }
+
+        var trimmedName = (first.Name ?? "").Trim();
+        var openParen = trimmedName.LastIndexOf(" (", StringComparison.Ordinal);
+        var unifiedName = openParen > 0 && trimmedName.EndsWith(')') ? trimmedName[..openParen].Trim() : trimmedName;
+
+        return
+        [
+            new ProviderImportItem
+            {
+                ExternalId = first.ExternalId?.Split(':')[0],
+                Name = unifiedName,
+                Protocol = endpoints[0].Protocol,
+                BaseUrl = endpoints[0].BaseUrl,
+                Endpoints = endpoints,
+                ApiKey = first.ApiKey,
+                AuthEnvPreference = first.AuthEnvPreference,
+                Headers = new Dictionary<string, string>(first.Headers, StringComparer.Ordinal),
+                IsolateConfigDir = first.IsolateConfigDir,
+                AllowRemoteTunnel = first.AllowRemoteTunnel,
+                EnableAutoModeServer = items.Any(static i => i.EnableAutoModeServer),
+                PresetId = first.PresetId,
+                SelectedByDefault = true,
+                IsInsecureHttp = items.Any(static i => i.IsInsecureHttp),
+                TargetHost = first.TargetHost,
+                Models = first.Models,
+                PinAgents = first.PinAgents,
+            },
+        ];
     }
 
     private void PinProviderToLauncher(

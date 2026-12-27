@@ -128,12 +128,35 @@ public static class ProviderImportPlanner
                 models = CloneModels(existingToUpdate.Models);
             }
 
+            var recordEndpoints = item.Source.Endpoints is { Count: > 0 }
+                ? item.Source.Endpoints.Select(static e => new ProviderProtocolEndpoint
+                {
+                    Protocol = e.Protocol,
+                    BaseUrl = e.BaseUrl,
+                    Enabled = e.Enabled,
+                    AuthEnvPreference = e.AuthEnvPreference,
+                    Headers = new Dictionary<string, string>(e.Headers, StringComparer.Ordinal),
+                }).ToList()
+                : new List<ProviderProtocolEndpoint>
+                {
+                    new()
+                    {
+                        Protocol = item.Source.Protocol,
+                        BaseUrl = baseUrl,
+                        Enabled = true,
+                        AuthEnvPreference = item.Source.Protocol == ProviderProtocol.Anthropic
+                            ? (item.Source.AuthEnvPreference ?? existingToUpdate?.AuthEnvPreference ?? "ANTHROPIC_AUTH_TOKEN")
+                            : null,
+                    },
+                };
+
             var record = new ModelProviderRecord
             {
                 Id = isUpdate ? existingToUpdate!.Id : "",
                 Name = name,
                 Protocol = item.Source.Protocol,
                 BaseUrl = baseUrl,
+                Endpoints = recordEndpoints,
                 AuthEnvPreference = item.Source.Protocol == ProviderProtocol.Anthropic
                     ? (item.Source.AuthEnvPreference ?? existingToUpdate?.AuthEnvPreference ?? "ANTHROPIC_AUTH_TOKEN")
                     : null,
@@ -141,12 +164,13 @@ public static class ProviderImportPlanner
                 Enabled = true,
                 IsolateConfigDir = item.Source.IsolateConfigDir,
                 AllowRemoteTunnel = item.Source.AllowRemoteTunnel,
-                EnableAutoModeServer = item.Source.Protocol == ProviderProtocol.Anthropic && item.Source.EnableAutoModeServer,
+                EnableAutoModeServer = recordEndpoints.Any(static e => e.Protocol == ProviderProtocol.Anthropic) && item.Source.EnableAutoModeServer,
                 ExternalId = item.Source.ExternalId ?? existingToUpdate?.ExternalId,
                 Source = sourceTag ?? existingToUpdate?.Source ?? "deep-link",
                 Models = models,
                 ModelsSyncedAt = existingToUpdate?.ModelsSyncedAt,
             };
+            record.SyncLegacyFieldsFromEndpoints();
 
             var apiKeyToSave = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim();
             ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
@@ -257,6 +281,111 @@ public static class ProviderImportPlanner
         };
     }
 
+    /// <summary>Merges selected multi-protocol fan-out plan items into a single unified multi-protocol plan item.</summary>
+    public static IReadOnlyList<ProviderImportPlanItem> CollapseFanOutItems(IReadOnlyList<ProviderImportPlanItem> planItems, string? unifiedName = null)
+    {
+        var selected = planItems.Where(static p => p.Selected).ToList();
+        if (selected.Count <= 1) return planItems;
+
+        var first = selected[0];
+        var endpoints = new List<ProviderProtocolEndpoint>(selected.Count);
+        var seen = new HashSet<ProviderProtocol>();
+        var mergedModels = new List<ManagedModelSpec>();
+        var seenModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mergedPins = new List<string>();
+        var seenPins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in selected)
+        {
+            if (seen.Add(item.Source.Protocol))
+            {
+                endpoints.Add(new ProviderProtocolEndpoint
+                {
+                    Protocol = item.Source.Protocol,
+                    BaseUrl = item.Source.Protocol == ProviderProtocol.GeminiOfficialKey
+                        ? "https://generativelanguage.googleapis.com"
+                        : (item.BaseUrl ?? "").Trim().TrimEnd('/'),
+                    Enabled = true,
+                    AuthEnvPreference = item.Source.AuthEnvPreference,
+                });
+            }
+
+            foreach (var model in item.Models)
+            {
+                if (!string.IsNullOrWhiteSpace(model.Id) && seenModels.Add(model.Id))
+                {
+                    mergedModels.Add(new ManagedModelSpec
+                    {
+                        Id = model.Id,
+                        DisplayName = model.DisplayName,
+                        Enabled = model.Enabled,
+                        Tier = model.Tier,
+                        SupportedEfforts = model.SupportedEfforts is { Count: > 0 } ? [.. model.SupportedEfforts] : null,
+                        ContextWindow = model.ContextWindow,
+                        Protocols = model.Protocols is { Count: > 0 } ? [.. model.Protocols] : null,
+                    });
+                }
+            }
+
+            foreach (var pin in item.PinAgents)
+            {
+                if (!string.IsNullOrWhiteSpace(pin) && seenPins.Add(pin))
+                {
+                    mergedPins.Add(pin);
+                }
+            }
+        }
+
+        var cleanName = !string.IsNullOrWhiteSpace(unifiedName)
+            ? unifiedName.Trim()
+            : StripProtocolSuffix(first.Name);
+
+        var combinedSource = new ProviderImportItem
+        {
+            ExternalId = first.Source.ExternalId?.Split(':')[0],
+            Name = cleanName,
+            Protocol = endpoints[0].Protocol,
+            BaseUrl = endpoints[0].BaseUrl,
+            Endpoints = endpoints,
+            ApiKey = first.ApiKey ?? first.Source.ApiKey,
+            AuthEnvPreference = first.Source.AuthEnvPreference,
+            Headers = new Dictionary<string, string>(first.Source.Headers, StringComparer.Ordinal),
+            IsolateConfigDir = first.Source.IsolateConfigDir,
+            AllowRemoteTunnel = first.Source.AllowRemoteTunnel,
+            EnableAutoModeServer = selected.Any(static s => s.Source.EnableAutoModeServer),
+            PresetId = first.Source.PresetId,
+            SelectedByDefault = true,
+            IsInsecureHttp = selected.Any(static s => s.Source.IsInsecureHttp),
+            TargetHost = first.Source.TargetHost,
+            Models = mergedModels,
+            PinAgents = mergedPins,
+        };
+
+        return
+        [
+            new ProviderImportPlanItem
+            {
+                Source = combinedSource,
+                MatchedExisting = first.MatchedExisting,
+                ConflictReason = first.ConflictReason,
+                Selected = true,
+                ConflictAction = first.ConflictAction,
+                Name = cleanName,
+                BaseUrl = endpoints[0].BaseUrl,
+                ApiKey = first.ApiKey,
+                Models = mergedModels,
+                PinAgents = mergedPins,
+            },
+        ];
+    }
+
+    private static string StripProtocolSuffix(string name)
+    {
+        var trimmed = (name ?? "").Trim();
+        var open = trimmed.LastIndexOf(" (", StringComparison.Ordinal);
+        return open > 0 && trimmed.EndsWith(')') ? trimmed[..open].Trim() : trimmed;
+    }
+
     private static List<ManagedModelSpec> MergePresetModels(ProviderImportItem item)
     {
         var result = CloneModels(item.Models);
@@ -265,7 +394,7 @@ public static class ProviderImportPlanner
             return result;
         }
 
-        var preset = ProviderPresets.All.FirstOrDefault(p => string.Equals(p.Id, item.PresetId, StringComparison.OrdinalIgnoreCase));
+        var preset = ProviderPresets.FindByIdOrAlias(item.PresetId);
         if (preset is null)
         {
             return result;
@@ -381,7 +510,7 @@ public static class ProviderImportPlanner
         IReadOnlyCollection<string>? installedAgentIds)
     {
         var compatibleDefs = catalog.Definitions
-            .Where(d => ManagedClientConfiguration.Supports(d, saved.Protocol))
+            .Where(d => ManagedClientConfiguration.Supports(d, saved))
             .ToList();
         if (compatibleDefs.Count == 0) return;
 

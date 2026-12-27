@@ -66,7 +66,9 @@ public sealed class AgentBackendResolver(
         if (takeover is not null)
         {
             followsTakeover = true;
-            return AgentBackendRefs.Provider(takeover.ProviderId);
+            return takeover.Mode == TakeoverMode.UnifiedGateway
+                ? AgentBackendRefs.PoolBackendRef
+                : AgentBackendRefs.Provider(takeover.ProviderId);
         }
 
         // 2. Profile-level default backend (new DefaultBackend takes precedence over legacy DefaultAccountId)
@@ -104,6 +106,10 @@ public sealed class AgentBackendResolver(
     public string? DescribeBackend(AgentDefinition definition, string? backendRef)
     {
         if (string.IsNullOrWhiteSpace(backendRef)) return null;
+        if (AgentBackendRefs.IsPool(backendRef))
+        {
+            return "Octopus Gateway";
+        }
         if (AgentBackendRefs.TryParseProvider(backendRef, out var providerId)
             || AgentBackendRefs.TryParseTunnel(backendRef, out providerId))
         {
@@ -200,11 +206,15 @@ public sealed class AgentBackendResolver(
 
             var enforcedProvider = providers.Find(enforcedProviderId);
             if (enforcedProvider is not { Enabled: true }
-                || !TeamProviderIds.TryParse(enforcedProvider.Id, out var parsedTeamId, out var parsedProtocol)
+                || !TeamProviderIds.TryParse(enforcedProvider.Id, out var parsedTeamId, out var legacyTeamProtocol)
                 || !string.Equals(parsedTeamId, enforcedTeamId, StringComparison.Ordinal)
-                || !definition.ProviderSupport!.SupportsProtocol(enforcedProvider.Protocol))
+                || !ManagedClientConfiguration.TryResolveProtocol(definition, enforcedProvider, out var resolvedTeamProtocol))
             {
                 throw new InvalidOperationException("Team policy requires using an enabled team AI provider, and personal/BYOK fallback is disabled.");
+            }
+            if (enforcedProvider.Endpoints.Count <= 1 && enforcedProvider.Id.Split(':').Length == 3)
+            {
+                resolvedTeamProtocol = legacyTeamProtocol;
             }
 
             if (teamBridge is null)
@@ -212,18 +222,18 @@ public sealed class AgentBackendResolver(
                 throw new InvalidOperationException("Octopus Team provider bridge is unavailable.");
             }
 
-            var teamRuntime = await teamBridge.ResolveRuntimeEndpointAsync(parsedTeamId, parsedProtocol, cancellationToken).ConfigureAwait(false)
+            var teamRuntime = await teamBridge.ResolveRuntimeEndpointAsync(parsedTeamId, resolvedTeamProtocol, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Octopus Team session is signed out or unavailable. Check your team membership and try again.");
 
             var teamChosenModel = ChosenModel(launch, profile, defaultModel);
             var teamMat = ManagedClientConfiguration.Create(materializer, definition, enforcedProvider,
-                teamRuntime.BaseUrl, teamRuntime.LocalApiKey, teamChosenModel, true);
+                teamRuntime.BaseUrl, teamRuntime.LocalApiKey, teamChosenModel, true, resolvedTeamProtocol);
             return new ResolvedAgentBackend(
                 BackendRef: AgentBackendRefs.Provider(enforcedProvider.Id),
                 IsProvider: true,
                 DisplayName: enforcedProvider.Name,
                 Account: null,
-                Provider: enforcedProvider,
+                Provider: enforcedProvider.WithProtocolView(resolvedTeamProtocol),
                 Environment: teamMat.Environment,
                 UnsetEnvironment: teamMat.UnsetEnvironment,
                 ModelPrefix: teamMat.ModelPrefix,
@@ -273,19 +283,112 @@ public sealed class AgentBackendResolver(
         {
             throw new InvalidOperationException("Restore the agent's native configuration before using its original login.");
         }
+        if (AgentBackendRefs.IsPool(chosenRef))
+        {
+            var allProviders = providers.ListProviders();
+            ProviderProtocol poolProtocol;
+            if (inherited && takeover is { Mode: TakeoverMode.UnifiedGateway })
+            {
+                poolProtocol = takeover.Protocol;
+            }
+            else if (!TryResolvePoolProtocol(definition, allProviders, out poolProtocol))
+            {
+                throw new InvalidOperationException("No enabled provider supports this agent through the unified local gateway.");
+            }
+
+            if (!ManagedClientConfiguration.Supports(definition, poolProtocol))
+            {
+                if (takeover is { Mode: TakeoverMode.UnifiedGateway } && takeover.Protocol == poolProtocol)
+                {
+                    var syntheticTerminal = new ModelProviderRecord
+                    {
+                        Id = "octopus-pool",
+                        Name = "Octopus Gateway",
+                        Protocol = poolProtocol,
+                        BaseUrl = _gateway.ClientUrl(poolProtocol),
+                        Models = _gateway.BuildPoolModels(poolProtocol, takeover.ExposedProviderIds),
+                    };
+                    return new ResolvedAgentBackend(AgentBackendRefs.PoolBackendRef, true, "Octopus Gateway", null, syntheticTerminal, null, null)
+                    {
+                        RequiresTerminal = definition.ProviderTakeover?.TerminalOnly == true,
+                        FollowsTakeover = true,
+                    };
+                }
+                throw new InvalidOperationException("This agent cannot use the unified local gateway for a single session.");
+            }
+
+            var chosenModel = inherited && string.IsNullOrWhiteSpace(launch?.Model) ? takeover?.ModelId : ChosenModel(launch, profile, defaultModel);
+            var defaultPid = takeover?.Mode == TakeoverMode.UnifiedGateway ? takeover.ProviderId : null;
+            var exposed = takeover?.Mode == TakeoverMode.UnifiedGateway ? takeover.ExposedProviderIds : null;
+            if (string.IsNullOrWhiteSpace(defaultPid) && AgentBackendRefs.TrySplitRoutedModel(chosenModel, out var ownerPid, out _))
+            {
+                defaultPid = ownerPid;
+            }
+
+            var poolModels = _gateway.BuildPoolModels(poolProtocol, exposed);
+            var poolLease = _gateway.OpenPool(poolProtocol, defaultPid, exposed, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
+            try
+            {
+                var syntheticPool = new ModelProviderRecord
+                {
+                    Id = "octopus-pool",
+                    Name = "Octopus Gateway",
+                    Protocol = poolProtocol,
+                    BaseUrl = _gateway.ClientUrl(poolProtocol),
+                    AuthEnvPreference = poolProtocol == ProviderProtocol.Anthropic ? "ANTHROPIC_AUTH_TOKEN" : null,
+                    IsolateConfigDir = true,
+                    Models = poolModels,
+                };
+                var mat = ManagedClientConfiguration.Create(
+                    materializer, definition, syntheticPool, _gateway.ClientUrl(poolProtocol), poolLease.Token, chosenModel, takeover is not null, poolProtocol);
+                return new ResolvedAgentBackend(
+                    BackendRef: AgentBackendRefs.PoolBackendRef,
+                    IsProvider: true,
+                    DisplayName: "Octopus Gateway",
+                    Account: null,
+                    Provider: syntheticPool,
+                    Environment: mat.Environment,
+                    UnsetEnvironment: mat.UnsetEnvironment,
+                    ModelPrefix: mat.ModelPrefix,
+                    ExtraArgs: mat.ExtraArgs,
+                    Lease: poolLease)
+                {
+                    FollowsTakeover = inherited,
+                };
+            }
+            catch
+            {
+                poolLease.Dispose();
+                throw;
+            }
+        }
+
         if (AgentBackendRefs.TryParseProvider(chosenRef, out var providerId))
         {
             var provider = providers.Find(providerId);
             if (provider is not { Enabled: true }) throw new InvalidOperationException("Selected provider is unavailable.");
-            if (inherited && provider.Protocol != takeover?.Protocol)
+            var hasCompatibleProtocol = ManagedClientConfiguration.TryResolveProtocol(definition, provider, out var resolvedProtocol);
+            if (inherited && takeover is not null)
             {
-                throw new InvalidOperationException("The provider protocol changed. Reapply the agent takeover.");
-            }
-            if (!ManagedClientConfiguration.Supports(definition, provider.Protocol))
-            {
-                if (takeover?.ProviderId == provider.Id && takeover.Protocol == provider.Protocol)
+                if (!provider.SupportsProtocol(takeover.Protocol))
                 {
-                    return new ResolvedAgentBackend(AgentBackendRefs.Provider(provider.Id), true, provider.Name, null, provider, null, null)
+                    throw new InvalidOperationException("The provider protocol changed. Reapply the agent takeover.");
+                }
+                resolvedProtocol = takeover.Protocol;
+                hasCompatibleProtocol = ManagedClientConfiguration.Supports(definition, resolvedProtocol);
+            }
+            if (!hasCompatibleProtocol)
+            {
+                if (takeover?.ProviderId == provider.Id && provider.SupportsProtocol(takeover.Protocol))
+                {
+                    return new ResolvedAgentBackend(
+                        AgentBackendRefs.Provider(provider.Id),
+                        true,
+                        provider.Name,
+                        null,
+                        provider.WithProtocolView(takeover.Protocol),
+                        null,
+                        null)
                     {
                         RequiresTerminal = definition.ProviderTakeover?.TerminalOnly == true,
                         FollowsTakeover = true,
@@ -293,20 +396,21 @@ public sealed class AgentBackendResolver(
                 }
                 throw new InvalidOperationException("This agent cannot override the selected provider for a single session.");
             }
+            var projectedProvider = provider.WithProtocolView(resolvedProtocol);
             var chosenModel = inherited && string.IsNullOrWhiteSpace(launch?.Model) ? takeover?.ModelId : ChosenModel(launch, profile, defaultModel);
             ProviderSessionLease? lease = null;
             try
             {
                 string secret;
                 string baseUrlOverride;
-                if (TeamProviderIds.TryParse(provider.Id, out var teamId, out var teamProtocol))
+                if (TeamProviderIds.TryParse(provider.Id, out var teamId, out _))
                 {
                     if (teamBridge is null)
                     {
                         throw new InvalidOperationException("Octopus Team provider bridge is unavailable.");
                     }
 
-                    var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false)
+                    var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, resolvedProtocol, cancellationToken).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("Octopus Team session is signed out or unavailable. Check your team membership and try again.");
 
                     baseUrlOverride = runtime.BaseUrl;
@@ -315,7 +419,7 @@ public sealed class AgentBackendResolver(
                 else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
                 {
                     if (cowork is null) throw new InvalidOperationException("CoWork provider bridge is unavailable.");
-                    var runtime = await cowork.ResolveRuntimeEndpointAsync(provider.Protocol, cancellationToken).ConfigureAwait(false)
+                    var runtime = await cowork.ResolveRuntimeEndpointAsync(resolvedProtocol, cancellationToken).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("CoWork is not linked or authorization expired. Re-link CoWork in Octopus account settings.");
 
                     baseUrlOverride = runtime.BaseUrl;
@@ -323,22 +427,22 @@ public sealed class AgentBackendResolver(
                 }
                 else
                 {
-                    if (!ProviderRoute.TryGetOrigin(provider, out var origin) || origin is null
+                    if (!ProviderRoute.TryGetOrigin(projectedProvider, out var origin) || origin is null
                         || (!origin.IsLoopback && !await providers.HasSecretAsync(provider.Id, cancellationToken).ConfigureAwait(false)))
                     {
                         throw new InvalidOperationException("Provider address or credential unavailable.");
                     }
-                    lease = _gateway.Open(provider, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
+                    lease = _gateway.Open(projectedProvider, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
                     secret = lease.Token;
-                    baseUrlOverride = _gateway.ClientUrl(provider.Protocol);
+                    baseUrlOverride = _gateway.ClientUrl(resolvedProtocol);
                 }
-                var mat = ManagedClientConfiguration.Create(materializer, definition, provider, baseUrlOverride, secret, chosenModel, takeover is not null);
+                var mat = ManagedClientConfiguration.Create(materializer, definition, projectedProvider, baseUrlOverride, secret, chosenModel, takeover is not null, resolvedProtocol);
                 return new ResolvedAgentBackend(
                     BackendRef: AgentBackendRefs.Provider(provider.Id),
                     IsProvider: true,
                     DisplayName: provider.Name,
                     Account: null,
-                    Provider: provider,
+                    Provider: projectedProvider,
                     Environment: mat.Environment,
                     UnsetEnvironment: mat.UnsetEnvironment,
                     ModelPrefix: mat.ModelPrefix,
@@ -464,6 +568,12 @@ public sealed class AgentBackendResolver(
             return null;
         }
 
+        var unifiedRef = AgentBackendRefs.Provider(CoWorkProviderIds.Unified);
+        if (IsUsableBackend(definition, unifiedRef))
+        {
+            return unifiedRef;
+        }
+
         foreach (var protocolToken in cap.Protocols)
         {
             var providerId = CoWorkProviderIdForProtocol(protocolToken);
@@ -518,6 +628,12 @@ public sealed class AgentBackendResolver(
             return null;
         }
 
+        var unifiedTeamRef = AgentBackendRefs.Provider(TeamProviderIds.Unified(teamId));
+        if (IsUsableBackend(definition, unifiedTeamRef))
+        {
+            return unifiedTeamRef;
+        }
+
         foreach (var protocolToken in cap.Protocols)
         {
             var providerId = TeamProviderIdForProtocol(teamId, protocolToken);
@@ -559,17 +675,23 @@ public sealed class AgentBackendResolver(
     // Keep older incompatible selections visible and fail explicitly rather than launching a different account.
     private bool IsIncompatibleManagedSelection(AgentDefinition definition, string? backendRef) =>
         AgentBackendRefs.TryParseProvider(backendRef, out var id) && providers.Find(id) is { Enabled: true } provider
-        && !ManagedClientConfiguration.Supports(definition, provider.Protocol);
+        && !ManagedClientConfiguration.Supports(definition, provider);
 
     private bool IsUsableBackend(AgentDefinition definition, string? backendRef)
     {
         if (string.IsNullOrWhiteSpace(backendRef)) return false;
 
+        if (AgentBackendRefs.IsPool(backendRef))
+        {
+            return TryResolvePoolProtocol(definition, providers.ListProviders(), out _)
+                || takeovers?.Find(definition.Id)?.Mode == TakeoverMode.UnifiedGateway;
+        }
+
         if (AgentBackendRefs.TryParseProvider(backendRef, out var providerId))
         {
             var provider = providers.Find(providerId);
             return provider is { Enabled: true }
-                && (ManagedClientConfiguration.Supports(definition, provider.Protocol) || takeovers?.Find(definition.Id)?.ProviderId == providerId);
+                && (ManagedClientConfiguration.Supports(definition, provider) || takeovers?.Find(definition.Id)?.ProviderId == provider.Id);
         }
 
         if (AgentBackendRefs.TryParseAccount(backendRef, out var accountId))
@@ -579,6 +701,29 @@ public sealed class AgentBackendResolver(
             return accounts.GetAccounts(definition).Any(a => string.Equals(a.Id, accountId, StringComparison.Ordinal));
         }
 
+        return false;
+    }
+
+    private static bool TryResolvePoolProtocol(
+        AgentDefinition definition,
+        IReadOnlyList<ModelProviderRecord> allProviders,
+        out ProviderProtocol protocol)
+    {
+        if (definition.ProviderSupport is { Protocols.Count: > 0 } cap)
+        {
+            foreach (var raw in cap.Protocols)
+            {
+                if (ProviderProtocolNames.TryParseConfigName(raw, out var candidate)
+                    && ManagedClientConfiguration.Supports(definition, candidate)
+                    && allProviders.Any(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(candidate)))
+                {
+                    protocol = candidate;
+                    return true;
+                }
+            }
+        }
+
+        protocol = ProviderProtocol.Anthropic;
         return false;
     }
 }

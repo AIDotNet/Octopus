@@ -443,7 +443,7 @@
                                                 OnThinkingChanged="HandleThinkingChanged"
                                                 OnPermissionSelected="HandlePermissionSelected"
                                                 OnRefreshModels="@OnRefreshModels"
-                                                OnAddProviderRequested="@OnOpenSettings" />
+                                                OnAddProviderRequested="@(OnAddProviderRequested ?? OnOpenSettings)" />
                         </PopoverContent>
                     </Popover>
 
@@ -1112,6 +1112,8 @@
 
     public Action? OnOpenSettings { get; set; }
 
+    public Action? OnAddProviderRequested { get; set; }
+
     public Action? OnOpenSessionHistory { get; set; }
 
     public Action? OnRefreshModels { get; set; }
@@ -1468,6 +1470,7 @@
         OnConfigureCustomAgents = null;
         OnVoiceRecordingChanged = null;
         OnOpenSettings = null;
+        OnAddProviderRequested = null;
         OnOpenSessionHistory = null;
         OnRefreshModels = null;
         OnEngineTabSelected = null;
@@ -1522,6 +1525,7 @@
         OnConfigureCustomAgents = next.OnConfigureCustomAgents;
         OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
         OnOpenSettings = next.OnOpenSettings;
+        OnAddProviderRequested = next.OnAddProviderRequested;
         OnOpenSessionHistory = next.OnOpenSessionHistory;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;

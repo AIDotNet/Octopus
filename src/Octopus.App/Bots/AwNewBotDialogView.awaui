@@ -1,8 +1,10 @@
 @using global::AwAUI.Platform
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Providers
+@using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
+@using global::Octopus.App.Remote
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Bots
 
@@ -195,6 +197,40 @@
                 new("", AwBotUiHelpers.IsZh ? "跟随智能体默认" : "Follow agent default"),
             };
 
+            if (!string.Equals(HostDeviceKey, "local", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(HostDeviceKey))
+            {
+                var hostId = AwBotRuntimeBridge.NormalizeRemoteHostId(HostDeviceKey);
+                var remoteClient = _subscribedRemoteClient
+                    ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+                if (remoteClient is not null && !string.IsNullOrWhiteSpace(hostId))
+                {
+                    var remoteAgents = remoteClient.AgentsOf(hostId);
+                    if (remoteAgents.Count == 0 && _remoteRefreshHosts.Add(hostId))
+                    {
+                        _ = remoteClient.RefreshAgentsAsync(hostId, rescan: false);
+                    }
+
+                    var remoteAgent = remoteAgents.FirstOrDefault(a =>
+                        string.Equals(a.Id, AgentId, StringComparison.OrdinalIgnoreCase));
+                    if (remoteAgent is not null)
+                    {
+                        foreach (var provider in remoteAgent.Providers)
+                        {
+                            if (string.IsNullOrWhiteSpace(provider.Id))
+                            {
+                                continue;
+                            }
+
+                            var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+                            options.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), label));
+                        }
+                    }
+                }
+
+                return options;
+            }
+
             if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providerService)
             {
                 var def = AwAppHost.TryGetExisting<IAgentCatalog>()?.Find(AgentId);
@@ -217,14 +253,43 @@
         }
     }
 
+    private RemoteClientRuntime? _subscribedRemoteClient;
+    private readonly HashSet<string> _remoteRefreshHosts = new(StringComparer.Ordinal);
+
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } remoteClient)
+        {
+            _subscribedRemoteClient = remoteClient;
+            _subscribedRemoteClient.AgentsChanged += OnRemoteAgentsChanged;
+        }
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedRemoteClient is not null)
+        {
+            _subscribedRemoteClient.AgentsChanged -= OnRemoteAgentsChanged;
+            _subscribedRemoteClient = null;
+        }
+    }
+
+    private void OnRemoteAgentsChanged(string _)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() => LangVersion++);
+        }
+        else
+        {
+            LangVersion++;
+        }
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 

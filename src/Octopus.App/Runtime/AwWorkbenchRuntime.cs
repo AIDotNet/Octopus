@@ -139,6 +139,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly ISandboxManager? _sandboxManager;
     private readonly HeadlessAcpManager? _headlessAcpManager;
     private AgentTakeoverService? _subscribedTakeovers;
+    private IModelProviderService? _subscribedProviders;
     private IItemActivityService? _subscribedActivityService;
     private HeadlessAcpManager? _subscribedHeadlessAcpManager;
     private static readonly ConcurrentDictionary<AwWorkbenchRuntime, byte> LiveRuntimes = new();
@@ -8284,9 +8285,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        void OnModelChanged(object? sender, string modelId)
+        {
+            if (!_disposed && !string.IsNullOrWhiteSpace(modelId))
+            {
+                _projects.SetItemModel(item.Id, modelId);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.UpdateChatLaunch(item.Id, chat => chat.Model = modelId);
+                }
+            }
+        }
+
         controller.SessionStarted += OnSessionStarted;
         controller.SessionTitleUpdated += OnSessionTitleUpdated;
         controller.PermissionChanged += OnPermissionChanged;
+        controller.ModelChanged += OnModelChanged;
 
         if (!isBotProject)
         {
@@ -8407,6 +8421,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     ForkAgentSession(project, item, state, initialQuote: quote);
                 },
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnAddProviderRequested = () => OpenSettings("providers"),
                 OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
@@ -8489,6 +8504,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 controller.SessionStarted -= OnSessionStarted;
                 controller.SessionTitleUpdated -= OnSessionTitleUpdated;
                 controller.PermissionChanged -= OnPermissionChanged;
+                controller.ModelChanged -= OnModelChanged;
                 _previewedBackendsByTab.TryRemove(item.Id, out _);
                 _modelDiscoveryVersions.TryRemove(item.Id, out _);
                 _mentionPickerAppliedVersions.TryRemove(item.Id, out _);
@@ -8653,6 +8669,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnAddProviderRequested = () => OpenSettings("providers"),
                 OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
                 OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state),
@@ -9820,24 +9837,138 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var selectedEngine = controller.State.Composer.EnginePicker.SelectedEngineId;
-        var selectedBackend = controller.State.Composer.EnginePicker.SelectedBackendRef;
-        if (!string.IsNullOrWhiteSpace(selectedEngine)
-            && !string.Equals(selectedEngine, controller.AgentId, StringComparison.OrdinalIgnoreCase))
+        RefreshSessionPickerBackends(itemId, controller);
+
+        var picker = controller.State.Composer.EnginePicker;
+        var selectedEngine = picker.SelectedEngineId;
+        var selectedBackend = picker.SelectedBackendRef;
+        var runningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? (string.IsNullOrWhiteSpace(controller.State.Composer.RunningBackendRef) ? null : controller.State.Composer.RunningBackendRef);
+
+        RunOnUi(() =>
         {
-            PreviewEngineInPicker(itemId, selectedEngine, selectedBackend, forceRefresh: true);
+            if (!_disposed)
+            {
+                picker.IsRefreshing = true;
+            }
+        });
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(selectedEngine)
+                && !string.Equals(selectedEngine, controller.AgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                PreviewEngineInPicker(itemId, selectedEngine, selectedBackend, forceRefresh: true);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(selectedBackend)
+                && !SameBackendRef(selectedBackend, runningBackend))
+            {
+                PreviewEngineInPicker(itemId, controller.AgentId, selectedBackend, forceRefresh: true);
+                return;
+            }
+
+            var refreshed = await RefreshAgentModelsAsync(itemId).ConfigureAwait(false);
+            if (!refreshed && !_disposed)
+            {
+                PreviewEngineInPicker(
+                    itemId,
+                    controller.AgentId,
+                    string.IsNullOrEmpty(selectedBackend) ? null : selectedBackend,
+                    forceRefresh: true);
+            }
+        }
+        finally
+        {
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    picker.IsRefreshing = false;
+                }
+            });
+        }
+    }
+
+    private void RefreshOpenSessionPickers() => RunOnUi(() =>
+    {
+        if (_disposed)
+        {
             return;
         }
 
-        var refreshed = await RefreshAgentModelsAsync(itemId).ConfigureAwait(false);
-        if (!refreshed && !_disposed)
+        foreach (var (itemId, controller) in _agentSessions)
         {
-            PreviewEngineInPicker(
-                itemId,
-                controller.AgentId,
-                string.IsNullOrEmpty(selectedBackend) ? null : selectedBackend,
-                forceRefresh: true);
+            RefreshSessionPickerBackends(itemId, controller);
         }
+    });
+
+    private void RefreshSessionPickerBackends(string itemId, AwAcpSessionController controller)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var state = controller.State;
+        var picker = state.Composer.EnginePicker;
+        var engineId = !string.IsNullOrWhiteSpace(picker.SelectedEngineId) ? picker.SelectedEngineId : controller.AgentId;
+        var def = _agentCatalog.Find(engineId);
+        if (def is null)
+        {
+            return;
+        }
+
+        var project = _projects.Current;
+        var projectItem = _projects.FindItem(itemId);
+        var engineCatalog = GetOrCreateEngineCatalog();
+        var context = BuildEngineContext(project, def.Id, projectItem);
+        var backends = engineCatalog.ListBackends(def, context);
+        var currentSelected = string.IsNullOrWhiteSpace(picker.SelectedBackendRef) ? null : picker.SelectedBackendRef;
+        var stillValid = currentSelected is not null
+            && backends.Any(b => SameBackendRef(b.BackendRef, currentSelected));
+        var fallbackExplicit = stillValid
+            ? currentSelected
+            : (string.Equals(def.Id, controller.AgentId, StringComparison.OrdinalIgnoreCase)
+                ? (controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef)
+                : null);
+        var effectiveBackend = ResolveDefaultBackendRef(def, backends, projectItem, project, explicitOverride: fallbackExplicit);
+        var backendOptions = BuildBackendOptions(backends, context.IsRemoteHost);
+        var selectionChanged = !SameBackendRef(currentSelected, effectiveBackend);
+        var shouldRefreshModels = selectionChanged
+            || AwAgentTurnBridge.IsManagedProviderBackendRef(effectiveBackend)
+            || !picker.Models.Any(m => string.Equals(m.EngineId, def.Id, StringComparison.OrdinalIgnoreCase));
+        var catalogModels = shouldRefreshModels
+            ? BuildModelsForEngine(engineCatalog, def, effectiveBackend, context)
+            : null;
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            picker.Backends.Clear();
+            foreach (var option in backendOptions)
+            {
+                picker.Backends.Add(option);
+            }
+
+            picker.SelectedBackendRef = effectiveBackend ?? string.Empty;
+
+            if (catalogModels is not null)
+            {
+                ReplaceEngineModelsInPicker(
+                    picker,
+                    def.Id,
+                    catalogModels,
+                    activeModelId: state.Composer.SelectedModelId,
+                    _settings.Current.Agents);
+            }
+        });
     }
 
     private async Task DiscoverPreviewModelsAsync(
@@ -10776,6 +10907,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 try
                 {
                     await controller.SelectModelAsync(modelId, cancellationToken).ConfigureAwait(false);
+                    _projects.SetItemModel(itemId, modelId);
+                    if (project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true)
+                    {
+                        _botBridge?.BotService.UpdateChatLaunch(itemId, chat => chat.Model = modelId);
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -10839,14 +10975,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (sameAgent)
         {
             ClearPreviewedBackend(itemId, resolvedId);
-            if (projectItem is not null)
-            {
-                await ChangeProjectsAsync(() => _projects.SetItemBackendRef(itemId, persistedBackendRef)).ConfigureAwait(false);
-            }
-
             var preferredModel = !string.IsNullOrWhiteSpace(modelId)
                 ? modelId
                 : (string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId) ? null : controller.State.Composer.SelectedModelId);
+            if (projectItem is not null)
+            {
+                await ChangeProjectsAsync(() =>
+                {
+                    _projects.SetItemBackendRef(itemId, persistedBackendRef);
+                    _projects.SetItemModel(itemId, preferredModel);
+                }).ConfigureAwait(false);
+            }
+            if (project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true)
+            {
+                _botBridge?.BotService.UpdateChatLaunch(itemId, chat =>
+                {
+                    chat.BackendRef = persistedBackendRef;
+                    chat.Model = preferredModel;
+                });
+            }
             RunOnUi(() =>
             {
                 var state = controller.State;
@@ -12334,6 +12481,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         foreach (var (itemId, controller) in _agentSessions) RefreshFollowedBackend(itemId, controller);
     });
 
+    private void OnProvidersChanged(object? sender, EventArgs e) => RefreshOpenSessionPickers();
+
     private void RefreshFollowedBackend(string itemId, AwAcpSessionController controller)
     {
         if (_disposed || _subscribedTakeovers is null || !controller.FollowsTakeover || !controller.IsConnected) return;
@@ -12363,6 +12512,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         _subscribedTakeovers = AwAppHost.TryGetExisting<AgentTakeoverService>();
         _subscribedTakeovers?.Changed += OnTakeoversChanged;
+        _subscribedProviders = AwAppHost.TryGetExisting<IModelProviderService>();
+        _subscribedProviders?.Changed += OnProvidersChanged;
         _projects.Changed += OnProjectsChanged;
         _settings.Changed += OnSettingsChanged;
         _themeService.ThemeApplied += OnThemeApplied;
@@ -12481,6 +12632,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         _subscribedTakeovers?.Changed -= OnTakeoversChanged;
         _subscribedTakeovers = null;
+        _subscribedProviders?.Changed -= OnProvidersChanged;
+        _subscribedProviders = null;
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
         _themeService.ThemeApplied -= OnThemeApplied;
@@ -17297,6 +17450,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _signedOutOverride = false;
         SyncAccountState();
+        RefreshOpenSessionPickers();
         NotifyStateChanged();
     }
 

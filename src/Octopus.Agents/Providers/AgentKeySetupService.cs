@@ -66,22 +66,19 @@ public sealed class AgentKeySetupService(IModelProviderService providers, IAgent
 
         // A provider the user added without a key is completed rather than duplicated.
         ModelProviderRecord? record = null;
-        foreach (var candidate in SameVendor(preset, support).Where(p => p.Protocol == preset.Protocol))
+        foreach (var candidate in SameVendor(preset, support))
         {
             if (await providers.HasSecretAsync(candidate.Id, cancellationToken).ConfigureAwait(false)) continue;
             record = candidate;
             break;
         }
-        record ??= new ModelProviderRecord
+        if (record is null)
         {
+            record = ProviderPresets.CreateRecord(preset);
             // An empty id makes the service choose one.
-            Id = providers.Find(preset.Id) is null ? preset.Id : "",
-            Name = providerName,
-            Protocol = preset.Protocol,
-            BaseUrl = preset.BaseUrl,
-            AuthEnvPreference = preset.AuthEnvPreference,
-            Models = [.. preset.DefaultModels],
-        };
+            record.Id = providers.Find(preset.Id) is null ? preset.Id : "";
+            record.Name = providerName;
+        }
 
         var test = await providers.TestConnectionAsync(record, key, cancellationToken).ConfigureAwait(false);
         if (!test.Succeeded)
@@ -108,12 +105,20 @@ public sealed class AgentKeySetupService(IModelProviderService providers, IAgent
         }
     }
 
-    private static ProviderPreset? PresetOf(AgentKeySetup setup) => ProviderPresets.All.FirstOrDefault(p => p.Id == setup.Preset);
+    private static ProviderPreset? PresetOf(AgentKeySetup setup) => ProviderPresets.FindByIdOrAlias(setup.Preset);
 
-    private IEnumerable<ModelProviderRecord> SameVendor(ProviderPreset preset, AgentProviderCapability support) =>
-        providers.ListProviders().Where(p => p.Enabled && support.SupportsProtocol(p.Protocol)
-            && Uri.TryCreate(p.BaseUrl, UriKind.Absolute, out var address)
-            && string.Equals(address.Host, new Uri(preset.BaseUrl).Host, StringComparison.OrdinalIgnoreCase));
+    private IEnumerable<ModelProviderRecord> SameVendor(ProviderPreset preset, AgentProviderCapability support)
+    {
+        var presetHosts = preset.GetEffectiveEndpoints()
+            .Select(static ep => Uri.TryCreate(ep.BaseUrl, UriKind.Absolute, out var u) ? u.Host : null)
+            .Where(static h => !string.IsNullOrWhiteSpace(h))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return providers.ListProviders().Where(p => p.Enabled
+            && p.GetEnabledEndpoints().Any(ep => support.SupportsProtocol(ep.Protocol)
+                && Uri.TryCreate(ep.BaseUrl, UriKind.Absolute, out var address)
+                && presetHosts.Contains(address.Host)));
+    }
 
     private static bool HasContent(string file, IReadOnlyDictionary<string, string> profileEnv, IReadOnlyDictionary<string, string> login)
     {

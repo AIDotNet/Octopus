@@ -116,6 +116,23 @@ internal static class HostProviderSettingsHelper
                     : incoming.BaseUrl?.Trim() ?? "";
                 record.Enabled = incoming.Enabled;
                 record.AllowRemoteTunnel = incoming.AllowRemoteTunnel;
+                if (record.Endpoints.Count <= 1)
+                {
+                    record.Endpoints =
+                    [
+                        new ProviderProtocolEndpoint
+                        {
+                            Protocol = record.Protocol,
+                            BaseUrl = record.BaseUrl,
+                            Enabled = true,
+                            AuthEnvPreference = record.AuthEnvPreference,
+                        },
+                    ];
+                }
+                else
+                {
+                    record.UpsertEndpoint(record.Protocol, record.BaseUrl, enabled: true);
+                }
 
                 if (incoming.ExternalId is not null)
                 {
@@ -270,7 +287,7 @@ internal static class HostProviderSettingsHelper
         if (catalog is not null)
         {
             var compatible = catalog.Definitions
-                .Where(d => ManagedClientConfiguration.Supports(d, record.Protocol))
+                .Where(d => ManagedClientConfiguration.Supports(d, record))
                 .ToList();
             foreach (var requested in requestedAgents)
             {
@@ -331,11 +348,15 @@ internal static class HostProviderSettingsHelper
     public static string NormalizeProtocolConfigName(string? value) =>
         ProviderProtocolNames.ToConfigName(ParseProviderProtocol(value));
 
-    /// <summary>Normalizes a host-local backend reference (<c>provider:&lt;id&gt;</c> or <c>account:&lt;id&gt;</c>); rejects tunnel refs and blanks.</summary>
+    /// <summary>Normalizes a host-local backend reference (<c>provider:&lt;id&gt;</c>, <c>account:&lt;id&gt;</c>, or <c>pool:octopus</c>); rejects tunnel refs and blanks.</summary>
     public static string? NormalizeHostBackendRef(string? value)
     {
         var trimmed = value?.Trim();
         if (string.IsNullOrEmpty(trimmed)) return null;
+        if (AgentBackendRefs.IsPool(trimmed))
+        {
+            return AgentBackendRefs.PoolBackendRef;
+        }
         if (AgentBackendRefs.TryParseProvider(trimmed, out _) || AgentBackendRefs.TryParseAccount(trimmed, out _))
         {
             return trimmed;

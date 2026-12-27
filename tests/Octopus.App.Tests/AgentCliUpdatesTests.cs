@@ -632,8 +632,8 @@ public sealed class AgentCliUpdatesTests
         view.SetApiKey("sk-valid");
         _ = view.SubmitAsync();
         Pump(session, () => !dialogs.IsOpen && !updates.NeedsKeySetup(dsh.Id));
-        Assert.Equal("provider:deepseek-openai", session.Settings.Current.Agents.ProfileOf(dsh.Id).DefaultBackend);
-        Assert.Equal("sk-valid", secrets.Read(ModelProviderService.SecretServiceName, "deepseek-openai"));
+        Assert.Equal("provider:deepseek-anthropic", session.Settings.Current.Agents.ProfileOf(dsh.Id).DefaultBackend);
+        Assert.Equal("sk-valid", secrets.Read(ModelProviderService.SecretServiceName, "deepseek-anthropic"));
     }
 
     [Fact]

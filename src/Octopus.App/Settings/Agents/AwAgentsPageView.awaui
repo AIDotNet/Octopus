@@ -5,6 +5,7 @@
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Accounts
 @using global::Octopus.Agents.Jobs
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Platform
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Settings
@@ -491,6 +492,12 @@
                                     }
                                     else
                                     {
+                                        @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(captured.Id) is not null)
+                                        {
+                                            <span style="color: var(--arc-success); display: inline-flex;" title="@AwSettingsText.Bi("已由 Octopus 接管", "Managed by Octopus")">
+                                                <Icon Document="@ArcIcons.Zap" Size="11px" />
+                                            </span>
+                                        }
                                         @if (isPinned)
                                         {
                                             <Icon Document="@ArcIcons.Pin" Size="11px" />

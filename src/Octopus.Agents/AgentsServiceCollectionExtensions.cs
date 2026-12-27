@@ -73,11 +73,19 @@ public static class AgentsServiceCollectionExtensions
             sp.GetRequiredService<ISecretStore>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
             teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
+        services.AddSingleton<ILocalInferenceScanner, LocalInferenceScanner>();
+        services.AddSingleton<IProviderDiagnosticsService>(sp => new ProviderDiagnosticsService(
+            sp.GetRequiredService<IModelProviderService>(),
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
         services.AddSingleton<IInlineAiClient>(sp => new InlineAiClient(
             sp.GetRequiredService<IModelProviderService>(),
             budgetGuard: sp.GetService<IUsageBudgetGuard>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
-        services.AddSingleton<ProviderGateway>();
+        services.AddSingleton<ProviderGateway>(sp => new ProviderGateway(
+            sp.GetRequiredService<IModelProviderService>(),
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
         services.AddSingleton<AgentTakeoverService>();
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),

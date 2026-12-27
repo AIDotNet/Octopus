@@ -22,6 +22,29 @@ public sealed class ManagedClientEnvironment(IReadOnlyDictionary<string, string>
 
 public static class ManagedClientConfiguration
 {
+    public static bool Supports(AgentDefinition definition, ModelProviderRecord provider) =>
+        TryResolveProtocol(definition, provider, out _);
+
+    public static bool TryResolveProtocol(AgentDefinition definition, ModelProviderRecord provider, out ProviderProtocol protocol)
+    {
+        if (definition.ProviderSupport is { Protocols.Count: > 0 } cap)
+        {
+            foreach (var raw in cap.Protocols)
+            {
+                if (ProviderProtocolNames.TryParseConfigName(raw, out var candidate)
+                    && provider.SupportsProtocol(candidate)
+                    && Supports(definition, candidate))
+                {
+                    protocol = candidate;
+                    return true;
+                }
+            }
+        }
+
+        protocol = provider.Protocol;
+        return false;
+    }
+
     public static bool Supports(AgentDefinition definition, ProviderProtocol protocol)
     {
         if (definition.ProviderSupport is not { } cap || !cap.SupportsProtocol(protocol)) return false;
@@ -46,24 +69,26 @@ public static class ManagedClientConfiguration
 
     internal static ProviderMaterialization Create(
         ProviderMaterializer materializer, AgentDefinition agent, ModelProviderRecord provider,
-        string clientUrl, string token, string? model, bool forceIsolation)
+        string clientUrl, string token, string? model, bool forceIsolation, ProviderProtocol? resolvedProtocol = null)
     {
-        if (!Supports(agent, provider.Protocol)) throw new InvalidOperationException("This agent cannot use the selected model API.");
+        var protocol = resolvedProtocol ?? (TryResolveProtocol(agent, provider, out var matched) ? matched : provider.Protocol);
+        if (!Supports(agent, protocol)) throw new InvalidOperationException("This agent cannot use the selected model API.");
+        var projected = provider.WithProtocolView(protocol);
         // Only model metadata enters the client adapter. Upstream auth headers must never reach a config file.
         var client = new ModelProviderRecord
         {
-            Id = provider.Id,
-            Name = provider.Name,
-            Protocol = provider.Protocol,
+            Id = projected.Id,
+            Name = projected.Name,
+            Protocol = protocol,
             BaseUrl = clientUrl,
-            AuthEnvPreference = provider.AuthEnvPreference,
+            AuthEnvPreference = projected.AuthEnvPreference,
             // Claude watches native settings.json and can replace a running session's process credentials
             // when a takeover starts later. Isolate managed launches even before the first takeover.
-            IsolateConfigDir = forceIsolation || agent.Id == "claude" || provider.IsolateConfigDir,
-            EnableAutoModeServer = provider.EnableAutoModeServer,
-            Models = provider.Models,
+            IsolateConfigDir = forceIsolation || agent.Id == "claude" || projected.IsolateConfigDir,
+            EnableAutoModeServer = projected.EnableAutoModeServer,
+            Models = projected.Models,
         };
-        if (provider.Protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey
+        if (protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey
             && agent.ProviderSupport?.Strategy is ProviderMaterializeStrategies.OpenCodeConfigOverlay or ProviderMaterializeStrategies.PiAgentDirOverlay
                 or ProviderMaterializeStrategies.MinimaxDataDirOverlay or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay
             && !clientUrl.EndsWith("/v1beta", StringComparison.OrdinalIgnoreCase))
@@ -71,7 +96,7 @@ public static class ManagedClientConfiguration
             client.BaseUrl = clientUrl.TrimEnd('/') + "/v1beta";
         }
         var result = materializer.MaterializeClient(agent, client, token, model, null, null,
-            officialOpenAi: ProviderMaterializer.IsOfficialOpenAiEndpoint(ProviderRoute.BaseUrl(provider)));
+            officialOpenAi: ProviderMaterializer.IsOfficialOpenAiEndpoint(ProviderRoute.BaseUrl(projected)));
         return result with { Environment = new ManagedClientEnvironment(result.Environment, model) };
     }
 }

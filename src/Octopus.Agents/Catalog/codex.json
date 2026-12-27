@@ -126,7 +126,7 @@
     }
   },
   "providerSupport": {
-    "protocols": ["openaiResponses", "openaiChat"],
+    "protocols": ["openaiResponses"],
     "strategy": "codexHomeOverlay",
     "unsetEnv": ["OPENAI_API_KEY", "OPENAI_BASE_URL"]
   },

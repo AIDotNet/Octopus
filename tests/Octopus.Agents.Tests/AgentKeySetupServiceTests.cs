@@ -28,7 +28,7 @@ public sealed class AgentKeySetupServiceTests
         // Fresh DeepSeek Harness needs setup.
         var initial = await service.CheckAsync(dsh, new AgentProfile(), Token);
         Assert.NotNull(initial);
-        Assert.Equal("deepseek-openai", initial.Preset.Id);
+        Assert.Equal("deepseek-anthropic", initial.Preset.Id);
         Assert.Null(initial.Existing);
 
         // Profile env key skips.
@@ -165,12 +165,14 @@ public sealed class AgentKeySetupServiceTests
         {
             Content = new StringContent("""{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"""),
         };
-        var saved = await service.SaveAsync(dsh, " sk-live-123 ", "DeepSeek (OpenAI 兼容)", Token);
+        var saved = await service.SaveAsync(dsh, " sk-live-123 ", "DeepSeek", Token);
         Assert.Equal(AgentKeySetupStatus.Saved, saved.Status);
-        Assert.Equal("provider:deepseek-openai", saved.BackendRef);
-        Assert.Equal("sk-live-123", await providers.ReadSecretAsync("deepseek-openai", Token));
-        var record = providers.Find("deepseek-openai");
+        Assert.Equal("provider:deepseek-anthropic", saved.BackendRef);
+        Assert.Equal("sk-live-123", await providers.ReadSecretAsync("deepseek-anthropic", Token));
+        var record = providers.Find("deepseek-anthropic");
         Assert.NotNull(record);
+        Assert.True(record.SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.True(record.SupportsProtocol(ProviderProtocol.OpenAIChat));
         Assert.Equal(["deepseek-chat", "deepseek-reasoner"], record.Models.Select(m => m.Id));
     }
 

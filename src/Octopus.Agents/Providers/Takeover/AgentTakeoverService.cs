@@ -24,9 +24,50 @@ public sealed class AgentTakeoverService(
     public AgentTakeover? Find(string agentId) => FindEntry(agentId)?.Binding;
     public event EventHandler? Changed;
 
+    public static bool TryResolveProtocol(AgentDefinition agent, ModelProviderRecord provider, out ProviderProtocol protocol)
+    {
+        if (!agent.IsCustom && agent.Origin is null && agent.ProviderTakeover is { Protocols.Count: > 0 } cap
+            && !TeamProviderIds.IsTeamProvider(provider.Id))
+        {
+            foreach (var raw in cap.Protocols)
+            {
+                if (ProviderProtocolNames.TryParseConfigName(raw, out var candidate)
+                    && provider.SupportsProtocol(candidate))
+                {
+                    protocol = candidate;
+                    return true;
+                }
+            }
+        }
+
+        protocol = provider.Protocol;
+        return false;
+    }
+
     public static bool CanTakeOver(AgentDefinition agent, ModelProviderRecord provider) =>
-        !agent.IsCustom && agent.Origin is null && agent.ProviderTakeover?.Supports(provider.Protocol) == true
-        && !CoWorkProviderIds.IsCoWorkProvider(provider.Id) && !TeamProviderIds.IsTeamProvider(provider.Id);
+        TryResolveProtocol(agent, provider, out _);
+
+    public static bool TryResolveUnifiedProtocol(
+        AgentDefinition agent,
+        IReadOnlyList<ModelProviderRecord> allProviders,
+        out ProviderProtocol protocol)
+    {
+        if (!agent.IsCustom && agent.Origin is null && agent.ProviderTakeover is { Protocols.Count: > 0 } cap)
+        {
+            foreach (var raw in cap.Protocols)
+            {
+                if (ProviderProtocolNames.TryParseConfigName(raw, out var candidate)
+                    && allProviders.Any(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(candidate)))
+                {
+                    protocol = candidate;
+                    return true;
+                }
+            }
+        }
+
+        protocol = ProviderProtocol.Anthropic;
+        return false;
+    }
 
     public async Task<bool> StartAsync(CancellationToken cancellationToken = default)
     {
@@ -61,11 +102,38 @@ public sealed class AgentTakeoverService(
         }
     }
 
-    public Task<TakeoverResult> ApplyAsync(string agentId, string providerId, string? modelId = null, CancellationToken cancellationToken = default) =>
-        UpdateAsync(agentId, providerId, modelId, cancellationToken);
+    public Task<TakeoverResult> ApplyAsync(
+        string agentId,
+        string providerId,
+        string? modelId = null,
+        CancellationToken cancellationToken = default) =>
+        UpdateAsync(agentId, providerId, modelId, TakeoverMode.SingleProvider, protocolOverride: null, slotModels: null, exposedProviderIds: null, cancellationToken);
+
+    public Task<TakeoverResult> ApplyAsync(
+        string agentId,
+        string providerId,
+        string? modelId,
+        ProviderProtocol? protocolOverride,
+        Dictionary<string, string>? slotModels = null,
+        CancellationToken cancellationToken = default) =>
+        UpdateAsync(agentId, providerId, modelId, TakeoverMode.SingleProvider, protocolOverride, slotModels, exposedProviderIds: null, cancellationToken);
+
+    /// <summary>
+    /// Takes over <paramref name="agentId"/> using the unified Octopus local gateway provider, exposing enabled
+    /// models across all compatible providers and routing dynamically by model ID.
+    /// </summary>
+    public Task<TakeoverResult> ApplyUnifiedAsync(
+        string agentId,
+        ProviderProtocol protocol,
+        string? modelId = null,
+        string? defaultProviderId = null,
+        Dictionary<string, string>? slotModels = null,
+        List<string>? exposedProviderIds = null,
+        CancellationToken cancellationToken = default) =>
+        UpdateAsync(agentId, defaultProviderId ?? "", modelId, TakeoverMode.UnifiedGateway, protocol, slotModels, exposedProviderIds, cancellationToken);
 
     public Task<TakeoverResult> RestoreAsync(string agentId, CancellationToken cancellationToken = default) =>
-        UpdateAsync(agentId, null, null, cancellationToken);
+        UpdateAsync(agentId, null, null, TakeoverMode.SingleProvider, null, null, null, cancellationToken);
 
     /// <summary>For uninstall or offline rollback. No UI, login shell, provider connection or HTTP listener is needed.</summary>
     public static async Task<bool> RestoreOfflineAsync(IAppPaths paths, ISecretStore secrets, CancellationToken cancellationToken = default)
@@ -102,9 +170,18 @@ public sealed class AgentTakeoverService(
         return result;
     }
 
-    private async Task<TakeoverResult> UpdateAsync(string agentId, string? providerId, string? modelId, CancellationToken cancellationToken)
+    private async Task<TakeoverResult> UpdateAsync(
+        string agentId,
+        string? providerId,
+        string? modelId,
+        TakeoverMode mode,
+        ProviderProtocol? protocolOverride,
+        Dictionary<string, string>? slotModels,
+        List<string>? exposedProviderIds,
+        CancellationToken cancellationToken)
     {
-        if (!await StartAsync(cancellationToken).ConfigureAwait(false) && (providerId is not null || _current is null))
+        var isApplying = providerId is not null;
+        if (!await StartAsync(cancellationToken).ConfigureAwait(false) && (isApplying || _current is null))
         {
             return TakeoverResult.Unavailable;
         }
@@ -118,22 +195,99 @@ public sealed class AgentTakeoverService(
             if (previous is not null) plan.Restore(previous.Configs);
             if (plan.RestoreResult == TakeoverResult.EndpointConflict) return plan.RestoreResult;
             TakeoverEntry? next = null;
-            if (providerId is not null)
+            if (isApplying)
             {
                 if (plan.RestoreResult != TakeoverResult.Restored) return TakeoverResult.Conflict;
-                if (AgentCatalog.FindBuiltInDefinition(agentId) is not { } agent || providers.Find(providerId) is not { Enabled: true } provider
-                    || !CanTakeOver(agent, provider) || !ProviderRoute.TryGetOrigin(provider, out var origin) || origin is null)
+                if (AgentCatalog.FindBuiltInDefinition(agentId) is not { } agent || agent.IsCustom || agent.Origin is not null || agent.ProviderTakeover is null)
                 {
                     return TakeoverResult.Unsupported;
                 }
-                var models = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
-                var selected = models.Find(m => m.Id == modelId) ?? models.Find(m => m.Id == previous?.Binding.ModelId)
-                    ?? models.Find(m => m.Tier == ModelSlotTier.Flagship) ?? models.FirstOrDefault();
-                if (selected is null) return TakeoverResult.NoModel;
-                if (!origin.IsLoopback && !await providers.HasSecretAsync(provider.Id, cancellationToken).ConfigureAwait(false))
+
+                ProviderProtocol resolvedProtocol;
+                List<ManagedModelSpec> models;
+                string selectedModelId;
+                string resolvedProviderId;
+
+                if (mode == TakeoverMode.UnifiedGateway)
                 {
-                    return TakeoverResult.MissingKey;
+                    var allProviders = providers.ListProviders();
+                    if (protocolOverride is { } explicitProto)
+                    {
+                        if (!agent.ProviderTakeover.Supports(explicitProto)) return TakeoverResult.Unsupported;
+                        resolvedProtocol = explicitProto;
+                    }
+                    else if (!TryResolveUnifiedProtocol(agent, allProviders, out resolvedProtocol))
+                    {
+                        return TakeoverResult.Unsupported;
+                    }
+
+                    models = gateway.BuildPoolModels(resolvedProtocol, exposedProviderIds);
+                    if (models.Count == 0) return TakeoverResult.NoModel;
+
+                    var picked = (!string.IsNullOrWhiteSpace(modelId) ? models.Find(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase)) : null)
+                        ?? (!string.IsNullOrWhiteSpace(previous?.Binding.ModelId) ? models.Find(m => string.Equals(m.Id, previous.Binding.ModelId, StringComparison.OrdinalIgnoreCase)) : null)
+                        ?? models.Find(m => m.Tier == ModelSlotTier.Flagship)
+                        ?? models[0];
+                    selectedModelId = !string.IsNullOrWhiteSpace(modelId) && AgentBackendRefs.TrySplitRoutedModel(modelId, out _, out _)
+                        ? modelId.Trim()
+                        : picked.Id;
+                    if (!string.IsNullOrWhiteSpace(providerId))
+                    {
+                        resolvedProviderId = providerId.Trim();
+                    }
+                    else if (AgentBackendRefs.TrySplitRoutedModel(selectedModelId, out var ownerId, out _))
+                    {
+                        resolvedProviderId = ownerId;
+                    }
+                    else
+                    {
+                        resolvedProviderId = allProviders.FirstOrDefault(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(resolvedProtocol))?.Id ?? "";
+                    }
                 }
+                else
+                {
+                    if (providers.Find(providerId!) is not { Enabled: true } provider)
+                    {
+                        return TakeoverResult.Unsupported;
+                    }
+                    if (protocolOverride is { } explicitProto)
+                    {
+                        if (!agent.ProviderTakeover.Supports(explicitProto) || !provider.SupportsProtocol(explicitProto)
+                            || TeamProviderIds.IsTeamProvider(provider.Id))
+                        {
+                            return TakeoverResult.Unsupported;
+                        }
+                        resolvedProtocol = explicitProto;
+                    }
+                    else if (!TryResolveProtocol(agent, provider, out resolvedProtocol))
+                    {
+                        return TakeoverResult.Unsupported;
+                    }
+
+                    var projected = provider.WithProtocolView(resolvedProtocol);
+                    var isCoWork = CoWorkProviderIds.IsCoWorkProvider(projected.Id);
+                    Uri? origin = null;
+                    if (!isCoWork)
+                    {
+                        if (!ProviderRoute.TryGetOrigin(projected, out origin) || origin is null)
+                        {
+                            return TakeoverResult.Unsupported;
+                        }
+                    }
+
+                    models = projected.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
+                    var selected = models.Find(m => m.Id == modelId) ?? models.Find(m => m.Id == previous?.Binding.ModelId)
+                        ?? models.Find(m => m.Tier == ModelSlotTier.Flagship) ?? models.FirstOrDefault();
+                    if (selected is null) return TakeoverResult.NoModel;
+                    if (!isCoWork && !origin!.IsLoopback && !await providers.HasSecretAsync(provider.Id, cancellationToken).ConfigureAwait(false))
+                    {
+                        return TakeoverResult.MissingKey;
+                    }
+
+                    resolvedProviderId = provider.Id;
+                    selectedModelId = selected.Id;
+                }
+
                 var env = await environment.GetAsync(cancellationToken).ConfigureAwait(false);
                 var home = homeOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 if (paths is FixedAppPaths)
@@ -144,10 +298,20 @@ public sealed class AgentTakeoverService(
                 }
                 if (!Path.IsPathFullyQualified(home)) return TakeoverResult.Unavailable;
                 gateway.Start(state.Port);
-                if (origin.IsLoopback && origin.Port == gateway.Port) return TakeoverResult.Unsupported;
+
+                if (mode == TakeoverMode.SingleProvider
+                    && !CoWorkProviderIds.IsCoWorkProvider(resolvedProviderId)
+                    && providers.Find(resolvedProviderId) is { } singleProv
+                    && ProviderRoute.TryGetOrigin(singleProv, resolvedProtocol, out var singleOrigin)
+                    && singleOrigin is { IsLoopback: true } && singleOrigin.Port == gateway.Port)
+                {
+                    return TakeoverResult.Unsupported;
+                }
+
                 // A process configured for another wire protocol cannot safely reuse the old credential.
-                var token = previous?.Binding.Protocol == provider.Protocol ? previous.Token : ProviderGateway.NewToken();
-                new NativeClientAdapters(plan, env, home, gateway.RootUrl, token, provider.Protocol, models, selected.Id, clock ?? TimeProvider.System)
+                var token = previous?.Binding.Protocol == resolvedProtocol ? previous.Token : ProviderGateway.NewToken();
+                new NativeClientAdapters(
+                        plan, env, home, gateway.RootUrl, token, resolvedProtocol, models, selectedModelId, clock ?? TimeProvider.System, slotModels)
                     .Apply(agentId);
                 var managed = plan.Managed;
                 // A changed CLI home must never silently transfer ownership to a different profile.
@@ -155,7 +319,12 @@ public sealed class AgentTakeoverService(
                 {
                     return TakeoverResult.Conflict;
                 }
-                next = new TakeoverEntry(new AgentTakeover(agentId, provider.Id, provider.Protocol, selected.Id), token, managed);
+                var normalizedSlots = slotModels is { Count: > 0 } ? new Dictionary<string, string>(slotModels, StringComparer.OrdinalIgnoreCase) : null;
+                List<string>? normalizedExposed = exposedProviderIds is { Count: > 0 } ? [.. exposedProviderIds] : null;
+                next = new TakeoverEntry(
+                    new AgentTakeover(agentId, resolvedProviderId, resolvedProtocol, selectedModelId, mode, normalizedSlots, normalizedExposed),
+                    token,
+                    managed);
                 entries.Add(next);
             }
             else if (previous is null)
@@ -184,8 +353,13 @@ public sealed class AgentTakeoverService(
         }
     }
 
-    private void Register(TakeoverEntry entry) => gateway.Bind(ProviderGateway.Fingerprint(entry.Token),
-        new ProviderRoute(entry.Binding.ProviderId, entry.Binding.Protocol));
+    private void Register(TakeoverEntry entry) => gateway.Bind(
+        ProviderGateway.Fingerprint(entry.Token),
+        new ProviderRoute(
+            entry.Binding.ProviderId,
+            entry.Binding.Protocol,
+            IsUnifiedPool: entry.Binding.Mode == TakeoverMode.UnifiedGateway,
+            AllowedProviderIds: entry.Binding.ExposedProviderIds));
 
     private static bool Recoverable(Exception e) => e is IOException or UnauthorizedAccessException or CryptographicException
         or JsonException or InvalidDataException or FormatException or NotSupportedException or InvalidOperationException or ArgumentException

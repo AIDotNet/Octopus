@@ -1,3 +1,4 @@
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -48,6 +49,19 @@ public sealed partial class AwBotRuntimeBridge
     /// <summary>The cached Bot when <paramref name="botId"/> belongs to a host rather than the local store.</summary>
     private BotDefinition? FindRemoteOnlyBot(string botId)
     {
+        // When the user is viewing a remote/cloud device, resolve the remote host's Bot first so a local Bot with
+        // the same ID cannot hijack remote channel or setting mutations (#540).
+        if (IsActiveDeviceRemote && ActiveRemoteHostId is { Length: > 0 } activeHostId)
+        {
+            lock (_gate)
+            {
+                if (FindRemoteBotLocked(botId, activeHostId) is { } activeRemote)
+                {
+                    return activeRemote;
+                }
+            }
+        }
+
         if (_bots.Bots.Any(b => string.Equals(b.Id, botId, StringComparison.Ordinal)))
         {
             return null;
@@ -57,6 +71,92 @@ public sealed partial class AwBotRuntimeBridge
         {
             return FindRemoteBotLocked(botId);
         }
+    }
+
+    private static async Task EnsureChannelRuntimeAndRestartAsync(
+        BotChannelRuntime runtime,
+        string bindingId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await runtime.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+        }
+
+        await runtime.RestartChannelAsync(bindingId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<AwChannelProviderOption>> ListChannelProvidersAsync(
+        string? botId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(botId) && FindRemoteOnlyBot(botId) is { } remote)
+        {
+            if (ResolveRemoteClient(remote.HostDeviceKey) is not { } client || !client.SupportsBots)
+            {
+                return [];
+            }
+
+            try
+            {
+                var remoteProviders = await client.ListBotChannelProvidersAsync(cancellationToken).ConfigureAwait(false);
+                var result = new List<AwChannelProviderOption>(remoteProviders.Count);
+                foreach (var p in remoteProviders)
+                {
+                    var id = !string.IsNullOrWhiteSpace(p.ProviderId)
+                        ? p.ProviderId
+                        : !string.IsNullOrWhiteSpace(p.ChannelId)
+                            ? p.ChannelId
+                            : p.PluginId;
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        continue;
+                    }
+
+                    var fields = new List<AwChannelAuthField>(p.AuthFields.Count);
+                    foreach (var f in p.AuthFields)
+                    {
+                        if (string.IsNullOrWhiteSpace(f.Key))
+                        {
+                            continue;
+                        }
+
+                        fields.Add(new AwChannelAuthField(
+                            f.Key,
+                            string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
+                            IsSecret: string.Equals(f.Type, "password", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(f.Type, "secret", StringComparison.OrdinalIgnoreCase),
+                            Placeholder: f.Placeholder,
+                            Help: f.Help,
+                            HelpUrl: f.HelpUrl));
+                    }
+
+                    result.Add(new AwChannelProviderOption(
+                        Id: id,
+                        Title: string.IsNullOrWhiteSpace(p.Title) ? id : p.Title,
+                        Description: p.Description ?? string.Empty,
+                        AuthKind: string.IsNullOrWhiteSpace(p.AuthKind) ? "form" : p.AuthKind,
+                        IconName: string.IsNullOrWhiteSpace(p.Icon) ? id : p.Icon,
+                        AuthFields: fields,
+                        IsBuiltIn: p.IsBuiltin));
+                }
+
+                return result;
+            }
+            catch (Exception ex) when (IsRemoteFailure(ex))
+            {
+                return [];
+            }
+        }
+
+        return AwBotUiHelpers.BuildChannelProviders();
     }
 
     private static bool IsRemoteFailure(Exception e) => e is IOException

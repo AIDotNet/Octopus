@@ -5,6 +5,7 @@ namespace Octopus.Agents.Providers;
 /// <summary>Well-known managed provider IDs automatically synced from a bound CoWork account.</summary>
 public static class CoWorkProviderIds
 {
+    public const string Unified = "cowork";
     public const string Prefix = "cowork-";
     public const string Anthropic = "cowork-anthropic";
     public const string OpenAIResponses = "cowork-openai-responses";
@@ -12,7 +13,34 @@ public static class CoWorkProviderIds
 
     public static bool IsCoWorkProvider(string? providerId) =>
         !string.IsNullOrWhiteSpace(providerId)
+        && (string.Equals(providerId, Unified, StringComparison.OrdinalIgnoreCase)
+            || providerId.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsLegacySplitId(string? providerId) =>
+        !string.IsNullOrWhiteSpace(providerId)
         && providerId.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+
+    public static bool TryGetLegacyProtocol(string? providerId, out ProviderProtocol protocol)
+    {
+        if (string.Equals(providerId, Anthropic, StringComparison.OrdinalIgnoreCase))
+        {
+            protocol = ProviderProtocol.Anthropic;
+            return true;
+        }
+        if (string.Equals(providerId, OpenAIResponses, StringComparison.OrdinalIgnoreCase))
+        {
+            protocol = ProviderProtocol.OpenAIResponses;
+            return true;
+        }
+        if (string.Equals(providerId, OpenAIChat, StringComparison.OrdinalIgnoreCase))
+        {
+            protocol = ProviderProtocol.OpenAIChat;
+            return true;
+        }
+
+        protocol = ProviderProtocol.Anthropic;
+        return false;
+    }
 }
 
 /// <summary>Live loopback proxy endpoint and ephemeral per-process token injected into local agent launches.</summary>

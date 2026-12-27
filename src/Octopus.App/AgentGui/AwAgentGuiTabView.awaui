@@ -354,6 +354,7 @@
                              OnConfigureCustomAgents="@OnConfigureCustomAgents"
                              OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
                              OnOpenSettings="@OnOpenSettings"
+                             OnAddProviderRequested="@OnAddProviderRequested"
                              OnOpenSessionHistory="@OnOpenHistory"
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
@@ -568,6 +569,8 @@
 
     public Action? OnOpenSettings { get; set; }
 
+    public Action? OnAddProviderRequested { get; set; }
+
     public Action? OnRefreshModels { get; set; }
 
     public Action<string>? OnEngineTabSelected { get; set; }
@@ -766,6 +769,7 @@
         OnForkTurn = next.OnForkTurn;
         OnQuoteMessage = next.OnQuoteMessage;
         OnOpenSettings = next.OnOpenSettings;
+        OnAddProviderRequested = next.OnAddProviderRequested;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;

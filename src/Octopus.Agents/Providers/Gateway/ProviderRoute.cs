@@ -4,7 +4,11 @@ using Octopus.Core.Agents;
 namespace Octopus.Agents.Providers;
 
 /// <summary>One immutable binding per request. A switch never mutates an in-flight request.</summary>
-internal sealed record ProviderRoute(string ProviderId, ProviderProtocol Protocol)
+internal sealed record ProviderRoute(
+    string ProviderId,
+    ProviderProtocol Protocol,
+    bool IsUnifiedPool = false,
+    IReadOnlyList<string>? AllowedProviderIds = null)
 {
     public static string BaseUrl(ModelProviderRecord record) => !string.IsNullOrWhiteSpace(record.BaseUrl)
         ? record.BaseUrl.Trim().TrimEnd('/')
@@ -15,9 +19,15 @@ internal sealed record ProviderRoute(string ProviderId, ProviderProtocol Protoco
             _ => "https://api.openai.com/v1",
         };
 
+    public static string BaseUrl(ModelProviderRecord record, ProviderProtocol protocol) =>
+        BaseUrl(record.WithProtocolView(protocol));
+
     public static bool TryGetOrigin(ModelProviderRecord record, out Uri? origin) =>
         Uri.TryCreate(BaseUrl(record), UriKind.Absolute, out origin) && origin.Scheme is "https" or "http"
         && origin.UserInfo.Length == 0 && origin.Query.Length == 0 && origin.Fragment.Length == 0;
+
+    public static bool TryGetOrigin(ModelProviderRecord record, ProviderProtocol protocol, out Uri? origin) =>
+        TryGetOrigin(record.WithProtocolView(protocol), out origin);
 
     public Uri? Target(Uri origin, string method, string path, string query, bool socket)
     {
@@ -56,6 +66,24 @@ internal sealed record ProviderRoute(string ProviderId, ProviderProtocol Protoco
             version = "";
         }
         return new UriBuilder(origin) { Path = prefix + version + operation, Query = query }.Uri;
+    }
+
+    public bool AllowsProvider(string providerId)
+    {
+        if (AllowedProviderIds is not { Count: > 0 })
+        {
+            return true;
+        }
+
+        foreach (var allowed in AllowedProviderIds)
+        {
+            if (string.Equals(allowed, providerId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static void Authenticate(HttpRequestMessage request, ModelProviderRecord provider, string? key)

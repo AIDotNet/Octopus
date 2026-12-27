@@ -1,5 +1,6 @@
 @using global::System.Globalization
 @using global::Octopus.Agents
+@using global::Octopus.Agents.Engine
 @using global::Octopus.Agents.Providers
 @using Octopus.App.Common
 @using global::Octopus.App.Platform
@@ -21,6 +22,9 @@
     var attentionGroup = filtered.Where(r => AwProvidersWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), HasSecret(r.Id))).ToList();
     var enabledGroup = filtered.Where(r => r.Enabled && !AwProvidersWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), HasSecret(r.Id))).ToList();
     var disabledGroup = filtered.Where(r => !r.Enabled).ToList();
+    var unaddedRunningLocal = _detectedLocalEngines
+        .Where(e => e.IsRunning && !_records.Any(r => string.Equals(r.Id, e.EngineId, StringComparison.OrdinalIgnoreCase)))
+        .ToList();
 }
 
 <div class="@workbenchClass"
@@ -33,7 +37,7 @@
      data-narrow="@IsNarrowMode"
      @onkeydown="OnWorkbenchKeyDown">
 
-    <!-- Left Pane: Compact Provider List + Search + CoWork Strip -->
+    <!-- Left Pane: Multi-Protocol Provider List + Local Discovery Strip + CoWork Strip -->
     <div class="octo-prov-left" data-slot="providers-left-pane">
         <div class="octo-prov-left-header">
             <div class="octo-prov-left-title-row">
@@ -47,20 +51,20 @@
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 Disabled="@(!CanTestAnyProvider)"
-                                Rest="@(new AttributeDictionary { ["data-action"] = "providers-test-all", ["title"] = AwSettingsText.Bi("全部测速", "Test All") })"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "providers-test-all", ["title"] = AwSettingsText.Bi("全部快速检测", "Quick Probe All") })"
                                 OnClick="OnTestAllProviders">
                     <Icon Document="@ArcIcons.Zap" Size="14px" />
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary"
                                 Size="ControlSize.Small"
                                 Rest="@(new AttributeDictionary { ["data-action"] = "providers-add", ["title"] = AppLangResources.Get(AppLangResourceKind.ProvidersAddButton) })"
-                                OnClick="OnTogglePresetMenu">
+                                OnClick="OnOpenAddDialog">
                     <Icon Document="@ArcIcons.Plus" Size="14px" />
                 </AwA.Arc.Button>
             </div>
             <AwA.Arc.SearchField Value="@SearchQuery"
                                  ValueChanged="@(v => SearchQuery = v)"
-                                 Placeholder="@AwSettingsText.Bi("搜索", "Search")"
+                                 Placeholder="@AwSettingsText.Bi("搜索厂商、协议或模型", "Search provider, protocol, or model")"
                                  Size="ControlSize.Small" />
         </div>
 
@@ -87,6 +91,8 @@
                         var itemToken = StatusToken(itemStatus);
                         var itemIconKey = AwProvidersWorkbenchLogic.ResolveIconKey(item);
                         var itemEnabledCount = item.Models.Count(static m => m.Enabled);
+                        var itemEndpoints = item.GetEnabledEndpoints();
+                        var hostedAgentIds = GetHostedAgentIdsForProvider(capturedId);
                         var itemClass = isSelected
                             ? (item.Enabled ? "octo-prov-item selected" : "octo-prov-item selected disabled")
                             : (item.Enabled ? "octo-prov-item" : "octo-prov-item disabled");
@@ -110,10 +116,27 @@
                                 }
                             </div>
                             <div class="octo-prov-item-body">
-                                <text class="octo-prov-item-name octo-prov-item-fade">@(string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name)</text>
-                                <div class="@($"octo-prov-stat {itemToken}")" data-slot="provider-status" data-status="@itemToken">
-                                    <div class="octo-prov-stat-dot" />
-                                    <text>@StatusLabel(itemStatus, itemProbe)</text>
+                                <div class="octo-row-inline" style="gap: 4px; min-width: 0;">
+                                    <text class="octo-prov-item-name octo-prov-item-fade" style="flex: 1; min-width: 0;">@(string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name)</text>
+                                    @if (hostedAgentIds.Count > 0)
+                                    {
+                                        <div class="octo-prov-agent-dots" title="@AwSettingsText.Bi($"已托管 {hostedAgentIds.Count} 个智能体", $"Hosting {hostedAgentIds.Count} agent(s)")">
+                                            @foreach (var aid in hostedAgentIds.Take(3))
+                                            {
+                                                <AgentIcon @key="@($"{capturedId}-ag-{aid}")" AgentId="@aid" AgentName="@aid" Size="13" />
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                                <div class="octo-prov-proto-row">
+                                    <div class="@($"octo-prov-stat {itemToken}")" data-slot="provider-status" data-status="@itemToken">
+                                        <div class="octo-prov-stat-dot" />
+                                        <text>@StatusLabel(itemStatus, itemProbe)</text>
+                                    </div>
+                                    @foreach (var ep in itemEndpoints.Take(3))
+                                    {
+                                        <span @key="@($"{capturedId}-ep-{ep.Protocol}")" class="octo-prov-proto-chip">@ProviderProtocolNames.ShortLabel(ep.Protocol)</span>
+                                    }
                                 </div>
                             </div>
                             <text class="octo-prov-item-count" title="@AwSettingsText.Bi("启用的模型数", "Enabled models")">@itemEnabledCount</text>
@@ -130,6 +153,30 @@
                 </text>
             }
         </div>
+
+        <!-- Auto-detected local inference engines strip -->
+        @if (unaddedRunningLocal.Count > 0)
+        {
+            <div class="octo-prov-local-strip" data-slot="providers-local-detected">
+                <text class="octo-settings-row-desc" style="font-size: 11px; font-weight: 600;">
+                    @AwSettingsText.Bi("发现运行中的本机模型服务", "Running local inference detected")
+                </text>
+                @foreach (var engine in unaddedRunningLocal)
+                {
+                    var captured = engine;
+                    <div @key="@($"det-{captured.EngineId}")" class="octo-row-between" style="gap: 6px;">
+                        <text style="font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            @($"{(AwSettingsText.IsChinese ? captured.DisplayNameZh : captured.DisplayName)} · {captured.Models.Count}")
+                        </text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => AddFromDetectedLocalEngine(captured))">
+                            <span>@AwSettingsText.Bi("接入", "Connect")</span>
+                        </AwA.Arc.Button>
+                    </div>
+                }
+            </div>
+        }
 
         <!-- Bottom CoWork Quota Strip -->
         <div class="octo-prov-cowork" data-slot="providers-cowork-strip">
@@ -182,7 +229,7 @@
         </div>
     </div>
 
-    <!-- Right Pane: Direct Inline Detail Workbench or Starter Empty State -->
+    <!-- Right Pane: 3-Tab Multi-Protocol Provider Workbench or Empty Starter -->
     <div class="octo-prov-right" data-slot="providers-right-pane">
         @if (showEmptyInDetail)
         {
@@ -202,13 +249,14 @@
                 <div class="octo-prov-empty-card">
                     <div class="octo-col" style="gap: 4px;">
                         <text class="octo-prov-empty-title">@AwSettingsText.Bi("选一个模版开始", "Pick a template to get started")</text>
-                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("协议、地址和推荐模型会自动填好，你只需要粘贴 API Key。", "Protocol, endpoint, and recommended models are prefilled — just paste your API key.")</text>
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("一个提供商自动配置多协议端点与推荐模型，只需粘贴一份 API Key。", "Multi-protocol endpoints and recommended models are prefilled — paste one API key.")</text>
                     </div>
                     <div class="octo-prov-empty-grid">
                         @foreach (var preset in StarterPresets)
                         {
                             var capturedPreset = preset;
                             var presetIcon = AwProvidersWorkbenchLogic.ResolvePresetIconKey(capturedPreset);
+                            var protoSummary = string.Join(" · ", capturedPreset.GetEffectiveEndpoints().Where(static e => e.EnabledByDefault).Select(static e => ProviderProtocolNames.ShortLabel(e.Protocol)));
                             <div @key="@capturedPreset.Id"
                                  class="octo-prov-preset-tile"
                                  data-slot="provider-starter-preset"
@@ -228,7 +276,7 @@
                                     <text style="font-size: var(--arc-type-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                         @AwProvidersWorkbenchLogic.PresetStarterTitle(capturedPreset, AwSettingsText.IsChinese)
                                     </text>
-                                    <text class="octo-settings-row-desc">@ProviderProtocolNames.DisplayLabel(capturedPreset.Protocol)</text>
+                                    <text class="octo-settings-row-desc">@protoSummary</text>
                                 </div>
                             </div>
                         }
@@ -240,14 +288,18 @@
                             </div>
                             <div class="octo-col" style="gap: 1px; flex: 1; min-width: 0;">
                                 <text style="font-size: var(--arc-type-sm); font-weight: 500;">@AwSettingsText.Bi("自定义网关", "Custom Gateway")</text>
-                                <text class="octo-settings-row-desc">OpenAI Chat</text>
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("多协议自选", "Multi-protocol")</text>
                             </div>
                         </div>
                     </div>
-                    <div class="octo-row-inline" style="padding-top: 4px;">
+                    <div class="octo-row-inline" style="padding-top: 4px; gap: 8px;">
                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenImportLink">
                             <Icon Document="@ArcIcons.Link2" Size="13px" />
                             <span>@AwSettingsText.Bi("从链接导入", "Import from Link")</span>
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenAddDialog">
+                            <Icon Document="@ArcIcons.Cpu" Size="13px" />
+                            <span>@AwSettingsText.Bi("探测本机模型服务", "Detect Local Engines")</span>
                         </AwA.Arc.Button>
                     </div>
                 </div>
@@ -263,12 +315,9 @@
             var requiresKey = AwProvidersWorkbenchLogic.RequiresApiKey(selected);
             var isManaged = AwProvidersWorkbenchLogic.IsManagedGateway(selected);
             var enabledModelsCount = selected.Models.Count(static m => m.Enabled);
-            var (totalCompat, shownCompat) = AwProvidersWorkbenchLogic.GetCompatibleAgents(
-                selected.Protocol,
-                selected.Id,
-                EffectiveAgentCatalog,
-                EffectiveAgentScanner,
-                EffectiveSettings?.Current);
+            var effectiveEndpoints = selected.GetEffectiveEndpoints();
+            var hostedAgentIds = GetHostedAgentIdsForProvider(selected.Id);
+            var hostingClients = BuildHostingAgentRows(selected);
 
             <div class="octo-prov-detail" data-slot="provider-detail" data-provider-id="@selected.Id">
                 <!-- Detail Header -->
@@ -297,19 +346,33 @@
                         @{
                             var detailToken = StatusToken(status);
                         }
-                        <div class="@($"octo-prov-stat {detailToken}")" data-slot="provider-detail-status" data-status="@detailToken">
-                            <div class="octo-prov-stat-dot" />
-                            <text>@StatusLabel(status, probe)</text>
+                        <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                            <div class="@($"octo-prov-stat {detailToken}")" data-slot="provider-detail-status" data-status="@detailToken">
+                                <div class="octo-prov-stat-dot" />
+                                <text>@StatusLabel(status, probe)</text>
+                            </div>
+                            @foreach (var ep in selected.GetEnabledEndpoints())
+                            {
+                                <span @key="@($"hd-ep-{ep.Protocol}")" class="octo-prov-proto-chip">@ProviderProtocolNames.DisplayLabel(ep.Protocol)</span>
+                            }
                         </div>
                     </div>
                     <div class="octo-row-inline" style="gap: 6px;">
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                        Size="ControlSize.Small"
+                                        Disabled="@(!selected.Enabled)"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-open-test" })"
+                                        OnClick="@(_ => OpenTestDialog(selected, initialProtocol: null, initialModelId: null, mode: "single"))">
+                            <Icon Document="@ArcIcons.Zap" Size="13px" />
+                            <span>@AwSettingsText.Bi("测试", "Test")</span>
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                         Size="ControlSize.Small"
                                         IsLoading="@isTestingThis"
                                         Disabled="@(isTestingThis || !selected.Enabled)"
-                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-test" })"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-test", ["title"] = AwSettingsText.Bi("快速连通性检测", "Quick Connectivity Probe") })"
                                         OnClick="@(_ => OnTestSelectedProvider(selected.Id))">
-                            <span>@AwSettingsText.Bi("测速", "Test")</span>
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                         </AwA.Arc.Button>
                         <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                         Size="ControlSize.Small"
@@ -345,475 +408,736 @@
                     </div>
                 </div>
 
+                <!-- 3-Tab Detail Navigation (Connection & Protocols / Agent Hosting / Models) -->
+                <div class="octo-prov-tabs" data-slot="provider-detail-tabs">
+                    <div class="@(DetailTab == "connection" ? "octo-prov-tab active" : "octo-prov-tab")"
+                         data-slot="provider-tab-connection"
+                         @onclick="@(() => DetailTab = "connection")">
+                        <text>@AwSettingsText.Bi("连接与协议", "Connection & Protocols")</text>
+                        <span class="octo-prov-tab-badge">@selected.GetEnabledEndpoints().Count</span>
+                    </div>
+                    <div class="@(DetailTab == "hosting" ? "octo-prov-tab active" : "octo-prov-tab")"
+                         data-slot="provider-tab-hosting"
+                         @onclick="@(() => DetailTab = "hosting")">
+                        <text>@AwSettingsText.Bi("智能体托管", "Agent Hosting")</text>
+                        @if (hostedAgentIds.Count > 0)
+                        {
+                            <span class="octo-prov-tab-badge">@hostedAgentIds.Count</span>
+                        }
+                    </div>
+                    <div class="@(DetailTab == "models" ? "octo-prov-tab active" : "octo-prov-tab")"
+                         data-slot="provider-tab-models"
+                         @onclick="@(() => DetailTab = "models")">
+                        <text>@AwSettingsText.Bi("模型", "Models")</text>
+                        <span class="octo-prov-tab-badge">@($"{enabledModelsCount}/{selected.Models.Count}")</span>
+                    </div>
+                </div>
+
                 <!-- Per-Provider Status Alert -->
                 @if (status == ProviderHealthStatus.Failed && !string.IsNullOrWhiteSpace(probe?.ErrorMessage))
                 {
-                    <div style="margin-bottom: 12px;" data-slot="provider-status-alert">
+                    <div style="margin: 8px 0;" data-slot="provider-status-alert">
                         <AwA.Arc.Alert Tone="AlertTone.Danger"
-                                       Title="@($"{probe!.ErrorMessage} {AwSettingsText.Bi("更新下方的 API Key 后会自动重新测速。", "Updating the API key below will re-test automatically.")}")" />
+                                       Title="@($"{probe!.ErrorMessage} {AwSettingsText.Bi("可点击右上角「测试」排查详细报文与请求头。", "Click Test above for full response diagnostics.")}")" />
                     </div>
                 }
                 else if (status == ProviderHealthStatus.MissingKey)
                 {
-                    <div style="margin-bottom: 12px;" data-slot="provider-status-alert">
+                    <div style="margin: 8px 0;" data-slot="provider-status-alert">
                         <AwA.Arc.Alert Tone="AlertTone.Warning"
-                                       Title="@AwSettingsText.Bi("还差一步：粘贴 API Key 后即可使用。", "One step left: paste your API key to activate this provider.")" />
+                                       Title="@AwSettingsText.Bi("还差一步：粘贴 API Key 后即可使用（同一份 Key 供该提供商所有协议共享）。", "One step left: paste your API key — shared across all protocols for this provider.")" />
                     </div>
                 }
 
                 @if (!string.IsNullOrWhiteSpace(ErrorBanner))
                 {
-                    <div style="margin-bottom: 10px;">
+                    <div style="margin: 8px 0;">
                         <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
                     </div>
                 }
 
                 @if (!string.IsNullOrWhiteSpace(StatusBanner))
                 {
-                    <div style="margin-bottom: 10px;">
+                    <div style="margin: 8px 0;">
                         <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
                     </div>
                 }
 
-                <!-- Section 1: Connection -->
-                <div class="octo-prov-section" data-slot="provider-section-connection">
-                    <div class="octo-prov-section-hd">
-                        <text class="octo-prov-section-title">@AwSettingsText.Bi("连接", "Connection")</text>
-                        <div style="flex: 1;" />
-                        @if (IsConnectionDirty)
-                        {
-                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                            Size="ControlSize.Small"
-                                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-save-connection" })"
-                                            OnClick="@(_ => CommitConnectionEdits(selected.Id))">
-                                <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
-                            </AwA.Arc.Button>
-                        }
-                    </div>
-
-                    <div class="octo-prov-field-row">
-                        <text class="octo-prov-field-label">@AwSettingsText.Bi("显示名称", "Display Name")</text>
-                        <div class="octo-prov-field-control"
-                             @onfocusout="@(() => CommitConnectionEdits(selected.Id))"
-                             @onkeydown="@(e => OnConnectionFieldKeyDown(e, selected.Id))">
-                            <div class="octo-prov-field-grow">
-                                <AwA.Arc.Input Value="@EditName"
-                                               ValueChanged="OnEditNameChanged"
-                                               Placeholder="@AwSettingsText.Bi("例如：DeepSeek / 公司内网网关", "e.g. DeepSeek / Internal Gateway")"
-                                               Size="ControlSize.Small" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="octo-prov-field-row">
-                        <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersBaseUrlLabel)</text>
-                        <div class="octo-prov-field-control"
-                             @onfocusout="@(() => CommitConnectionEdits(selected.Id))"
-                             @onkeydown="@(e => OnConnectionFieldKeyDown(e, selected.Id))">
-                            <div class="octo-prov-field-grow">
-                                <AwA.Arc.Input Value="@EditBaseUrl"
-                                               ValueChanged="OnEditBaseUrlChanged"
-                                               Placeholder="https://"
-                                               Disabled="@isManaged"
-                                               Size="ControlSize.Small" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="octo-prov-field-row">
-                        <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersProtocolLabel)</text>
-                        <div class="octo-prov-field-control">
-                            <div class="octo-prov-field-grow">
-                                <AwA.Arc.Select Value="@selected.Protocol.ToString()"
-                                                ValueChanged="@(v => OnProtocolChanged(selected.Id, v))"
-                                                Options="@ProtocolOptions"
-                                                Disabled="@isManaged"
-                                                Size="ControlSize.Small" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="octo-prov-field-row">
-                        <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
-                        <div class="octo-prov-field-control"
-                             @onkeydown="@(e => OnApiKeyFieldKeyDown(e, selected.Id))">
-                            @if (isManaged)
+                <!-- TAB 1: Connection & Multi-Protocol Endpoints -->
+                @if (DetailTab == "connection")
+                {
+                    <div class="octo-prov-section" style="border-top-width: 0;" data-slot="provider-section-connection">
+                        <div class="octo-prov-section-hd">
+                            <text class="octo-prov-section-title">@AwSettingsText.Bi("基础连接", "Connection")</text>
+                            <div style="flex: 1;" />
+                            @if (IsConnectionDirty)
                             {
-                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("由托管网关自动签发，无需手动填写 Key", "Managed automatically by gateway — no manual key required")</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["data-action"] = "provider-save-connection" })"
+                                                OnClick="@(_ => CommitConnectionEdits(selected.Id))">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
+                                </AwA.Arc.Button>
                             }
-                            else if (!requiresKey && !hasSecret)
-                            {
+                        </div>
+
+                        <div class="octo-prov-field-row">
+                            <text class="octo-prov-field-label">@AwSettingsText.Bi("显示名称", "Display Name")</text>
+                            <div class="octo-prov-field-control"
+                                 @onfocusout="@(() => CommitConnectionEdits(selected.Id))"
+                                 @onkeydown="@(e => OnConnectionFieldKeyDown(e, selected.Id))">
                                 <div class="octo-prov-field-grow">
-                                    <AwA.Arc.PasswordField Value="@EditApiKey"
-                                                           ValueChanged="@(v => EditApiKey = v)"
-                                                           Placeholder="@AwSettingsText.Bi("本地服务，无需 Key（可选填写）", "Local service, no key required (optional)")"
-                                                           Size="ControlSize.Small" />
+                                    <AwA.Arc.Input Value="@EditName"
+                                                   ValueChanged="OnEditNameChanged"
+                                                   Placeholder="@AwSettingsText.Bi("例如：DeepSeek / 公司内网网关", "e.g. DeepSeek / Internal Gateway")"
+                                                   Size="ControlSize.Small" />
                                 </div>
-                                @if (!string.IsNullOrWhiteSpace(EditApiKey))
+                            </div>
+                        </div>
+
+                        <div class="octo-prov-field-row">
+                            <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
+                            <div class="octo-prov-field-control"
+                                 @onkeydown="@(e => OnApiKeyFieldKeyDown(e, selected.Id))">
+                                @if (isManaged)
                                 {
-                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                                    Size="ControlSize.Small"
-                                                    OnClick="@(_ => CommitApiKey(selected.Id))">
-                                        <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
-                                    </AwA.Arc.Button>
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("由托管网关自动签发，无需手动填写 Key", "Managed automatically by gateway — no manual key required")</text>
                                 }
-                            }
-                            else
+                                else if (!requiresKey && !hasSecret)
+                                {
+                                    <div class="octo-prov-field-grow">
+                                        <AwA.Arc.PasswordField Value="@EditApiKey"
+                                                               ValueChanged="@(v => EditApiKey = v)"
+                                                               Placeholder="@AwSettingsText.Bi("本地服务，无需 Key（可选填写）", "Local service, no key required (optional)")"
+                                                               Size="ControlSize.Small" />
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(EditApiKey))
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => CommitApiKey(selected.Id))">
+                                            <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="octo-prov-field-grow">
+                                        <AwA.Arc.PasswordField Value="@EditApiKey"
+                                                               ValueChanged="@(v => EditApiKey = v)"
+                                                               Placeholder="@(hasSecret
+                                                                   ? AwSettingsText.Bi("已存入系统密钥库，所有协议共享此 Key", "Saved in OS keychain — shared across all protocols")
+                                                                   : AwSettingsText.Bi("粘贴 API Key", "Paste API key"))"
+                                                               Size="ControlSize.Small" />
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(EditApiKey))
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-save-key" })"
+                                                        OnClick="@(_ => CommitApiKey(selected.Id))">
+                                            <span>@AwSettingsText.Bi("保存 Key", "Save Key")</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Multi-Protocol Endpoints Management -->
+                    <div class="octo-prov-section" data-slot="provider-section-protocols">
+                        <div class="octo-prov-section-hd">
+                            <text class="octo-prov-section-title">@AwSettingsText.Bi("支持的协议端点", "Protocol Endpoints")</text>
+                            <text class="octo-settings-row-desc">@AwSettingsText.Bi("同一提供商可开启多个协议，智能体将自动匹配兼容端点。", "Enable multiple protocols under one provider; agents match automatically.")</text>
+                            <div style="flex: 1;" />
+                            @if (!isManaged && AvailableProtocolsToAdd(selected).Count > 0)
                             {
-                                <div class="octo-prov-field-grow">
-                                    <AwA.Arc.PasswordField Value="@EditApiKey"
-                                                           ValueChanged="@(v => EditApiKey = v)"
-                                                           Placeholder="@(hasSecret
-                                                               ? AwSettingsText.Bi("已存入系统密钥库，粘贴新 Key 可替换", "Saved in OS keychain — paste a new key to replace")
-                                                               : AwSettingsText.Bi("粘贴 API Key", "Paste API key"))"
-                                                           Size="ControlSize.Small" />
-                                </div>
-                                @if (!string.IsNullOrWhiteSpace(EditApiKey))
-                                {
-                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                                    Size="ControlSize.Small"
-                                                    Rest="@(new AttributeDictionary { ["data-action"] = "provider-save-key" })"
-                                                    OnClick="@(_ => CommitApiKey(selected.Id))">
-                                        <span>@AwSettingsText.Bi("保存 Key", "Save Key")</span>
-                                    </AwA.Arc.Button>
-                                }
-                            }
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Section 2: Models (Per-row Switch + Tier + Context Window) -->
-                <div class="octo-prov-section" data-slot="provider-section-models">
-                    <div class="octo-prov-section-hd">
-                        <text class="octo-prov-section-title">@AwSettingsText.Bi("模型", "Models")</text>
-                        <text class="octo-settings-row-desc">
-                            @AwSettingsText.Bi($"{enabledModelsCount} / {selected.Models.Count} 启用", $"{enabledModelsCount} / {selected.Models.Count} enabled")
-                        </text>
-                        <div style="flex: 1;" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                        Size="ControlSize.Small"
-                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-add-model" })"
-                                        OnClick="@(_ => ToggleAddModelInline())">
-                            <Icon Document="@ArcIcons.Plus" Size="12px" />
-                            <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddModel)</span>
-                        </AwA.Arc.Button>
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                        Size="ControlSize.Small"
-                                        IsLoading="@IsFetchingModels"
-                                        Disabled="@IsFetchingModels"
-                                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-fetch-models" })"
-                                        OnClick="@(_ => OnFetchModelsForSelected(selected.Id))">
-                            <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
-                            <span>@AppLangResources.Get(AppLangResourceKind.ProvidersFetchModels)</span>
-                        </AwA.Arc.Button>
-                    </div>
-
-                    @if (IsAddingModel)
-                    {
-                        <div class="octo-prov-add-model-box" data-slot="provider-add-model-form" @onkeydown="@(e => OnAddModelKeyDown(e, selected.Id))">
-                            <div style="flex: 1.4; min-width: 150px;">
-                                <AwA.Arc.Input Value="@NewModelId"
-                                               ValueChanged="@(v => NewModelId = v)"
-                                               Placeholder="@AwSettingsText.Bi("模型 ID（如 claude-sonnet-5-6）", "Model ID (e.g. claude-sonnet-5-6)")"
-                                               Size="ControlSize.Small" />
-                            </div>
-                            <div style="flex: 1; min-width: 120px;">
-                                <AwA.Arc.Input Value="@NewModelDisplayName"
-                                               ValueChanged="@(v => NewModelDisplayName = v)"
-                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.ProvidersModelDisplayNamePlaceholder)"
-                                               Size="ControlSize.Small" />
-                            </div>
-                            <div class="octo-prov-model-tier">
-                                <AwA.Arc.Select Value="@NewModelTier"
-                                                ValueChanged="@(v => NewModelTier = v)"
-                                                Options="@TierOptions"
-                                                Size="ControlSize.Small" />
-                            </div>
-                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                            Size="ControlSize.Small"
-                                            OnClick="@(_ => OnConfirmAddModel(selected.Id))">
-                                <span>@AwSettingsText.Bi("添加", "Add")</span>
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                            Size="ControlSize.Small"
-                                            OnClick="@(_ => CancelAddModel())">
-                                <Icon Document="@ArcIcons.X" Size="13px" />
-                            </AwA.Arc.Button>
-                        </div>
-                    }
-
-                    @if (selected.Models.Count == 0)
-                    {
-                        <text class="octo-settings-row-desc" style="padding: 6px 0;">
-                            @AwSettingsText.Bi("还没有模型。填好地址和 Key 后点「拉取 /models」，或手动添加模型。", "No models yet. Fill in Base URL & API key and click Fetch /models, or add one manually.")
-                        </text>
-                    }
-                    else
-                    {
-                        @for (var i = 0; i < selected.Models.Count; i++)
-                        {
-                            var model = selected.Models[i];
-                            var capturedModelId = model.Id;
-                            var isFirst = i == 0;
-                            var ctxText = AwProvidersWorkbenchLogic.FormatContextWindow(model.ContextWindow);
-                            <div @key="@($"{selected.Id}:{capturedModelId}:{i}")"
-                                 class="@(model.Enabled ? (isFirst ? "octo-prov-model-row first" : "octo-prov-model-row") : (isFirst ? "octo-prov-model-row first off" : "octo-prov-model-row off"))"
-                                 data-slot="provider-model-row"
-                                 data-model-id="@capturedModelId">
-                                <AwA.Arc.Switch Checked="@model.Enabled"
-                                                CheckedChanged="@(v => ToggleModelEnabled(selected.Id, capturedModelId, v))" />
-                                <div class="octo-prov-model-info">
-                                    <text class="octo-prov-model-name">@model.EffectiveLabel</text>
-                                    <text class="octo-prov-model-id">@capturedModelId</text>
-                                </div>
-                                <div class="octo-prov-model-tier">
-                                    <AwA.Arc.Select Value="@model.Tier.ToString()"
-                                                    ValueChanged="@(v => OnModelTierChanged(selected.Id, capturedModelId, v))"
-                                                    Options="@TierOptions"
+                                <div style="width: 170px;">
+                                    <AwA.Arc.Select Value="@AddProtocolSelection"
+                                                    ValueChanged="@(v => OnAddProtocolEndpoint(selected.Id, v))"
+                                                    Options="@AvailableProtocolsToAdd(selected)"
+                                                    Placeholder="@AwSettingsText.Bi("+ 添加协议", "+ Add Protocol")"
                                                     Size="ControlSize.Small" />
                                 </div>
-                                <text class="octo-prov-model-ctx">@ctxText</text>
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                Size="ControlSize.Small"
-                                                Rest="@(new AttributeDictionary { ["title"] = AwSettingsText.Bi("移除模型", "Remove model") })"
-                                                OnClick="@(_ => RemoveModel(selected.Id, capturedModelId))">
-                                    <Icon Document="@ArcIcons.X" Size="12px" />
-                                </AwA.Arc.Button>
-                            </div>
-                        }
-                    }
-                </div>
-
-                <!-- Section 3: Compatible Agents -->
-                @if (_takeovers is { } takeoverService)
-                {
-                    var clients = TakeoverClients(selected, takeoverService);
-                    @if (clients.Count > 0 || takeoverService.Unavailable)
-                    {
-                        <div class="octo-prov-section" data-slot="provider-takeover">
-                            <div class="octo-prov-section-hd">
-                                <text class="octo-prov-section-title">@AppLangResources.Get(AppLangResourceKind.TakeoverHeading)</text>
-                            </div>
-                            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.TakeoverHint)</text>
-                            @if (takeoverService.Unavailable)
-                            {
-                                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.TakeoverUnavailable)" />
-                                <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => RetryTakeovers())">
-                                    @AppLangResources.Get(AppLangResourceKind.TakeoverRetry)
-                                </AwA.Arc.Button>
                             }
-                            @foreach (var client in clients)
+                        </div>
+
+                        <div class="octo-prov-endpoint-list">
+                            @foreach (var ep in effectiveEndpoints)
                             {
-                                var binding = takeoverService.Find(client.Id);
-                                var owns = binding?.ProviderId == selected.Id;
-                                var label = owns ? AppLangResourceKind.TakeoverRestore
-                                    : binding is null ? AppLangResourceKind.TakeoverEnable : AppLangResourceKind.TakeoverSwitch;
-                                <div @key="@client.Id" class="octo-prov-toggle-row" data-agent-id="@client.Id">
-                                    <AgentIcon AgentId="@client.Id" AgentName="@client.Name" Size="18" />
-                                    <div class="octo-prov-toggle-text">
-                                        <text class="octo-prov-toggle-title">@client.Name</text>
-                                        @if (binding is not null)
+                                var capturedProto = ep.Protocol;
+                                var draftUrl = GetEndpointUrlDraft(selected, capturedProto);
+                                <div @key="@($"{selected.Id}-epcard-{capturedProto}")"
+                                     class="@(ep.Enabled ? "octo-prov-endpoint-card" : "octo-prov-endpoint-card off")"
+                                     data-slot="provider-endpoint-card"
+                                     data-protocol="@capturedProto">
+                                    <div class="octo-prov-endpoint-hd">
+                                        <AwA.Arc.Switch Checked="@ep.Enabled"
+                                                        Disabled="@(isManaged || (ep.Enabled && selected.GetEnabledEndpoints().Count <= 1))"
+                                                        CheckedChanged="@(v => ToggleEndpointEnabled(selected.Id, capturedProto, v))" />
+                                        <text style="font-size: var(--arc-type-sm); font-weight: 600; flex: 1; min-width: 0;">
+                                            @ProviderProtocolNames.DisplayLabel(capturedProto)
+                                        </text>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                        Size="ControlSize.Small"
+                                                        Disabled="@(!selected.Enabled || !ep.Enabled)"
+                                                        OnClick="@(_ => OpenTestDialog(selected, capturedProto, initialModelId: null, mode: "single"))">
+                                            <Icon Document="@ArcIcons.Zap" Size="12px" />
+                                            <span>@AwSettingsText.Bi("测试此协议", "Test")</span>
+                                        </AwA.Arc.Button>
+                                        @if (!isManaged && effectiveEndpoints.Count > 1)
                                         {
-                                            <text class="octo-prov-toggle-desc">@TakeoverLabel(binding)</text>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                            Size="ControlSize.Small"
+                                                            OnClick="@(_ => RemoveProtocolEndpoint(selected.Id, capturedProto))">
+                                                <Icon Document="@ArcIcons.X" Size="12px" />
+                                            </AwA.Arc.Button>
                                         }
                                     </div>
-                                    <AwA.Arc.Button Size="ControlSize.Small" Variant="ButtonVariant.Secondary"
-                                                    Disabled="@(TakeoverBusy || (!owns && (!selected.Enabled || takeoverService.Unavailable)))"
-                                                    data-action="provider-takeover-toggle"
-                                                    OnClick="@(_ => ChangeTakeover(client.Id, owns ? null : selected.Id))">
-                                        @AppLangResources.Get(label)
-                                    </AwA.Arc.Button>
-                                </div>
-                            }
-                        </div>
-                    }
-                }
-                @if (totalCompat > 0)
-                {
-                    <div class="octo-prov-section" data-slot="provider-section-agents">
-                        <div class="octo-prov-section-hd">
-                            <text class="octo-prov-section-title">@AwSettingsText.Bi("可用于", "Compatible Agents")</text>
-                            <text class="octo-settings-row-desc">
-                                @(EffectiveAgentScanner is { Current.Installations.Count: > 0 }
-                                    ? AwSettingsText.Bi($"共 {totalCompat} 个智能体，已安装 {shownCompat.Count} 个", $"{totalCompat} compatible, {shownCompat.Count} installed")
-                                    : AwSettingsText.Bi($"共 {totalCompat} 个智能体", $"{totalCompat} compatible agents"))
-                            </text>
-                        </div>
-                        <div class="octo-prov-who">
-                            @if (shownCompat.Count == 0)
-                            {
-                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("已安装的智能体都不支持这个协议", "None of your installed agents support this protocol")</text>
-                            }
-                            else
-                            {
-                                @foreach (var agent in shownCompat)
-                                {
-                                    <div @key="@agent.AgentId" class="octo-prov-who-item">
-                                        <AgentIcon AgentId="@agent.AgentId" AgentName="@agent.DisplayName" Size="15" />
-                                        <text>@agent.DisplayName</text>
-                                        @if (agent.IsDefaultForProvider)
-                                        {
-                                            <span class="octo-prov-default-tag">@AwSettingsText.Bi("默认", "Default")</span>
-                                        }
-                                    </div>
-                                }
-                            }
-                        </div>
-                    </div>
-                }
-
-                <!-- Section 4: Advanced -->
-                <div class="octo-prov-section" data-slot="provider-section-advanced">
-                    <div class="octo-prov-section-hd">
-                        <text class="octo-prov-section-title">@AwSettingsText.Bi("高级", "Advanced")</text>
-                    </div>
-
-                    <div class="octo-prov-toggle-row">
-                        <div class="octo-prov-toggle-text">
-                            <text class="octo-prov-toggle-title">@AwSettingsText.Bi("隔离智能体配置目录", "Isolate agent config directory")</text>
-                            <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("避免和官方 OAuth 登录冲突", "Avoid conflicts with official OAuth sessions")</text>
-                        </div>
-                        <AwA.Arc.Switch Checked="@selected.IsolateConfigDir"
-                                        CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.IsolateConfigDir = v))" />
-                    </div>
-
-                    <div class="octo-prov-toggle-row">
-                        <div class="octo-prov-toggle-text">
-                            <text class="octo-prov-toggle-title">@AwSettingsText.Bi("允许经加密隧道共享给远程主机", "Allow encrypted tunnel to remote hosts")</text>
-                            <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("远程主机拿不到 Key", "Remote hosts never receive the API key")</text>
-                        </div>
-                        <AwA.Arc.Switch Checked="@selected.AllowRemoteTunnel"
-                                        CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.AllowRemoteTunnel = v))" />
-                    </div>
-
-                    @if (selected.Protocol == ProviderProtocol.Anthropic)
-                    {
-                        <div class="octo-prov-toggle-row">
-                            <div class="octo-prov-toggle-text">
-                                <text class="octo-prov-toggle-title">@AwSettingsText.Bi("Claude Code 服务端 Auto 模式分类器", "Claude Code server-side Auto Mode classifier")</text>
-                                <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("仅当提供商支持 safeguards 透传时开启", "Enable only if this provider supports Anthropic safeguards pass-through")</text>
-                            </div>
-                            <AwA.Arc.Switch Checked="@selected.EnableAutoModeServer"
-                                            CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.EnableAutoModeServer = v))" />
-                        </div>
-                    }
-
-                    <!-- Collapsible extra options (Auth env var, Model vendor, Custom HTTP headers) -->
-                    <div class="octo-agent-disclosure-btn"
-                         style="margin-top: 4px;"
-                         data-action="provider-toggle-more-options"
-                         @onclick="@(() => IsAdvancedExtrasOpen = !IsAdvancedExtrasOpen)">
-                        <text class="octo-settings-section-label">@AwSettingsText.Bi("更多连接选项（请求头、厂商、认证变量）", "More connection options (Headers, Vendor, Auth Var)")</text>
-                        <Icon Document="@(IsAdvancedExtrasOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
-                    </div>
-
-                    @if (IsAdvancedExtrasOpen)
-                    {
-                        <div class="octo-col" style="gap: 8px; padding-top: 4px;" data-slot="provider-advanced-extras">
-                            @if (selected.Protocol == ProviderProtocol.Anthropic)
-                            {
-                                <div class="octo-prov-field-row">
-                                    <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersAnthropicAuthVariable)</text>
-                                    <div class="octo-prov-field-control">
+                                    <div class="octo-prov-field-control"
+                                         @onfocusout="@(() => CommitEndpointUrlDraft(selected.Id, capturedProto))"
+                                         @onkeydown="@(e => OnEndpointUrlKeyDown(e, selected.Id, capturedProto))">
                                         <div class="octo-prov-field-grow">
-                                            <AwA.Arc.Select Value="@(selected.AuthEnvPreference ?? "")"
-                                                            ValueChanged="@(v => UpdateProviderFlag(selected.Id, r => r.AuthEnvPreference = string.IsNullOrWhiteSpace(v) ? null : v))"
-                                                            Options="@AnthropicAuthVarOptions"
-                                                            Size="ControlSize.Small" />
+                                            <AwA.Arc.Input Value="@draftUrl"
+                                                           ValueChanged="@(v => SetEndpointUrlDraft(selected.Id, capturedProto, v))"
+                                                           Placeholder="@DefaultUrlHint(capturedProto)"
+                                                           Disabled="@isManaged"
+                                                           Size="ControlSize.Small" />
                                         </div>
                                     </div>
                                 </div>
                             }
+                        </div>
+                    </div>
 
-                            <div class="octo-prov-field-row">
-                                <text class="octo-prov-field-label">@AwSettingsText.Bi("模型厂商", "Model Vendor")</text>
-                                <div class="octo-prov-field-control"
-                                     @onfocusout="@(() => CommitExtrasEdits(selected.Id))"
-                                     @onkeydown="@(e => OnExtrasFieldKeyDown(e, selected.Id))">
-                                    <div class="octo-prov-field-grow">
-                                        <AwA.Arc.Input Value="@EditModelVendor"
-                                                       ValueChanged="OnEditModelVendorChanged"
-                                                       Placeholder="@AwSettingsText.Bi("可选，如 openai / anthropic", "Optional, e.g. openai / anthropic")"
-                                                       Size="ControlSize.Small" />
+                    <!-- Advanced Section -->
+                    <div class="octo-prov-section" data-slot="provider-section-advanced">
+                        <div class="octo-prov-section-hd">
+                            <text class="octo-prov-section-title">@AwSettingsText.Bi("高级", "Advanced")</text>
+                        </div>
+
+                        <div class="octo-prov-toggle-row">
+                            <div class="octo-prov-toggle-text">
+                                <text class="octo-prov-toggle-title">@AwSettingsText.Bi("隔离智能体配置目录", "Isolate agent config directory")</text>
+                                <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("避免和官方 OAuth 登录冲突", "Avoid conflicts with official OAuth sessions")</text>
+                            </div>
+                            <AwA.Arc.Switch Checked="@selected.IsolateConfigDir"
+                                            CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.IsolateConfigDir = v))" />
+                        </div>
+
+                        <div class="octo-prov-toggle-row">
+                            <div class="octo-prov-toggle-text">
+                                <text class="octo-prov-toggle-title">@AwSettingsText.Bi("允许经加密隧道共享给远程主机", "Allow encrypted tunnel to remote hosts")</text>
+                                <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("远程主机拿不到 Key", "Remote hosts never receive the API key")</text>
+                            </div>
+                            <AwA.Arc.Switch Checked="@selected.AllowRemoteTunnel"
+                                            CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.AllowRemoteTunnel = v))" />
+                        </div>
+
+                        @if (selected.SupportsProtocol(ProviderProtocol.Anthropic))
+                        {
+                            <div class="octo-prov-toggle-row">
+                                <div class="octo-prov-toggle-text">
+                                    <text class="octo-prov-toggle-title">@AwSettingsText.Bi("Claude Code 服务端 Auto 模式分类器", "Claude Code server-side Auto Mode classifier")</text>
+                                    <text class="octo-prov-toggle-desc">@AwSettingsText.Bi("仅当提供商支持 safeguards 透传时开启", "Enable only if this provider supports Anthropic safeguards pass-through")</text>
+                                </div>
+                                <AwA.Arc.Switch Checked="@selected.EnableAutoModeServer"
+                                                CheckedChanged="@(v => UpdateProviderFlag(selected.Id, r => r.EnableAutoModeServer = v))" />
+                            </div>
+                        }
+
+                        <div class="octo-agent-disclosure-btn"
+                             style="margin-top: 4px;"
+                             data-action="provider-toggle-more-options"
+                             @onclick="@(() => IsAdvancedExtrasOpen = !IsAdvancedExtrasOpen)">
+                            <text class="octo-settings-section-label">@AwSettingsText.Bi("更多连接选项（请求头、厂商、认证变量）", "More connection options (Headers, Vendor, Auth Var)")</text>
+                            <Icon Document="@(IsAdvancedExtrasOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+                        </div>
+
+                        @if (IsAdvancedExtrasOpen)
+                        {
+                            <div class="octo-col" style="gap: 8px; padding-top: 4px;" data-slot="provider-advanced-extras">
+                                @if (selected.SupportsProtocol(ProviderProtocol.Anthropic))
+                                {
+                                    <div class="octo-prov-field-row">
+                                        <text class="octo-prov-field-label">@AwSettingsText.Bi("Anthropic 认证变量", "Anthropic Auth Var")</text>
+                                        <div class="octo-prov-field-control">
+                                            <div class="octo-prov-field-grow">
+                                                <AwA.Arc.Select Value="@(selected.AuthEnvPreference ?? "")"
+                                                                ValueChanged="@(v => UpdateProviderFlag(selected.Id, r => r.AuthEnvPreference = string.IsNullOrWhiteSpace(v) ? null : v))"
+                                                                Options="@AnthropicAuthVarOptions"
+                                                                Size="ControlSize.Small" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                                <div class="octo-prov-field-row">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("模型厂商标识", "Model Vendor")</text>
+                                    <div class="octo-prov-field-control"
+                                         @onfocusout="@(() => CommitExtrasEdits(selected.Id))"
+                                         @onkeydown="@(e => OnExtrasFieldKeyDown(e, selected.Id))">
+                                        <div class="octo-prov-field-grow">
+                                            <AwA.Arc.Input Value="@EditModelVendor"
+                                                           ValueChanged="OnEditModelVendorChanged"
+                                                           Placeholder="anthropic / openai / deepseek"
+                                                           Size="ControlSize.Small" />
+                                        </div>
                                     </div>
                                 </div>
+                                <div class="octo-prov-field-row top">
+                                    <text class="octo-prov-field-label">@AwSettingsText.Bi("自定义请求头", "Custom Headers")</text>
+                                    <div class="octo-prov-field-control"
+                                         @onfocusout="@(() => CommitExtrasEdits(selected.Id))">
+                                        <div class="octo-prov-field-grow">
+                                            <AwA.Arc.Textarea Value="@EditHeadersText"
+                                                              ValueChanged="OnEditHeadersChanged"
+                                                              Rows="3"
+                                                              Placeholder="X-Custom-Header=value" />
+                                        </div>
+                                    </div>
+                                </div>
+                                @if (IsExtrasDirty)
+                                {
+                                    <div class="octo-row-inline" style="justify-content: flex-end;">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => CommitExtrasEdits(selected.Id))">
+                                            <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                }
                             </div>
+                        }
+                    </div>
+                }
 
-                            <div class="octo-prov-field-row top">
-                                <text class="octo-prov-field-label">@AwSettingsText.Bi("附加请求头", "HTTP Headers")</text>
-                                <div class="octo-col" style="flex: 1; min-width: 0; gap: 6px;" @onfocusout="@(() => CommitExtrasEdits(selected.Id))">
-                                    <AwA.Arc.Textarea Value="@EditHeadersText"
-                                                      ValueChanged="OnEditHeadersChanged"
-                                                      Rows="3"
-                                                      Placeholder="X-Custom-Header=value" />
-                                    <div class="octo-row-between">
-                                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("每行一个 Key=Value，随请求转发的非敏感 HTTP 头。", "One Key=Value per line for non-secret custom HTTP headers.")</text>
-                                        @if (IsExtrasDirty)
-                                        {
-                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                <!-- TAB 2: Agent Hosting & Native Takeover -->
+                @if (DetailTab == "hosting")
+                {
+                    <div class="octo-prov-section" style="border-top-width: 0;" data-slot="provider-takeover">
+                        <div class="octo-prov-section-hd">
+                            <text class="octo-prov-section-title">@AwSettingsText.Bi("智能体托管与接管", "Agent Hosting & Native Takeover")</text>
+                            <div style="flex: 1;" />
+                            @if (_takeovers is { Bindings.Count: > 0 })
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                Size="ControlSize.Small"
+                                                Disabled="@TakeoverBusy"
+                                                OnClick="@(_ => RestoreAllTakeovers())">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestoreAll)</span>
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+
+                        <text class="octo-settings-row-desc">
+                            @AwSettingsText.Bi(
+                                "「全局接管」会通过 Octopus 本地统一网关写入智能体原生配置（外部终端同样生效，支持跨提供商选模型，请保持 Octopus 后台运行）；「仅 Octopus 默认」仅在 Octopus 内启动时生效。",
+                                "Global Takeover points the agent's native config to the Octopus local gateway (works in external terminals too). Octopus Default applies only inside Octopus.")
+                        </text>
+
+                        @if (_takeovers is { Unavailable: true })
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.TakeoverUnavailable)" />
+                            <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => RetryTakeovers())">
+                                @AppLangResources.Get(AppLangResourceKind.TakeoverRetry)
+                            </AwA.Arc.Button>
+                        }
+
+                        @if (hostingClients.Count == 0)
+                        {
+                            <text class="octo-settings-row-desc" style="padding: 12px 0;">
+                                @AwSettingsText.Bi("当前没有与此提供商已启用协议兼容的已安装智能体。可在「连接与协议」中启用更多协议。", "No installed agents match this provider's enabled protocols. Enable additional protocols in Connection & Protocols.")
+                            </text>
+                        }
+                        else
+                        {
+                            <div class="octo-col" style="gap: 8px; padding-top: 4px;">
+                                @foreach (var row in hostingClients)
+                                {
+                                    var capturedRow = row;
+                                    var draftModel = GetHostingModelDraft(selected, capturedRow);
+                                    var modelOptions = BuildHostingModelOptions(selected, capturedRow.MatchedProtocol);
+                                    var isUnifiedOwner = capturedRow.Takeover?.Mode == TakeoverMode.UnifiedGateway
+                                        && string.Equals(capturedRow.Takeover.ProviderId, selected.Id, StringComparison.OrdinalIgnoreCase);
+                                    var isSingleOwner = capturedRow.Takeover?.Mode == TakeoverMode.SingleProvider
+                                        && string.Equals(capturedRow.Takeover.ProviderId, selected.Id, StringComparison.OrdinalIgnoreCase);
+                                    var isTakenOverHere = isUnifiedOwner || isSingleOwner;
+
+                                    <div @key="@($"host-{capturedRow.AgentId}")"
+                                         class="octo-prov-host-card"
+                                         data-slot="provider-hosting-row"
+                                         data-agent-id="@capturedRow.AgentId">
+                                        <div class="octo-prov-host-row">
+                                            <AgentIcon AgentId="@capturedRow.AgentId" AgentName="@capturedRow.DisplayName" Size="22" />
+                                            <div class="octo-col" style="flex: 1; min-width: 120px; gap: 2px;">
+                                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">@capturedRow.DisplayName</text>
+                                                    <span class="octo-prov-proto-chip active">@ProviderProtocolNames.ShortLabel(capturedRow.MatchedProtocol)</span>
+                                                    @if (isUnifiedOwner)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("已接管 · 统一模型池", "Managed · Unified Pool")</AwA.Arc.Badge>
+                                                    }
+                                                    else if (isSingleOwner)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("已接管 · 锁定此提供商", "Managed · Locked")</AwA.Arc.Badge>
+                                                    }
+                                                    else if (capturedRow.Takeover is { } other)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@TakeoverLabel(other)</AwA.Arc.Badge>
+                                                    }
+                                                    else if (capturedRow.IsDefaultBackendHere)
+                                                    {
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("Octopus 默认", "Octopus Default")</AwA.Arc.Badge>
+                                                    }
+                                                </div>
+                                                @if (capturedRow.Takeover is { } tk)
+                                                {
+                                                    <text class="octo-settings-row-desc">@TakeoverLabel(tk)</text>
+                                                }
+                                            </div>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                                             Size="ControlSize.Small"
-                                                            OnClick="@(_ => CommitExtrasEdits(selected.Id))">
-                                                <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
+                                                            Disabled="@(!selected.Enabled)"
+                                                            Rest="@(new AttributeDictionary { ["title"] = AwSettingsText.Bi("测试此智能体协议与模型", "Test this agent's protocol and model") })"
+                                                            OnClick="@(_ => OpenTestDialog(selected, capturedRow.MatchedProtocol, draftModel, mode: "single"))">
+                                                <Icon Document="@ArcIcons.Zap" Size="12px" />
+                                                <span>@AwSettingsText.Bi("测试", "Test")</span>
                                             </AwA.Arc.Button>
+                                        </div>
+
+                                        <div class="octo-prov-host-controls">
+                                            <div style="flex: 1; min-width: 180px;">
+                                                <AwA.Arc.Select Value="@draftModel"
+                                                                ValueChanged="@(v => SetHostingModelDraft(selected.Id, capturedRow.AgentId, v))"
+                                                                Options="@modelOptions"
+                                                                Placeholder="@AwSettingsText.Bi("选择托管模型…", "Select model…")"
+                                                                Size="ControlSize.Small" />
+                                            </div>
+
+                                            @if (capturedRow.CanTakeOver && _takeovers is not null)
+                                            {
+                                                @if (isTakenOverHere)
+                                                {
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                                    Size="ControlSize.Small"
+                                                                    Disabled="@(TakeoverBusy || !selected.Enabled || _takeovers.Unavailable)"
+                                                                    OnClick="@(_ => ApplyAgentHosting(capturedRow, selected, draftModel, unifiedPool: isUnifiedOwner))">
+                                                        <span>@AwSettingsText.Bi("更新模型", "Update")</span>
+                                                    </AwA.Arc.Button>
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small"
+                                                                    Disabled="@TakeoverBusy"
+                                                                    data-action="provider-takeover-toggle"
+                                                                    OnClick="@(_ => ChangeTakeover(capturedRow.AgentId, null))">
+                                                        <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestore)</span>
+                                                    </AwA.Arc.Button>
+                                                }
+                                                else
+                                                {
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                                    Size="ControlSize.Small"
+                                                                    Disabled="@(TakeoverBusy || !selected.Enabled || _takeovers.Unavailable)"
+                                                                    data-action="provider-takeover-toggle"
+                                                                    OnClick="@(_ => ApplyAgentHosting(capturedRow, selected, draftModel, unifiedPool: true))">
+                                                        <span>@AwSettingsText.Bi("统一网关接管", "Unified Takeover")</span>
+                                                    </AwA.Arc.Button>
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                                    Size="ControlSize.Small"
+                                                                    Disabled="@(TakeoverBusy || !selected.Enabled || _takeovers.Unavailable)"
+                                                                    OnClick="@(_ => ApplyAgentHosting(capturedRow, selected, draftModel, unifiedPool: false))">
+                                                        <span>@AwSettingsText.Bi("仅此商接管", "Lock Provider")</span>
+                                                    </AwA.Arc.Button>
+                                                }
+                                            }
+
+                                            <AwA.Arc.Button Variant="@(capturedRow.IsDefaultBackendHere ? ButtonVariant.Ghost : ButtonVariant.Secondary)"
+                                                            Size="ControlSize.Small"
+                                                            Disabled="@(!selected.Enabled)"
+                                                            OnClick="@(_ => ToggleAgentDefaultBackend(capturedRow.AgentId, selected.Id, draftModel, !capturedRow.IsDefaultBackendHere))">
+                                                <span>@(capturedRow.IsDefaultBackendHere ? AwSettingsText.Bi("取消默认", "Clear Default") : AwSettingsText.Bi("设为 Octopus 默认", "Set Default"))</span>
+                                            </AwA.Arc.Button>
+                                        </div>
+
+                                        @if (capturedRow.SupportsSlots && capturedRow.CanTakeOver && _takeovers is not null)
+                                        {
+                                            var slotsExpanded = _expandedSlotAgents.Contains(capturedRow.AgentId);
+                                            var poolSlotOptions = BuildUnifiedSlotOptions(capturedRow.MatchedProtocol);
+                                            <div class="octo-agent-disclosure-btn"
+                                                 style="padding-top: 2px;"
+                                                 @onclick="@(() => ToggleSlotDisclosure(capturedRow.AgentId))">
+                                                <text class="octo-settings-row-desc" style="font-size: 11px;">
+                                                    @AwSettingsText.Bi("三档槽位映射（Opus / Sonnet / Haiku，支持跨提供商混搭）", "Tier slot mapping (Opus / Sonnet / Haiku — supports cross-provider routing)")
+                                                </text>
+                                                <Icon Document="@(slotsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                                            </div>
+                                            @if (slotsExpanded && poolSlotOptions.Count > 0)
+                                            {
+                                                <div class="octo-col" style="gap: 6px; padding-top: 4px;" data-slot="provider-hosting-slots">
+                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
+                                                        <text class="octo-prov-field-label" style="width: 72px; min-width: 72px;">@AwSettingsText.Bi("旗舰 (Opus)", "Flagship")</text>
+                                                        <div class="octo-prov-field-control">
+                                                            <div class="octo-prov-field-grow">
+                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "flagship")"
+                                                                                ValueChanged="@(v => SetSlotDraft(capturedRow.AgentId, "flagship", v))"
+                                                                                Options="@poolSlotOptions"
+                                                                                Size="ControlSize.Small" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
+                                                        <text class="octo-prov-field-label" style="width: 72px; min-width: 72px;">@AwSettingsText.Bi("均衡 (Sonnet)", "Balanced")</text>
+                                                        <div class="octo-prov-field-control">
+                                                            <div class="octo-prov-field-grow">
+                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "balanced")"
+                                                                                ValueChanged="@(v => SetSlotDraft(capturedRow.AgentId, "balanced", v))"
+                                                                                Options="@poolSlotOptions"
+                                                                                Size="ControlSize.Small" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
+                                                        <text class="octo-prov-field-label" style="width: 72px; min-width: 72px;">@AwSettingsText.Bi("快速 (Haiku)", "Fast")</text>
+                                                        <div class="octo-prov-field-control">
+                                                            <div class="octo-prov-field-grow">
+                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "fast")"
+                                                                                ValueChanged="@(v => SetSlotDraft(capturedRow.AgentId, "fast", v))"
+                                                                                Options="@poolSlotOptions"
+                                                                                Size="ControlSize.Small" />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            }
                                         }
                                     </div>
-                                </div>
+                                }
                             </div>
+                        }
+                    </div>
+                }
+
+                <!-- TAB 3: Models Catalog & Bulk Controls -->
+                @if (DetailTab == "models")
+                {
+                    var filteredModels = GetFilteredModels(selected);
+                    <div class="octo-prov-section" style="border-top-width: 0;" data-slot="provider-section-models">
+                        <div class="octo-prov-section-hd" style="flex-wrap: wrap;">
+                            <text class="octo-prov-section-title">@AwSettingsText.Bi("模型目录", "Models")</text>
+                            <text class="octo-settings-row-desc">
+                                @AwSettingsText.Bi($"{enabledModelsCount} / {selected.Models.Count} 启用", $"{enabledModelsCount} / {selected.Models.Count} enabled")
+                            </text>
+                            <div style="flex: 1;" />
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-add-model" })"
+                                            OnClick="@(_ => ToggleAddModelInline())">
+                                <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddModel)</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@IsFetchingModels"
+                                            Disabled="@IsFetchingModels"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-fetch-models" })"
+                                            OnClick="@(_ => OnFetchModelsForSelected(selected.Id))">
+                                <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.ProvidersFetchModels)</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            Disabled="@(!selected.Enabled || selected.Models.Count == 0)"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-batch-test" })"
+                                            OnClick="@(_ => OpenTestDialog(selected, initialProtocol: null, initialModelId: null, mode: "batch"))">
+                                <Icon Document="@ArcIcons.Zap" Size="12px" />
+                                <span>@AwSettingsText.Bi("批量测试", "Batch Test")</span>
+                            </AwA.Arc.Button>
                         </div>
-                    }
-                </div>
+
+                        @if (selected.Models.Count > 5)
+                        {
+                            <div class="octo-row-inline" style="gap: 8px; margin-bottom: 4px;">
+                                <div style="flex: 1; min-width: 140px;">
+                                    <AwA.Arc.SearchField Value="@ModelSearchQuery"
+                                                         ValueChanged="@(v => ModelSearchQuery = v)"
+                                                         Placeholder="@AwSettingsText.Bi("筛选模型…", "Filter models…")"
+                                                         Size="ControlSize.Small" />
+                                </div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => SetAllModelsEnabled(selected.Id, true))">
+                                    <span>@AwSettingsText.Bi("全部启用", "Enable All")</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => SetAllModelsEnabled(selected.Id, false))">
+                                    <span>@AwSettingsText.Bi("全部停用", "Disable All")</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+
+                        @if (IsAddingModel)
+                        {
+                            var catalogMatches = GetCatalogSuggestions(selected, NewModelId);
+                            <div class="octo-col" style="gap: 6px; margin-bottom: 6px;">
+                                <div class="octo-prov-add-model-box" data-slot="provider-add-model-form" @onkeydown="@(e => OnAddModelKeyDown(e, selected.Id))">
+                                    <div style="flex: 1.4; min-width: 150px;">
+                                        <AwA.Arc.Input Value="@NewModelId"
+                                                       ValueChanged="@(v => NewModelId = v)"
+                                                       Placeholder="@AwSettingsText.Bi("搜索内置模型库或输入模型 ID…", "Search model catalog or type ID…")"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                    <div style="flex: 1; min-width: 120px;">
+                                        <AwA.Arc.Input Value="@NewModelDisplayName"
+                                                       ValueChanged="@(v => NewModelDisplayName = v)"
+                                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.ProvidersModelDisplayNamePlaceholder)"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                    <div class="octo-prov-model-tier">
+                                        <AwA.Arc.Select Value="@NewModelTier"
+                                                        ValueChanged="@(v => NewModelTier = v)"
+                                                        Options="@TierOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => OnConfirmAddModel(selected.Id))">
+                                        <span>@AwSettingsText.Bi("添加", "Add")</span>
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => CancelAddModel())">
+                                        <Icon Document="@ArcIcons.X" Size="13px" />
+                                    </AwA.Arc.Button>
+                                </div>
+
+                                @if (catalogMatches.Count > 0)
+                                {
+                                    <div class="octo-prov-catalog-list" data-slot="provider-catalog-suggestions">
+                                        <text class="octo-settings-row-desc" style="font-size: 10.5px; padding: 2px 8px;">
+                                            @AwSettingsText.Bi("内置模型目录（点击快速填入并自动补全上下文与档位）", "Built-in model catalog (click to autofill metadata)")
+                                        </text>
+                                        @foreach (var cat in catalogMatches)
+                                        {
+                                            var capturedCat = cat;
+                                            <div @key="@($"cat-{capturedCat.Id}")"
+                                                 class="octo-prov-catalog-item"
+                                                 @onclick="@(() => AddCatalogModel(selected.Id, capturedCat))">
+                                                <ModelIconView IconKey="@capturedCat.Vendor" Size="15" />
+                                                <text style="font-size: 12px; font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                                    @capturedCat.DisplayName
+                                                </text>
+                                                <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted);">@capturedCat.Id</text>
+                                                @if (capturedCat.ContextWindow is > 0)
+                                                {
+                                                    <span class="octo-prov-proto-chip">@AwProvidersWorkbenchLogic.FormatContextWindow(capturedCat.ContextWindow)</span>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        @if (filteredModels.Count == 0)
+                        {
+                            <text class="octo-settings-row-desc" style="padding: 8px 0;">
+                                @(selected.Models.Count == 0
+                                    ? AwSettingsText.Bi("还没有模型。点击「拉取 /models」或「添加模型」（支持从内置目录点选）。", "No models yet. Click Fetch /models or Add Model (with built-in catalog search).")
+                                    : AwSettingsText.Bi("没有匹配的模型。", "No matching models."))
+                            </text>
+                        }
+                        else
+                        {
+                            @for (var i = 0; i < filteredModels.Count; i++)
+                            {
+                                var model = filteredModels[i];
+                                var capturedModelId = model.Id;
+                                var isFirst = i == 0;
+                                var ctxText = AwProvidersWorkbenchLogic.FormatContextWindow(model.ContextWindow);
+                                var modelDiag = GetModelDiagnostic(selected.Id, capturedModelId);
+                                <div @key="@($"{selected.Id}:{capturedModelId}:{i}")"
+                                     class="@(model.Enabled ? (isFirst ? "octo-prov-model-row first" : "octo-prov-model-row") : (isFirst ? "octo-prov-model-row first off" : "octo-prov-model-row off"))"
+                                     data-slot="provider-model-row"
+                                     data-model-id="@capturedModelId">
+                                    <AwA.Arc.Switch Checked="@model.Enabled"
+                                                    CheckedChanged="@(v => ToggleModelEnabled(selected.Id, capturedModelId, v))" />
+                                    <div class="octo-prov-model-info">
+                                        <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                            <text class="octo-prov-model-name">@model.EffectiveLabel</text>
+                                            @if (model.Protocols is { Count: > 0 })
+                                            {
+                                                @foreach (var mp in model.Protocols)
+                                                {
+                                                    <span @key="@($"{capturedModelId}-mp-{mp}")" class="octo-prov-proto-chip">@ProviderProtocolNames.ShortLabel(mp)</span>
+                                                }
+                                            }
+                                        </div>
+                                        <text class="octo-prov-model-id">@capturedModelId</text>
+                                    </div>
+                                    @if (modelDiag is not null)
+                                    {
+                                        <AwA.Arc.Badge Variant="@(modelDiag.Succeeded ? BadgeVariant.Success : BadgeVariant.Danger)">
+                                            @(modelDiag.Succeeded
+                                                ? $"{modelDiag.TtftMs ?? modelDiag.HttpResponseMs} ms"
+                                                : (modelDiag.StatusCode is { } sc ? $"HTTP {sc}" : AwSettingsText.Bi("失败", "Fail")))
+                                        </AwA.Arc.Badge>
+                                    }
+                                    <div class="octo-prov-model-tier">
+                                        <AwA.Arc.Select Value="@model.Tier.ToString()"
+                                                        ValueChanged="@(v => OnModelTierChanged(selected.Id, capturedModelId, v))"
+                                                        Options="@TierOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                    <text class="octo-prov-model-ctx">@ctxText</text>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    Disabled="@(!selected.Enabled)"
+                                                    Rest="@(new AttributeDictionary { ["title"] = AwSettingsText.Bi("测试此模型", "Test this model") })"
+                                                    OnClick="@(_ => OpenTestDialog(selected, initialProtocol: model.Protocols?.FirstOrDefault(), initialModelId: capturedModelId, mode: "single"))">
+                                        <Icon Document="@ArcIcons.Zap" Size="12px" />
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    Rest="@(new AttributeDictionary { ["title"] = AwSettingsText.Bi("移除模型", "Remove model") })"
+                                                    OnClick="@(_ => RemoveModel(selected.Id, capturedModelId))">
+                                        <Icon Document="@ArcIcons.X" Size="12px" />
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
+                        }
+                    </div>
+                }
             </div>
         }
     </div>
 
-    <!-- Preset Template Menu Popover (from "+" button) -->
-    @if (IsPresetMenuOpen)
+    <!-- Categorized Add Provider Modal -->
+    @if (IsAddDialogOpen)
     {
-        <div class="octo-prov-menu-backdrop" @onclick="@(() => IsPresetMenuOpen = false)" />
+        <div class="octo-settings-modal-backdrop"
+             data-slot="providers-add-modal"
+             @onclick="@(() => IsAddDialogOpen = false)">
+            <AwProviderAddDialogView LocalScanner="@EffectiveLocalScanner"
+                                     OnSelectPreset="@(p => { AddFromPreset(p); IsAddDialogOpen = false; })"
+                                     OnSelectLocalEngine="@(e => { AddFromDetectedLocalEngine(e); IsAddDialogOpen = false; })"
+                                     OnImportLink="@(() => { IsAddDialogOpen = false; OnImportDeepLinkRequested?.Invoke(); })"
+                                     OnClose="@(() => IsAddDialogOpen = false)" />
+        </div>
     }
-    <AwArcPopupSurface Present="@IsPresetMenuOpen"
-                       Class="octo-prov-menu-popover"
-                       Side="bottom"
-                       Slot="providers-preset-menu"
-                       StopClick="true">
-        @if (IsPresetMenuOpen)
-        {
-            @foreach (var preset in ProviderPresets.All)
-            {
-                var capturedPreset = preset;
-                var presetIcon = AwProvidersWorkbenchLogic.ResolvePresetIconKey(capturedPreset);
-                <div @key="@capturedPreset.Id"
-                     class="octo-prov-menu-item"
-                     data-preset-id="@capturedPreset.Id"
-                     @onclick="@(() => AddFromPreset(capturedPreset))">
-                    @if (!string.IsNullOrWhiteSpace(presetIcon))
-                    {
-                        <ModelIconView IconKey="@presetIcon" Size="18" />
-                    }
-                    else
-                    {
-                        <div class="octo-prov-gateway-icon" style="width: 18px; height: 18px;">
-                            <Icon Document="@ArcIcons.Server" Size="15px" />
-                        </div>
-                    }
-                    <text style="flex: 1; min-width: 0; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        @(AwSettingsText.IsChinese ? capturedPreset.NameZh : capturedPreset.Name)
-                    </text>
-                    <text class="octo-settings-row-desc" style="flex-shrink: 0;">@ProviderProtocolNames.DisplayLabel(capturedPreset.Protocol)</text>
-                </div>
-            }
-            <div class="octo-settings-divider" style="margin: 3px 4px;" />
-            <div class="octo-prov-menu-item"
-                 data-preset-id="custom"
-                 @onclick="@(() => AddCustomProvider())">
-                <div class="octo-prov-gateway-icon" style="width: 18px; height: 18px;">
-                    <Icon Document="@ArcIcons.Server" Size="15px" />
-                </div>
-                <text style="flex: 1; min-width: 0; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("自定义网关", "Custom Gateway")</text>
-                <text class="octo-settings-row-desc" style="flex-shrink: 0;">OpenAI Chat</text>
-            </div>
-        }
-    </AwArcPopupSurface>
+
+    <!-- Full Provider Diagnostics Test Modal (#图1-#图4) -->
+    @if (IsTestDialogOpen && _testDialogProvider is { } testProv)
+    {
+        <div class="octo-settings-modal-backdrop"
+             data-slot="providers-test-modal"
+             @onclick="@(() => IsTestDialogOpen = false)">
+            <AwProviderTestDialogView @key="@($"test-{testProv.Id}-{_testDialogRevision}")"
+                                      Provider="@testProv"
+                                      InitialProtocol="@_testDialogProtocol"
+                                      InitialModelId="@_testDialogModelId"
+                                      InitialMode="@_testDialogMode"
+                                      DraftApiKey="@(string.Equals(testProv.Id, selected?.Id, StringComparison.Ordinal) ? EditApiKey : null)"
+                                      DiagnosticsService="@EffectiveDiagnostics"
+                                      OnOutcomeRecorded="@(o => HandleDiagnosticOutcome(testProv.Id, o))"
+                                      OnEnableProtocol="@((proto, url) => EnableProtocolFromTest(testProv.Id, proto, url))"
+                                      OnDisableModels="@(ids => DisableModelsFromBatch(testProv.Id, ids))"
+                                      OnClose="@(() => IsTestDialogOpen = false)" />
+        </div>
+    }
 </div>
 
 @code {
@@ -829,28 +1153,31 @@
         bool AllowRemoteTunnel,
         bool Enabled);
 
+    private sealed record HostingAgentRow(
+        string AgentId,
+        string DisplayName,
+        ProviderProtocol MatchedProtocol,
+        bool CanTakeOver,
+        bool SupportsSlots,
+        AgentTakeover? Takeover,
+        bool IsDefaultBackendHere);
+
     public ISettingsStore? Settings { get; set; }
-
     public IProviderStore? ProviderStore { get; set; }
-
     public ISecretStore? SecretStore { get; set; }
-
     public IModelProviderService? ModelProviderService { get; set; }
+    public IProviderDiagnosticsService? DiagnosticsService { get; set; }
+    public ILocalInferenceScanner? LocalInferenceScanner { get; set; }
     public AgentTakeoverService? Takeovers { get; set; }
     private AgentTakeoverService? _takeovers;
+    public CoWorkIntegrationService? CoWorkService { get; set; }
+    public IAgentCatalog? AgentCatalog { get; set; }
+    public IAgentScanner? AgentScanner { get; set; }
+    public int RefreshVersion { get; set; }
+    public Action? OnImportDeepLinkRequested { get; set; }
 
     [State]
     private bool _takeoverBusy;
-
-    public CoWorkIntegrationService? CoWorkService { get; set; }
-
-    public IAgentCatalog? AgentCatalog { get; set; }
-
-    public IAgentScanner? AgentScanner { get; set; }
-
-    public int RefreshVersion { get; set; }
-
-    public Action? OnImportDeepLinkRequested { get; set; }
 
     [State]
     private int _langVersion;
@@ -862,10 +1189,19 @@
     private string _selectedProviderId = "";
 
     [State]
+    private string _detailTab = "connection";
+
+    [State]
     private string _searchQuery = "";
 
     [State]
-    private bool _isPresetMenuOpen;
+    private string _modelSearchQuery = "";
+
+    [State]
+    private bool _isAddDialogOpen;
+
+    [State]
+    private bool _isTestDialogOpen;
 
     [State]
     private bool _isNarrowMode;
@@ -877,9 +1213,6 @@
     private string _editName = "";
 
     [State]
-    private string _editBaseUrl = "";
-
-    [State]
     private string _editApiKey = "";
 
     [State]
@@ -887,6 +1220,9 @@
 
     [State]
     private string _editHeadersText = "";
+
+    [State]
+    private string _addProtocolSelection = "";
 
     [State]
     private bool _isConnectionDirty;
@@ -930,9 +1266,21 @@
     private readonly Ref<Element> _workbenchRef = new();
     private readonly List<ModelProviderRecord> _records = [];
     private readonly List<ProviderRow> _providers = [];
+    private readonly List<DetectedLocalEngine> _detectedLocalEngines = [];
     private readonly Dictionary<string, ProviderProbeState> _probes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProviderDiagnosticOutcome> _modelDiagnostics = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _endpointUrlDrafts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _hostingModelDrafts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _slotModelDrafts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expandedSlotAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _hasSecretIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _checkedSecretIds = new(StringComparer.Ordinal);
+
+    private ModelProviderRecord? _testDialogProvider;
+    private ProviderProtocol? _testDialogProtocol;
+    private string? _testDialogModelId;
+    private string _testDialogMode = "single";
+    private int _testDialogRevision;
 
     private IProviderStore? _subscribedStore;
     private IModelProviderService? _subscribedService;
@@ -942,29 +1290,21 @@
     private bool _mounted;
 
     public IReadOnlyList<ProviderRow> Providers => _providers;
-
     public int ProviderCount => _records.Count;
-
     public string CurrentSelectedProviderId => SelectedProviderId;
-
     public bool NarrowLayoutActive => IsNarrowMode;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
-
     private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
-
     private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
-
     private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
-
+    private IProviderDiagnosticsService? EffectiveDiagnostics => AwSettingsServices.Resolve(DiagnosticsService);
+    private ILocalInferenceScanner? EffectiveLocalScanner => AwSettingsServices.Resolve(LocalInferenceScanner);
     private CoWorkIntegrationService? EffectiveCoWork => AwSettingsServices.Resolve(CoWorkService);
-
     private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
-
     private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
 
     private bool IsCoWorkSignedIn => EffectiveCoWork?.IsSignedIn == true;
-
     private bool IsCoWorkActive => EffectiveCoWork?.IsActive == true;
 
     private bool CanTestAnyProvider => _records.Any(r =>
@@ -1001,15 +1341,6 @@
         EffectiveCoWork?.Teams is { Count: > 0 } teams
             ? [.. teams.Select(static t => new SelectOption(t.Id, t.Name))]
             : [];
-
-    private static readonly IReadOnlyList<SelectOption> ProtocolOptions =
-    [
-        new(nameof(ProviderProtocol.Anthropic), "Anthropic"),
-        new(nameof(ProviderProtocol.OpenAIResponses), "OpenAI Responses"),
-        new(nameof(ProviderProtocol.OpenAIChat), "OpenAI Chat"),
-        new(nameof(ProviderProtocol.Gemini), "Gemini"),
-        new(nameof(ProviderProtocol.GeminiOfficialKey), "Gemini Official Key"),
-    ];
 
     private IReadOnlyList<SelectOption> TierOptions =>
     [
@@ -1052,6 +1383,7 @@
 
         ReloadProviders();
         UpdateNarrowModeFromBounds();
+        _ = ScanLocalEnginesQuietlyAsync();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -1070,14 +1402,33 @@
         DetachStoreEvents();
     }
 
+    private async Task ScanLocalEnginesQuietlyAsync()
+    {
+        if (EffectiveLocalScanner is not { } scanner) return;
+        try
+        {
+            var found = await scanner.ScanAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                _detectedLocalEngines.Clear();
+                _detectedLocalEngines.AddRange(found);
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+        }
+    }
+
     private static string StatusLabel(ProviderHealthStatus status, ProviderProbeState? probe) => status switch
     {
-        ProviderHealthStatus.Testing => AwSettingsText.Bi("测速中", "Testing"),
+        ProviderHealthStatus.Testing => AwSettingsText.Bi("检测中", "Testing"),
         ProviderHealthStatus.Disabled => AwSettingsText.Bi("已停用", "Disabled"),
         ProviderHealthStatus.MissingKey => AwSettingsText.Bi("缺少 Key", "Missing Key"),
         ProviderHealthStatus.Ok => $"{probe?.LatencyMs ?? 0} ms",
         ProviderHealthStatus.Failed => AwSettingsText.Bi("连接失败", "Failed"),
-        _ => AwSettingsText.Bi("未测速", "Not tested"),
+        _ => AwSettingsText.Bi("未测试", "Not tested"),
     };
 
     private static string StatusToken(ProviderHealthStatus status) => status switch
@@ -1108,7 +1459,6 @@
             _providers.Add(ToRow(clone));
         }
 
-        // Keep selection valid; default to first needs-attention or first provider.
         if (_records.Count == 0)
         {
             SelectedProviderId = "";
@@ -1133,35 +1483,22 @@
 
     public void SelectProvider(string id, bool drillIn = false)
     {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(id)) return;
 
-        // Flush pending inline text edits on the previous provider before switching.
         if (!string.IsNullOrWhiteSpace(SelectedProviderId)
             && !string.Equals(SelectedProviderId, id, StringComparison.Ordinal))
         {
-            if (IsConnectionDirty)
-            {
-                CommitConnectionEdits(SelectedProviderId);
-            }
-
-            if (IsExtrasDirty)
-            {
-                CommitExtrasEdits(SelectedProviderId);
-            }
+            if (IsConnectionDirty) CommitConnectionEdits(SelectedProviderId);
+            if (IsExtrasDirty) CommitExtrasEdits(SelectedProviderId);
         }
 
         SelectedProviderId = id;
         ConfirmDeleteId = "";
         IsAddingModel = false;
-        IsPresetMenuOpen = false;
+        IsAddDialogOpen = false;
+        ModelSearchQuery = "";
         ErrorBanner = "";
-        if (drillIn)
-        {
-            IsDrilledIn = true;
-        }
+        if (drillIn) IsDrilledIn = true;
 
         if (ResolveSelectedRecord() is { } record)
         {
@@ -1171,38 +1508,74 @@
         Revision++;
     }
 
+    public void SelectDetailTab(string tab)
+    {
+        DetailTab = tab is "hosting" or "models" ? tab : "connection";
+        Revision++;
+    }
+
     public ModelProviderRecord AddFromPreset(ProviderPreset preset)
     {
         ArgumentNullException.ThrowIfNull(preset);
 
         var created = AwProvidersWorkbenchLogic.CreateFromPreset(preset, _records, AwSettingsText.IsChinese);
         PersistNewRecord(created, knownMissingSecret: preset.RequiresApiKey && AwProvidersWorkbenchLogic.RequiresApiKey(created));
-        IsPresetMenuOpen = false;
+        IsAddDialogOpen = false;
         SearchQuery = "";
         SelectedProviderId = created.Id;
+        DetailTab = "connection";
         IsDrilledIn = true;
         SyncDraftsFromRecord(created, force: true);
         StatusBanner = AwSettingsText.Bi($"已添加「{created.Name}」。", $"Added '{created.Name}'.");
         return created;
+    }
+
+    public ModelProviderRecord AddFromDetectedLocalEngine(DetectedLocalEngine engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        var record = engine.ToProviderRecord(AwSettingsText.IsChinese);
+        if (_records.Any(r => string.Equals(r.Id, record.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            // Merge discovered models into existing local provider.
+            var existing = FindStoredRecord(record.Id)!;
+            var merged = AwProvidersWorkbenchLogic.CloneProvider(existing);
+            if (record.Models.Count > 0)
+            {
+                merged.Models = AwProvidersWorkbenchLogic.MergeFetchedModels(merged.Models, record.Models);
+                merged.ModelsSyncedAt = DateTimeOffset.UtcNow;
+            }
+            PersistRecord(merged, newApiKey: null);
+            SelectedProviderId = merged.Id;
+            IsDrilledIn = true;
+            SyncDraftsFromRecord(merged, force: true);
+            StatusBanner = AwSettingsText.Bi($"已同步本机服务「{merged.Name}」的 {merged.Models.Count} 个模型。", $"Synced {merged.Models.Count} model(s) from '{merged.Name}'.");
+            return merged;
+        }
+
+        PersistNewRecord(record, knownMissingSecret: false);
+        SearchQuery = "";
+        SelectedProviderId = record.Id;
+        DetailTab = record.Models.Count > 0 ? "hosting" : "connection";
+        IsDrilledIn = true;
+        SyncDraftsFromRecord(record, force: true);
+        StatusBanner = AwSettingsText.Bi($"已接入本机推理服务「{record.Name}」（{record.Models.Count} 个模型）。", $"Connected local engine '{record.Name}' ({record.Models.Count} models).");
+        return record;
     }
 
     public ModelProviderRecord AddCustomProvider()
     {
         var created = AwProvidersWorkbenchLogic.CreateCustomProvider(_records, AwSettingsText.IsChinese);
         PersistNewRecord(created, knownMissingSecret: true);
-        IsPresetMenuOpen = false;
+        IsAddDialogOpen = false;
         SearchQuery = "";
         SelectedProviderId = created.Id;
+        DetailTab = "connection";
         IsDrilledIn = true;
         SyncDraftsFromRecord(created, force: true);
         StatusBanner = AwSettingsText.Bi($"已添加「{created.Name}」。", $"Added '{created.Name}'.");
         return created;
     }
 
-    /// <summary>
-    /// Saves a new or existing provider without discarding metadata or per-model fields
-    /// (DisplayName, Tier, SupportedEfforts, ContextWindow, AuthEnvPreference, IsolateConfigDir, EnableAutoModeServer).
-    /// </summary>
     public bool SaveProvider(
         string name,
         ProviderProtocol protocol,
@@ -1243,20 +1616,14 @@
 
     public void ToggleProvider(string id, bool enabled)
     {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(id)) return;
 
         if (EffectiveProviderStore is { } store)
         {
             store.Update(doc =>
             {
                 var target = doc.Providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
-                if (target is not null)
-                {
-                    target.Enabled = enabled;
-                }
+                if (target is not null) target.Enabled = enabled;
             });
             ReloadProviders();
             return;
@@ -1283,10 +1650,7 @@
         UpdateProviderFlag(providerId, record =>
         {
             var model = record.Models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
-            if (model is not null)
-            {
-                model.Enabled = enabled;
-            }
+            if (model is not null) model.Enabled = enabled;
         });
     }
 
@@ -1295,10 +1659,7 @@
         UpdateProviderFlag(providerId, record =>
         {
             var model = record.Models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
-            if (model is not null)
-            {
-                model.Tier = tier;
-            }
+            if (model is not null) model.Tier = tier;
         });
     }
 
@@ -1312,10 +1673,7 @@
         }
 
         var record = FindStoredRecord(providerId);
-        if (record is null)
-        {
-            return false;
-        }
+        if (record is null) return false;
 
         if (record.Models.Any(m => string.Equals(m.Id, trimmedId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -1326,17 +1684,35 @@
         ErrorBanner = "";
         UpdateProviderFlag(providerId, target =>
         {
-            target.Models.Add(new ManagedModelSpec
+            var spec = new ManagedModelSpec
             {
                 Id = trimmedId,
                 DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
                 Enabled = true,
                 Tier = tier,
                 SupportedEfforts = ModelEffortInference.InferEfforts(trimmedId, target.Protocol),
-            });
+            };
+            ModelCatalog.Enrich(spec);
+            target.Models.Add(spec);
         });
 
         return true;
+    }
+
+    private void AddCatalogModel(string providerId, CatalogModelEntry entry)
+    {
+        var record = FindStoredRecord(providerId);
+        if (record is null) return;
+        if (record.Models.Any(m => string.Equals(m.Id, entry.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            ErrorBanner = AwSettingsText.Bi($"模型「{entry.Id}」已存在。", $"Model '{entry.Id}' already exists.");
+            return;
+        }
+
+        ErrorBanner = "";
+        UpdateProviderFlag(providerId, target => target.Models.Add(ModelCatalog.ToManagedModelSpec(entry)));
+        CancelAddModel();
+        StatusBanner = AwSettingsText.Bi($"已从内置目录添加模型「{entry.DisplayName}」。", $"Added '{entry.DisplayName}' from model catalog.");
     }
 
     public void RemoveModel(string providerId, string modelId)
@@ -1347,34 +1723,459 @@
         });
     }
 
+    private void SetAllModelsEnabled(string providerId, bool enabled)
+    {
+        UpdateProviderFlag(providerId, record =>
+        {
+            foreach (var model in record.Models) model.Enabled = enabled;
+        });
+    }
+
     public void UpdateProviderFlag(string providerId, Action<ModelProviderRecord> mutate)
     {
         ArgumentNullException.ThrowIfNull(mutate);
         var existing = FindStoredRecord(providerId);
-        if (existing is null)
-        {
-            return;
-        }
+        if (existing is null) return;
 
         var updated = AwProvidersWorkbenchLogic.CloneProvider(existing);
         mutate(updated);
+        updated.SyncLegacyFieldsFromEndpoints();
         PersistRecord(updated, newApiKey: null);
     }
 
-    private List<AgentDefinition> TakeoverClients(ModelProviderRecord record, AgentTakeoverService service)
+    // Multi-protocol endpoint helpers
+    private IReadOnlyList<SelectOption> AvailableProtocolsToAdd(ModelProviderRecord record)
     {
-        var scanner = EffectiveAgentScanner;
-        return EffectiveAgentCatalog?.Definitions.Where(d => service.Find(d.Id)?.ProviderId == record.Id
-            || (AgentTakeoverService.CanTakeOver(d, record) && (scanner is not { Current.Installations.Count: > 0 }
-                || scanner.Find(d.Id) is not null || service.Find(d.Id) is not null))).ToList() ?? [];
+        ProviderProtocol[] all =
+        [
+            ProviderProtocol.Anthropic,
+            ProviderProtocol.OpenAIResponses,
+            ProviderProtocol.OpenAIChat,
+            ProviderProtocol.Gemini,
+            ProviderProtocol.GeminiOfficialKey,
+        ];
+        var existing = record.GetEffectiveEndpoints().Select(static e => e.Protocol).ToHashSet();
+        var options = new List<SelectOption>();
+        foreach (var proto in all)
+        {
+            if (!existing.Contains(proto))
+            {
+                options.Add(new SelectOption(proto.ToString(), "+ " + ProviderProtocolNames.DisplayLabel(proto)));
+            }
+        }
+        return options;
     }
 
-    private string TakeoverLabel(AgentTakeover binding) => AppLangResources.Format(AppLangResourceKind.TakeoverCurrent,
-        FindStoredRecord(binding.ProviderId)?.Name ?? binding.ProviderId, binding.ModelId);
+    private void OnAddProtocolEndpoint(string providerId, string protocolKey)
+    {
+        AddProtocolSelection = "";
+        if (!Enum.TryParse<ProviderProtocol>(protocolKey, ignoreCase: true, out var proto)) return;
+
+        var existing = FindStoredRecord(providerId);
+        if (existing is null) return;
+        var suggestedUrl = ProviderImportLink.NormalizeBaseUrlForProtocol(existing.BaseUrl, proto, isMultiProtocolFanOut: true);
+        UpdateProviderFlag(providerId, r => r.UpsertEndpoint(proto, suggestedUrl, enabled: true,
+            authEnvPreference: proto == ProviderProtocol.Anthropic ? "ANTHROPIC_AUTH_TOKEN" : null));
+        _endpointUrlDrafts[$"{providerId}:{proto}"] = suggestedUrl;
+        StatusBanner = AwSettingsText.Bi($"已添加 {ProviderProtocolNames.DisplayLabel(proto)} 协议端点。", $"Added {ProviderProtocolNames.DisplayLabel(proto)} endpoint.");
+    }
+
+    private void ToggleEndpointEnabled(string providerId, ProviderProtocol protocol, bool enabled)
+    {
+        UpdateProviderFlag(providerId, r =>
+        {
+            var eps = r.GetEffectiveEndpoints().ToList();
+            if (r.Endpoints.Count == 0) r.Endpoints = eps;
+            var target = r.Endpoints.FirstOrDefault(e => e.Protocol == protocol);
+            if (target is not null) target.Enabled = enabled;
+        });
+    }
+
+    private void RemoveProtocolEndpoint(string providerId, ProviderProtocol protocol)
+    {
+        UpdateProviderFlag(providerId, r =>
+        {
+            if (r.Endpoints.Count <= 1) return;
+            r.Endpoints.RemoveAll(e => e.Protocol == protocol);
+            if (r.Endpoints.All(static e => !e.Enabled) && r.Endpoints.Count > 0)
+            {
+                r.Endpoints[0].Enabled = true;
+            }
+        });
+    }
+
+    private string GetEndpointUrlDraft(ModelProviderRecord record, ProviderProtocol protocol)
+    {
+        var key = $"{record.Id}:{protocol}";
+        if (_endpointUrlDrafts.TryGetValue(key, out var draft)) return draft;
+        return record.TryGetEndpoint(protocol, out var ep, enabledOnly: false) && ep is not null
+            ? ep.BaseUrl
+            : record.BaseUrl;
+    }
+
+    private void SetEndpointUrlDraft(string providerId, ProviderProtocol protocol, string value)
+    {
+        _endpointUrlDrafts[$"{providerId}:{protocol}"] = value;
+        IsConnectionDirty = true;
+    }
+
+    private void OnEndpointUrlKeyDown(KeyEvent e, string providerId, ProviderProtocol protocol)
+    {
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            CommitEndpointUrlDraft(providerId, protocol);
+        }
+    }
+
+    private void CommitEndpointUrlDraft(string providerId, ProviderProtocol protocol)
+    {
+        var key = $"{providerId}:{protocol}";
+        if (!_endpointUrlDrafts.TryGetValue(key, out var raw)) return;
+        var nextUrl = raw.Trim();
+        var existing = FindStoredRecord(providerId);
+        if (existing is null) return;
+        var currentUrl = existing.TryGetEndpoint(protocol, out var ep, enabledOnly: false) ? ep?.BaseUrl ?? "" : "";
+        if (string.Equals(currentUrl, nextUrl, StringComparison.Ordinal))
+        {
+            IsConnectionDirty = false;
+            return;
+        }
+
+        _probes[providerId] = ProviderProbeState.Idle;
+        UpdateProviderFlag(providerId, r => r.UpsertEndpoint(protocol, nextUrl, enabled: ep?.Enabled ?? true));
+        IsConnectionDirty = false;
+        StatusBanner = AwSettingsText.Bi("已保存端点地址", "Saved endpoint URL");
+    }
+
+    private static string DefaultUrlHint(ProviderProtocol protocol) => protocol switch
+    {
+        ProviderProtocol.Anthropic => "https://api.anthropic.com",
+        ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => "https://generativelanguage.googleapis.com",
+        _ => "https://api.openai.com/v1",
+    };
+
+    // Test Dialog helpers
+    public void OpenTestDialog(ModelProviderRecord provider, ProviderProtocol? initialProtocol = null, string? initialModelId = null, string mode = "single")
+    {
+        if (IsConnectionDirty && string.Equals(provider.Id, SelectedProviderId, StringComparison.Ordinal))
+        {
+            CommitConnectionEdits(provider.Id);
+            provider = FindStoredRecord(provider.Id) ?? provider;
+        }
+
+        _testDialogProvider = AwProvidersWorkbenchLogic.CloneProvider(provider);
+        _testDialogProtocol = initialProtocol;
+        _testDialogModelId = initialModelId;
+        _testDialogMode = mode;
+        _testDialogRevision++;
+        IsTestDialogOpen = true;
+        Revision++;
+    }
+
+    private void HandleDiagnosticOutcome(string providerId, ProviderDiagnosticOutcome outcome)
+    {
+        _modelDiagnostics[$"{providerId}:{outcome.ModelId}"] = outcome;
+        _probes[providerId] = outcome.Succeeded
+            ? ProviderProbeState.Ok(outcome.TtftMs ?? outcome.HttpResponseMs)
+            : ProviderProbeState.Failed(outcome.ErrorMessage ?? $"HTTP {outcome.StatusCode}");
+        Revision++;
+    }
+
+    private void EnableProtocolFromTest(string providerId, ProviderProtocol protocol, string baseUrl)
+    {
+        UpdateProviderFlag(providerId, r => r.UpsertEndpoint(protocol, baseUrl, enabled: true,
+            authEnvPreference: protocol == ProviderProtocol.Anthropic ? "ANTHROPIC_AUTH_TOKEN" : null));
+        if (FindStoredRecord(providerId) is { } updated)
+        {
+            _testDialogProvider = AwProvidersWorkbenchLogic.CloneProvider(updated);
+        }
+        StatusBanner = AwSettingsText.Bi($"已启用 {ProviderProtocolNames.DisplayLabel(protocol)} 协议。", $"Enabled {ProviderProtocolNames.DisplayLabel(protocol)}.");
+        Revision++;
+    }
+
+    private void DisableModelsFromBatch(string providerId, IReadOnlyList<string> modelIds)
+    {
+        var set = new HashSet<string>(modelIds, StringComparer.OrdinalIgnoreCase);
+        UpdateProviderFlag(providerId, r =>
+        {
+            foreach (var m in r.Models)
+            {
+                if (set.Contains(m.Id)) m.Enabled = false;
+            }
+        });
+        StatusBanner = AwSettingsText.Bi($"已停用 {modelIds.Count} 个不可用模型。", $"Disabled {modelIds.Count} failing model(s).");
+    }
+
+    private ProviderDiagnosticOutcome? GetModelDiagnostic(string providerId, string modelId) =>
+        _modelDiagnostics.TryGetValue($"{providerId}:{modelId}", out var outcome) ? outcome : null;
+
+    // Agent Hosting & Takeover helpers
+    private List<string> GetHostedAgentIdsForProvider(string providerId)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_takeovers is not null)
+        {
+            foreach (var b in _takeovers.Bindings)
+            {
+                if (string.Equals(b.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) && seen.Add(b.AgentId))
+                {
+                    list.Add(b.AgentId);
+                }
+            }
+        }
+
+        var providerRef = AgentBackendRefs.Provider(providerId);
+        if (EffectiveSettings?.Current.Agents.Profiles is { } profiles)
+        {
+            foreach (var (agentId, profile) in profiles)
+            {
+                if (string.Equals(profile.DefaultBackend, providerRef, StringComparison.OrdinalIgnoreCase) && seen.Add(agentId))
+                {
+                    list.Add(agentId);
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private List<HostingAgentRow> BuildHostingAgentRows(ModelProviderRecord provider)
+    {
+        var catalog = EffectiveAgentCatalog;
+        if (catalog is null) return [];
+
+        var scanner = EffectiveAgentScanner;
+        var hasScan = scanner is { Current.Installations.Count: > 0 };
+        var profiles = EffectiveSettings?.Current.Agents.Profiles;
+        var providerRef = AgentBackendRefs.Provider(provider.Id);
+        var rows = new List<HostingAgentRow>();
+
+        foreach (var def in catalog.Definitions)
+        {
+            var binding = _takeovers?.Find(def.Id);
+            var canTakeOver = AgentTakeoverService.TryResolveProtocol(def, provider, out var takeoverProto);
+            var canManaged = ManagedClientConfiguration.TryResolveProtocol(def, provider, out var managedProto);
+            var ownedHere = binding is not null && string.Equals(binding.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase);
+
+            if (!canTakeOver && !canManaged && !ownedHere)
+            {
+                continue;
+            }
+
+            AgentProfile? profile = null;
+            profiles?.TryGetValue(def.Id, out profile);
+            var isInstalled = !hasScan || scanner?.Find(def.Id) is not null || !string.IsNullOrWhiteSpace(profile?.Command);
+            if (!isInstalled && !ownedHere)
+            {
+                continue;
+            }
+
+            var matchedProto = canTakeOver ? takeoverProto : canManaged ? managedProto : binding!.Protocol;
+            var isDefaultHere = string.Equals(profile?.DefaultBackend, providerRef, StringComparison.OrdinalIgnoreCase);
+            var supportsSlots = def.ProviderSupport?.TierModelEnvs is { Count: > 0 };
+            rows.Add(new HostingAgentRow(def.Id, def.Name, matchedProto, canTakeOver, supportsSlots, binding, isDefaultHere));
+        }
+
+        return rows;
+    }
+
+    private string GetHostingModelDraft(ModelProviderRecord provider, HostingAgentRow row)
+    {
+        var key = $"{provider.Id}:{row.AgentId}";
+        if (_hostingModelDrafts.TryGetValue(key, out var draft) && !string.IsNullOrWhiteSpace(draft))
+        {
+            return draft;
+        }
+
+        if (row.Takeover is { } tk && string.Equals(tk.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(tk.ModelId))
+        {
+            var raw = tk.ModelId;
+            if (AgentBackendRefs.TrySplitRoutedModel(raw, out var pid, out var mid)
+                && string.Equals(pid, provider.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return mid;
+            }
+            return raw;
+        }
+
+        var profileModel = EffectiveSettings?.Current.Agents.ProfileOf(row.AgentId).Model;
+        if (!string.IsNullOrWhiteSpace(profileModel) && provider.Models.Any(m => m.Enabled && string.Equals(m.Id, profileModel, StringComparison.OrdinalIgnoreCase)))
+        {
+            return profileModel!;
+        }
+
+        return provider.Models.FirstOrDefault(m => m.Enabled && m.SupportsProtocol(row.MatchedProtocol) && m.Tier == ModelSlotTier.Flagship)?.Id
+            ?? provider.Models.FirstOrDefault(m => m.Enabled && m.SupportsProtocol(row.MatchedProtocol))?.Id
+            ?? provider.Models.FirstOrDefault(static m => m.Enabled)?.Id
+            ?? "";
+    }
+
+    private void SetHostingModelDraft(string providerId, string agentId, string modelId)
+    {
+        _hostingModelDrafts[$"{providerId}:{agentId}"] = modelId;
+        Revision++;
+    }
+
+    private static IReadOnlyList<SelectOption> BuildHostingModelOptions(ModelProviderRecord provider, ProviderProtocol protocol)
+    {
+        var list = new List<SelectOption>();
+        foreach (var m in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(protocol)))
+        {
+            list.Add(new SelectOption(m.Id, m.EffectiveLabel));
+        }
+        return list;
+    }
+
+    private void ToggleSlotDisclosure(string agentId)
+    {
+        if (!_expandedSlotAgents.Remove(agentId)) _expandedSlotAgents.Add(agentId);
+        Revision++;
+    }
+
+    private string GetSlotDraft(HostingAgentRow row, string slotKey)
+    {
+        var key = $"{row.AgentId}:{slotKey}";
+        if (_slotModelDrafts.TryGetValue(key, out var draft)) return draft;
+        if (row.Takeover?.SlotModels is { } saved && saved.TryGetValue(slotKey, out var value)) return value;
+        return "";
+    }
+
+    private void SetSlotDraft(string agentId, string slotKey, string value)
+    {
+        _slotModelDrafts[$"{agentId}:{slotKey}"] = value;
+        Revision++;
+    }
+
+    private IReadOnlyList<SelectOption> BuildUnifiedSlotOptions(ProviderProtocol protocol)
+    {
+        var opts = new List<SelectOption>
+        {
+            new("", AwSettingsText.Bi("跟随默认档位", "Auto (follow tier)")),
+        };
+        foreach (var p in _records.Where(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(protocol)))
+        {
+            var pname = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
+            foreach (var m in p.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(protocol)))
+            {
+                opts.Add(new SelectOption(AgentBackendRefs.FormatRoutedModel(p.Id, m.Id), $"{m.EffectiveLabel} · {pname}"));
+            }
+        }
+        return opts;
+    }
+
+    private Dictionary<string, string>? CollectSlotOverrides(HostingAgentRow row)
+    {
+        if (!row.SupportsSlots) return null;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in new[] { "flagship", "balanced", "fast" })
+        {
+            var val = GetSlotDraft(row, slot).Trim();
+            if (val.Length > 0) map[slot] = val;
+        }
+        return map.Count > 0 ? map : null;
+    }
+
+    private void ApplyAgentHosting(HostingAgentRow row, ModelProviderRecord provider, string modelId, bool unifiedPool)
+    {
+        if (_takeovers is null || TakeoverBusy) return;
+        TakeoverBusy = true;
+        ErrorBanner = StatusBanner = "";
+        var slots = CollectSlotOverrides(row);
+        _ = ApplyAgentHostingAsync(_takeovers, row, provider, modelId, unifiedPool, slots);
+    }
+
+    private async Task ApplyAgentHostingAsync(
+        AgentTakeoverService service,
+        HostingAgentRow row,
+        ModelProviderRecord provider,
+        string modelId,
+        bool unifiedPool,
+        Dictionary<string, string>? slotOverrides)
+    {
+        TakeoverResult result;
+        if (unifiedPool)
+        {
+            var routedModel = string.IsNullOrWhiteSpace(modelId)
+                ? null
+                : AgentBackendRefs.FormatRoutedModel(provider.Id, modelId);
+            result = await service.ApplyUnifiedAsync(
+                row.AgentId,
+                row.MatchedProtocol,
+                routedModel,
+                defaultProviderId: provider.Id,
+                slotModels: slotOverrides).ConfigureAwait(false);
+        }
+        else
+        {
+            result = await service.ApplyAsync(
+                row.AgentId,
+                provider.Id,
+                string.IsNullOrWhiteSpace(modelId) ? null : modelId,
+                row.MatchedProtocol,
+                slotModels: slotOverrides).ConfigureAwait(false);
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            TakeoverBusy = false;
+            ApplyTakeoverFeedback(result);
+            Revision++;
+        });
+    }
+
+    private void ToggleAgentDefaultBackend(string agentId, string providerId, string modelId, bool enable)
+    {
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(agentId, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[agentId] = profile;
+            }
+            profile.DefaultBackend = enable ? AgentBackendRefs.Provider(providerId) : null;
+            if (enable && !string.IsNullOrWhiteSpace(modelId))
+            {
+                profile.Model = modelId;
+            }
+        });
+        StatusBanner = enable
+            ? AwSettingsText.Bi("已设为该智能体的 Octopus 默认来源。", "Set as Octopus default backend for this agent.")
+            : AwSettingsText.Bi("已取消该智能体的默认提供商绑定。", "Cleared default provider for this agent.");
+        Revision++;
+    }
+
+    private string TakeoverLabel(AgentTakeover binding)
+    {
+        var providerName = FindStoredRecord(binding.ProviderId)?.Name ?? binding.ProviderId;
+        return binding.Mode == TakeoverMode.UnifiedGateway
+            ? AwSettingsText.Bi($"Octopus 统一网关（默认 {providerName}）· {binding.ModelId}", $"Octopus Unified Gateway ({providerName}) · {binding.ModelId}")
+            : AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, providerName, binding.ModelId);
+    }
 
     private void RetryTakeovers()
     {
         if (_takeovers is not null) _ = _takeovers.StartAsync();
+    }
+
+    private void RestoreAllTakeovers()
+    {
+        if (_takeovers is null || TakeoverBusy) return;
+        TakeoverBusy = true;
+        _ = RestoreAllTakeoversAsync(_takeovers);
+    }
+
+    private async Task RestoreAllTakeoversAsync(AgentTakeoverService service)
+    {
+        var result = await service.RestoreAllAsync().ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            TakeoverBusy = false;
+            ApplyTakeoverFeedback(result);
+            Revision++;
+        });
     }
 
     private void ChangeTakeover(string agentId, string? providerId)
@@ -1395,30 +2196,53 @@
         {
             if (!_mounted) return;
             TakeoverBusy = false;
-            var message = AppLangResources.Get(result switch
-            {
-                TakeoverResult.Applied => AppLangResourceKind.TakeoverApplied,
-                TakeoverResult.Restored => AppLangResourceKind.TakeoverRestored,
-                TakeoverResult.RestoredWithConflicts => AppLangResourceKind.TakeoverDrift,
-                TakeoverResult.Conflict => AppLangResourceKind.TakeoverConflict,
-                TakeoverResult.EndpointConflict => AppLangResourceKind.TakeoverEndpointConflict,
-                TakeoverResult.NoModel => AppLangResourceKind.TakeoverNoModel,
-                TakeoverResult.MissingKey => AppLangResourceKind.TakeoverMissingKey,
-                TakeoverResult.Unsupported => AppLangResourceKind.TakeoverUnsupported,
-                _ => AppLangResourceKind.TakeoverUnavailable,
-            });
-            if (result is TakeoverResult.Applied or TakeoverResult.Restored) StatusBanner = message;
-            else ErrorBanner = message;
+            ApplyTakeoverFeedback(result);
             Revision++;
         });
     }
 
+    private void ApplyTakeoverFeedback(TakeoverResult result)
+    {
+        var message = AppLangResources.Get(result switch
+        {
+            TakeoverResult.Applied => AppLangResourceKind.TakeoverApplied,
+            TakeoverResult.Restored => AppLangResourceKind.TakeoverRestored,
+            TakeoverResult.RestoredWithConflicts => AppLangResourceKind.TakeoverDrift,
+            TakeoverResult.Conflict => AppLangResourceKind.TakeoverConflict,
+            TakeoverResult.EndpointConflict => AppLangResourceKind.TakeoverEndpointConflict,
+            TakeoverResult.NoModel => AppLangResourceKind.TakeoverNoModel,
+            TakeoverResult.MissingKey => AppLangResourceKind.TakeoverMissingKey,
+            TakeoverResult.Unsupported => AppLangResourceKind.TakeoverUnsupported,
+            _ => AppLangResourceKind.TakeoverUnavailable,
+        });
+        if (result is TakeoverResult.Applied or TakeoverResult.Restored) StatusBanner = message;
+        else ErrorBanner = message;
+    }
+
+    // Model filtering & built-in catalog suggestions
+    private List<ManagedModelSpec> GetFilteredModels(ModelProviderRecord provider)
+    {
+        var q = ModelSearchQuery.Trim();
+        if (q.Length == 0) return provider.Models;
+        return provider.Models
+            .Where(m => m.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (m.DisplayName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
+            .ToList();
+    }
+
+    private static IReadOnlyList<CatalogModelEntry> GetCatalogSuggestions(ModelProviderRecord provider, string query)
+    {
+        var enabledProtocols = provider.GetEnabledEndpoints().Select(static e => e.Protocol).ToList();
+        var existing = provider.Models.Select(static m => m.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ModelCatalog.Search(query, enabledProtocols, limit: 12)
+            .Where(e => !existing.Contains(e.Id))
+            .Take(8)
+            .ToList();
+    }
+
     public void RemoveProvider(string id)
     {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(id)) return;
 
         if (_takeovers?.Bindings.Any(b => b.ProviderId == id) == true)
         {
@@ -1461,12 +2285,8 @@
             if (string.Equals(SelectedProviderId, id, StringComparison.Ordinal))
             {
                 SelectedProviderId = _records.FirstOrDefault()?.Id ?? "";
-                if (ResolveSelectedRecord() is { } next)
-                {
-                    SyncDraftsFromRecord(next, force: true);
-                }
+                if (ResolveSelectedRecord() is { } next) SyncDraftsFromRecord(next, force: true);
             }
-
             Revision++;
         }
 
@@ -1482,61 +2302,32 @@
     {
         foreach (var record in _records.ToList())
         {
-            if (!record.Enabled)
-            {
-                continue;
-            }
-
-            if (AwProvidersWorkbenchLogic.RequiresApiKey(record) && !HasSecret(record.Id))
-            {
-                continue;
-            }
-
-            if (GetProbe(record.Id)?.Kind == ProviderHealthStatus.Testing)
-            {
-                continue;
-            }
-
+            if (!record.Enabled) continue;
+            if (AwProvidersWorkbenchLogic.RequiresApiKey(record) && !HasSecret(record.Id)) continue;
+            if (GetProbe(record.Id)?.Kind == ProviderHealthStatus.Testing) continue;
             _ = RunProviderTestAsync(record.Id, overrideKey: null);
         }
     }
 
     private ModelProviderRecord? ResolveSelectedRecord()
     {
-        if (_records.Count == 0)
-        {
-            return null;
-        }
-
+        if (_records.Count == 0) return null;
         if (!string.IsNullOrWhiteSpace(SelectedProviderId))
         {
             var match = _records.FirstOrDefault(r => string.Equals(r.Id, SelectedProviderId, StringComparison.Ordinal));
-            if (match is not null)
-            {
-                return match;
-            }
+            if (match is not null) return match;
         }
-
         return _records[0];
     }
 
     private ModelProviderRecord? FindStoredRecord(string id)
     {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return null;
-        }
-
+        if (string.IsNullOrWhiteSpace(id)) return null;
         if (EffectiveProviderStore is { } store)
         {
             return store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
         }
-
-        if (EffectiveProviderService is { } svc)
-        {
-            return svc.Find(id);
-        }
-
+        if (EffectiveProviderService is { } svc) return svc.Find(id);
         return _records.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
     }
 
@@ -1547,7 +2338,6 @@
             _hasSecretIds.Remove(record.Id);
             _checkedSecretIds.Add(record.Id);
         }
-
         PersistRecord(record, newApiKey: null);
     }
 
@@ -1556,6 +2346,7 @@
         var store = EffectiveProviderStore;
         var service = EffectiveProviderService;
         var secrets = EffectiveSecretStore;
+        record.SyncLegacyFieldsFromEndpoints();
 
         if (!string.IsNullOrWhiteSpace(newApiKey))
         {
@@ -1609,7 +2400,6 @@
                 _records.Add(clone);
                 _providers.Add(ToRow(clone));
             }
-
             Revision++;
         }
     }
@@ -1617,57 +2407,34 @@
     private void SyncDraftsFromRecord(ModelProviderRecord record, bool force)
     {
         var changedProvider = !string.Equals(_draftSyncedForId, record.Id, StringComparison.Ordinal);
-        if (!force && !changedProvider && (IsConnectionDirty || IsExtrasDirty))
-        {
-            return;
-        }
+        if (!force && !changedProvider && (IsConnectionDirty || IsExtrasDirty)) return;
 
         _draftSyncedForId = record.Id;
         EditName = record.Name;
-        EditBaseUrl = record.BaseUrl;
         EditModelVendor = record.ModelVendor ?? "";
         EditHeadersText = AwProvidersWorkbenchLogic.FormatHeadersText(record.Headers);
+        foreach (var ep in record.GetEffectiveEndpoints())
+        {
+            _endpointUrlDrafts[$"{record.Id}:{ep.Protocol}"] = ep.BaseUrl;
+        }
         IsConnectionDirty = false;
         IsExtrasDirty = false;
-
-        if (changedProvider || force)
-        {
-            EditApiKey = "";
-        }
+        if (changedProvider || force) EditApiKey = "";
     }
 
     private ProviderProbeState? GetProbe(string id) =>
         _probes.TryGetValue(id, out var probe) ? probe : null;
 
-    private bool HasSecret(string id)
-    {
-        if (!_checkedSecretIds.Contains(id))
-        {
-            // While initial keychain check is pending, avoid flashing false MissingKey warnings.
-            return true;
-        }
-
-        return _hasSecretIds.Contains(id);
-    }
+    private bool HasSecret(string id) => !_checkedSecretIds.Contains(id) || _hasSecretIds.Contains(id);
 
     private async Task RefreshSecretPresenceAsync()
     {
-        var ids = _records
-            .Where(AwProvidersWorkbenchLogic.RequiresApiKey)
-            .Select(static r => r.Id)
-            .ToList();
-
-        if (ids.Count == 0)
-        {
-            return;
-        }
+        var ids = _records.Where(AwProvidersWorkbenchLogic.RequiresApiKey).Select(static r => r.Id).ToList();
+        if (ids.Count == 0) return;
 
         var secrets = EffectiveSecretStore;
         var service = EffectiveProviderService;
-        if (secrets is null && service is null)
-        {
-            return;
-        }
+        if (secrets is null && service is null) return;
 
         var changed = false;
         foreach (var id in ids)
@@ -1692,47 +2459,24 @@
 
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
+                if (!_mounted) return;
                 var wasChecked = _checkedSecretIds.Add(id);
                 var had = _hasSecretIds.Contains(id);
-                if (present)
-                {
-                    _hasSecretIds.Add(id);
-                }
-                else
-                {
-                    _hasSecretIds.Remove(id);
-                }
-
-                if (wasChecked || had != present)
-                {
-                    changed = true;
-                }
+                if (present) _hasSecretIds.Add(id);
+                else _hasSecretIds.Remove(id);
+                if (wasChecked || had != present) changed = true;
             });
         }
 
         AwSettingsUiThread.Post(() =>
         {
-            if (_mounted && changed)
-            {
-                Revision++;
-            }
+            if (_mounted && changed) Revision++;
         });
     }
 
     private void OnEditNameChanged(string value)
     {
         EditName = value;
-        IsConnectionDirty = true;
-    }
-
-    private void OnEditBaseUrlChanged(string value)
-    {
-        EditBaseUrl = value;
         IsConnectionDirty = true;
     }
 
@@ -1750,10 +2494,7 @@
 
     private void OnConnectionFieldKeyDown(KeyEvent e, string providerId)
     {
-        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
-        {
-            CommitConnectionEdits(providerId);
-        }
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal)) CommitConnectionEdits(providerId);
     }
 
     private void OnApiKeyFieldKeyDown(KeyEvent e, string providerId)
@@ -1766,50 +2507,29 @@
 
     private void OnExtrasFieldKeyDown(KeyEvent e, string providerId)
     {
-        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
-        {
-            CommitExtrasEdits(providerId);
-        }
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal)) CommitExtrasEdits(providerId);
     }
 
     private void OnAddModelKeyDown(KeyEvent e, string providerId)
     {
-        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
-        {
-            OnConfirmAddModel(providerId);
-        }
-        else if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
-        {
-            CancelAddModel();
-        }
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal)) OnConfirmAddModel(providerId);
+        else if (string.Equals(e.Key, "Escape", StringComparison.Ordinal)) CancelAddModel();
     }
 
     private void OnWorkbenchKeyDown(KeyEvent e)
     {
         if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
-            if (IsPresetMenuOpen)
-            {
-                IsPresetMenuOpen = false;
-            }
-            else if (IsAddingModel)
-            {
-                CancelAddModel();
-            }
-            else if (!string.IsNullOrEmpty(ConfirmDeleteId))
-            {
-                ConfirmDeleteId = "";
-            }
+            if (IsTestDialogOpen) IsTestDialogOpen = false;
+            else if (IsAddDialogOpen) IsAddDialogOpen = false;
+            else if (IsAddingModel) CancelAddModel();
+            else if (!string.IsNullOrEmpty(ConfirmDeleteId)) ConfirmDeleteId = "";
         }
     }
 
     private void CommitConnectionEdits(string providerId)
     {
-        if (!IsConnectionDirty)
-        {
-            return;
-        }
-
+        if (!IsConnectionDirty) return;
         var existing = FindStoredRecord(providerId);
         if (existing is null)
         {
@@ -1818,7 +2538,6 @@
         }
 
         var nextName = EditName.Trim();
-        var nextUrl = EditBaseUrl.Trim();
         if (string.IsNullOrWhiteSpace(nextName))
         {
             EditName = existing.Name;
@@ -1826,23 +2545,27 @@
             return;
         }
 
-        var urlChanged = !string.Equals(existing.BaseUrl, nextUrl, StringComparison.Ordinal);
-        var nameChanged = !string.Equals(existing.Name, nextName, StringComparison.Ordinal);
-        IsConnectionDirty = false;
-
-        if (!urlChanged && !nameChanged)
-        {
-            return;
-        }
-
         var updated = AwProvidersWorkbenchLogic.CloneProvider(existing);
+        var changed = !string.Equals(updated.Name, nextName, StringComparison.Ordinal);
         updated.Name = nextName;
-        updated.BaseUrl = nextUrl;
 
-        if (urlChanged)
+        foreach (var ep in updated.GetEffectiveEndpoints())
         {
-            _probes[providerId] = ProviderProbeState.Idle;
+            var draftKey = $"{providerId}:{ep.Protocol}";
+            if (_endpointUrlDrafts.TryGetValue(draftKey, out var draft))
+            {
+                var trimmedUrl = draft.Trim();
+                if (!string.Equals(ep.BaseUrl, trimmedUrl, StringComparison.Ordinal))
+                {
+                    updated.UpsertEndpoint(ep.Protocol, trimmedUrl, ep.Enabled);
+                    _probes[providerId] = ProviderProbeState.Idle;
+                    changed = true;
+                }
+            }
         }
+
+        IsConnectionDirty = false;
+        if (!changed) return;
 
         PersistRecord(updated, newApiKey: null);
         StatusBanner = AwSettingsText.Bi("已保存", "Saved");
@@ -1850,11 +2573,7 @@
 
     private void CommitExtrasEdits(string providerId)
     {
-        if (!IsExtrasDirty)
-        {
-            return;
-        }
-
+        if (!IsExtrasDirty) return;
         var existing = FindStoredRecord(providerId);
         if (existing is null)
         {
@@ -1876,16 +2595,9 @@
     private void CommitApiKey(string providerId)
     {
         var trimmed = EditApiKey.Trim();
-        if (trimmed.Length == 0)
-        {
-            return;
-        }
-
+        if (trimmed.Length == 0) return;
         var existing = FindStoredRecord(providerId);
-        if (existing is null)
-        {
-            return;
-        }
+        if (existing is null) return;
 
         if (IsConnectionDirty)
         {
@@ -1898,29 +2610,12 @@
         PersistRecord(AwProvidersWorkbenchLogic.CloneProvider(existing), newApiKey: trimmed);
         StatusBanner = AwSettingsText.Bi("API Key 已存入系统密钥库。", "API key saved to OS keychain.");
 
-        if (existing.Enabled)
-        {
-            _ = RunProviderTestAsync(providerId, overrideKey: trimmed);
-        }
-    }
-
-    private void OnProtocolChanged(string providerId, string value)
-    {
-        if (!Enum.TryParse<ProviderProtocol>(value, ignoreCase: true, out var protocol))
-        {
-            return;
-        }
-
-        _probes[providerId] = ProviderProbeState.Idle;
-        UpdateProviderFlag(providerId, r => r.Protocol = protocol);
+        if (existing.Enabled) _ = RunProviderTestAsync(providerId, overrideKey: trimmed);
     }
 
     private void OnModelTierChanged(string providerId, string modelId, string value)
     {
-        if (Enum.TryParse<ModelSlotTier>(value, ignoreCase: true, out var tier))
-        {
-            UpdateModelTier(providerId, modelId, tier);
-        }
+        if (Enum.TryParse<ModelSlotTier>(value, ignoreCase: true, out var tier)) UpdateModelTier(providerId, modelId, tier);
     }
 
     private void ToggleAddModelInline()
@@ -1946,21 +2641,18 @@
         var tier = Enum.TryParse<ModelSlotTier>(NewModelTier, ignoreCase: true, out var parsed)
             ? parsed
             : ModelSlotTier.None;
-        if (AddModel(providerId, NewModelId, NewModelDisplayName, tier))
-        {
-            CancelAddModel();
-        }
+        if (AddModel(providerId, NewModelId, NewModelDisplayName, tier)) CancelAddModel();
     }
 
-    private void OnTogglePresetMenu(global::AwAUI.UI.PointerEvent _)
+    private void OnOpenAddDialog(global::AwAUI.UI.PointerEvent _)
     {
-        IsPresetMenuOpen = !IsPresetMenuOpen;
+        IsAddDialogOpen = true;
     }
 
     private void OnOpenImportLink(global::AwAUI.UI.PointerEvent _)
     {
         ErrorBanner = "";
-        IsPresetMenuOpen = false;
+        IsAddDialogOpen = false;
         OnImportDeepLinkRequested?.Invoke();
     }
 
@@ -1968,11 +2660,7 @@
 
     private void OnTestSelectedProvider(string providerId)
     {
-        if (IsConnectionDirty)
-        {
-            CommitConnectionEdits(providerId);
-        }
-
+        if (IsConnectionDirty) CommitConnectionEdits(providerId);
         var overrideKey = string.IsNullOrWhiteSpace(EditApiKey) ? null : EditApiKey.Trim();
         _ = RunProviderTestAsync(providerId, overrideKey);
     }
@@ -1980,10 +2668,7 @@
     private async Task RunProviderTestAsync(string providerId, string? overrideKey)
     {
         var record = FindStoredRecord(providerId);
-        if (record is null || !record.Enabled)
-        {
-            return;
-        }
+        if (record is null || !record.Enabled) return;
 
         if (EffectiveProviderService is not { } svc)
         {
@@ -1995,7 +2680,6 @@
             {
                 _probes[providerId] = ProviderProbeState.Ok(0);
             }
-
             Revision++;
             return;
         }
@@ -2008,11 +2692,7 @@
             var result = await svc.TestConnectionAsync(record, overrideKey).ConfigureAwait(false);
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
+                if (!_mounted) return;
                 _probes[providerId] = result.Succeeded
                     ? ProviderProbeState.Ok(result.LatencyMs)
                     : ProviderProbeState.Failed(result.ErrorMessage);
@@ -2023,11 +2703,7 @@
         {
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
+                if (!_mounted) return;
                 _probes[providerId] = ProviderProbeState.Failed(ex.Message);
                 Revision++;
             });
@@ -2036,32 +2712,20 @@
 
     private void OnFetchModelsForSelected(string providerId)
     {
-        if (IsConnectionDirty)
-        {
-            CommitConnectionEdits(providerId);
-        }
-
+        if (IsConnectionDirty) CommitConnectionEdits(providerId);
         _ = FetchModelsForProviderAsync(providerId);
     }
 
     private async Task FetchModelsForProviderAsync(string providerId)
     {
-        if (IsFetchingModels)
-        {
-            return;
-        }
-
+        if (IsFetchingModels) return;
         if (EffectiveProviderService is not { } svc)
         {
             ErrorBanner = AwSettingsText.Bi("当前未初始化模型提供商服务。", "Model provider service is unavailable.");
             return;
         }
-
         var record = FindStoredRecord(providerId);
-        if (record is null)
-        {
-            return;
-        }
+        if (record is null) return;
 
         var overrideKey = string.IsNullOrWhiteSpace(EditApiKey) ? null : EditApiKey.Trim();
         IsFetchingModels = true;
@@ -2071,11 +2735,7 @@
             var fetched = await svc.FetchRemoteModelsAsync(record, overrideKey).ConfigureAwait(false);
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
+                if (!_mounted) return;
                 if (fetched.Count > 0)
                 {
                     var latest = FindStoredRecord(providerId) ?? record;
@@ -2095,20 +2755,14 @@
         {
             AwSettingsUiThread.Post(() =>
             {
-                if (_mounted)
-                {
-                    ErrorBanner = ex.Message;
-                }
+                if (_mounted) ErrorBanner = ex.Message;
             });
         }
         finally
         {
             AwSettingsUiThread.Post(() =>
             {
-                if (_mounted)
-                {
-                    IsFetchingModels = false;
-                }
+                if (_mounted) IsFetchingModels = false;
             });
         }
     }
@@ -2122,8 +2776,8 @@
         }
 
         StatusBanner = AwSettingsText.Bi(
-            $"已复制「{record.Name}」的 OPIP v1 分享链接（不含 API 密钥）。",
-            $"Copied OPIP v1 share link for '{record.Name}' (API key excluded).");
+            $"已复制「{record.Name}」的多协议分享链接（不含 API 密钥）。",
+            $"Copied share link for '{record.Name}' (API key excluded).");
     }
 
     private void AttachLayoutEvents()
@@ -2147,37 +2801,20 @@
 
     private void OnRootLayoutCompleted(UIRoot _)
     {
-        if (!_mounted)
-        {
-            return;
-        }
-
-        UpdateNarrowModeFromBounds();
+        if (_mounted) UpdateNarrowModeFromBounds();
     }
 
     private void UpdateNarrowModeFromBounds()
     {
-        var width = _workbenchRef.Current is { IsAttached: true } wb
-            ? wb.GetBoundingRect().Width
-            : 0.0;
-        if (width <= 0.0)
-        {
-            width = Root?.ViewportSize.Width ?? 0.0;
-        }
-
-        if (width <= 0.0)
-        {
-            return;
-        }
+        var width = _workbenchRef.Current is { IsAttached: true } wb ? wb.GetBoundingRect().Width : 0.0;
+        if (width <= 0.0) width = Root?.ViewportSize.Width ?? 0.0;
+        if (width <= 0.0) return;
 
         var narrow = width <= AwProvidersWorkbenchLogic.NarrowBreakpointWidth;
         if (narrow != IsNarrowMode)
         {
             IsNarrowMode = narrow;
-            if (!narrow)
-            {
-                IsDrilledIn = false;
-            }
+            if (!narrow) IsDrilledIn = false;
         }
     }
 
@@ -2192,10 +2829,7 @@
         }
 
         _subscribedService = EffectiveProviderService;
-        if (_subscribedService is not null)
-        {
-            _subscribedService.Changed += OnExternalStoreChanged;
-        }
+        if (_subscribedService is not null) _subscribedService.Changed += OnExternalStoreChanged;
     }
 
     private void DetachStoreEvents()
@@ -2205,7 +2839,6 @@
             _subscribedStore.Changed -= OnExternalStoreChanged;
             _subscribedStore = null;
         }
-
         if (_subscribedService is not null)
         {
             _subscribedService.Changed -= OnExternalStoreChanged;
@@ -2216,20 +2849,13 @@
     private void OnExternalStoreChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>
         {
-            if (_mounted)
-            {
-                ReloadProviders();
-            }
+            if (_mounted) ReloadProviders();
         });
 
     private void OnCoWorkChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>
         {
-            if (!_mounted)
-            {
-                return;
-            }
-
+            if (!_mounted) return;
             SelectedCoWorkTeamId = EffectiveCoWork?.Status?.SelectedTeamId ?? "";
             Revision++;
         });
@@ -2237,67 +2863,37 @@
     private void OnRefreshCoWork(global::AwAUI.UI.PointerEvent e)
     {
         ReloadProviders();
-        if (EffectiveCoWork is { } cw)
-        {
-            _ = RefreshCoWorkAsync(cw);
-        }
+        if (EffectiveCoWork is { } cw) _ = RefreshCoWorkAsync(cw);
     }
 
     private async Task RefreshCoWorkAsync(CoWorkIntegrationService cw)
     {
-        if (IsCoWorkBusy)
-        {
-            return;
-        }
-
-        AwSettingsUiThread.Post(() =>
-        {
-            if (_mounted)
-            {
-                IsCoWorkBusy = true;
-            }
-        });
+        if (IsCoWorkBusy) return;
+        AwSettingsUiThread.Post(() => { if (_mounted) IsCoWorkBusy = true; });
         try
         {
             await cw.RefreshStatusAsync().ConfigureAwait(false);
             AwSettingsUiThread.Post(() =>
             {
-                if (_mounted)
-                {
-                    SelectedCoWorkTeamId = cw.Status?.SelectedTeamId ?? "";
-                    Revision++;
-                }
+                if (!_mounted) return;
+                SelectedCoWorkTeamId = cw.Status?.SelectedTeamId ?? "";
+                Revision++;
             });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ErrorBanner = ex.Message;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ErrorBanner = ex.Message; });
         }
         finally
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    IsCoWorkBusy = false;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) IsCoWorkBusy = false; });
         }
     }
 
     private void OnCoWorkTeamChanged(string teamId)
     {
         SelectedCoWorkTeamId = teamId;
-        if (EffectiveCoWork is { } cw)
-        {
-            _ = SwitchCoWorkTeamAsync(cw, teamId);
-        }
+        if (EffectiveCoWork is { } cw) _ = SwitchCoWorkTeamAsync(cw, teamId);
     }
 
     private async Task SwitchCoWorkTeamAsync(CoWorkIntegrationService cw, string teamId)
@@ -2308,50 +2904,26 @@
             var (ok, err) = await cw.SelectTeamAsync(teamId).ConfigureAwait(false);
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
-                if (!ok && !string.IsNullOrWhiteSpace(err))
-                {
-                    ErrorBanner = err;
-                }
-                else
-                {
-                    StatusBanner = AwSettingsText.Bi("已切换 CoWork 计费团队。", "Switched CoWork billing team.");
-                }
-
+                if (!_mounted) return;
+                if (!ok && !string.IsNullOrWhiteSpace(err)) ErrorBanner = err;
+                else StatusBanner = AwSettingsText.Bi("已切换 CoWork 计费团队。", "Switched CoWork billing team.");
                 Revision++;
             });
         }
         finally
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    IsCoWorkBusy = false;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) IsCoWorkBusy = false; });
         }
     }
 
     private void OnSyncCoWorkModels(global::AwAUI.UI.PointerEvent e)
     {
-        if (EffectiveCoWork is { } cw)
-        {
-            _ = SyncCoWorkModelsAsync(cw);
-        }
+        if (EffectiveCoWork is { } cw) _ = SyncCoWorkModelsAsync(cw);
     }
 
     private async Task SyncCoWorkModelsAsync(CoWorkIntegrationService cw)
     {
-        if (IsCoWorkBusy)
-        {
-            return;
-        }
-
+        if (IsCoWorkBusy) return;
         IsCoWorkBusy = true;
         ErrorBanner = "";
         try
@@ -2359,11 +2931,7 @@
             var res = await cw.SyncProvidersAsync().ConfigureAwait(false);
             AwSettingsUiThread.Post(() =>
             {
-                if (!_mounted)
-                {
-                    return;
-                }
-
+                if (!_mounted) return;
                 switch (res)
                 {
                     case ProviderSyncOk ok:
@@ -2378,23 +2946,11 @@
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ErrorBanner = ex.Message;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ErrorBanner = ex.Message; });
         }
         finally
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    IsCoWorkBusy = false;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) IsCoWorkBusy = false; });
         }
     }
 
@@ -2416,23 +2972,11 @@
         try
         {
             await service.SaveAsync(record, apiKey).ConfigureAwait(false);
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ReloadProviders();
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ReloadProviders(); });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ErrorBanner = ex.Message;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ErrorBanner = ex.Message; });
         }
     }
 
@@ -2441,23 +2985,11 @@
         try
         {
             await service.RemoveAsync(id).ConfigureAwait(false);
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ReloadProviders();
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ReloadProviders(); });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    ErrorBanner = ex.Message;
-                }
-            });
+            AwSettingsUiThread.Post(() => { if (_mounted) ErrorBanner = ex.Message; });
         }
     }
 
@@ -2471,7 +3003,7 @@
             record.Id,
             string.IsNullOrWhiteSpace(record.Name) ? record.Id : record.Name,
             record.Protocol,
-            ProviderProtocolNames.DisplayLabel(record.Protocol),
+            EngineRules.FormatProtocolSummary(record),
             record.BaseUrl,
             string.Join(", ", modelIds),
             primary,

@@ -373,6 +373,396 @@ public sealed class ProvidersWorkbenchTests
         Assert.True(coworkRect.Y > leftRect.Y + leftRect.Height - 120.0, "CoWork strip should sit at bottom of left pane");
     }
 
+    [Fact]
+    public void Multi_protocol_tabs_hosting_catalog_local_discovery_and_test_dialog_work_end_to_end()
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+        var fakeService = new FakeProviderService(providerStore, secretStore);
+        var fakeDiagnostics = new FakeDiagnosticsService();
+        var fakeLocalScanner = new FakeLocalScanner();
+        var catalog = new AgentCatalog(session.Paths);
+
+        var page = new AwProvidersPageView
+        {
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            ModelProviderService = fakeService,
+            DiagnosticsService = fakeDiagnostics,
+            LocalInferenceScanner = fakeLocalScanner,
+            AgentCatalog = catalog,
+        };
+
+        using var handle = session.MountNode(page, new Size(1120, 760));
+
+        // 1. Add multi-protocol DeepSeek preset -> exposes both Anthropic and OpenAI Chat endpoints under ONE provider.
+        var deepseek = page.AddFromPreset(ProviderPresets.All.First(static p => p.Id == "deepseek-anthropic"));
+        session.PumpFrames(2);
+        Assert.Equal(2, deepseek.GetEnabledEndpoints().Count);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-section-protocols"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-endpoint-card"));
+
+        // 2. Switch to Hosting tab -> compatible agents render directly with inline model selection.
+        page.SelectDetailTab("hosting");
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-takeover"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-hosting-row"));
+
+        // 3. Switch to Models tab -> model rows render cleanly.
+        page.SelectDetailTab("models");
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-section-models"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-model-row"));
+
+        // 4. Open full Test Dialog -> verify 4 timing metrics & preview update after single test run.
+        page.OpenTestDialog(deepseek, ProviderProtocol.Anthropic, "deepseek-v4-pro", mode: "single");
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "providers-test-modal"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-test-dialog"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-test-metrics"));
+
+        // 5. Connect auto-detected local Ollama engine -> merges into provider list with both endpoints and models.
+        var detected = fakeLocalScanner.OllamaEngine;
+        var localRecord = page.AddFromDetectedLocalEngine(detected);
+        session.PumpFrames(2);
+        Assert.Equal("ollama-local", localRecord.Id);
+        Assert.Equal(2, localRecord.GetEnabledEndpoints().Count);
+        Assert.Single(localRecord.Models, m => m.Id == "qwen3-coder:32b");
+    }
+
+    [Fact]
+    public void Provider_test_dialog_runs_single_model_test_and_displays_metrics_and_redacted_diagnostics()
+    {
+        using var session = AwTestApp.Fresh();
+        var provider = new ModelProviderRecord
+        {
+            Id = "ds",
+            Name = "DeepSeek",
+            Endpoints =
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "https://api.deepseek.com/v1", Enabled = true },
+            ],
+            Models = [new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true }],
+        };
+        provider.SyncLegacyFieldsFromEndpoints();
+
+        ProviderDiagnosticOutcome? recorded = null;
+        var dialog = new AwProviderTestDialogView
+        {
+            Provider = provider,
+            InitialProtocol = ProviderProtocol.Anthropic,
+            InitialModelId = "deepseek-v4-pro",
+            DiagnosticsService = new FakeDiagnosticsService(),
+            OnOutcomeRecorded = o => recorded = o,
+        };
+
+        using var handle = session.MountNode(dialog, new Size(980, 680));
+        dialog.StartSingleTest();
+        Thread.Sleep(50);
+        session.PumpFrames(4);
+
+        Assert.NotNull(recorded);
+        Assert.True(recorded!.Succeeded);
+        var metrics = FindBySlot(handle.Root.RootElement, "provider-test-metrics");
+        Assert.NotNull(metrics);
+        var metricsText = CollectText(metrics!);
+        Assert.Contains("120 ms", metricsText, StringComparison.Ordinal);
+        Assert.Contains("340 ms", metricsText, StringComparison.Ordinal);
+        var preview = FindBySlot(handle.Root.RootElement, "provider-test-preview-text");
+        Assert.NotNull(preview);
+        Assert.Contains("OK", CollectText(preview!), StringComparison.Ordinal);
+        var thinking = FindBySlot(handle.Root.RootElement, "provider-test-thinking");
+        Assert.NotNull(thinking);
+        Assert.Contains("step", CollectText(thinking!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Launch_panel_exposes_unified_octopus_model_pool_across_multiple_providers()
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        providerStore.Update(doc =>
+        {
+            var cowork = new ModelProviderRecord
+            {
+                Id = CoWorkProviderIds.Unified,
+                Name = "CoWork",
+                Endpoints =
+                [
+                    new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "http://127.0.0.1:50001", Enabled = true },
+                ],
+                Models = [new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true }],
+            };
+            cowork.SyncLegacyFieldsFromEndpoints();
+
+            var ds = new ModelProviderRecord
+            {
+                Id = "deepseek",
+                Name = "DeepSeek",
+                Endpoints =
+                [
+                    new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true },
+                ],
+                Models = [new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true }],
+            };
+            ds.SyncLegacyFieldsFromEndpoints();
+
+            doc.Providers.Add(cowork);
+            doc.Providers.Add(ds);
+        });
+
+        var launcher = new Octopus.App.AgentLauncher.AwAgentLaunchPanel
+        {
+            SelectedAgentId = "claude",
+            SettingsStore = session.Settings,
+            ProviderStore = providerStore,
+            AgentCatalog = new AgentCatalog(session.Paths),
+        };
+
+        using var handle = session.MountNode(launcher, new Size(400, 640));
+        session.PumpFrames(2);
+
+        Assert.Contains(launcher.CurrentBackendOptions, o => o.Value == AgentBackendRefs.PoolBackendRef);
+        launcher.SelectBackend(AgentBackendRefs.PoolBackendRef);
+        session.PumpFrames(2);
+
+        Assert.Contains(launcher.CurrentModels, m => m.Id == "cowork/claude-opus-5-6");
+        Assert.Contains(launcher.CurrentModels, m => m.Id == "deepseek/deepseek-v4-pro");
+    }
+
+    [Fact]
+    public void Provider_test_dialog_batch_mode_tests_multiple_models_and_records_outcomes()
+    {
+        using var session = AwTestApp.Fresh();
+        var provider = new ModelProviderRecord
+        {
+            Id = "ds-batch",
+            Name = "DeepSeek",
+            Endpoints =
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true },
+            ],
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true },
+                new ManagedModelSpec { Id = "deepseek-flash", DisplayName = "DeepSeek Flash", Enabled = true },
+            ],
+        };
+        provider.SyncLegacyFieldsFromEndpoints();
+
+        var outcomes = new List<ProviderDiagnosticOutcome>();
+        var dialog = new AwProviderTestDialogView
+        {
+            Provider = provider,
+            InitialProtocol = ProviderProtocol.Anthropic,
+            InitialMode = "batch",
+            DiagnosticsService = new FakeDiagnosticsService(),
+            OnOutcomeRecorded = outcomes.Add,
+        };
+
+        using var handle = session.MountNode(dialog, new Size(980, 680));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-test-batch"));
+
+        dialog.StartBatchTest();
+        Thread.Sleep(60);
+        session.PumpFrames(4);
+
+        Assert.Equal(2, outcomes.Count);
+        Assert.All(outcomes, static o => Assert.True(o.Succeeded));
+        var batchText = CollectText(FindBySlot(handle.Root.RootElement, "provider-test-batch")!);
+        Assert.Contains("deepseek-v4-pro", batchText, StringComparison.Ordinal);
+        Assert.Contains("deepseek-flash", batchText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Provider_add_dialog_lists_categorized_presets_and_auto_detected_local_engines()
+    {
+        using var session = AwTestApp.Fresh();
+        var scanner = new FakeLocalScanner();
+        DetectedLocalEngine? pickedLocal = null;
+
+        var dialog = new AwProviderAddDialogView
+        {
+            LocalScanner = scanner,
+            OnSelectLocalEngine = e => pickedLocal = e,
+        };
+
+        using var handle = session.MountNode(dialog, new Size(880, 660));
+        Thread.Sleep(50);
+        session.PumpFrames(4);
+
+        var localSection = FindBySlot(handle.Root.RootElement, "provider-add-local-discovery");
+        var grid = FindBySlot(handle.Root.RootElement, "provider-add-grid");
+        Assert.NotNull(localSection);
+        Assert.NotNull(grid);
+        Assert.Contains("11434", CollectText(localSection!), StringComparison.Ordinal);
+        Assert.Contains("DeepSeek", CollectText(grid!), StringComparison.Ordinal);
+        Assert.Null(pickedLocal);
+    }
+
+    [Fact]
+    public async Task Agent_config_panel_exposes_hosting_control_and_unified_takeover_action()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+        await secretStore.SetAsync(ModelProviderService.SecretServiceName, "ds", "sk-ds-secret", ct);
+        await secretStore.SetAsync(ModelProviderService.SecretServiceName, "or", "sk-or-secret", ct);
+
+        using var session = AwTestApp.Fresh();
+        providerStore.Update(doc =>
+        {
+            var ds = new ModelProviderRecord
+            {
+                Id = "ds",
+                Name = "DeepSeek",
+                Endpoints = [new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true }],
+                Models = [new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true }],
+            };
+            ds.SyncLegacyFieldsFromEndpoints();
+
+            var or = new ModelProviderRecord
+            {
+                Id = "or",
+                Name = "OpenRouter",
+                Endpoints = [new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://openrouter.ai/api", Enabled = true }],
+                Models = [new ManagedModelSpec { Id = "anthropic/claude-opus-4", DisplayName = "Claude Opus 4", Enabled = true }],
+            };
+            or.SyncLegacyFieldsFromEndpoints();
+
+            doc.Providers.Add(ds);
+            doc.Providers.Add(or);
+        });
+
+        var catalog = new AgentCatalog(session.Paths);
+        var providerService = new FakeProviderService(providerStore, secretStore);
+        using var gateway = new ProviderGateway(providerService);
+        var takeoverDir = Path.Combine(session.Paths.DataDirectory, "takeover-test-home");
+        Directory.CreateDirectory(takeoverDir);
+        using var takeover = new AgentTakeoverService(
+            providerService,
+            gateway,
+            session.Paths,
+            secretStore,
+            new StubLoginEnvironment(),
+            homeOverride: takeoverDir);
+
+        var panel = new Octopus.App.Settings.Agents.AwAgentConfigPanel
+        {
+            AgentId = "claude",
+            DefaultCommand = "claude",
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            Catalog = catalog,
+            TakeoverService = takeover,
+        };
+
+        using var handle = session.MountNode(panel, new Size(760, 640));
+        session.PumpFrames(3);
+
+        var hostingControl = FindBySlot(handle.Root.RootElement, "agent-hosting-control");
+        Assert.NotNull(hostingControl);
+        var enableBtn = FindByAttr(hostingControl!, "data-action", "agent-takeover-enable");
+        Assert.NotNull(enableBtn);
+    }
+
+    private sealed class StubLoginEnvironment : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(StringComparer.Ordinal));
+    }
+
+    private static Element? FindByAttr(Element? root, string attr, string value)
+    {
+        if (root is null) return null;
+        if (string.Equals(root.GetAttribute(attr), value, StringComparison.Ordinal)) return root;
+        foreach (var child in root.Children)
+        {
+            var found = FindByAttr(child, attr, value);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private sealed class FakeDiagnosticsService : IProviderDiagnosticsService
+    {
+        public Task<ProviderDiagnosticOutcome> TestModelAsync(
+            ProviderDiagnosticRequest request,
+            Action<ProviderDiagnosticProgress>? onProgress = null,
+            CancellationToken cancellationToken = default)
+        {
+            var outcome = new ProviderDiagnosticOutcome(
+                Succeeded: true,
+                ModelId: request.ModelId,
+                Protocol: request.Protocol,
+                StatusCode: 200,
+                ReasonPhrase: "OK",
+                HttpResponseMs: 120,
+                FirstTokenWaitMs: 30,
+                TtftMs: 150,
+                TotalMs: 340,
+                PreviewText: "OK",
+                ThinkingText: "step 1",
+                RawBody: "event: message_start\ndata: {}\n",
+                RawBodyTruncated: false,
+                ResponseContentType: "text/event-stream",
+                RequestMethod: "POST",
+                SanitizedRequestUrl: "https://api.deepseek.com/anthropic/v1/messages",
+                RequestBodyJson: """{"model":"deepseek-v4-pro"}""",
+                RequestHeaders: [new ProviderDiagnosticHeader("Authorization", "Bearer sk-t***1234")],
+                ResponseHeaders: [new ProviderDiagnosticHeader("content-type", "text/event-stream")],
+                Usage: new ProviderDiagnosticUsage(10, 4),
+                TokensPerSecond: 21.0);
+            return Task.FromResult(outcome);
+        }
+
+        public async Task<IReadOnlyList<ProviderDiagnosticOutcome>> TestBatchAsync(
+            ProviderBatchTestRequest request,
+            Action<ProviderBatchModelEvent>? onModelEvent = null,
+            CancellationToken cancellationToken = default)
+        {
+            var list = new List<ProviderDiagnosticOutcome>(request.ModelIds.Count);
+            foreach (var id in request.ModelIds)
+            {
+                onModelEvent?.Invoke(new ProviderBatchModelEvent(id, true, null));
+                var o = await TestModelAsync(new ProviderDiagnosticRequest(request.Provider, request.Protocol, id), null, cancellationToken).ConfigureAwait(false);
+                onModelEvent?.Invoke(new ProviderBatchModelEvent(id, false, o));
+                list.Add(o);
+            }
+            return list;
+        }
+    }
+
+    private sealed class FakeLocalScanner : ILocalInferenceScanner
+    {
+        public DetectedLocalEngine OllamaEngine { get; } = new(
+            EngineId: "ollama-local",
+            DisplayName: "Local Ollama",
+            DisplayNameZh: "本地 Ollama",
+            PresetId: "ollama-local",
+            RootUrl: "http://127.0.0.1:11434",
+            IsRunning: true,
+            LatencyMs: 6,
+            Endpoints:
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "http://127.0.0.1:11434/v1", Enabled = true },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "http://127.0.0.1:11434", Enabled = true },
+            ],
+            Models:
+            [
+                new ManagedModelSpec { Id = "qwen3-coder:32b", DisplayName = "Qwen3 Coder 32B", Enabled = true },
+            ]);
+
+        public Task<IReadOnlyList<DetectedLocalEngine>> ScanAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DetectedLocalEngine>>([OllamaEngine]);
+
+        public Task<DetectedLocalEngine?> ProbeCustomLoopbackAsync(string baseUrl, string? displayName = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult<DetectedLocalEngine?>(OllamaEngine);
+    }
+
     private static Element? FindBySlot(Element? root, string slot)
     {
         if (root is null)

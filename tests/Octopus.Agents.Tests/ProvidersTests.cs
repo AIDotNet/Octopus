@@ -1386,7 +1386,7 @@ public sealed class ProvidersTests : IDisposable
     [Fact]
     public void Claude_5_6_presets_and_inference_use_1m_context_and_adaptive_thinking()
     {
-        foreach (var presetId in new[] { "anthropic-official", "custom-anthropic" })
+        foreach (var presetId in new[] { "anthropic-official" })
         {
             var preset = Assert.Single(ProviderPresets.All, p => p.Id == presetId);
             var opus = Assert.Single(preset.DefaultModels, m => m.Id == "claude-opus-5-6");
@@ -1687,6 +1687,106 @@ public sealed class ProvidersTests : IDisposable
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+    }
+
+    [Fact]
+    public async Task MultiProtocol_provider_matches_multiple_agents_with_one_key_and_migrates_legacy_cowork()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var multi = await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = "ds-multi",
+            Name = "DeepSeek",
+            Endpoints =
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true, AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN" },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "https://api.deepseek.com/v1", Enabled = true },
+            ],
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4-pro", Enabled = true, Tier = ModelSlotTier.Flagship },
+            ],
+        }, "sk-shared-key", ct);
+
+        var claude = _catalog.Find("claude")!;
+        var opencode = _catalog.Find("opencode")!;
+        var codex = _catalog.Find("codex")!;
+
+        Assert.Contains(_service.ListCompatibleProviders(claude), p => p.Id == multi.Id);
+        Assert.Contains(_service.ListCompatibleProviders(opencode), p => p.Id == multi.Id);
+        Assert.DoesNotContain(_service.ListCompatibleProviders(codex), p => p.Id == multi.Id);
+
+        Assert.True(ManagedClientConfiguration.TryResolveProtocol(claude, multi, out var claudeProto));
+        Assert.Equal(ProviderProtocol.Anthropic, claudeProto);
+        var claudeView = multi.WithProtocolView(claudeProto);
+        Assert.Equal("https://api.deepseek.com/anthropic", claudeView.BaseUrl);
+
+        // Migrate legacy v2 split CoWork records into one unified CoWork record.
+        var doc = new ProvidersDocument
+        {
+            Version = 2,
+            Providers =
+            [
+                new ModelProviderRecord
+                {
+                    Id = CoWorkProviderIds.Anthropic,
+                    Name = "CoWork (Anthropic)",
+                    Protocol = ProviderProtocol.Anthropic,
+                    BaseUrl = "http://127.0.0.1:50001",
+                    Models = [new ManagedModelSpec { Id = "claude-opus-5-6", Enabled = true, Tier = ModelSlotTier.Flagship }],
+                },
+                new ModelProviderRecord
+                {
+                    Id = CoWorkProviderIds.OpenAIResponses,
+                    Name = "CoWork (OpenAI Responses)",
+                    Protocol = ProviderProtocol.OpenAIResponses,
+                    BaseUrl = "http://127.0.0.1:50001/v1",
+                    Models = [new ManagedModelSpec { Id = "gpt-6.3-astra", Enabled = true }],
+                },
+            ],
+            PinnedPresets =
+            [
+                new PinnedLaunchPreset { Id = "p1", AgentId = "claude", BackendRef = AgentBackendRefs.Provider(CoWorkProviderIds.Anthropic) },
+            ],
+        };
+
+        ModelProviderService.MigrateToMultiProtocolV3(doc);
+        var unified = Assert.Single(doc.Providers);
+        Assert.Equal(CoWorkProviderIds.Unified, unified.Id);
+        Assert.Equal("CoWork", unified.Name);
+        Assert.True(unified.SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.True(unified.SupportsProtocol(ProviderProtocol.OpenAIResponses));
+        Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.Unified), doc.PinnedPresets[0].BackendRef);
+        Assert.True(unified.Models.Single(m => m.Id == "claude-opus-5-6").SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.False(unified.Models.Single(m => m.Id == "claude-opus-5-6").SupportsProtocol(ProviderProtocol.OpenAIResponses));
+        Assert.True(unified.Models.Single(m => m.Id == "gpt-6.3-astra").SupportsProtocol(ProviderProtocol.OpenAIResponses));
+    }
+
+    [Fact]
+    public void ShareUri_preserves_multi_protocol_endpoints_on_roundtrip()
+    {
+        var original = new ModelProviderRecord
+        {
+            Id = "corp-multi",
+            Name = "Corp Multi",
+            Endpoints =
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://gw.corp.example", Enabled = true, AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN" },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIResponses, BaseUrl = "https://gw.corp.example/v1", Enabled = true },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "https://gw.corp.example/v1", Enabled = false },
+            ],
+            Models = [new ManagedModelSpec { Id = "claude-opus-5-6", Enabled = true }],
+        };
+        original.SyncLegacyFieldsFromEndpoints();
+
+        var uri = ProviderImportLink.BuildShareUri(original, compress: true);
+        Assert.True(ProviderImportLink.TryParseString(uri, out var payload, out var error), error);
+        var item = Assert.Single(payload!.Items);
+        Assert.Equal("Corp Multi", item.Name);
+        Assert.Equal(3, item.Endpoints.Count);
+        Assert.Equal("https://gw.corp.example", item.Endpoints.Single(e => e.Protocol == ProviderProtocol.Anthropic).BaseUrl);
+        Assert.True(item.Endpoints.Single(e => e.Protocol == ProviderProtocol.OpenAIResponses).Enabled);
+        Assert.False(item.Endpoints.Single(e => e.Protocol == ProviderProtocol.OpenAIChat).Enabled);
     }
 
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge

@@ -7,7 +7,20 @@ using Octopus.Storage;
 
 namespace Octopus.Agents.Providers;
 
-public sealed record AgentTakeover(string AgentId, string ProviderId, ProviderProtocol Protocol, string ModelId);
+public enum TakeoverMode
+{
+    SingleProvider = 0,
+    UnifiedGateway = 1,
+}
+
+public sealed record AgentTakeover(
+    string AgentId,
+    string ProviderId,
+    ProviderProtocol Protocol,
+    string ModelId,
+    TakeoverMode Mode = TakeoverMode.SingleProvider,
+    Dictionary<string, string>? SlotModels = null,
+    List<string>? ExposedProviderIds = null);
 internal sealed record TakeoverEntry(AgentTakeover Binding, string Token, List<ManagedConfig> Configs);
 internal sealed record TakeoverDocument(int Port, List<TakeoverEntry> Entries, List<PendingFile>? Pending = null);
 

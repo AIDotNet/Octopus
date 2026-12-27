@@ -13,6 +13,7 @@
     </ItemGroup>
     <ItemGroup>
         <EmbeddedResource Include="Catalog/*.json" />
+        <EmbeddedResource Include="Providers/Data/model-catalog.json" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Agents.Tests" />

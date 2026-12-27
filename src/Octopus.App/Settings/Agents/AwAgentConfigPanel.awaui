@@ -48,17 +48,34 @@
         </div>
     }
 
-    <div class="octo-agents-list-entry">
-        <div class="octo-agent-field-label">
-            <text>@AwSettingsText.Bi("来源 (订阅账户 / 托管提供商)", "Source (Account / Provider)")</text>
+    <div class="octo-agents-list-entry" style="align-items: flex-start;">
+        <div class="octo-agent-field-label" style="padding-top: 4px;">
+            <text>@AwSettingsText.Bi("来源与托管", "Source & Hosting")</text>
         </div>
-        <div class="octo-agent-field-control">
-            <div class="octo-row-inline">
-                <div style="flex: 1; min-width: 0;">
-                    @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(AgentId) is { } takeover)
+        <div class="octo-agent-field-control" style="flex-direction: column; align-items: stretch; gap: 8px;" data-slot="agent-hosting-control">
+            @{
+                var takeoverSvc = EffectiveTakeoverService;
+                var activeTakeover = takeoverSvc?.Find(AgentId);
+                var def = EffectiveCatalog?.Find(AgentId) ?? AgentCatalog.FindBuiltInDefinition(AgentId);
+                var allProviders = ProviderStore?.Current.Providers ?? [];
+                var canTakeOverUnified = def is not null && takeoverSvc is not null
+                    && AgentTakeoverService.TryResolveUnifiedProtocol(def, allProviders, out var unifiedTakeoverProto);
+                var hostingModelOptions = BuildAgentHostingModelOptions(def, activeTakeover);
+            }
+
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 180px;">
+                    @if (activeTakeover is not null)
                     {
-                        var name = ProviderStore?.Current.Providers.FirstOrDefault(x => x.Id == takeover.ProviderId)?.Name ?? takeover.ProviderId;
-                        <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, name, takeover.ModelId)</text>
+                        var ownerName = ProviderStore?.Current.Providers.FirstOrDefault(x => string.Equals(x.Id, activeTakeover.ProviderId, StringComparison.OrdinalIgnoreCase))?.Name ?? activeTakeover.ProviderId;
+                        <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">
+                                @(activeTakeover.Mode == TakeoverMode.UnifiedGateway
+                                    ? AwSettingsText.Bi("全局接管 · Octopus 统一模型池", "Managed · Octopus Unified Pool")
+                                    : AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, ownerName, activeTakeover.ModelId))
+                            </AwA.Arc.Badge>
+                            <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted);">@activeTakeover.ModelId</text>
+                        </div>
                     }
                     else
                     {
@@ -72,6 +89,55 @@
                     @AwSettingsText.Bi("管理模型提供商…", "Manage Providers…")
                 </AwA.Arc.Button>
             </div>
+
+            @if (hostingModelOptions.Count > 0)
+            {
+                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 180px;">
+                        <AwA.Arc.Select Value="@SelectedHostingModel"
+                                        ValueChanged="OnHostingModelChanged"
+                                        Options="@hostingModelOptions"
+                                        Placeholder="@AwSettingsText.Bi("从提供商模型列表选择…", "Pick from provider models…")"
+                                        Size="ControlSize.Small" />
+                    </div>
+                    @if (takeoverSvc is not null && (activeTakeover is not null || canTakeOverUnified))
+                    {
+                        @if (activeTakeover is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            Disabled="@(TakeoverBusy || takeoverSvc.Unavailable)"
+                                            OnClick="@(_ => ApplyAgentTakeoverFromPanel(takeoverSvc, def, activeTakeover))">
+                                <span>@AwSettingsText.Bi("应用接管模型", "Update Takeover")</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            Disabled="@TakeoverBusy"
+                                            data-action="agent-takeover-restore"
+                                            OnClick="@(_ => RestoreAgentTakeoverFromPanel(takeoverSvc))">
+                                <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestore)</span>
+                            </AwA.Arc.Button>
+                        }
+                        else if (canTakeOverUnified)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            Disabled="@(TakeoverBusy || takeoverSvc.Unavailable)"
+                                            data-action="agent-takeover-enable"
+                                            OnClick="@(_ => ApplyAgentTakeoverFromPanel(takeoverSvc, def, existing: null))">
+                                <span>@AwSettingsText.Bi("一键全局接管（统一模型池）", "Take Over (Unified Pool)")</span>
+                            </AwA.Arc.Button>
+                        }
+                    }
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(TakeoverNotice))
+            {
+                <text class="octo-settings-row-desc" style="@(TakeoverNoticeIsError ? "color: var(--arc-danger);" : "color: var(--arc-success);")">
+                    @TakeoverNotice
+                </text>
+            }
         </div>
     </div>
 
@@ -208,6 +274,7 @@
     public IProviderStore? ProviderStore { get; set; }
     public IAgentCatalog? Catalog { get; set; }
     public IAgentAccountService? AccountService { get; set; }
+    public AgentTakeoverService? TakeoverService { get; set; }
     public Action? OnEditDefinition { get; set; }
     public Action? OnOpenProviders { get; set; }
     public Action? OnProfileChanged { get; set; }
@@ -245,11 +312,25 @@
     [State]
     private string _activeRowAccountId = AgentAccountRecord.DefaultId;
 
+    [State]
+    private string _selectedHostingModel = "";
+
+    [State]
+    private bool _takeoverBusy;
+
+    [State]
+    private string _takeoverNotice = "";
+
+    [State]
+    private bool _takeoverNoticeIsError;
+
     private readonly List<KeyValuePair<string, string>> _envEntries = [];
     private readonly List<AgentAccountRecord> _rowAccounts = [];
+    private bool _mounted;
 
     private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
     private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
+    private AgentTakeoverService? EffectiveTakeoverService => AwSettingsServices.Resolve(TakeoverService);
 
     private IReadOnlyList<SegmentedOption> SurfaceOptions =>
     [
@@ -288,17 +369,182 @@
             if (ProviderStore is { Current.Providers: { } providers })
             {
                 var definition = EffectiveCatalog?.Find(AgentId) ?? AgentCatalog.FindBuiltInDefinition(AgentId);
-                foreach (var p in providers.Where(static x => x.Enabled))
+                var compatible = providers
+                    .Where(p => p.Enabled && definition is not null && ManagedClientConfiguration.Supports(definition, p))
+                    .ToList();
+                if (compatible.Count >= 2)
                 {
-                    if (definition is null || !ManagedClientConfiguration.Supports(definition, p.Protocol)) continue;
-                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({ProviderProtocolNames.DisplayLabel(p.Protocol)})"));
+                    opts.Add(new SelectOption(
+                        AgentBackendRefs.PoolBackendRef,
+                        AwSettingsText.Bi("Octopus 本地统一模型池（全部提供商）", "Octopus Unified Model Pool (All Providers)")));
+                }
+                foreach (var p in compatible)
+                {
+                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({Octopus.Agents.Engine.EngineRules.FormatProtocolSummary(p)})"));
                 }
             }
             return opts;
         }
     }
 
-    protected override void OnMount() => SyncProfileFromStore();
+    protected override void OnMount()
+    {
+        _mounted = true;
+        SyncProfileFromStore();
+    }
+
+    protected override void OnUnmount() => _mounted = false;
+
+    private IReadOnlyList<SelectOption> BuildAgentHostingModelOptions(AgentDefinition? def, AgentTakeover? takeover)
+    {
+        if (def is null || ProviderStore is not { Current.Providers: { } providers }) return [];
+        var list = new List<SelectOption>();
+
+        var isPool = takeover?.Mode == TakeoverMode.UnifiedGateway
+            || (takeover is null && AgentBackendRefs.IsPool(SelectedBackendRef));
+
+        if (isPool || (takeover is null && string.IsNullOrWhiteSpace(SelectedBackendRef)))
+        {
+            if (AgentTakeoverService.TryResolveUnifiedProtocol(def, providers, out var poolProto))
+            {
+                foreach (var p in providers.Where(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(poolProto)))
+                {
+                    foreach (var m in p.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(poolProto)))
+                    {
+                        var routed = AgentBackendRefs.FormatRoutedModel(p.Id, m.Id);
+                        list.Add(new SelectOption(routed, $"{m.EffectiveLabel} · {p.Name}"));
+                    }
+                }
+            }
+            return list;
+        }
+
+        var targetProviderId = takeover?.ProviderId;
+        if (string.IsNullOrWhiteSpace(targetProviderId) && AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var parsedId))
+        {
+            targetProviderId = parsedId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(targetProviderId))
+        {
+            var provider = providers.FirstOrDefault(p => string.Equals(p.Id, targetProviderId, StringComparison.OrdinalIgnoreCase));
+            if (provider is not null && ManagedClientConfiguration.TryResolveProtocol(def, provider, out var proto))
+            {
+                foreach (var m in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(proto)))
+                {
+                    list.Add(new SelectOption(m.Id, m.EffectiveLabel));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private void OnHostingModelChanged(string value)
+    {
+        SelectedHostingModel = value;
+        if (EffectiveTakeoverService?.Find(AgentId) is null && !string.IsNullOrWhiteSpace(value))
+        {
+            if (AgentBackendRefs.TrySplitRoutedModel(value, out var pid, out var mid)
+                && ProviderStore?.Current.Providers.Any(p => string.Equals(p.Id, pid, StringComparison.OrdinalIgnoreCase)) == true
+                && !AgentBackendRefs.IsPool(SelectedBackendRef))
+            {
+                ModelOverride = mid;
+                MutateProfile(p => p.Model = mid);
+            }
+            else
+            {
+                ModelOverride = value;
+                MutateProfile(p => p.Model = value);
+            }
+        }
+    }
+
+    private void ApplyAgentTakeoverFromPanel(AgentTakeoverService svc, AgentDefinition? def, AgentTakeover? existing)
+    {
+        if (def is null || TakeoverBusy) return;
+        TakeoverBusy = true;
+        TakeoverNotice = "";
+        var allProviders = ProviderStore?.Current.Providers ?? [];
+        var chosenModel = !string.IsNullOrWhiteSpace(SelectedHostingModel)
+            ? SelectedHostingModel
+            : (!string.IsNullOrWhiteSpace(ModelOverride) ? ModelOverride : existing?.ModelId);
+
+        _ = ApplyAgentTakeoverAsync(svc, def, allProviders, existing, chosenModel);
+    }
+
+    private async Task ApplyAgentTakeoverAsync(
+        AgentTakeoverService svc,
+        AgentDefinition def,
+        IReadOnlyList<ModelProviderRecord> allProviders,
+        AgentTakeover? existing,
+        string? chosenModel)
+    {
+        TakeoverResult result;
+        if (existing is { Mode: TakeoverMode.SingleProvider } single)
+        {
+            result = await svc.ApplyAsync(AgentId, single.ProviderId, chosenModel, single.Protocol).ConfigureAwait(false);
+        }
+        else if (AgentTakeoverService.TryResolveUnifiedProtocol(def, allProviders, out var proto))
+        {
+            string? defaultPid = null;
+            if (AgentBackendRefs.TrySplitRoutedModel(chosenModel, out var ownerId, out _))
+            {
+                defaultPid = ownerId;
+            }
+            result = await svc.ApplyUnifiedAsync(AgentId, proto, chosenModel, defaultPid).ConfigureAwait(false);
+        }
+        else
+        {
+            result = TakeoverResult.Unsupported;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            TakeoverBusy = false;
+            TakeoverNoticeIsError = result is not (TakeoverResult.Applied or TakeoverResult.Restored);
+            TakeoverNotice = AppLangResources.Get(result switch
+            {
+                TakeoverResult.Applied => AppLangResourceKind.TakeoverApplied,
+                TakeoverResult.NoModel => AppLangResourceKind.TakeoverNoModel,
+                TakeoverResult.MissingKey => AppLangResourceKind.TakeoverMissingKey,
+                TakeoverResult.Conflict => AppLangResourceKind.TakeoverConflict,
+                TakeoverResult.Unsupported => AppLangResourceKind.TakeoverUnsupported,
+                _ => AppLangResourceKind.TakeoverUnavailable,
+            });
+            EnvRevision++;
+            OnProfileChanged?.Invoke();
+        });
+    }
+
+    private void RestoreAgentTakeoverFromPanel(AgentTakeoverService svc)
+    {
+        if (TakeoverBusy) return;
+        TakeoverBusy = true;
+        TakeoverNotice = "";
+        _ = RestoreAgentTakeoverAsync(svc);
+    }
+
+    private async Task RestoreAgentTakeoverAsync(AgentTakeoverService svc)
+    {
+        var result = await svc.RestoreAsync(AgentId).ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            TakeoverBusy = false;
+            TakeoverNoticeIsError = result is not TakeoverResult.Restored;
+            TakeoverNotice = AppLangResources.Get(result switch
+            {
+                TakeoverResult.Restored => AppLangResourceKind.TakeoverRestored,
+                TakeoverResult.RestoredWithConflicts => AppLangResourceKind.TakeoverDrift,
+                TakeoverResult.EndpointConflict => AppLangResourceKind.TakeoverEndpointConflict,
+                _ => AppLangResourceKind.TakeoverUnavailable,
+            });
+            EnvRevision++;
+            OnProfileChanged?.Invoke();
+        });
+    }
 
     private void SyncProfileFromStore()
     {
@@ -318,6 +564,7 @@
             _ => "follow",
         };
         SelectedBackendRef = profile.DefaultBackend ?? "";
+        SelectedHostingModel = EffectiveTakeoverService?.Find(AgentId)?.ModelId ?? profile.Model ?? "";
         CommandOverride = profile.Command ?? "";
         ModelOverride = profile.Model ?? "";
         PermissionOverride = profile.Permission ?? "";
@@ -412,7 +659,13 @@
     private void OnBackendRefChanged(string value)
     {
         SelectedBackendRef = value;
+        if (!AgentBackendRefs.IsPool(value)
+            && AgentBackendRefs.TrySplitRoutedModel(SelectedHostingModel, out _, out var bareModel))
+        {
+            SelectedHostingModel = bareModel;
+        }
         MutateProfile(p => p.DefaultBackend = string.IsNullOrWhiteSpace(value) ? null : value);
+        EnvRevision++;
     }
 
     private void OnCommandChanged(string value)

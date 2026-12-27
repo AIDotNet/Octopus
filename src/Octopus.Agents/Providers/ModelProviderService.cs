@@ -56,7 +56,7 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         _coworkAccessor = coworkFactory ?? (cowork is null ? null : () => cowork);
         _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
         _store.Changed += OnStoreChanged;
-        EnsureLegacyModelEffortsMigrated();
+        EnsureMigrationsApplied();
     }
 
     public void Dispose()
@@ -69,12 +69,12 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
     {
         if (Volatile.Read(ref _migrating) == 0)
         {
-            EnsureLegacyModelEffortsMigrated();
+            EnsureMigrationsApplied();
         }
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private void EnsureLegacyModelEffortsMigrated()
+    private void EnsureMigrationsApplied()
     {
         var current = _store.Current;
         if (current.Version >= ProvidersDocument.CurrentVersion || current.Providers.Count == 0)
@@ -93,7 +93,14 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
                 {
                     return;
                 }
-                ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                if (doc.Version < 2)
+                {
+                    ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                }
+                if (doc.Version < 3)
+                {
+                    MigrateToMultiProtocolV3(doc);
+                }
                 doc.Version = ProvidersDocument.CurrentVersion;
             });
         }
@@ -101,6 +108,185 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         {
             Volatile.Write(ref _migrating, 0);
         }
+    }
+
+    /// <summary>
+    /// Upgrades v1/v2 single-protocol records to multi-protocol <see cref="ModelProviderRecord.Endpoints"/>
+    /// and merges legacy split CoWork records into a single unified <c>cowork</c> provider without losing user edits.
+    /// </summary>
+    internal static void MigrateToMultiProtocolV3(ProvidersDocument doc)
+    {
+        foreach (var provider in doc.Providers)
+        {
+            if (provider.Endpoints.Count == 0)
+            {
+                provider.Endpoints.Add(new ProviderProtocolEndpoint
+                {
+                    Protocol = provider.Protocol,
+                    BaseUrl = provider.BaseUrl,
+                    Enabled = true,
+                    AuthEnvPreference = provider.AuthEnvPreference,
+                });
+            }
+            provider.SyncLegacyFieldsFromEndpoints();
+        }
+
+        var splitCoWork = doc.Providers.Where(static p => CoWorkProviderIds.IsLegacySplitId(p.Id)).ToList();
+        if (splitCoWork.Count > 0)
+        {
+            var existingUnified = doc.Providers.FirstOrDefault(static p =>
+                string.Equals(p.Id, CoWorkProviderIds.Unified, StringComparison.OrdinalIgnoreCase));
+            var merged = MergeCoWorkGroup(existingUnified, splitCoWork);
+            var insertAt = doc.Providers.FindIndex(static p => CoWorkProviderIds.IsCoWorkProvider(p.Id));
+            doc.Providers.RemoveAll(static p => CoWorkProviderIds.IsCoWorkProvider(p.Id));
+            if (insertAt >= 0 && insertAt <= doc.Providers.Count)
+            {
+                doc.Providers.Insert(insertAt, merged);
+            }
+            else
+            {
+                doc.Providers.Add(merged);
+            }
+
+            foreach (var preset in doc.PinnedPresets)
+            {
+                if (AgentBackendRefs.TryParseProvider(preset.BackendRef, out var pid) && CoWorkProviderIds.IsLegacySplitId(pid))
+                {
+                    preset.BackendRef = AgentBackendRefs.Provider(CoWorkProviderIds.Unified);
+                }
+                else if (AgentBackendRefs.TryParseTunnel(preset.BackendRef, out var tid) && CoWorkProviderIds.IsLegacySplitId(tid))
+                {
+                    preset.BackendRef = AgentBackendRefs.Tunnel(CoWorkProviderIds.Unified);
+                }
+            }
+        }
+    }
+
+    private static ModelProviderRecord MergeCoWorkGroup(
+        ModelProviderRecord? existingUnified,
+        IReadOnlyList<ModelProviderRecord> splitRecords)
+    {
+        var all = new List<ModelProviderRecord>();
+        if (existingUnified is not null) all.Add(existingUnified);
+        all.AddRange(splitRecords);
+
+        var endpoints = new List<ProviderProtocolEndpoint>();
+        var seenProtocols = new HashSet<ProviderProtocol>();
+        foreach (var src in all)
+        {
+            foreach (var ep in src.GetEffectiveEndpoints())
+            {
+                if (seenProtocols.Add(ep.Protocol))
+                {
+                    endpoints.Add(new ProviderProtocolEndpoint
+                    {
+                        Protocol = ep.Protocol,
+                        BaseUrl = ep.BaseUrl,
+                        Enabled = src.Enabled && ep.Enabled,
+                        AuthEnvPreference = ep.AuthEnvPreference,
+                        Headers = new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal),
+                    });
+                }
+            }
+        }
+
+        if (endpoints.Count > 0 && endpoints.All(static e => !e.Enabled))
+        {
+            endpoints[0].Enabled = true;
+        }
+
+        var mergedModels = new List<ManagedModelSpec>();
+        var modelIndex = new Dictionary<string, ManagedModelSpec>(StringComparer.OrdinalIgnoreCase);
+        var modelProtocols = new Dictionary<string, HashSet<ProviderProtocol>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var src in all)
+        {
+            var srcProtocols = src.GetEffectiveEndpoints().Select(static e => e.Protocol).ToList();
+            foreach (var m in src.Models)
+            {
+                var id = m.Id?.Trim();
+                if (string.IsNullOrEmpty(id)) continue;
+
+                if (!modelProtocols.TryGetValue(id, out var protoSet))
+                {
+                    protoSet = [];
+                    modelProtocols[id] = protoSet;
+                }
+
+                if (m.Protocols is { Count: > 0 })
+                {
+                    foreach (var p in m.Protocols) protoSet.Add(p);
+                }
+                else
+                {
+                    foreach (var p in srcProtocols) protoSet.Add(p);
+                }
+
+                if (modelIndex.TryGetValue(id, out var prev))
+                {
+                    if (string.IsNullOrWhiteSpace(prev.DisplayName) && !string.IsNullOrWhiteSpace(m.DisplayName))
+                    {
+                        prev.DisplayName = m.DisplayName;
+                    }
+                    prev.Enabled = prev.Enabled || m.Enabled;
+                    if (prev.Tier == ModelSlotTier.None && m.Tier != ModelSlotTier.None)
+                    {
+                        prev.Tier = m.Tier;
+                    }
+                    if (prev.SupportedEfforts is not { Count: > 0 } && m.SupportedEfforts is { Count: > 0 })
+                    {
+                        prev.SupportedEfforts = [.. m.SupportedEfforts];
+                    }
+                    if (prev.ContextWindow is null && m.ContextWindow is > 0)
+                    {
+                        prev.ContextWindow = m.ContextWindow;
+                    }
+                }
+                else
+                {
+                    var clone = CloneModel(m);
+                    mergedModels.Add(clone);
+                    modelIndex[id] = clone;
+                }
+            }
+        }
+
+        var allEndpointProtocols = endpoints.Select(static e => e.Protocol).ToHashSet();
+        foreach (var model in mergedModels)
+        {
+            if (modelProtocols.TryGetValue(model.Id, out var set)
+                && set.Count > 0
+                && set.Count < allEndpointProtocols.Count)
+            {
+                model.Protocols = [.. set];
+            }
+            else
+            {
+                model.Protocols = null;
+            }
+        }
+
+        var first = existingUnified ?? splitRecords[0];
+        var unified = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Unified,
+            Name = "CoWork",
+            ModelVendor = first.ModelVendor,
+            Endpoints = endpoints,
+            AuthEnvPreference = all.Select(static r => r.AuthEnvPreference).FirstOrDefault(static v => !string.IsNullOrWhiteSpace(v)) ?? "ANTHROPIC_AUTH_TOKEN",
+            Headers = new Dictionary<string, string>(first.Headers, StringComparer.Ordinal),
+            Enabled = all.Any(static r => r.Enabled),
+            IsolateConfigDir = first.IsolateConfigDir,
+            AllowRemoteTunnel = all.Any(static r => r.AllowRemoteTunnel),
+            EnableAutoModeServer = all.Any(static r => r.EnableAutoModeServer),
+            ExternalId = first.ExternalId,
+            Source = first.Source,
+            Models = mergedModels,
+            CreatedAt = all.Min(static r => r.CreatedAt),
+            ModelsSyncedAt = all.Max(static r => r.ModelsSyncedAt),
+        };
+        unified.SyncLegacyFieldsFromEndpoints();
+        return unified;
     }
 
     private ICoWorkProviderBridge? Cowork => _coworkAccessor?.Invoke();
@@ -121,7 +307,7 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         return _store.Current.Providers
             .Where(p => p.Enabled
                 && (!requireRemoteTunnel || p.AllowRemoteTunnel)
-                && ManagedClientConfiguration.Supports(definition, p.Protocol))
+                && ManagedClientConfiguration.Supports(definition, p))
             .Select(CloneProvider)
             .ToList();
     }
@@ -132,6 +318,20 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         var trimmed = providerId.Trim();
         var match = _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, trimmed, StringComparison.Ordinal))
             ?? _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, trimmed, StringComparison.OrdinalIgnoreCase));
+
+        // Legacy alias fallback: split CoWork / Team IDs resolve to their unified multi-protocol record.
+        if (match is null && CoWorkProviderIds.IsLegacySplitId(trimmed))
+        {
+            match = _store.Current.Providers.FirstOrDefault(static p =>
+                string.Equals(p.Id, CoWorkProviderIds.Unified, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (match is null && TeamProviderIds.TryParseTeamId(trimmed, out var teamId))
+        {
+            var unifiedTeamId = TeamProviderIds.Unified(teamId);
+            match = _store.Current.Providers.FirstOrDefault(p =>
+                string.Equals(p.Id, unifiedTeamId, StringComparison.OrdinalIgnoreCase));
+        }
+
         return match is null ? null : CloneProvider(match);
     }
 
@@ -160,6 +360,33 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         {
             copy.Name = copy.Id;
         }
+        if (copy.Endpoints.Count == 0)
+        {
+            copy.Endpoints.Add(new ProviderProtocolEndpoint
+            {
+                Protocol = copy.Protocol,
+                BaseUrl = copy.BaseUrl,
+                Enabled = true,
+                AuthEnvPreference = copy.AuthEnvPreference,
+            });
+        }
+        else if (copy.Endpoints.Count == 1)
+        {
+            // Respect legacy callers that mutate Protocol/BaseUrl directly on single-endpoint records.
+            var stored = _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, copy.Id, StringComparison.Ordinal));
+            var legacyChanged = stored is not null
+                && (stored.Protocol != copy.Protocol || !string.Equals(stored.BaseUrl, copy.BaseUrl, StringComparison.Ordinal))
+                && stored.Endpoints.Count == 1
+                && stored.Endpoints[0].Protocol == copy.Endpoints[0].Protocol
+                && string.Equals(stored.Endpoints[0].BaseUrl, copy.Endpoints[0].BaseUrl, StringComparison.Ordinal);
+            if (legacyChanged)
+            {
+                copy.Endpoints[0].Protocol = copy.Protocol;
+                copy.Endpoints[0].BaseUrl = copy.BaseUrl;
+                copy.Endpoints[0].AuthEnvPreference = copy.AuthEnvPreference;
+            }
+        }
+        copy.SyncLegacyFieldsFromEndpoints();
 
         await _credentialGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -181,7 +408,8 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
             {
                 if (doc.Version < ProvidersDocument.CurrentVersion)
                 {
-                    ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                    if (doc.Version < 2) ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                    if (doc.Version < 3) MigrateToMultiProtocolV3(doc);
                     doc.Version = ProvidersDocument.CurrentVersion;
                 }
                 var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.Ordinal));
@@ -263,7 +491,7 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         var sw = Stopwatch.StartNew();
         try
         {
-            var effective = record;
+            var effective = record.WithProtocolView(record.GetEnabledEndpoints().FirstOrDefault()?.Protocol ?? record.Protocol);
             string? apiKey;
             if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol))
             {
@@ -273,27 +501,28 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
                     return new ProviderTestResult(false, (int)sw.ElapsedMilliseconds, "Octopus Team provider bridge is unavailable.");
                 }
 
-                var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
+                var effectiveTeamProtocol = TeamProviderIds.IsTeamProvider(record.Id) && record.Endpoints.Count > 1
+                    ? effective.Protocol
+                    : teamProtocol;
+                var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, effectiveTeamProtocol, cancellationToken).ConfigureAwait(false);
                 if (runtime is null)
                 {
                     sw.Stop();
                     return new ProviderTestResult(false, (int)sw.ElapsedMilliseconds, "Octopus Team session is signed out or unavailable.");
                 }
 
-                effective = CloneProvider(record);
                 effective.BaseUrl = runtime.BaseUrl;
                 apiKey = runtime.LocalApiKey;
             }
             else if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
             {
-                var runtime = await cowork.ResolveRuntimeEndpointAsync(record.Protocol, cancellationToken).ConfigureAwait(false);
+                var runtime = await cowork.ResolveRuntimeEndpointAsync(effective.Protocol, cancellationToken).ConfigureAwait(false);
                 if (runtime is null)
                 {
                     sw.Stop();
                     return new ProviderTestResult(false, (int)sw.ElapsedMilliseconds, "CoWork is not linked or authorization expired.");
                 }
 
-                effective = CloneProvider(record);
                 effective.BaseUrl = runtime.BaseUrl;
                 apiKey = runtime.LocalApiKey;
             }
@@ -322,44 +551,63 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         string? overrideApiKey = null,
         CancellationToken cancellationToken = default)
     {
-        var effective = record;
-        string? apiKey;
-        if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol))
+        var enabledEndpoints = record.GetEnabledEndpoints();
+        if (enabledEndpoints.Count == 0)
         {
-            if (TeamBridge is not { } teamBridge)
-            {
-                return [];
-            }
-
-            var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
-            if (runtime is null)
-            {
-                return [];
-            }
-
-            effective = CloneProvider(record);
-            effective.BaseUrl = runtime.BaseUrl;
-            apiKey = runtime.LocalApiKey;
-        }
-        else if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
-        {
-            var runtime = await cowork.ResolveRuntimeEndpointAsync(record.Protocol, cancellationToken).ConfigureAwait(false);
-            if (runtime is null)
-            {
-                return [];
-            }
-
-            effective = CloneProvider(record);
-            effective.BaseUrl = runtime.BaseUrl;
-            apiKey = runtime.LocalApiKey;
-        }
-        else
-        {
-            apiKey = overrideApiKey ?? await ReadSecretAsync(record.Id, cancellationToken).ConfigureAwait(false);
+            enabledEndpoints = [new ProviderProtocolEndpoint { Protocol = record.Protocol, BaseUrl = record.BaseUrl, Enabled = true, AuthEnvPreference = record.AuthEnvPreference }];
         }
 
-        var (_, models, _) = await QueryModelsEndpointAsync(effective, apiKey, cancellationToken).ConfigureAwait(false);
-        return models;
+        string? storedKey = null;
+        var keyLoaded = false;
+
+        // Try enabled endpoints in order (preferring OpenAI Chat/Responses which almost always expose /models, then Anthropic/Gemini).
+        var ordered = enabledEndpoints
+            .OrderBy(static e => e.Protocol switch
+            {
+                ProviderProtocol.OpenAIChat => 0,
+                ProviderProtocol.OpenAIResponses => 1,
+                ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => 2,
+                _ => 3,
+            })
+            .ToList();
+
+        foreach (var endpoint in ordered)
+        {
+            var effective = record.WithProtocolView(endpoint.Protocol);
+            string? apiKey;
+            if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out _))
+            {
+                if (TeamBridge is not { } teamBridge) return [];
+                var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, endpoint.Protocol, cancellationToken).ConfigureAwait(false);
+                if (runtime is null) return [];
+                effective.BaseUrl = runtime.BaseUrl;
+                apiKey = runtime.LocalApiKey;
+            }
+            else if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
+            {
+                var runtime = await cowork.ResolveRuntimeEndpointAsync(endpoint.Protocol, cancellationToken).ConfigureAwait(false);
+                if (runtime is null) return [];
+                effective.BaseUrl = runtime.BaseUrl;
+                apiKey = runtime.LocalApiKey;
+            }
+            else
+            {
+                if (!keyLoaded)
+                {
+                    storedKey = overrideApiKey ?? await ReadSecretAsync(record.Id, cancellationToken).ConfigureAwait(false);
+                    keyLoaded = true;
+                }
+                apiKey = storedKey;
+            }
+
+            var (ok, models, _) = await QueryModelsEndpointAsync(effective, apiKey, cancellationToken).ConfigureAwait(false);
+            if (ok && models.Count > 0)
+            {
+                return models;
+            }
+        }
+
+        return [];
     }
 
     public PinnedLaunchPreset PinPreset(PinnedLaunchPreset preset)
@@ -465,13 +713,23 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
 
     public static IReadOnlyList<ManagedModelSpec> ParseModels(ProviderProtocol protocol, string json)
     {
+        IReadOnlyList<ManagedModelSpec> parsed;
         if (protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey)
         {
             var gemini = ParseGeminiModels(json, protocol);
-            if (gemini.Count > 0) return gemini;
+            parsed = gemini.Count > 0 ? gemini : ParseGatewayManagedModels(protocol, json);
+        }
+        else
+        {
+            parsed = ParseGatewayManagedModels(protocol, json);
         }
 
-        return ParseGatewayManagedModels(protocol, json);
+        foreach (var spec in parsed)
+        {
+            ModelCatalog.Enrich(spec);
+        }
+
+        return parsed;
     }
 
     private static IReadOnlyList<ManagedModelSpec> ParseGatewayManagedModels(ProviderProtocol protocol, string json)
@@ -603,6 +861,14 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         ModelVendor = string.IsNullOrWhiteSpace(p.ModelVendor) ? null : p.ModelVendor.Trim().ToLowerInvariant(),
         Protocol = p.Protocol,
         BaseUrl = p.BaseUrl,
+        Endpoints = p.Endpoints.Select(static ep => new ProviderProtocolEndpoint
+        {
+            Protocol = ep.Protocol,
+            BaseUrl = ep.BaseUrl,
+            Enabled = ep.Enabled,
+            AuthEnvPreference = ep.AuthEnvPreference,
+            Headers = new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal),
+        }).ToList(),
         AuthEnvPreference = p.AuthEnvPreference,
         Headers = new Dictionary<string, string>(p.Headers, StringComparer.Ordinal),
         Enabled = p.Enabled,
@@ -613,15 +879,18 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         Source = p.Source,
         CreatedAt = p.CreatedAt,
         ModelsSyncedAt = p.ModelsSyncedAt,
-        Models = p.Models.Select(m => new ManagedModelSpec
-        {
-            Id = m.Id,
-            DisplayName = m.DisplayName,
-            Enabled = m.Enabled,
-            Tier = m.Tier,
-            SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
-            ContextWindow = m.ContextWindow,
-        }).ToList(),
+        Models = p.Models.Select(CloneModel).ToList(),
+    };
+
+    private static ManagedModelSpec CloneModel(ManagedModelSpec m) => new()
+    {
+        Id = m.Id,
+        DisplayName = m.DisplayName,
+        Enabled = m.Enabled,
+        Tier = m.Tier,
+        SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+        ContextWindow = m.ContextWindow,
+        Protocols = m.Protocols is { Count: > 0 } ? [.. m.Protocols] : null,
     };
 
     private static PinnedLaunchPreset ClonePreset(PinnedLaunchPreset p) => new()

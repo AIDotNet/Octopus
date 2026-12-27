@@ -69,19 +69,34 @@ public static class EngineRules
             result.Add(new EngineBackend(
                 AgentBackendRefs.Provider(provider.Id),
                 provider.Name,
-                ProviderProtocolNames.DisplayLabel(provider.Protocol),
+                FormatProtocolSummary(provider),
                 EngineBackendKind.Provider));
         }
         return result;
     }
 
-    /// <summary>The enabled models of a managed provider.</summary>
-    public static IReadOnlyList<EngineModel> ProviderModels(ModelProviderRecord provider)
+    public static string FormatProtocolSummary(ModelProviderRecord provider)
+    {
+        var enabled = provider.GetEnabledEndpoints();
+        if (enabled.Count <= 1)
+        {
+            return ProviderProtocolNames.DisplayLabel(enabled.Count == 1 ? enabled[0].Protocol : provider.Protocol);
+        }
+
+        return string.Join(" · ", enabled.Select(static e => ProviderProtocolNames.ShortLabel(e.Protocol)));
+    }
+
+    /// <summary>The enabled models of a managed provider, optionally filtered to a specific wire protocol.</summary>
+    public static IReadOnlyList<EngineModel> ProviderModels(ModelProviderRecord provider, ProviderProtocol? protocol = null)
     {
         List<EngineModel> models = [];
         foreach (var spec in provider.Models)
         {
             if (!spec.Enabled || string.IsNullOrWhiteSpace(spec.Id))
+            {
+                continue;
+            }
+            if (protocol is { } p && !spec.SupportsProtocol(p))
             {
                 continue;
             }

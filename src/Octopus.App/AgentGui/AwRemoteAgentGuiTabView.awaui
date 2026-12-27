@@ -234,6 +234,7 @@
                              OnBackendSelected="@OnBackendSelected"
                              OnSwitchAgent="@OnSwitchAgent"
                              OnOpenSettings="@OnOpenSettings"
+                             OnAddProviderRequested="@OnAddProviderRequested"
                              OnCreateCustomAgent="@OnCreateCustomAgent"
                              OnEditCustomAgent="@OnEditCustomAgent" />
     </div>
@@ -291,6 +292,8 @@
     public Action<string, string?>? OnSwitchAgent { get; set; }
 
     public Action? OnOpenSettings { get; set; }
+
+    public Action? OnAddProviderRequested { get; set; }
 
     public Action? OnFetchBackWorkspace { get; set; }
 
@@ -350,6 +353,7 @@
         OnBackendSelected = next.OnBackendSelected;
         OnSwitchAgent = next.OnSwitchAgent;
         OnOpenSettings = next.OnOpenSettings;
+        OnAddProviderRequested = next.OnAddProviderRequested;
         OnFetchBackWorkspace = next.OnFetchBackWorkspace;
         OnRemoveWorkspace = next.OnRemoveWorkspace;
         OnReload = next.OnReload;

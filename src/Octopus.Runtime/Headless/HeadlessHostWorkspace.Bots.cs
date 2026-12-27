@@ -151,6 +151,26 @@ public sealed partial class HeadlessHostWorkspace
         if (model is not null && !IsLocalHostKey(bot.HostDeviceKey))
             throw new RemoteException(RemoteProtocol.InvalidParams, "The default model can only be edited on the Bot's running host.");
 
+        string? validatedBackendRef = null;
+        if (request.BackendRef is not null)
+        {
+            validatedBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
+            if (validatedBackendRef is not null && AgentBackendRefs.TryParseProvider(validatedBackendRef, out var providerId) && _providers is not null)
+            {
+                var targetAgentId = !string.IsNullOrWhiteSpace(agent) ? agent : bot.AgentId;
+                var provider = _providers.Find(providerId);
+                var agentDef = _catalog.Find(targetAgentId);
+                var compatible = provider is { Enabled: true }
+                    && (agentDef is null || _providers.ListCompatibleProviders(agentDef).Any(p => string.Equals(p.Id, provider.Id, StringComparison.Ordinal)));
+                if (!compatible)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "Selected provider is unavailable or incompatible with this agent.");
+                }
+
+                validatedBackendRef = AgentBackendRefs.Provider(provider!.Id);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Name)) bots.RenameBot(bot.Id, request.Name);
         if (request.IsPaused.HasValue) bots.SetBotPaused(bot.Id, request.IsPaused.Value);
 
@@ -165,7 +185,7 @@ public sealed partial class HeadlessHostWorkspace
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
-                if (request.BackendRef is not null) target.BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
+                if (request.BackendRef is not null) target.BackendRef = validatedBackendRef;
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
                 if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;

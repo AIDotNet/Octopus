@@ -6131,29 +6131,9 @@
 
     private void HandleToggleBotChannel(AwBotChannelEntry entry, bool enabled)
     {
-        if (SelectedBot is { } remote && AwBotUiHelpers.IsRemote(remote) && Runtime?.BotBridge is { } host)
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
         {
-            _ = host.UpdateChannelAsync(remote.Id, entry.Id, target => target.Enabled = enabled);
-        }
-        else if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
-        {
-            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
-            {
-                var target = channels.FirstOrDefault(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
-                if (target is null || target.Enabled == enabled)
-                {
-                    return false;
-                }
-
-                target.Enabled = enabled;
-                return true;
-            });
-
-            if (changed)
-            {
-                bridge.BotStore.Flush();
-                bridge.PassiveSync();
-            }
+            _ = bridge.UpdateChannelAsync(bot.Id, entry.Id, target => target.Enabled = enabled, restartRuntime: true);
         }
         else
         {
@@ -6179,20 +6159,9 @@
 
     private void HandleDeleteBotChannel(AwBotChannelEntry entry)
     {
-        if (SelectedBot is { } remote && AwBotUiHelpers.IsRemote(remote) && Runtime?.BotBridge is { } host)
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
         {
-            _ = host.DeleteChannelAsync(remote.Id, entry.Id);
-        }
-        else if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
-        {
-            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
-                channels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)) > 0);
-
-            if (changed)
-            {
-                bridge.BotStore.Flush();
-                bridge.PassiveSync();
-            }
+            _ = bridge.DeleteChannelAsync(bot.Id, entry.Id);
         }
         else
         {
@@ -6834,7 +6803,7 @@
             LocalBotChannels.Add(entry);
         }
 
-        ActiveBotModal = "";
+        // Keep Step 4 (pairing code / QR) open until the user clicks Done/Close (#540).
         BumpRender();
     }
 

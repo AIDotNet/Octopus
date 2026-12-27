@@ -143,7 +143,9 @@
                         <div style="flex: 1; min-width: 0;">
                             @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(AgentId) is { } takeover)
                             {
-                                var name = ProviderStore?.Current.Providers.FirstOrDefault(x => x.Id == takeover.ProviderId)?.Name ?? takeover.ProviderId;
+                                var name = takeover.Mode == TakeoverMode.UnifiedGateway
+                                    ? AwSettingsText.Bi("Octopus 统一模型池", "Octopus Unified Pool")
+                                    : (ProviderStore?.Current.Providers.FirstOrDefault(x => string.Equals(x.Id, takeover.ProviderId, StringComparison.OrdinalIgnoreCase))?.Name ?? takeover.ProviderId);
                                 <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, name, takeover.ModelId)</text>
                             }
                             else
@@ -393,10 +395,18 @@
             if (ProviderStore is { Current.Providers: { } providers })
             {
                 var definition = EffectiveCatalog?.Find(AgentId) ?? AgentCatalog.FindBuiltInDefinition(AgentId);
-                foreach (var p in providers.Where(static x => x.Enabled))
+                var compatible = providers
+                    .Where(p => p.Enabled && definition is not null && ManagedClientConfiguration.Supports(definition, p))
+                    .ToList();
+                if (compatible.Count >= 2)
                 {
-                    if (definition is null || !ManagedClientConfiguration.Supports(definition, p.Protocol)) continue;
-                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({ProviderProtocolNames.DisplayLabel(p.Protocol)})"));
+                    opts.Add(new SelectOption(
+                        AgentBackendRefs.PoolBackendRef,
+                        AwSettingsText.Bi("Octopus 本地统一模型池（全部提供商）", "Octopus Unified Model Pool (All Providers)")));
+                }
+                foreach (var p in compatible)
+                {
+                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({Octopus.Agents.Engine.EngineRules.FormatProtocolSummary(p)})"));
                 }
             }
 

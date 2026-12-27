@@ -178,6 +178,31 @@ public static class ProviderImportLink
             {
                 writer.WriteString("authEnv", record.AuthEnvPreference.Trim());
             }
+            var effectiveEndpoints = record.GetEffectiveEndpoints();
+            if (effectiveEndpoints.Count > 1)
+            {
+                writer.WritePropertyName("endpoints");
+                writer.WriteStartArray();
+                foreach (var ep in effectiveEndpoints)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("protocol", ProviderProtocolNames.ToConfigName(ep.Protocol));
+                    if (!string.IsNullOrWhiteSpace(ep.BaseUrl))
+                    {
+                        writer.WriteString("baseUrl", ep.BaseUrl.Trim().TrimEnd('/'));
+                    }
+                    if (!ep.Enabled)
+                    {
+                        writer.WriteBoolean("enabled", false);
+                    }
+                    if (!string.IsNullOrWhiteSpace(ep.AuthEnvPreference))
+                    {
+                        writer.WriteString("authEnv", ep.AuthEnvPreference.Trim());
+                    }
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
             if (record.Headers.Count > 0)
             {
                 writer.WritePropertyName("headers");
@@ -707,6 +732,44 @@ public static class ProviderImportLink
 
                 var models = ParseJsonModels(entry);
                 var pinAgents = ParseJsonStringList(entry, "pinAgents", "pin", maxCount: 8);
+                var parsedEndpoints = ParseJsonEndpoints(entry, out var epInsecureHttp, out error);
+                if (error is not null)
+                {
+                    return false;
+                }
+
+                if (parsedEndpoints.Count > 0)
+                {
+                    var primaryEp = parsedEndpoints.FirstOrDefault(static e => e.Enabled) ?? parsedEndpoints[0];
+                    var primaryHost = Uri.TryCreate(primaryEp.BaseUrl, UriKind.Absolute, out var pu) ? pu.Host : null;
+                    var multiName = SanitizeSingleLine(rawName, MaxNameLength);
+                    if (string.IsNullOrWhiteSpace(multiName))
+                    {
+                        multiName = primaryHost ?? "Imported Provider";
+                    }
+
+                    items.Add(new ProviderImportItem
+                    {
+                        ExternalId = string.IsNullOrWhiteSpace(externalId) ? null : externalId,
+                        Name = multiName,
+                        Protocol = primaryEp.Protocol,
+                        BaseUrl = primaryEp.BaseUrl,
+                        Endpoints = parsedEndpoints,
+                        ApiKey = rawApiKey,
+                        AuthEnvPreference = primaryEp.AuthEnvPreference ?? authEnv,
+                        Headers = new Dictionary<string, string>(headers, StringComparer.Ordinal),
+                        IsolateConfigDir = isolate,
+                        AllowRemoteTunnel = tunnel,
+                        EnableAutoModeServer = autoModeServer,
+                        PresetId = string.IsNullOrWhiteSpace(presetId) ? null : presetId,
+                        SelectedByDefault = true,
+                        IsInsecureHttp = epInsecureHttp,
+                        TargetHost = primaryHost,
+                        Models = CloneModels(models),
+                        PinAgents = [.. pinAgents],
+                    });
+                    continue;
+                }
 
                 if (!TryResolveProtocols(rawProtocol, out var protocols, out var isAutoFanOut, out error))
                 {
@@ -1225,6 +1288,64 @@ public static class ProviderImportLink
         }
         value = 0;
         return false;
+    }
+
+    private static List<ProviderProtocolEndpoint> ParseJsonEndpoints(
+        JsonElement obj,
+        out bool anyInsecureHttp,
+        out string? error)
+    {
+        anyInsecureHttp = false;
+        error = null;
+        var list = new List<ProviderProtocolEndpoint>();
+        if (!TryGetPropertyIgnoreCase(obj, "endpoints", out var el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        var seen = new HashSet<ProviderProtocol>();
+        foreach (var entry in el.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            var rawProto = GetString(entry, "protocol", "apiFormat", "type");
+            if (!TryParseProtocolToken(rawProto, out var proto))
+            {
+                error = $"Unsupported endpoint protocol '{rawProto}'.";
+                return [];
+            }
+
+            if (!seen.Add(proto)) continue;
+
+            var rawUrl = GetString(entry, "baseUrl", "endpoint", "url");
+            string normalizedUrl;
+            if (proto == ProviderProtocol.GeminiOfficialKey)
+            {
+                normalizedUrl = string.IsNullOrWhiteSpace(rawUrl)
+                    ? "https://generativelanguage.googleapis.com"
+                    : rawUrl.Trim().TrimEnd('/');
+            }
+            else
+            {
+                if (!TryValidateEndpointUrl(rawUrl, out _, out var insecure, out error))
+                {
+                    return [];
+                }
+                if (insecure) anyInsecureHttp = true;
+                normalizedUrl = rawUrl!.Trim().TrimEnd('/');
+            }
+
+            list.Add(new ProviderProtocolEndpoint
+            {
+                Protocol = proto,
+                BaseUrl = normalizedUrl,
+                Enabled = GetBool(entry, defaultValue: true, "enabled"),
+                AuthEnvPreference = proto == ProviderProtocol.Anthropic
+                    ? NormalizeAuthEnv(GetString(entry, "authEnv", "authEnvPreference", "authType"))
+                    : null,
+            });
+        }
+
+        return list;
     }
 
     private static bool GetBool(JsonElement obj, bool defaultValue, params string[] keys)

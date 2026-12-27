@@ -1196,7 +1196,7 @@
             {
                 foreach (var provider in storedProviders)
                 {
-                    if (provider.Enabled && ManagedClientConfiguration.Supports(def, provider.Protocol))
+                    if (provider.Enabled && ManagedClientConfiguration.Supports(def, provider))
                     {
                         _compatibleProviders.Add(provider);
                     }
@@ -1208,7 +1208,9 @@
         _takeover = AwSettingsServices.Resolve(_takeovers)?.Find(_selectedAgentId);
         if (_takeover is { } managed)
         {
-            var name = EffectiveProviderService?.Find(managed.ProviderId)?.Name ?? managed.ProviderId;
+            var name = managed.Mode == TakeoverMode.UnifiedGateway
+                ? AwSettingsText.Bi("Octopus 统一网关", "Octopus Gateway")
+                : EffectiveProviderService?.Find(managed.ProviderId)?.Name ?? managed.ProviderId;
             _backendOptions.Add(new SelectOption(FollowTakeover, AppLangResources.Format(AppLangResourceKind.TakeoverFollow, name)));
             _accounts.RemoveAll(static a => a.IsDefaultOrigin);
         }
@@ -1232,6 +1234,13 @@
             _backendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), fullLabel));
         }
 
+        if (_compatibleProviders.Count >= 2 && _compatibleProviders.Any(static p => !TeamProviderIds.IsTeamProvider(p.Id)))
+        {
+            _backendOptions.Add(new SelectOption(
+                AgentBackendRefs.PoolBackendRef,
+                AwSettingsText.Bi("Octopus 统一模型池（全部提供商）", "Octopus Unified Pool (All Providers)")));
+        }
+
         foreach (var provider in _compatibleProviders)
         {
             var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
@@ -1244,7 +1253,9 @@
         }
 
         var preferredRef = ResolvePreferredBackendRef();
-        if (_takeover is { } active && preferredRef == AgentBackendRefs.Provider(active.ProviderId)
+        if (_takeover is { } active
+            && ((active.Mode == TakeoverMode.UnifiedGateway && AgentBackendRefs.IsPool(preferredRef))
+                || (active.Mode == TakeoverMode.SingleProvider && preferredRef == AgentBackendRefs.Provider(active.ProviderId)))
             && EffectiveProjects?.Current?.AgentBackends.ContainsKey(_selectedAgentId) != true)
         {
             SelectedBackend = FollowTakeover;
@@ -1313,9 +1324,70 @@
         var agentSettings = EffectiveSettings?.Current.Agents;
         var profile = agentSettings?.ProfileOf(_selectedAgentId);
 
+        var isUnifiedPoolSelected = AgentBackendRefs.IsPool(SelectedBackend)
+            || (SelectedBackend == FollowTakeover && _takeover?.Mode == TakeoverMode.UnifiedGateway);
+
+        if (isUnifiedPoolSelected)
+        {
+            _models.Add(new AwLauncherModelOption(
+                Id: "",
+                Label: defaultLabel,
+                IconKey: null,
+                Badge: null,
+                Note: null,
+                IsDefault: true));
+
+            var poolProto = _takeover?.Mode == TakeoverMode.UnifiedGateway
+                ? _takeover.Protocol
+                : (_activeDefinition is not null && AgentTakeoverService.TryResolveUnifiedProtocol(_activeDefinition, _compatibleProviders, out var p)
+                    ? p
+                    : (ProviderProtocol?)null);
+
+            foreach (var prov in _compatibleProviders.Where(static p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id)))
+            {
+                ProviderProtocol? effectiveProto = poolProto;
+                if (effectiveProto is null && _activeDefinition is not null && ManagedClientConfiguration.TryResolveProtocol(_activeDefinition, prov, out var matched))
+                {
+                    effectiveProto = matched;
+                }
+                if (effectiveProto is { } ep && !prov.SupportsProtocol(ep)) continue;
+
+                var provLabel = string.IsNullOrWhiteSpace(prov.Name) ? prov.Id : prov.Name.Trim();
+                foreach (var model in EngineRules.ProviderModels(prov, effectiveProto))
+                {
+                    var routedId = AgentBackendRefs.FormatRoutedModel(prov.Id, model.Id);
+                    var iconKey = ModelIcons.KeyFor(model.Id, model.Label, model.Note, _selectedAgentId);
+                    _models.Add(new AwLauncherModelOption(
+                        Id: routedId,
+                        Label: model.Label,
+                        IconKey: iconKey,
+                        Badge: provLabel,
+                        Note: model.Note,
+                        ProviderTag: provLabel));
+                }
+            }
+
+            RebuildProviderTags();
+
+            if (preserveSelection && _models.Any(m => string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            var firstReal = _models.FirstOrDefault(static m => !m.IsDefault);
+            SelectedModelId = SelectedBackend == FollowTakeover ? _takeover?.ModelId ?? firstReal?.Id ?? ""
+                : firstReal?.Id ?? "";
+            return;
+        }
+
         if (activeProvider is not null)
         {
-            var providerModels = EngineRules.ProviderModels(activeProvider);
+            ProviderProtocol? resolvedProto = null;
+            if (_activeDefinition is not null && ManagedClientConfiguration.TryResolveProtocol(_activeDefinition, activeProvider, out var matchedProto))
+            {
+                resolvedProto = matchedProto;
+            }
+            var providerModels = EngineRules.ProviderModels(activeProvider, resolvedProto);
             _models.Add(new AwLauncherModelOption(
                 Id: "",
                 Label: defaultLabel,

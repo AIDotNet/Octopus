@@ -44,6 +44,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     private bool _botScheduleMcpStarted;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, List<BotDefinition>> _remoteBotsByHost = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string State, string? LastError)> _remoteChannelStatuses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwRemoteBotSyncState> _remoteHostSyncStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _remoteSyncVersions = new(StringComparer.Ordinal);
     private string _currentDeviceKey = "local";
@@ -2095,7 +2096,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
         if (runtime is not null)
         {
-            _ = runtime.RestartChannelAsync(binding.Id, CancellationToken.None);
+            _ = EnsureChannelRuntimeAndRestartAsync(runtime, binding.Id);
         }
 
         SyncSnapshots();
@@ -2138,7 +2139,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             _botStore.Flush();
             if (restartRuntime && ChannelRuntime is { } runtime)
             {
-                await runtime.RestartChannelAsync(bindingId, cancellationToken).ConfigureAwait(false);
+                await EnsureChannelRuntimeAndRestartAsync(runtime, bindingId, cancellationToken).ConfigureAwait(false);
             }
 
             SyncSnapshots();
@@ -3114,7 +3115,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             ?? bot.Chats.FirstOrDefault()?.Id;
     }
 
-    private static BotDefinition MapRemoteBot(string normalizedHostId, BotMessage message, BotDefinition? previous)
+    private BotDefinition MapRemoteBot(string normalizedHostId, BotMessage message, BotDefinition? previous)
     {
         var chats = message.Chats
             .OrderByDescending(static c => string.Equals(c.Kind, "home", StringComparison.OrdinalIgnoreCase))
@@ -3155,7 +3156,18 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             })
             .ToList();
 
-        var channels = message.Channels.Select(MapRemoteChannel).ToList();
+        var channels = new List<BotChannelBinding>(message.Channels.Count);
+        foreach (var ch in message.Channels)
+        {
+            channels.Add(MapRemoteChannel(ch));
+            if (!string.IsNullOrWhiteSpace(ch.Id))
+            {
+                lock (_gate)
+                {
+                    _remoteChannelStatuses[ch.Id] = (ch.State, ch.LastError);
+                }
+            }
+        }
 
         var preservedActiveChat = previous?.ActiveChatId;
         var activeChatId = !string.IsNullOrWhiteSpace(preservedActiveChat)
@@ -3598,7 +3610,23 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var botName = bot?.Name ?? "Bot";
         var statusText = ch.Enabled ? "Enabled" : "Disabled";
         var isConnected = ch.Enabled;
-        if (!isRemoteHost && ChannelRuntime is { } runtime)
+        if (isRemoteHost)
+        {
+            (string State, string? LastError) remoteStatus;
+            bool hasRemoteStatus;
+            lock (_gate)
+            {
+                hasRemoteStatus = _remoteChannelStatuses.TryGetValue(ch.Id, out remoteStatus);
+            }
+
+            if (hasRemoteStatus && !string.IsNullOrWhiteSpace(remoteStatus.State))
+            {
+                statusText = remoteStatus.State;
+                isConnected = string.Equals(remoteStatus.State, ChannelConnectionStates.Online, StringComparison.OrdinalIgnoreCase)
+                    || (ch.Enabled && string.Equals(remoteStatus.State, ChannelConnectionStates.Connecting, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        else if (ChannelRuntime is { } runtime)
         {
             var live = runtime.GetStatus(ch.Id);
             if (!string.IsNullOrWhiteSpace(live.State)
