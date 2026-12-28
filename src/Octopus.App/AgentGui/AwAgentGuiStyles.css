@@ -1142,7 +1142,8 @@
 }
 
 .aw-user-body-text {
-    font-size: var(--arc-type-sm, 13px);
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
     line-height: 1.48;
     white-space: pre-wrap;
     word-break: break-word;
@@ -2687,6 +2688,8 @@
     width: 100%;
     padding: 0 2px;
     overflow: visible;
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
 }
 
 .aw-composer-input-grow {
@@ -2716,7 +2719,8 @@
     outline: none;
     box-shadow: none;
     padding: 2px 4px;
-    font-size: var(--arc-type-sm, 13px);
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
     line-height: 1.45;
     min-height: var(--octopus-agent-gui-composer-min-height, 42px);
 }

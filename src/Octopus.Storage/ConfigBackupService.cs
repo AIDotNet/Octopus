@@ -1452,6 +1452,8 @@ public sealed class ConfigBackupService : IConfigBackupService
         current.Appearance.Accent ??= incoming.Appearance.Accent;
         current.Appearance.FontFamily ??= incoming.Appearance.FontFamily;
         current.Appearance.FontSize ??= incoming.Appearance.FontSize;
+        current.Appearance.AgentChatFontFamily ??= incoming.Appearance.AgentChatFontFamily;
+        current.Appearance.AgentChatFontSize ??= incoming.Appearance.AgentChatFontSize;
         current.Window ??= incoming.Window;
         current.Terminal.FontFamily ??= incoming.Terminal.FontFamily;
         current.Terminal.Shell ??= incoming.Terminal.Shell;

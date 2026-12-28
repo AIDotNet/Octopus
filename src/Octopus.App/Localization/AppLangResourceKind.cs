@@ -2420,6 +2420,11 @@ public enum AppLangResourceKind
     SettingsUiFontSize,
     SettingsUiFontSizeHint,
     SettingsTypographyReset,
+    SettingsChatFont,
+    SettingsChatFontHint,
+    SettingsChatFontDefault,
+    SettingsChatFontSize,
+    SettingsChatFontSizeHint,
 
     // Bot work items management
     BotWorkItemNewButton,

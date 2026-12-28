@@ -91,6 +91,7 @@ public sealed class AwThemeService : IDisposable
         var appearance = _settings.Current.Appearance;
         _appliedStreamRevealEffect = StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect);
         _appliedStreamRevealUnit = StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit);
+        AwAgentChatTypographyRuntime.Apply(AwAgentChatTypographySpec.From(appearance));
 
         SubscribeAppearanceSource(appearancePreference);
     }
@@ -119,6 +120,15 @@ public sealed class AwThemeService : IDisposable
     /// <summary>Current normalized interface typography settings.</summary>
     public AwUiTypographySpec Typography => AwUiTypographySpec.From(_settings.Current.Appearance);
 
+    /// <summary>Custom agent chat font family, or null when following the UI font.</summary>
+    public string? AgentChatFontFamily => AppearanceSettings.NormalizeFontFamily(_settings.Current.Appearance.AgentChatFontFamily);
+
+    /// <summary>Custom agent chat font size (8–24), or null when following the defaults.</summary>
+    public double? AgentChatFontSize => AppearanceSettings.NormalizeFontSize(_settings.Current.Appearance.AgentChatFontSize);
+
+    /// <summary>Current normalized agent chat typography settings.</summary>
+    public AwAgentChatTypographySpec AgentChatTypography => AwAgentChatTypographySpec.From(_settings.Current.Appearance);
+
     /// <summary>Current streaming text reveal effect key.</summary>
     public string StreamRevealEffect => Volatile.Read(ref _appliedStreamRevealEffect);
 
@@ -139,6 +149,9 @@ public sealed class AwThemeService : IDisposable
 
     /// <summary>Raised after custom font family or font size changes.</summary>
     public event EventHandler<AwUiTypographySpec>? TypographyChanged;
+
+    /// <summary>Raised after custom agent chat font family or font size changes.</summary>
+    public event EventHandler<AwAgentChatTypographySpec>? AgentChatTypographyChanged;
 
     /// <summary>Raised after the streaming reveal effect or unit changes.</summary>
     public event EventHandler? StreamRevealChanged;
@@ -217,6 +230,7 @@ public sealed class AwThemeService : IDisposable
         var appearance = _settings.Current.Appearance;
         Volatile.Write(ref _appliedStreamRevealEffect, StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect));
         Volatile.Write(ref _appliedStreamRevealUnit, StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit));
+        AwAgentChatTypographyRuntime.Apply(AwAgentChatTypographySpec.From(appearance));
 
         var fingerprint = BuildFingerprint(appearance);
         if (_lastAppliedFingerprint == fingerprint
@@ -333,6 +347,32 @@ public sealed class AwThemeService : IDisposable
         TypographyChanged?.Invoke(this, Typography);
     }
 
+    /// <summary>Sets the custom agent chat font family (null or blank restores the inherited UI font).</summary>
+    public void SetAgentChatFontFamily(string? fontFamily)
+    {
+        var normalized = AppearanceSettings.NormalizeFontFamily(fontFamily);
+        if (!string.Equals(_settings.Current.Appearance.AgentChatFontFamily, normalized, StringComparison.Ordinal))
+        {
+            _settings.Update(s => s.Appearance.AgentChatFontFamily = normalized);
+        }
+
+        ApplyCurrent();
+        AgentChatTypographyChanged?.Invoke(this, AgentChatTypography);
+    }
+
+    /// <summary>Sets the custom agent chat font size (clamped 8–24; null restores the default).</summary>
+    public void SetAgentChatFontSize(double? fontSize)
+    {
+        var normalized = AppearanceSettings.NormalizeFontSize(fontSize);
+        if (_settings.Current.Appearance.AgentChatFontSize != normalized)
+        {
+            _settings.Update(s => s.Appearance.AgentChatFontSize = normalized);
+        }
+
+        ApplyCurrent();
+        AgentChatTypographyChanged?.Invoke(this, AgentChatTypography);
+    }
+
     /// <summary>Switches the streaming text reveal effect, applies it live, and persists it.</summary>
     public void SetStreamRevealEffect(string? effect)
     {
@@ -447,6 +487,7 @@ public sealed class AwThemeService : IDisposable
         allOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
         metrics.WriteCssVariables(allOverrides);
         AwUiTypography.WriteCssVariables(allOverrides, metrics, typography);
+        AwUiTypography.WriteAgentChatCssVariables(allOverrides, AwAgentChatTypographySpec.From(appearanceSettings));
         AwWorkbenchThemeResources.WriteCssVariables(allOverrides, tokens, composed, _glassRuntime, _settings.Current.Layout.IsInset);
 
         // Keep Element.SetStyleOverrides well below AwAUI's 256-entry MaxOverrides cap:
@@ -538,6 +579,8 @@ public sealed class AwThemeService : IDisposable
             AwUiDensityMetrics.Normalize(appearance.Density),
             AppearanceSettings.NormalizeFontFamily(appearance.FontFamily),
             AppearanceSettings.NormalizeFontSize(appearance.FontSize),
+            AppearanceSettings.NormalizeFontFamily(appearance.AgentChatFontFamily),
+            AppearanceSettings.NormalizeFontSize(appearance.AgentChatFontSize),
             _pluginThemeVersion,
             _glassRuntime,
             _settings.Current.Layout.IsInset);
@@ -580,6 +623,8 @@ public sealed class AwThemeService : IDisposable
         string Density,
         string? FontFamily,
         double? FontSize,
+        string? AgentChatFontFamily,
+        double? AgentChatFontSize,
         int PluginThemeVersion,
         AwWindowGlassRuntime GlassRuntime,
         bool IsInsetLayout);

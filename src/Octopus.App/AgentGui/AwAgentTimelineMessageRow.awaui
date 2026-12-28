@@ -637,6 +637,8 @@
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
                                       Services="@EffectiveServices"
                                       ImageBaseUri="@MarkdownImageBase"
+                                      FontSize="@AgentChatMarkdownFontSize"
+                                      FontFamily="@AgentChatMarkdownFontFamily"
                                       StreamReveal="@EffectiveReveal"
                                       ShowStreamCaret="false"
                                       IsPaced="@liveMarkdown"
@@ -1390,6 +1392,12 @@
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
 
+    private double AgentChatMarkdownFontSize => AwAgentChatTypographyRuntime.Current.MarkdownFontSize;
+
+    private IReadOnlyList<string>? AgentChatMarkdownFontFamily => AwAgentChatTypographyRuntime.Current.MarkdownFontFamilies;
+
+    private void HandleAgentChatTypographyChanged(object? sender, EventArgs e) => Invalidate();
+
     private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
         OnLinkClicked?.Invoke(args.Url);
 
@@ -1943,6 +1951,7 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        AwAgentChatTypographyRuntime.Changed += HandleAgentChatTypographyChanged;
         _layoutPassesSinceMount = 0;
         SubscribeRootLayout();
         SyncItemSubscription();
@@ -1955,6 +1964,7 @@
     protected override void OnUnmount()
     {
         SnapshotMarkdownHeights();
+        AwAgentChatTypographyRuntime.Changed -= HandleAgentChatTypographyChanged;
         UnsubscribeRootLayout();
         _contextMenuOpened = false;
         _isContextMenuOpen = false;

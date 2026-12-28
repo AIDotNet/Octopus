@@ -2379,6 +2379,11 @@
     <unit id="SettingsUiFontSize"><segment><source>Interface font size</source></segment></unit>
     <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source></segment></unit>
     <unit id="SettingsTypographyReset"><segment><source>Reset</source></segment></unit>
+    <unit id="SettingsChatFont"><segment><source>Chat font</source></segment></unit>
+    <unit id="SettingsChatFontHint"><segment><source>Font family for chat messages and the composer input. Interface, sidebar, terminal and code editor fonts stay independent.</source></segment></unit>
+    <unit id="SettingsChatFontDefault"><segment><source>Follow default</source></segment></unit>
+    <unit id="SettingsChatFontSize"><segment><source>Chat font size</source></segment></unit>
+    <unit id="SettingsChatFontSizeHint"><segment><source>Adjust the chat message and composer input font size (8–24). Reset to follow the default.</source></segment></unit>
     <unit id="BotWorkItemNewButton"><segment><source>New item</source></segment></unit>
     <unit id="BotWorkItemEdit"><segment><source>Edit</source></segment></unit>
     <unit id="BotWorkItemDelete"><segment><source>Delete</source></segment></unit>
