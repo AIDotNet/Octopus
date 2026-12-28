@@ -595,7 +595,7 @@ public sealed class AcpLaunchResolver(
     /// </summary>
     private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable)
     {
-        if (string.IsNullOrWhiteSpace(resolvedExecutable)) return null;
+        if (OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(resolvedExecutable)) return null;
         try
         {
             var executable = _shell.Build(resolvedExecutable, [], ShellKind.Posix);
