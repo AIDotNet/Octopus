@@ -369,6 +369,7 @@ public sealed class HeadlessCollabSnapshotAndJudgeTests : IDisposable
         Git(_repo, "init", "-b", "main");
         Git(_repo, "config", "user.email", "test@octopus.local");
         Git(_repo, "config", "user.name", "Octopus Test");
+        Git(_repo, "config", "core.autocrlf", "false");
         File.WriteAllText(Path.Combine(_repo, "README.md"), "initial\n");
         Git(_repo, "add", "README.md");
         Git(_repo, "commit", "-m", "initial");
@@ -383,6 +384,10 @@ public sealed class HeadlessCollabSnapshotAndJudgeTests : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("commit.gpgsign=false");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("core.hooksPath=/dev/null");
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var proc = Process.Start(psi)!;
         var stdout = proc.StandardOutput.ReadToEnd();

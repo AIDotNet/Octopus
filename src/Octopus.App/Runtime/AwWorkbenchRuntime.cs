@@ -8290,9 +8290,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }, CancellationToken.None);
             }
         };
-        controller.OnCollabSessionDisposed = static sessionItemId =>
+        controller.OnCollabSessionDisposed = sessionItemId =>
         {
-            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            if (!_disposed && AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
             {
                 _ = Task.Run(async () =>
                 {
@@ -20930,6 +20930,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             if (_agentSessions.TryRemove(key, out var session))
             {
+                session.OnCollabSessionDisposed = null;
                 asyncDisposals.Add(DisposeResourceSafelyAsync(session));
             }
         }

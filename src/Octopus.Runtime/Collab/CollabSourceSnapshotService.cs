@@ -741,7 +741,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
             start.Environment["LC_ALL"] = "C";
             if (OperatingSystem.IsMacOS()) start.ArgumentList.Add("-f"); else start.ArgumentList.Add("-c");
             start.ArgumentList.Add(OperatingSystem.IsMacOS() ? "%HT" : "%F");
-            if (!OperatingSystem.IsMacOS()) start.ArgumentList.Add("--");
+            start.ArgumentList.Add("--");
             for (var index = 0; index < count; index++) start.ArgumentList.Add(fullPaths[offset + index]);
             using var process = System.Diagnostics.Process.Start(start);
             if (process is null) return null;
@@ -839,7 +839,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
     private static string? ProbeExistingNonRegularKind(string fullPath)
     {
         if (OperatingSystem.IsWindows()) return null;
-        var arguments = OperatingSystem.IsMacOS() ? new[] { "-f", "%HT", fullPath } : new[] { "-c", "%F", "--", fullPath };
+        var arguments = OperatingSystem.IsMacOS() ? new[] { "-f", "%HT", "--", fullPath } : new[] { "-c", "%F", "--", fullPath };
         var start = new System.Diagnostics.ProcessStartInfo("stat")
         {
             RedirectStandardOutput = true,
@@ -1060,6 +1060,24 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                 && info.LinkTarget is null
                 && Directory.Exists(full))
             {
+                if (OperatingSystem.IsWindows())
+                {
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(full, "*", SearchOption.AllDirectories))
+                    {
+                        try
+                        {
+                            var attrs = File.GetAttributes(entry);
+                            if ((attrs & FileAttributes.ReadOnly) != 0)
+                            {
+                                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+
                 Directory.Delete(full, recursive: true);
             }
         }

@@ -76,6 +76,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         public string? ArtifactWorkspaceId { get; set; }
         public string? ArtifactWorkspaceBranch { get; set; }
         public Octopus.FileSystem.FileSystemObjectIdentity? ArtifactWorkspaceIdentity { get; set; }
+        public long UpdatedSeq { get; set; }
     }
 
     private sealed class TrackedThread
@@ -609,7 +610,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                     replayReceipt.Remove("persisted");
                     lock (_gate)
                     {
-                        _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(replayReceipt.ToJsonString(), delegateFingerprint);
+                        RecordIdempotencyLocked(callerItemId, "delegate_task", dedupKey, replayReceipt.ToJsonString(), delegateFingerprint);
                     }
                 }
 
@@ -1089,7 +1090,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
 
                 if (dedupKey is not null)
                 {
-                    _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(receiptJson, delegateFingerprint);
+                    RecordIdempotencyLocked(callerItemId, "delegate_task", dedupKey, receiptJson, delegateFingerprint);
                 }
             }
 
@@ -1107,7 +1108,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
 
                     if (dedupKey is not null)
                     {
-                        _idempotency[(callerItemId, "delegate_task", dedupKey)] = new IdempotencyEntry(updatedReceiptJson, delegateFingerprint);
+                        RecordIdempotencyLocked(callerItemId, "delegate_task", dedupKey, updatedReceiptJson, delegateFingerprint);
                     }
                 }
             }
@@ -1376,7 +1377,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                     replayPayload.Remove("persisted");
                     lock (_gate)
                     {
-                        _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(replayPayload.ToJsonString(), replyFingerprint);
+                        RecordIdempotencyLocked(callerItemId, "reply_thread", idempotencyKey, replayPayload.ToJsonString(), replyFingerprint);
                     }
                 }
 
@@ -1572,7 +1573,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         {
             lock (_gate)
             {
-                _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(payload.ToJsonString(), replyFingerprint);
+                RecordIdempotencyLocked(callerItemId, "reply_thread", idempotencyKey, payload.ToJsonString(), replyFingerprint);
             }
 
             if (!PersistLedger())
@@ -1580,7 +1581,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 payload["persisted"] = false;
                 lock (_gate)
                 {
-                    _idempotency[(callerItemId, "reply_thread", idempotencyKey)] = new IdempotencyEntry(payload.ToJsonString(), replyFingerprint);
+                    RecordIdempotencyLocked(callerItemId, "reply_thread", idempotencyKey, payload.ToJsonString(), replyFingerprint);
                 }
             }
         }
@@ -1676,7 +1677,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             var createdTask = false;
             if (registerTask && !string.IsNullOrWhiteSpace(taskId) && !string.IsNullOrWhiteSpace(targetItemId) && !_tasks.ContainsKey(taskId))
             {
-                _tasks[taskId] = new TrackedTask(taskId, threadId, targetItemId, fromItemId, workspaceId, deviceId);
+                _tasks[taskId] = new TrackedTask(taskId, threadId, targetItemId, fromItemId, workspaceId, deviceId)
+                {
+                    UpdatedSeq = ++_nextSeq,
+                };
                 createdTask = true;
             }
 

@@ -18,7 +18,10 @@ public sealed partial class HeadlessCollabHandler
     private readonly HashSet<string> _batchWakeAttemptsInFlight = new(StringComparer.Ordinal);
     private bool _hostCanSubstantiateStrictIsolation;
 
-    private sealed record IdempotencyEntry(string PayloadJson, string? Fingerprint);
+    private sealed record IdempotencyEntry(string PayloadJson, string? Fingerprint, long RecordedSeq);
+
+    private void RecordIdempotencyLocked(string caller, string tool, string key, string payloadJson, string? fingerprint) =>
+        _idempotency[(caller, tool, key)] = new IdempotencyEntry(payloadJson, fingerprint, ++_nextSeq);
 
     private sealed class KeyedAsyncGate
     {
@@ -163,6 +166,7 @@ public sealed partial class HeadlessCollabHandler
                     IndependentJudgeConfirmed = taskDoc.IndependentJudgeConfirmed,
                     IndependentJudgeConfirmationEventId = taskDoc.IndependentJudgeConfirmationEventId,
                     ReceiptJson = taskDoc.ReceiptJson,
+                    UpdatedSeq = taskDoc.UpdatedSeq,
                 };
                 _tasks[tracked.TaskId] = tracked;
 
@@ -252,7 +256,7 @@ public sealed partial class HeadlessCollabHandler
                     continue;
                 }
 
-                _idempotency[(idem.Caller, idem.Tool, idem.Key)] = new IdempotencyEntry(idem.PayloadJson, idem.Fingerprint);
+                _idempotency[(idem.Caller, idem.Tool, idem.Key)] = new IdempotencyEntry(idem.PayloadJson, idem.Fingerprint, idem.RecordedSeq);
             }
 
             foreach (var evtDoc in doc.Events)
@@ -318,6 +322,7 @@ public sealed partial class HeadlessCollabHandler
                 IndependentJudgeConfirmed = task.IndependentJudgeConfirmed,
                 IndependentJudgeConfirmationEventId = task.IndependentJudgeConfirmationEventId,
                 ReceiptJson = task.ReceiptJson,
+                UpdatedSeq = task.UpdatedSeq,
             });
         }
 
@@ -373,6 +378,7 @@ public sealed partial class HeadlessCollabHandler
                 Key = key,
                 PayloadJson = entry.PayloadJson,
                 Fingerprint = entry.Fingerprint,
+                RecordedSeq = entry.RecordedSeq,
             });
         }
 
@@ -474,6 +480,7 @@ public sealed partial class HeadlessCollabHandler
             var terminalTasks = _tasks.Values
                 .Where(t => t.Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled
                     && !activeBatchTasks.Contains(t.TaskId))
+                .OrderBy(t => t.UpdatedSeq)
                 .ToList();
             var excess = terminalTasks.Count - MaxRetainedTerminalTasks;
             for (var i = 0; i < excess; i++)
@@ -492,7 +499,12 @@ public sealed partial class HeadlessCollabHandler
         if (_idempotency.Count > MaxRetainedIdempotencyEntries)
         {
             var toRemove = _idempotency.Count - MaxRetainedIdempotencyEntries;
-            foreach (var key in _idempotency.Keys.Take(toRemove).ToList())
+            var victims = _idempotency
+                .OrderBy(kv => kv.Value.RecordedSeq)
+                .Take(toRemove)
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var key in victims)
             {
                 _idempotency.Remove(key);
             }
@@ -1204,6 +1216,7 @@ public sealed partial class HeadlessCollabHandler
                 task.Status = CollabTaskStatus.Failed;
                 task.Outcome = CollabExitReasons.ProcessExited;
                 task.ActiveDeliveryId = null;
+                task.UpdatedSeq = ++_nextSeq;
                 task.ReportedSummary = string.IsNullOrWhiteSpace(reason) ? "Session exited before reporting." : reason.Trim();
                 changed = true;
 
@@ -1242,7 +1255,6 @@ public sealed partial class HeadlessCollabHandler
 
         if (batchesToEvaluate.Count > 0)
         {
-            PersistLedger();
             foreach (var batchId in batchesToEvaluate)
             {
                 await TrySettleBatchAsync(batchId, "member_exited", note: null, cancellationToken).ConfigureAwait(false);

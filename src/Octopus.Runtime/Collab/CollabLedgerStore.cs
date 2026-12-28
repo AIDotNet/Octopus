@@ -214,6 +214,9 @@ internal sealed class CollabTaskDocument
 
     [JsonPropertyName("receipt_json")]
     public string? ReceiptJson { get; set; }
+
+    [JsonPropertyName("updated_seq")]
+    public long UpdatedSeq { get; set; }
 }
 
 internal sealed class CollabIdempotencyDocument
@@ -232,6 +235,9 @@ internal sealed class CollabIdempotencyDocument
 
     [JsonPropertyName("fingerprint")]
     public string? Fingerprint { get; set; }
+
+    [JsonPropertyName("recorded_seq")]
+    public long RecordedSeq { get; set; }
 }
 
 internal sealed class CollabInboxEventDocument

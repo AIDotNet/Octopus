@@ -232,6 +232,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         _conversations.Clear();
         foreach (var conversation in all)
         {
+            conversation.SuppressCollabExitNotification();
             try { await conversation.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
@@ -3531,9 +3532,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     // Only a line: the state stays, so whatever waits for the conversation to be ready does not wait forever.
     internal void NotifyHandedOff()
     {
-        Volatile.Write(ref _handedOff, 1);
+        SuppressCollabExitNotification();
         Broadcast(new AcpUpdateMessage { ItemId = _item.Id, StatusDetail = HandedOffDetail });
     }
+
+    internal void SuppressCollabExitNotification() => Volatile.Write(ref _handedOff, 1);
 
     private void Unsubscribe(Action<AcpUpdateMessage> updated)
     {

@@ -788,6 +788,78 @@ public sealed class HeadlessCollabHardeningTests : IDisposable
         Assert.True(reseal["wake_delivered"]!.GetValue<bool>());
     }
 
+    [Fact]
+    public async Task Ledger_pruning_evicts_oldest_terminal_tasks_and_idempotency_entries_not_newest()
+    {
+        var store = new CollabLedgerStore(_paths);
+        var seed = new CollabLedgerDocument { EventSeq = 1000 };
+        for (var i = 1; i <= 205; i++)
+        {
+            seed.Tasks.Add(new CollabTaskDocument
+            {
+                TaskId = $"old-task-{i}",
+                ThreadId = $"old-thread-{i}",
+                TargetItemId = _outsider.Id,
+                CallerItemId = _lead.Id,
+                Status = "completed",
+                UpdatedSeq = i,
+            });
+        }
+
+        for (var i = 1; i <= 505; i++)
+        {
+            seed.Idempotency.Add(new CollabIdempotencyDocument
+            {
+                Caller = _lead.Id,
+                Tool = "delegate_task",
+                Key = $"old-idem-{i}",
+                PayloadJson = "{}",
+                RecordedSeq = i,
+            });
+        }
+
+        Assert.True(store.TrySave(seed));
+
+        using var reloaded = CreateHandler();
+        var fresh = await CallAsync(reloaded, _lead.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["goal"] = "Newest task must survive pruning",
+            ["permission"] = "full",
+            ["idempotency_key"] = "fresh-idem-key",
+        });
+        var freshTaskId = Text(fresh, "task_id");
+        var freshThreadId = Text(fresh, "thread_id");
+        var freshWorkerId = Text(fresh, "session_id");
+
+        _ = await CallAsync(reloaded, freshWorkerId, "reply_thread", new JsonObject
+        {
+            ["thread_id"] = freshThreadId,
+            ["result"] = "agreed",
+            ["summary"] = "Fresh task completed",
+            ["idempotency_key"] = "fresh-reply-key",
+        });
+
+        var persisted = store.TryLoad();
+        Assert.NotNull(persisted);
+        Assert.Contains(persisted!.Tasks, t => string.Equals(t.TaskId, freshTaskId, StringComparison.Ordinal));
+        Assert.DoesNotContain(persisted.Tasks, static t => string.Equals(t.TaskId, "old-task-1", StringComparison.Ordinal));
+        Assert.Contains(persisted.Idempotency, static e => string.Equals(e.Key, "fresh-idem-key", StringComparison.Ordinal));
+        Assert.Contains(persisted.Idempotency, static e => string.Equals(e.Key, "fresh-reply-key", StringComparison.Ordinal));
+        Assert.DoesNotContain(persisted.Idempotency, static e => string.Equals(e.Key, "old-idem-1", StringComparison.Ordinal));
+
+        // Replaying the newest idempotency key still deduplicates after pruning.
+        var replay = await CallAsync(reloaded, _lead.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["goal"] = "Newest task must survive pruning",
+            ["permission"] = "full",
+            ["idempotency_key"] = "fresh-idem-key",
+        });
+        Assert.Equal(freshTaskId, Text(replay, "task_id"));
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+    }
+
     private Task<JsonObject> CallAsync(string callerId, string tool, JsonObject? args, bool expectError = false) =>
         CallAsync(_handler, callerId, tool, args, expectError);
 
