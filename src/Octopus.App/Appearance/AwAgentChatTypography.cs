@@ -14,10 +14,17 @@ public sealed record AwAgentChatTypographySpec(string? FontFamily, double? FontS
     public bool IsDefault => !HasCustomFontFamily && !HasCustomFontSize;
 
     /// <summary>Markdown font size used by Arc Markdown views; defaults to Arc's built-in 14px.</summary>
-    public double MarkdownFontSize => AppearanceSettings.NormalizeFontSize(FontSize) ?? AwUiTypography.DefaultAgentChatFontSize;
+    public double MarkdownFontSize { get; } = AppearanceSettings.NormalizeFontSize(FontSize) ?? AwUiTypography.DefaultAgentChatFontSize;
 
     /// <summary>Ordered font families for Arc Markdown views, or null to keep Arc defaults.</summary>
-    public IReadOnlyList<string>? MarkdownFontFamilies => AwUiTypography.BuildAgentChatMarkdownFontFamilies(FontFamily);
+    public IReadOnlyList<string>? MarkdownFontFamilies { get; } = AwUiTypography.BuildAgentChatMarkdownFontFamilies(FontFamily);
+
+    public bool Equals(AwAgentChatTypographySpec? other) =>
+        other is not null
+        && string.Equals(FontFamily, other.FontFamily, StringComparison.Ordinal)
+        && Nullable.Equals(FontSize, other.FontSize);
+
+    public override int GetHashCode() => HashCode.Combine(FontFamily, FontSize);
 
     public static AwAgentChatTypographySpec From(AppearanceSettings? appearance) =>
         appearance is null

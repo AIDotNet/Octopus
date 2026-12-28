@@ -117,6 +117,72 @@ public sealed class AgentChatTypographyTests
         Assert.Equal("16px", session.ThemeService.BuildCurrentCssVariables()["--arc-type-base"]);
     }
 
+    [Fact]
+    public void BuildAgentChatMarkdownFontFamilies_strips_single_quotes_rejects_invalid_and_caches_spec_families()
+    {
+        var singleQuoted = AwUiTypography.BuildAgentChatMarkdownFontFamilies("\"Noto Sans SC\"");
+        Assert.NotNull(singleQuoted);
+        Assert.Equal("Noto Sans SC", singleQuoted![0]);
+        Assert.Contains("Noto Sans CJK SC", singleQuoted);
+
+        var singleApostrophe = AwUiTypography.BuildAgentChatMarkdownFontFamilies("'PingFang SC'");
+        Assert.NotNull(singleApostrophe);
+        Assert.Equal("PingFang SC", singleApostrophe![0]);
+
+        var stack = AwUiTypography.BuildAgentChatMarkdownFontFamilies("\"IBM Plex Sans\", 'Segoe UI', sans-serif");
+        Assert.NotNull(stack);
+        Assert.Equal("IBM Plex Sans", stack![0]);
+        Assert.Equal("Segoe UI", stack[1]);
+
+        Assert.Null(AwUiTypography.BuildAgentChatMarkdownFontFamilies("\"\""));
+        Assert.Null(AwUiTypography.BuildAgentChatMarkdownFontFamilies("''"));
+        Assert.Null(AwUiTypography.BuildAgentChatMarkdownFontFamilies("\"Unclosed"));
+        Assert.Null(AwUiTypography.BuildAgentChatMarkdownFontFamilies("Inter; color: red"));
+
+        var specA = new AwAgentChatTypographySpec("Noto Sans SC", 18);
+        var specB = new AwAgentChatTypographySpec("Noto Sans SC", 18);
+        Assert.Equal(specA, specB);
+        Assert.Same(specA.MarkdownFontFamilies, specA.MarkdownFontFamilies);
+    }
+
+    [Fact]
+    public void Plan_approval_markdown_inherits_agent_chat_typography()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "plan-msg",
+            Kind = AwTimelineItemKind.Approval,
+            Approval = new AwApprovalCardState
+            {
+                Id = "plan-1",
+                Kind = AwApprovalKind.Plan,
+                Title = "Implementation Plan",
+                PlanMarkdown = "## Step 1\n\nUpdate chat typography.",
+            },
+        });
+
+        using var mounted = session.MountNode(new AwAgentGuiTabView { State = state }, new Size(920, 900));
+        session.PumpFrames(5);
+
+        session.ThemeService.SetAgentChatFontFamily("Noto Sans SC");
+        session.ThemeService.SetAgentChatFontSize(19);
+        session.PumpFrames(5);
+
+        var planHost = Assert.IsType<Element>(FindBySlot(mounted.Root.RootElement, "approval-plan-markdown"));
+        var markdownView = Assert.IsType<MarkdownView>(FindDescendantOwner<MarkdownView>(planHost));
+        var markdown = Assert.IsType<Markdown>(markdownView.ParentComponent);
+        Assert.Equal(19d, markdown.FontSize);
+        Assert.NotNull(markdown.FontFamily);
+        Assert.Equal("Noto Sans SC", markdown.FontFamily![0]);
+    }
+
     private static T? FindDescendantOwner<T>(Element root) where T : Component
     {
         for (var component = root.Owner; component is not null; component = component.ParentComponent)

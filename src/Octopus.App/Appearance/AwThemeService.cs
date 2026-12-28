@@ -230,18 +230,19 @@ public sealed class AwThemeService : IDisposable
         var appearance = _settings.Current.Appearance;
         Volatile.Write(ref _appliedStreamRevealEffect, StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect));
         Volatile.Write(ref _appliedStreamRevealUnit, StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit));
-        AwAgentChatTypographyRuntime.Apply(AwAgentChatTypographySpec.From(appearance));
 
         var fingerprint = BuildFingerprint(appearance);
         if (_lastAppliedFingerprint == fingerprint
             && _lastAppliedState is { } cachedState
             && ReferenceEquals(ArcThemeManager.Peek(), cachedState))
         {
+            AwAgentChatTypographyRuntime.Apply(AwAgentChatTypographySpec.From(appearance));
             return cachedState;
         }
 
         BuildThemeStateAndVariables(out var state, out var allOverrides);
         PublishDynamicStylesheet(allOverrides);
+        AwAgentChatTypographyRuntime.Apply(AwAgentChatTypographySpec.From(appearance));
         var applied = ArcThemeManager.Apply(state);
         _lastAppliedFingerprint = fingerprint;
         _lastAppliedState = applied;

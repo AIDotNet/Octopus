@@ -95,7 +95,14 @@ public static class AwUiTypography
         "SF Pro Text",
         "Segoe UI",
         "PingFang SC",
+        "Microsoft YaHei UI",
         "Microsoft YaHei",
+        "Hiragino Sans GB",
+        "HarmonyOS Sans SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
         "sans-serif",
     ];
 
@@ -273,15 +280,39 @@ public static class AwUiTypography
             return null;
         }
 
+        var doubleQuotes = 0;
+        var singleQuotes = 0;
         foreach (var ch in normalized)
         {
             if (char.IsControl(ch) || ch is ';' or '{' or '}' or '<' or '>')
             {
                 return null;
             }
+
+            if (ch == '"')
+            {
+                doubleQuotes++;
+            }
+            else if (ch == '\'')
+            {
+                singleQuotes++;
+            }
         }
 
-        return normalized;
+        if ((doubleQuotes & 1) != 0 || (singleQuotes & 1) != 0)
+        {
+            return null;
+        }
+
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(part.Trim().Trim('"', '\'')))
+            {
+                return normalized;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Computes the effective top-row / dock tab strip height so enlarged dock tabs never clip inside their strip.</summary>
@@ -405,20 +436,13 @@ public static class AwUiTypography
         }
 
         var families = new List<string>();
-        if (normalized.Contains(',', StringComparison.Ordinal))
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            var name = part.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(name))
             {
-                var name = part.Trim().Trim('"', '\'');
-                if (!string.IsNullOrWhiteSpace(name))
-                {
-                    families.Add(name);
-                }
+                families.Add(name);
             }
-        }
-        else
-        {
-            families.Add(normalized);
         }
 
         if (families.Count == 0)
