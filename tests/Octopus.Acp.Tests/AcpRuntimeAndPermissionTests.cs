@@ -48,6 +48,32 @@ public class AcpRuntimeAndPermissionTests
         };
         Assert.Equal("allow_1", AcpPermissionCoordinator.TryAutoSelectOptionId(editReq, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
         Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(req, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
+
+        // Agents that omit ToolCall.Kind fall back to the tool name or prompt title (rpi's permission gate).
+        var rpiWrite = new AcpPermissionRequest
+        {
+            RequestId = "3",
+            SessionId = "s1",
+            ToolCall = new AcpToolCallUpdate { ToolCallId = "tc3", Title = "Allow write?" },
+            Options = req.Options,
+        };
+        var rpiBash = new AcpPermissionRequest
+        {
+            RequestId = "4",
+            SessionId = "s1",
+            ToolCall = new AcpToolCallUpdate { ToolCallId = "tc4", Title = "Allow bash?" },
+            Options = req.Options,
+        };
+        var unknown = new AcpPermissionRequest
+        {
+            RequestId = "5",
+            SessionId = "s1",
+            ToolCall = new AcpToolCallUpdate { ToolCallId = "tc5", Title = "Allow something_else?" },
+            Options = req.Options,
+        };
+        Assert.Equal("allow_1", AcpPermissionCoordinator.TryAutoSelectOptionId(rpiWrite, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
+        Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(rpiBash, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
+        Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(unknown, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
     }
 
     [Fact]

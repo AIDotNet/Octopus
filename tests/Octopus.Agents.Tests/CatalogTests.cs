@@ -795,6 +795,8 @@ public class CatalogTests
         Assert.Equal("1", def.Acp.Env["RPI_ACP_NO_AUTO_REGISTER_ZED"]);
         Assert.Equal("generic", def.Acp.Dialect);
         Assert.Equal("1.4.0", def.Acp.MinVersion);
+        // rpi has no native modes; Full maps to the permission-gate extension's --bypass switch.
+        Assert.Equal(["--bypass"], def.Acp.FullAccessArgs);
 
         Assert.True(def.SupportsManagedProviders);
         Assert.Equal(ProviderMaterializeStrategies.PiAgentDirOverlay, def.ProviderSupport!.Strategy);

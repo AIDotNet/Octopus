@@ -59,6 +59,9 @@
   "acp": {
     "mode": "native",
     "args": ["--acp"],
+    // rpi has no native permission modes; approvals come from the rpi-permission-gate extension (rpi-acp enables it by default).
+    // --bypass skips that gate process-wide, which is what Full means here.
+    "fullAccessArgs": ["--bypass"],
     "env": {
       "RPI_ACP_NO_AUTO_REGISTER_ZED": "1"
     },
