@@ -15,7 +15,8 @@
       { "kind": "npm", "command": "npm install -g --foreground-scripts @bigfishnpm/rpi" },
       { "kind": "script", "command": "curl -fsSL https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh | sh" },
       { "kind": "script", "command": "irm https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.ps1 | iex" }
-    ]
+    ],
+    "latest": { "kind": "github", "package": "bigfish1913/pi-rust" }
   },
   "capabilities": {
     "model": {

@@ -779,6 +779,8 @@ public class CatalogTests
         Assert.Equal(["rpi"], def.Detect.Executables);
         Assert.Equal("rpi\\s+(\\d+\\.\\d+\\.\\d+)", def.Detect.VersionRegex);
         Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@bigfishnpm/rpi", StringComparison.Ordinal));
+        Assert.Equal("github", def.Detect.Latest?.Kind);
+        Assert.Equal("bigfish1913/pi-rust", def.Detect.Latest?.Package);
 
         Assert.Equal(["--model", "{value}"], def.Capabilities.Model!.Args);
         Assert.Equal(["--thinking", "{value}"], def.Capabilities.Effort!.Args);
