@@ -316,24 +316,15 @@ internal sealed partial class RemoteWorkspace
     private void ApplyBotGroups(RemoteHost host, IReadOnlyList<BotGroupMessageDto> groupMessages)
     {
         List<RemoteBotGroup> target = [with(capacity: groupMessages.Count)];
-        List<RemoteBotGroup> changedRooms = [];
         foreach (var msg in groupMessages)
         {
             var existing = host.BotGroups.FirstOrDefault(known => string.Equals(known.Id, msg.Id, StringComparison.Ordinal));
             var group = existing ?? new RemoteBotGroup(host, msg.Id, msg.Name);
-            var roomChanged = existing is null
-                || existing.Revision != msg.Revision
-                || existing.LatestAt != msg.LatestAt
-                || !string.Equals(existing.LatestText, msg.LatestText, StringComparison.Ordinal)
-                || existing.IsWorking != msg.IsWorking
-                || existing.PendingApprovalCount != msg.PendingApprovalCount
-                || existing.Threads.Count != msg.Threads.Count;
             SyncBotGroupFields(group, msg);
             target.Add(group);
-            if (roomChanged) changedRooms.Add(group);
         }
         Replace(host.BotGroups, target);
-        foreach (var group in changedRooms) group.InvalidateRoom();
+        foreach (var group in target) group.InvalidateRoom();
     }
 
     private static RemoteBotGroup UpsertBotGroup(RemoteHost host, BotGroupMessageDto msg)

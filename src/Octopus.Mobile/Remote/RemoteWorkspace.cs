@@ -1878,6 +1878,9 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                             SyncBotAvatarImage(hostId, client, bot, bot.ImageKey);
                         }
                     }
+                    // A workspace/changed notification can settle a bot-group turn without changing
+                    // the group summary metadata; notify any open room so it refreshes via delta sync.
+                    foreach (var group in state.Host.BotGroups) group.InvalidateRoom();
                 }).ConfigureAwait(false);
                 botsDoneTcs.TrySetResult(true);
                 return;
@@ -1923,6 +1926,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 if (sync.BotGroups is not null)
                 {
                     ApplyBotGroups(state.Host, merged.BotGroups);
+                }
+                else
+                {
+                    foreach (var group in state.Host.BotGroups) group.InvalidateRoom();
                 }
                 state.HasHydratedCache = true;
             }).ConfigureAwait(false);
