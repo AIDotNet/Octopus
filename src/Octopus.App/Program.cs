@@ -80,7 +80,13 @@ internal static class Program
                 options.MaxRasterImageCacheBytes = 16 * MiB;
                 options.MaxGlyphCacheBytes = 4 * MiB;
             })
-            .ConfigureFonts(fonts => fonts.UseArcFonts())
+            .ConfigureFonts(fonts =>
+            {
+                fonts.UseArcFonts();
+                Appearance.AwUiTypography.RegisterSystemCjkFallback(
+                    fonts,
+                    AwPlatformRegistration.GetPreferredCjkFontFamilies());
+            })
             .UseMedia()
             .UseWebView()
             .UseAppId("dev.octopus.desktop")

@@ -180,6 +180,7 @@ public sealed class OctopusAwApplication : Application
             }
 
             PlatformServices = AwAppHost.Get<AwPlatformServices>();
+            AwUiTypography.SyncProcessUiCulture(AppLangResources.CurrentLanguage);
             ThemeService = AwAppHost.Get<AwThemeService>();
             Runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             _agentUpdates = AwAppHost.Get<AgentCliUpdates>();
