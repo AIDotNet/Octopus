@@ -1,8 +1,8 @@
 <Project>
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AwAUIVersion>0.3.26</AwAUIVersion>
-        <AwAUIArcVersion>0.3.10</AwAUIArcVersion>
+        <AwAUIVersion>0.3.27</AwAUIVersion>
+        <AwAUIArcVersion>0.3.11</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <!-- Syntax-preserving edits to native agent configuration. -->
@@ -24,7 +24,7 @@
         <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-        <!-- Pinned to xunit.v3 3.2.x: the headless AwAUI test suites were validated on it; check them before moving to 4.x. -->
+        <!-- Pinned to xunit.v3 3.2.x: 4.x switches to Microsoft.Testing.Platform v2, which rejects VSTest `dotnet test <proj>` on .NET 11 SDK without migrating global.json, CI and run-app-tests.sh to MTP. -->
         <PackageVersion Include="xunit.v3" Version="3.2.2" />
         <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
         <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
