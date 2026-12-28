@@ -41,6 +41,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     private readonly Func<BotScheduleMcpServer?>? _botScheduleMcp;
     private readonly Func<PluginMcpServer?>? _pluginMcp;
     private readonly Func<CollabMcpServer?>? _collabMcp;
+    private readonly Func<HeadlessCollabHandler?>? _collabHandler;
     private readonly ISessionTelemetryService? _telemetry;
     private readonly ConcurrentDictionary<string, HeadlessAcpConversation> _conversations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task> _inFlightReleases = new(StringComparer.Ordinal);
@@ -57,7 +58,8 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         Func<BotScheduleMcpServer?>? botScheduleMcp = null,
         Func<PluginMcpServer?>? pluginMcp = null,
         Func<CollabMcpServer?>? collabMcp = null,
-        ISessionTelemetryService? telemetry = null)
+        ISessionTelemetryService? telemetry = null,
+        Func<HeadlessCollabHandler?>? collabHandler = null)
     {
         _settings = settings;
         _catalog = catalog;
@@ -70,6 +72,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         _botScheduleMcp = botScheduleMcp;
         _pluginMcp = pluginMcp;
         _collabMcp = collabMcp;
+        _collabHandler = collabHandler;
         _telemetry = telemetry;
     }
 
@@ -153,7 +156,8 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
                 _pluginMcp?.Invoke(),
                 _collabMcp?.Invoke(),
                 _telemetry,
-                () => SwitchableAgentsProvider);
+                () => SwitchableAgentsProvider,
+                _collabHandler?.Invoke());
 
             conversation.ActivityChanged += () => ActivityChanged?.Invoke(item.Id);
             conversation.TitleChanged += title => TitleChanged?.Invoke(item.Id, title);
@@ -228,6 +232,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         _conversations.Clear();
         foreach (var conversation in all)
         {
+            conversation.SuppressCollabExitNotification();
             try { await conversation.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
@@ -260,6 +265,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private readonly BotScheduleMcpServer? _botScheduleMcp;
     private readonly PluginMcpServer? _pluginMcp;
     private readonly CollabMcpServer? _collabMcp;
+    private readonly HeadlessCollabHandler? _collabHandler;
     private readonly ISessionTelemetryService? _telemetry;
     private readonly Func<Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>?>? _switchableAgentsProvider;
 
@@ -293,6 +299,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private int _entrySeq;
     private int _blockSeq;
     private int _queueSeq;
+    private int _handedOff;
+
     private bool _disposed;
     private bool _isTurnActive;
     private bool _manualStopRequested;
@@ -353,7 +361,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         PluginMcpServer? pluginMcp = null,
         CollabMcpServer? collabMcp = null,
         ISessionTelemetryService? telemetry = null,
-        Func<Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>?>? switchableAgentsProvider = null)
+        Func<Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>?>? switchableAgentsProvider = null,
+        HeadlessCollabHandler? collabHandler = null)
     {
         _project = project;
         _item = item;
@@ -371,6 +380,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         _botScheduleMcp = botScheduleMcp;
         _pluginMcp = pluginMcp;
         _collabMcp = collabMcp;
+        _collabHandler = collabHandler;
         _telemetry = telemetry;
 
         _title = item.Title;
@@ -764,7 +774,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 lock (_gate) { _permissionMode = normalized; }
                 if (session is { IsConnected: true } && permissionStrategy == AcpPermissionStrategy.AgentMode)
                 {
-                    await ApplyAgentModePermissionAsync(session, normalized, permissionConfigId, _lifecycleCts.Token).ConfigureAwait(false);
+                    await ApplyAgentModePermissionAsync(session, normalized, permissionConfigId, requireReadOnlyMode: false, ct: _lifecycleCts.Token).ConfigureAwait(false);
                 }
                 break;
 
@@ -978,6 +988,20 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         try { connectCts?.Cancel(); } catch { }
         try { connectCts?.Dispose(); } catch { }
         try { _lifecycleCts.Cancel(); } catch { }
+
+        if (_collabHandler is { } collabOnDispose && Volatile.Read(ref _handedOff) == 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await collabOnDispose.NotifySessionExitedAsync(_item.Id, "Session disposed", CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }, CancellationToken.None);
+        }
 
         if (session is not null)
         {
@@ -1262,11 +1286,25 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _resumeSessionId = Blank(started.SessionId) ?? _resumeSessionId;
                 persistedSessionId = _resumeSessionId;
                 var gen = Interlocked.Increment(ref _sessionGeneration);
+                var isManagedProvider = backend.Provider is not null
+                    || AgentBackendRefs.TryParseProvider(backend.BackendRef, out _);
+                var vendor = isManagedProvider
+                    ? (!string.IsNullOrWhiteSpace(backend.Provider?.ModelVendor)
+                        ? backend.Provider.ModelVendor.Trim().ToLowerInvariant()
+                        : null)
+                    : (!string.IsNullOrWhiteSpace(_definition.ModelVendor)
+                        ? _definition.ModelVendor.Trim().ToLowerInvariant()
+                        : null);
+                var vendorSource = vendor is null
+                    ? "unknown"
+                    : isManagedProvider ? "managed_provider_metadata" : "agent_catalog";
                 _launchedEvidence = new CollabLaunchEvidence(
                     AccountDirectory: null,
                     WorkingDirectory: workingDirectory,
                     AccountId: _item.Launch?.AccountId,
                     BackendRef: backend.BackendRef,
+                    ModelVendor: vendor,
+                    ModelVendorSource: vendorSource,
                     Generation: gen,
                     RuntimeSessionId: _resumeSessionId);
                 _modelsState = started.Models ?? createdSession.Models;
@@ -1286,21 +1324,35 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
 
             // Apply initial AgentMode permission before declaring Ready (matching Desktop startup semantics).
+            var requireReadOnlyMode = string.Equals(_item.CollabIsolation, "read_only", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(permissionMode, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase);
+            if (requireReadOnlyMode && (plan.PermissionStrategy != AcpPermissionStrategy.AgentMode || launchedWithFullArgs))
+            {
+                throw new InvalidOperationException(
+                    "Agent does not support ACP AgentMode read-only/plan enforcement required for read_only collaboration session.");
+            }
+
             if (plan.PermissionStrategy == AcpPermissionStrategy.AgentMode && !launchedWithFullArgs)
             {
                 string? permConfigId;
                 lock (_gate) { permConfigId = _permissionConfigId; }
                 try
                 {
-                    await ApplyAgentModePermissionAsync(createdSession, permissionMode, permConfigId, ct).ConfigureAwait(false);
+                    await ApplyAgentModePermissionAsync(createdSession, permissionMode, permConfigId, requireReadOnlyMode, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
+                catch (Exception ex) when (requireReadOnlyMode)
+                {
+                    throw new InvalidOperationException(
+                        $"Adapter rejected required read-only/plan permission mode for read_only collaboration session: {ex.Message}",
+                        ex);
+                }
                 catch
                 {
-                    // Non-fatal: keep connecting with server's default mode if rejected.
+                    // Non-fatal for non-read-only sessions: keep connecting with server's default mode if rejected.
                 }
             }
 
@@ -1452,6 +1504,19 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             if (dropped[i].OperationId is { Length: > 0 } opId)
             {
                 TurnFinished?.Invoke(_item.Id, opId, null, false, message);
+            }
+
+            if (_collabHandler is { } collabForDrop && !string.IsNullOrWhiteSpace(dropped[i].CollabTaskId))
+            {
+                var droppedItem = dropped[i];
+                _ = Task.Run(() => collabForDrop.NotifyTurnEndedAsync(
+                    _item.Id,
+                    droppedItem.CollabThreadId,
+                    droppedItem.CollabTaskId,
+                    finalText: null,
+                    succeeded: false,
+                    error: message,
+                    cancellationToken: CancellationToken.None), CancellationToken.None);
             }
         }
 
@@ -1624,7 +1689,23 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
         try
         {
-            var result = await session.PromptAsync(WithHandoff(handoff, prompt.AgentText ?? prompt.Text), attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
+            var promptGeneration = Volatile.Read(ref _sessionGeneration);
+            Action? onPromptWritten = _collabHandler is { } collabForWrite
+                && !string.IsNullOrWhiteSpace(prompt.CollabTaskId)
+                && !string.IsNullOrWhiteSpace(prompt.CollabThreadId)
+                && !string.IsNullOrWhiteSpace(prompt.CollabDeliveryId)
+                ? () => collabForWrite.ConfirmIndependentJudgePromptWritten(
+                    _item.Id,
+                    prompt.CollabTaskId,
+                    prompt.CollabThreadId,
+                    prompt.CollabDeliveryId,
+                    promptGeneration)
+                : null;
+            var result = await session.PromptWithSubmissionCallbackAsync(
+                WithHandoff(handoff, prompt.AgentText ?? prompt.Text),
+                attachments.Count > 0 ? attachments : null,
+                onPromptWritten,
+                turnCts.Token).ConfigureAwait(false);
             stopReason = Blank(result.StopReason);
             stopKind = ClassifyStopKind(stopReason, _manualStopRequested);
             turnUsage = result.Usage;
@@ -1729,6 +1810,38 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
         TurnFinished?.Invoke(_item.Id, prompt.OperationId, finalMarkdown, wasCancelled, errorText);
         ActivityChanged?.Invoke();
+        if (_collabHandler is { } collabAfterTurn)
+        {
+            var succeeded = !wasCancelled && string.IsNullOrWhiteSpace(errorText) && !transportLost;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await collabAfterTurn.NotifyTurnEndedAsync(
+                        _item.Id,
+                        prompt.CollabThreadId,
+                        prompt.CollabTaskId,
+                        finalMarkdown,
+                        succeeded,
+                        errorText,
+                        CancellationToken.None).ConfigureAwait(false);
+                    IAcpSession? settlingSession;
+                    lock (_gate) { settlingSession = _session; }
+                    if (IsAwaitingIdle && settlingSession is not null)
+                    {
+                        await settlingSession.WaitForIdleAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    if (!IsBusy && !IsAwaitingIdle)
+                    {
+                        await collabAfterTurn.NotifySessionIdleAsync(_item.Id, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                }
+            }, CancellationToken.None);
+        }
     }
 
     private bool IsChildSession(string? sessionId)
@@ -2725,10 +2838,16 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         IAcpSession session,
         string permissionMode,
         string? permissionConfigId,
-        CancellationToken ct)
+        bool requireReadOnlyMode = false,
+        CancellationToken ct = default)
     {
         if (_definition.Acp?.PermissionModes is not { Count: > 0 } map)
         {
+            if (requireReadOnlyMode)
+            {
+                throw new InvalidOperationException("Agent does not advertise ACP permission modes required for read_only collaboration.");
+            }
+
             return;
         }
 
@@ -2736,6 +2855,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         if (map.TryGetValue(permissionMode, out var mapped) && !string.IsNullOrWhiteSpace(mapped))
         {
             nativeMode = mapped;
+        }
+        else if (string.Equals(permissionMode, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase)
+            && map.TryGetValue(PermissionModes.Default, out var planFallbackMode)
+            && !string.IsNullOrWhiteSpace(planFallbackMode)
+            && planFallbackMode.Contains("read-only", StringComparison.OrdinalIgnoreCase))
+        {
+            nativeMode = planFallbackMode;
         }
         else if (string.Equals(permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
             && _definition.Acp.FullAccessArgs is { Count: > 0 }
@@ -2756,6 +2882,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
         else
         {
+            if (requireReadOnlyMode)
+            {
+                throw new InvalidOperationException("Agent does not support a read-only or plan ACP permission mode.");
+            }
+
             return;
         }
 
@@ -3399,7 +3530,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     internal const string HandedOffDetail = AcpStatusLines.ContinuedOnDesktop;
 
     // Only a line: the state stays, so whatever waits for the conversation to be ready does not wait forever.
-    internal void NotifyHandedOff() => Broadcast(new AcpUpdateMessage { ItemId = _item.Id, StatusDetail = HandedOffDetail });
+    internal void NotifyHandedOff()
+    {
+        SuppressCollabExitNotification();
+        Broadcast(new AcpUpdateMessage { ItemId = _item.Id, StatusDetail = HandedOffDetail });
+    }
+
+    internal void SuppressCollabExitNotification() => Volatile.Write(ref _handedOff, 1);
 
     private void Unsubscribe(Action<AcpUpdateMessage> updated)
     {

@@ -23,6 +23,7 @@ public sealed partial class HeadlessCollabHandler
 
     public void Dispose()
     {
+        _snapshots?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
@@ -251,7 +252,10 @@ public sealed partial class HeadlessCollabHandler
         long seq;
         lock (_gate)
         {
-            _tasks[taskId] = new TrackedTask(taskId, threadId, created.Id, callerItemId, workspace.Id, device.DeviceId);
+            _tasks[taskId] = new TrackedTask(taskId, threadId, created.Id, callerItemId, workspace.Id, device.DeviceId)
+            {
+                UpdatedSeq = ++_nextSeq,
+            };
             _autoFetch[created.Id] = autoFetch;
             seq = RecordEventLocked(
                 kind: "delegate_task",
