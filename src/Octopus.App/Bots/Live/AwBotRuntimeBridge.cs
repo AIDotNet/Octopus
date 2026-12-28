@@ -158,6 +158,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public partial string? SelectedGroupId { get; private set; }
 
     [ObservableProperty]
+    public partial string? SelectedGroupThreadId { get; private set; }
+
+    [ObservableProperty]
     public partial BotCalendarSnapshot? CalendarSnapshot { get; private set; }
 
     public bool IsActiveDeviceRemote =>
@@ -663,6 +666,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         NotifyNeedsPermission = bot.NotifyNeedsPermission,
         NotifyTaskCompleted = bot.NotifyTaskCompleted,
         NotifyUnableToComplete = bot.NotifyUnableToComplete,
+        Color = bot.Color,
+        Icon = bot.Icon,
+        Image = bot.Image,
     };
 
     private static UpdateBotMessage? DiffRemoteSettings(BotDefinition before, BotDefinition after)
@@ -707,12 +713,53 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         if (update.NotifyNeedsPermission is not null) target.NotifyNeedsPermission = source.NotifyNeedsPermission;
         if (update.NotifyTaskCompleted is not null) target.NotifyTaskCompleted = source.NotifyTaskCompleted;
         if (update.NotifyUnableToComplete is not null) target.NotifyUnableToComplete = source.NotifyUnableToComplete;
+        if (update.Color is not null) target.Color = source.Color;
+        if (update.Icon is not null) target.Icon = source.Icon;
+        if (update.ClearImage == true) target.Image = null;
     }
 
     public void SetBotAppearance(string botId, string color, string? icon, string? image)
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(botId);
+
+        BotDefinition? remoteBot;
+        lock (_gate)
+        {
+            remoteBot = FindRemoteBotLocked(botId);
+        }
+
+        if (remoteBot is not null)
+        {
+            if (ResolveRemoteClient(remoteBot.HostDeviceKey) is not { } client)
+            {
+                ReportRemoteFailure(remoteBot, HostOfflineMessage);
+                return;
+            }
+
+            var before = CopyRemoteSettings(remoteBot);
+            var nextColor = string.IsNullOrWhiteSpace(color) ? remoteBot.Color : color.Trim();
+            var nextIcon = string.IsNullOrWhiteSpace(icon) ? null : icon.Trim();
+            var clearImage = string.IsNullOrWhiteSpace(image) && !string.IsNullOrWhiteSpace(remoteBot.Image);
+            var update = new UpdateBotMessage
+            {
+                BotId = remoteBot.Id,
+                Color = nextColor,
+                Icon = nextIcon ?? string.Empty,
+                ClearImage = clearImage ? true : null,
+            };
+            remoteBot.Color = nextColor;
+            remoteBot.Icon = nextIcon;
+            if (clearImage)
+            {
+                remoteBot.Image = null;
+            }
+
+            SyncSnapshots();
+            _ = SendRemoteBotSettingsAsync(client, remoteBot, before, update);
+            return;
+        }
+
         _bots.SetBotAppearance(botId, color, icon, image);
         _botStore.Flush();
         SyncSnapshots();
@@ -1366,7 +1413,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
 
         var updated = await groups.UpdateGroupAsync(request, cancellationToken).ConfigureAwait(false);
-        SyncSnapshots();
+        DispatchSync();
         return updated;
     }
 
@@ -1381,7 +1428,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
 
         var thread = await groups.CreateThreadAsync(groupId, cancellationToken).ConfigureAwait(false);
-        SyncSnapshots();
+        DispatchSync();
         return thread;
     }
 
@@ -1397,7 +1444,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
 
         await groups.DeleteThreadAsync(groupId, threadId, cancellationToken).ConfigureAwait(false);
-        SyncSnapshots();
+        DispatchSync();
     }
 
     public async Task DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
@@ -1410,7 +1457,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
 
         await groups.DeleteGroupAsync(groupId, cancellationToken).ConfigureAwait(false);
-        SyncSnapshots();
+        DispatchSync();
     }
 
     public void SelectGroup(string groupId, string? threadId = null)
@@ -3352,6 +3399,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             Group = group,
             Members = members,
             AvailableBots = BuildGroupCandidates(),
+            ThreadId = SelectedGroupThreadId,
         };
     }
 
@@ -3501,7 +3549,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             IsBotMode = _bots.IsBotMode;
             SelectedBotId = resolvedBot?.Id;
             SelectedChatId = resolvedChatId;
-            SelectedGroupId = _bots.ActiveGroupId ?? _groups?.CurrentGroup?.Id ?? liveGroups.FirstOrDefault()?.Id;
+            var selectedGroupId = _bots.ActiveGroupId ?? _groups?.CurrentGroup?.Id ?? liveGroups.FirstOrDefault()?.Id;
+            SelectedGroupId = selectedGroupId;
+            SelectedGroupThreadId = !string.IsNullOrWhiteSpace(selectedGroupId)
+                && string.Equals(_bots.ActiveGroupId, selectedGroupId, StringComparison.Ordinal)
+                ? _bots.ActiveGroupThreadId
+                : null;
             ActiveMode = _bots.IsCalendarActive
                 ? "calendar"
                 : !string.IsNullOrWhiteSpace(_bots.ActiveGroupId)

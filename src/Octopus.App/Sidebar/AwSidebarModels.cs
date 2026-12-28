@@ -1,6 +1,7 @@
 using AwA.Arc;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common.Icons;
+using Octopus.Core.Bots;
 using Octopus.App.Localization;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
@@ -73,21 +74,33 @@ public sealed record AwDeviceEntry(
     // The last attempt never got as far as the relay, so nothing newer is known about the device itself.
     bool IsRelayUnreachable = false,
     // Null for a device agents cannot be sent to at all (this computer, SSH hosts).
-    bool? IsCollabAllowed = null)
+    bool? IsCollabAllowed = null,
+    string? BloubIconSpec = null)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name)
         ? "?"
         : char.ConvertFromUtf32(char.ConvertToUtf32(Name.Trim(), 0)).ToUpperInvariant();
 
-    public PixelIcon? Pixel => ResolvePixelIcon(PixelIconId);
+    public string? EffectiveBloubIcon =>
+        BotAvatarSpec.IsBloubIcon(BloubIconSpec)
+            ? BloubIconSpec
+            : BotAvatarSpec.IsBloubIcon(PixelIconId)
+                ? PixelIconId
+                : BotAvatarSpec.IsBloubIcon(LucideIconName)
+                    ? LucideIconName
+                    : null;
+
+    public PixelIcon? Pixel => EffectiveBloubIcon is null ? ResolvePixelIcon(PixelIconId) : null;
 
     public string? EffectiveLucideIconName =>
-        !string.IsNullOrWhiteSpace(LucideIconName)
-            ? LucideIconName
-            : (!string.IsNullOrWhiteSpace(PixelIconId)
-               && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
-               && Pixel is null
-                ? PixelIconId
+        EffectiveBloubIcon is not null
+            ? null
+            : !string.IsNullOrWhiteSpace(LucideIconName)
+                ? LucideIconName
+                : (!string.IsNullOrWhiteSpace(PixelIconId)
+                   && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+                   && Pixel is null
+                    ? PixelIconId
                 : null);
 
     public string StatusText
@@ -252,22 +265,34 @@ public sealed record AwProjectChipItem(
     string? IconImagePath = null,
     int RunConfigCount = 0,
     string? SandboxBadge = null,
-    string? LucideIconName = null)
+    string? LucideIconName = null,
+    string? BloubIconSpec = null)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name)
         ? "?"
         : char.ConvertFromUtf32(char.ConvertToUtf32(Name.Trim(), 0)).ToUpperInvariant();
 
-    public PixelIcon? Pixel => AwDeviceEntry.ResolvePixelIcon(PixelIconId);
+    public string? EffectiveBloubIcon =>
+        BotAvatarSpec.IsBloubIcon(BloubIconSpec)
+            ? BloubIconSpec
+            : BotAvatarSpec.IsBloubIcon(PixelIconId)
+                ? PixelIconId
+                : BotAvatarSpec.IsBloubIcon(LucideIconName)
+                    ? LucideIconName
+                    : null;
+
+    public PixelIcon? Pixel => EffectiveBloubIcon is null ? AwDeviceEntry.ResolvePixelIcon(PixelIconId) : null;
 
     public string? EffectiveLucideIconName =>
-        !string.IsNullOrWhiteSpace(LucideIconName)
-            ? LucideIconName
-            : (!string.IsNullOrWhiteSpace(PixelIconId)
-               && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
-               && Pixel is null
-                ? PixelIconId
-                : null);
+        EffectiveBloubIcon is not null
+            ? null
+            : !string.IsNullOrWhiteSpace(LucideIconName)
+                ? LucideIconName
+                : (!string.IsNullOrWhiteSpace(PixelIconId)
+                   && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+                   && Pixel is null
+                    ? PixelIconId
+                    : null);
 }
 
 public sealed record AwProjectGroupItem(

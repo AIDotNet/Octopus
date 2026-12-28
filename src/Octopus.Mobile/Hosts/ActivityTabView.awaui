@@ -530,9 +530,10 @@
                                 Watch(botCalendarTaskCard);
                                 <Tap @key="botCalendarTaskCard" Class="deviceCardHeaderBtn" OnClick="@Run(botCalendarTaskCard.OpenBotCommand)" Disabled="@Off(botCalendarTaskCard.OpenBotCommand)">
                                     <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
-                                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 24px; height: 24px; border-radius: 7px; @Css("background", botCalendarTaskCard.AvatarBrush)">
-                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 11px; font-weight: 700;">@botCalendarTaskCard.BotInitial</text>
-                                        </div>
+                                        <BotAvatarView Bot="@botCalendarTaskCard.Bot"
+                                                       Size="24"
+                                                       CornerRadius="7"
+                                                       Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
                                         <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
                                             <text class="t trim" style="font-size: 12.5px; font-weight: 600;">@botCalendarTaskCard.Title</text>
                                             <text class="t trim secondary" style="font-size: 11px;">@botCalendarTaskCard.HeaderLine</text>

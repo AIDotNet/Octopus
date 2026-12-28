@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Motion;
 using AwAUI.UI;
+using Octopus.App.Bots;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
@@ -228,6 +229,27 @@ public sealed class AwProjectGroupView : Component
                                 Source = thumb,
                                 Alt = member.Name,
                                 Class = "octopus-rail-chip-img",
+                            },
+                        ],
+                    });
+                }
+                else if (member.EffectiveBloubIcon is { } bloubIcon)
+                {
+                    tiles.Add(new Div
+                    {
+                        Class = "octopus-rail-group-preview-cell",
+                        Style = "background-color:transparent;",
+                        Children =
+                        [
+                            new AwBotAvatarView
+                            {
+                                Key = $"group-bloub-{i}-{member.Id}",
+                                BotId = "project-" + member.Id,
+                                Name = member.Name,
+                                Color = member.BackgroundHex,
+                                Icon = bloubIcon,
+                                Size = 10f,
+                                CornerRadius = 2.5f,
                             },
                         ],
                     });

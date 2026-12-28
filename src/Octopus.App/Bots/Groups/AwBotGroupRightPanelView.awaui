@@ -74,19 +74,25 @@
                         var capturedMember = member;
                         var statusKind = AwBotUiHelpers.GetBotStatusKind(capturedMember);
                         var liveActivity = liveGroup is not null && svc is not null
-                            ? svc.GetMemberLiveActivity(liveGroup.Id, ThreadId, capturedMember.Id)
+                            ? svc.GetMemberLiveActivity(liveGroup.Id, EffectiveThreadId, capturedMember.Id)
                             : null;
                         var isInspected = string.Equals(InspectedMemberId, capturedMember.Id, StringComparison.Ordinal);
                         var traceSteps = isInspected && liveGroup is not null && svc is not null
-                            ? svc.GetMemberTraceSteps(liveGroup.Id, ThreadId, capturedMember.Id)
+                            ? svc.GetMemberTraceSteps(liveGroup.Id, EffectiveThreadId, capturedMember.Id)
                             : [];
                         <div @key="@capturedMember.Id" class="octo-group-member-card" data-member-id="@capturedMember.Id">
                             <div class="octo-row-between" style="align-items: flex-start; gap: 8px;">
                                 <div class="octo-row-inline" style="gap: 9px; min-width: 0; align-items: flex-start;">
-                                    <div class="octo-bot-avatar"
-                                         style="@($"width:30px;height:30px;border-radius:8px;font-size:13px;background-color:{AwBotUiHelpers.NormalizeColor(capturedMember.Color)};")">
-                                        @AwBotUiHelpers.GetInitial(capturedMember.Name)
-                                    </div>
+                                    <AwBotAvatarView BotId="@capturedMember.Id"
+                                                     Name="@capturedMember.Name"
+                                                     Slug="@capturedMember.Slug"
+                                                     Color="@capturedMember.Color"
+                                                     Icon="@capturedMember.Icon"
+                                                     Image="@capturedMember.Image"
+                                                     Size="30"
+                                                     CornerRadius="8"
+                                                     Status="@(liveActivity?.IsRunning == true ? "running" : statusKind)"
+                                                     Animate="@(liveActivity?.IsRunning == true)" />
                                     <div class="octo-col" style="gap: 2px; min-width: 0;">
                                         <text style="font-size: 13px; font-weight: 600;">@capturedMember.Name</text>
                                         <div class="octo-row-inline" style="gap: 5px;">
@@ -297,6 +303,9 @@
 @code {
     private string? _syncedGroupId;
     private int _syncedGroupRevision = -1;
+    private IBotGroupService? _subscribedGroupService;
+    private AwBotRuntimeBridge? _subscribedBridge;
+    private bool _isUnmounted;
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public IBotGroupService? GroupService { get; set; }
@@ -351,6 +360,13 @@
     private IBotGroupService? EffectiveGroupService =>
         GroupService ?? EffectiveBridge?.GroupService ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IBotGroupService>() : null);
 
+    private string? EffectiveThreadId =>
+        EffectiveGroupService is { } svc
+        && Group is { } grp
+        && string.Equals(svc.CurrentGroup?.Id, grp.Id, StringComparison.Ordinal)
+            ? svc.CurrentThreadId
+            : string.IsNullOrWhiteSpace(ThreadId) ? null : ThreadId;
+
     private IReadOnlyList<BotDefinition> EffectiveAvailableBots =>
         AvailableBots is { Count: > 0 } explicitList
             ? explicitList
@@ -375,11 +391,73 @@
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+
+        if (EffectiveGroupService is { } svc)
+        {
+            _subscribedGroupService = svc;
+            _subscribedGroupService.Changed += OnGroupServiceChanged;
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            _subscribedBridge = bridge;
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        _isUnmounted = true;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedGroupService is not null)
+        {
+            _subscribedGroupService.Changed -= OnGroupServiceChanged;
+            _subscribedGroupService = null;
+        }
+
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => PostToUi(() => Revision++);
+
+    private void OnGroupServiceChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        if (Group is not null && e.GroupId is not null && !string.Equals(e.GroupId, Group.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        PostToUi(() => Revision++);
+    }
+
+    private void PostToUi(Action action)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() =>
+            {
+                if (!_isUnmounted)
+                {
+                    action();
+                }
+            });
+            return;
+        }
+
+        action();
+    }
 
     private void SyncSettingsDraftIfNeeded(AwBotGroupEntry? group, BotGroupDefinition? liveGroup)
     {
@@ -644,17 +722,5 @@
                 StatusMessage = ex.Message;
             });
         }
-    }
-
-    private void PostToUi(Action action)
-    {
-        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
-        if (dispatcher is not null && !dispatcher.CheckAccess())
-        {
-            dispatcher.Post(action);
-            return;
-        }
-
-        action();
     }
 }

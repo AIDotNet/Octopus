@@ -1,4 +1,5 @@
 using Octopus.Acp.Process;
+using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Core.Settings;
 using Octopus.Platform;
@@ -429,6 +430,69 @@ public class AcpLaunchResolverTests
         Assert.False(resolver.CanLaunchAcp(badHttpDef, null, new AgentSettings()));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             resolver.ResolveAsync(badHttpDef, null, new AgentSettings(), "/tmp/repo", PermissionModes.Default));
+    }
+
+    [Fact]
+    public async Task Codex_launch_resolution_resyncs_isolated_codex_home_before_spawn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        var fakeHome = Path.Combine(paths.DataDirectory, "home");
+        var nativeCodexDir = Path.Combine(fakeHome, ".codex");
+        Directory.CreateDirectory(nativeCodexDir);
+        var nativeConfig = Path.Combine(nativeCodexDir, "config.toml");
+        const string pipeA = @"\\.\pipe\codex-computer-use-1111";
+        const string pipeB = @"\\.\pipe\codex-computer-use-2222";
+
+        await File.WriteAllTextAsync(
+            nativeConfig,
+            $$"""
+            [mcp_servers.node_repl]
+            command = "node_repl.exe"
+
+            [mcp_servers.node_repl.env]
+            SKY_CUA_NATIVE_PIPE_DIRECTORY = "{{pipeA.Replace("\\", "\\\\", StringComparison.Ordinal)}}"
+            """,
+            ct);
+
+        var codex = new Octopus.Agents.AgentCatalog(paths).Find("codex")!;
+        var materializer = new ProviderMaterializer(paths, fakeHome);
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex-acp-sync",
+            Name = "Relay",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://relay.example/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+        var mat = materializer.Materialize(codex, provider, "sk-codex");
+        var isolatedConfig = Path.Combine(mat.Environment["CODEX_HOME"], "config.toml");
+        Assert.Equal(pipeA, CodexNativeConfigSync.TryReadSkyCuaPipe(isolatedConfig));
+
+        await File.WriteAllTextAsync(
+            nativeConfig,
+            $$"""
+            [mcp_servers.node_repl]
+            command = "node_repl.exe"
+
+            [mcp_servers.node_repl.env]
+            SKY_CUA_NATIVE_PIPE_DIRECTORY = "{{pipeB.Replace("\\", "\\\\", StringComparison.Ordinal)}}"
+            """,
+            ct);
+
+        var locator = new FakeLocator(new() { ["codex-acp"] = "/usr/local/bin/codex-acp" });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), providerMaterializer: materializer);
+        var plan = await resolver.ResolveAsync(
+            codex,
+            new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex" },
+            new AgentSettings(),
+            paths.DataDirectory,
+            PermissionModes.Default,
+            accountEnv: mat.Environment,
+            cancellationToken: ct);
+
+        Assert.Equal(mat.Environment["CODEX_HOME"], plan.Environment["CODEX_HOME"]);
+        Assert.Equal(pipeB, CodexNativeConfigSync.TryReadSkyCuaPipe(isolatedConfig));
     }
 
     private sealed class FakeLoginEnvWithVar(string key, string value) : ILoginEnvironment

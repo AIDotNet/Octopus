@@ -13,7 +13,7 @@ public sealed partial class OwnedProcess : IDisposable
         _backend.Exited += () => Exited?.Invoke();
     }
 
-    public static OwnedProcess Start(ProcessStartInfo startInfo)
+    public static OwnedProcess Start(ProcessStartInfo startInfo, bool isolateSession = false)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         if (!string.IsNullOrEmpty(startInfo.Arguments))
@@ -32,7 +32,7 @@ public sealed partial class OwnedProcess : IDisposable
         }
         else
         {
-            backend = UnixOwnedProcessBackend.TryStart(startInfo) ?? SystemProcessBackend.Start(startInfo);
+            backend = UnixOwnedProcessBackend.TryStart(startInfo, isolateSession) ?? SystemProcessBackend.Start(startInfo);
         }
         return new OwnedProcess(backend);
     }

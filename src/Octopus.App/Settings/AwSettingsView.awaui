@@ -205,11 +205,14 @@
         @if (CurrentDevice.IsLocal && SelectedKey == "agents")
         {
             <div class="octo-settings-content-fullbleed">
-                <AwAgentsPageView Settings="@EffectiveSettings"
+                <AwAgentsPageView @key="@($"agents-{AgentsNavRevision}")"
+                                  Settings="@EffectiveSettings"
                                   Updates="@AgentUpdates"
                                   Catalog="@EffectiveAgentCatalog"
                                   AccountStore="@EffectiveAccountStore"
                                   ProviderStore="@EffectiveProviderStore"
+                                  InitialAgentId="@AgentsInitialAgentId"
+                                  InitialDetailTab="@AgentsInitialTab"
                                   OnNavigateSection="SelectSection" />
             </div>
         }
@@ -259,7 +262,9 @@
                                                  ModelProviderService="@EffectiveProviderService"
                                                  AgentCatalog="@EffectiveAgentCatalog"
                                                  RefreshVersion="@ProvidersRevision"
-                                                 OnImportDeepLinkRequested="HandleProviderImportRequested" />
+                                                 OnImportDeepLinkRequested="HandleProviderImportRequested"
+                                                 OnNavigateToAgent="@(aid => NavigateToAgent(aid, "cfg"))"
+                                                 OnRegisterEscapeHandler="RegisterInnerEscapeHandler" />
                             break;
                         case "mcp":
                             <AwMcpPageView Settings="@EffectiveSettings"
@@ -487,6 +492,10 @@
 
     public Action? OnOpenQrPairingRequested { get; set; }
 
+    public Action<Func<bool>?>? OnRegisterEscapeHandler { get; set; }
+
+    private Func<bool>? _innerEscapeHandler;
+
     [State]
     private int _langVersion;
 
@@ -495,6 +504,15 @@
 
     [State]
     private string _skillsInitialTab = "skills";
+
+    [State]
+    private string _agentsInitialAgentId = "";
+
+    [State]
+    private string _agentsInitialTab = "inst";
+
+    [State]
+    private int _agentsNavRevision;
 
     [State]
     private string _selectedDeviceKey = AwSettingsDeviceOption.LocalKey;
@@ -854,6 +872,7 @@
         AppLangResources.LanguageChanged += OnLanguageChanged;
         SubscribeScrollLayout();
         ConsumePendingProviderImport();
+        OnRegisterEscapeHandler?.Invoke(TryDismissInnerModal);
     }
 
     private void SubscribeScrollLayout()
@@ -943,6 +962,8 @@
             OnSectionChanged = next.OnSectionChanged;
             OnSignInRequested = next.OnSignInRequested;
             OnOpenQrPairingRequested = next.OnOpenQrPairingRequested;
+            OnRegisterEscapeHandler = next.OnRegisterEscapeHandler;
+            OnRegisterEscapeHandler?.Invoke(TryDismissInnerModal);
             ConsumePendingProviderImport();
         }
     }
@@ -962,6 +983,8 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        OnRegisterEscapeHandler?.Invoke(null);
+        _innerEscapeHandler = null;
         UnsubscribeScrollLayout();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedBridge is not null)
@@ -1013,9 +1036,48 @@
 
         if (_allNavItems.Any(i => string.Equals(i.Key, resolved, StringComparison.Ordinal)))
         {
+            if (!string.Equals(resolved, "agents", StringComparison.Ordinal))
+            {
+                AgentsInitialAgentId = "";
+                AgentsInitialTab = "inst";
+            }
+            if (!string.Equals(resolved, "providers", StringComparison.Ordinal))
+            {
+                _innerEscapeHandler = null;
+            }
             SelectedKey = resolved;
             OnSectionChanged?.Invoke(resolved);
         }
+    }
+
+    public void NavigateToAgent(string agentId, string tab = "cfg")
+    {
+        AgentsInitialAgentId = agentId ?? "";
+        AgentsInitialTab = string.IsNullOrWhiteSpace(tab) ? "cfg" : tab;
+        AgentsNavRevision++;
+        SelectSection("agents");
+    }
+
+    private void RegisterInnerEscapeHandler(Func<bool>? handler) => _innerEscapeHandler = handler;
+
+    public bool TryDismissInnerModal()
+    {
+        if (IsExternalImportOpen || IsProviderImportOpen)
+        {
+            CloseImportDialogs();
+            return true;
+        }
+        if (IsSyncModalOpen)
+        {
+            IsSyncModalOpen = false;
+            return true;
+        }
+        if (IsDevicePickerOpen)
+        {
+            IsDevicePickerOpen = false;
+            return true;
+        }
+        return _innerEscapeHandler?.Invoke() == true;
     }
 
     public void SelectDevice(string deviceKey)
@@ -1237,23 +1299,9 @@
 
     private void OnShellKeyDown(global::AwAUI.UI.KeyEvent e)
     {
-        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase) && TryDismissInnerModal())
         {
-            if (IsExternalImportOpen || IsProviderImportOpen)
-            {
-                CloseImportDialogs();
-                e.StopPropagation();
-            }
-            else if (IsSyncModalOpen)
-            {
-                IsSyncModalOpen = false;
-                e.StopPropagation();
-            }
-            else if (IsDevicePickerOpen)
-            {
-                IsDevicePickerOpen = false;
-                e.StopPropagation();
-            }
+            e.StopPropagation();
         }
     }
 

@@ -1,6 +1,9 @@
 @using global::AwA.Arc
+@using global::AwA.Bloub
 @using global::AwAUI.Svg
+@using Octopus.Core.Bots
 @using Octopus.App.AgentGui
+@using Octopus.App.Bots
 @using Octopus.App.Common.Icons
 @using Octopus.Mobile.Account
 @using Octopus.Mobile.Bots

@@ -889,6 +889,83 @@
     color: var(--arc-text-secondary);
 }
 
+@keyframes octo-prov-scrim-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes octo-prov-modal-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.975);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0px) scale(1);
+    }
+}
+
+@keyframes octo-prov-pane-in {
+    from {
+        opacity: 0;
+        transform: translateY(5px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0px);
+    }
+}
+
+@keyframes octo-prov-tab-in {
+    from {
+        opacity: 0;
+        transform: translateX(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0px);
+    }
+}
+
+@keyframes octo-prov-reveal-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.99);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0px) scale(1);
+    }
+}
+
+@keyframes octo-prov-popover-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0px) scale(1);
+    }
+}
+
+@keyframes octo-prov-pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.35; }
+    100% { opacity: 1; }
+}
+
+@keyframes octo-prov-metric-pop {
+    from {
+        opacity: 0.35;
+        transform: translateY(3px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0px) scale(1);
+    }
+}
+
 .octo-settings-modal-backdrop {
     position: fixed;
     inset: 0;
@@ -897,6 +974,7 @@
     justify-content: center;
     background-color: var(--octopus-scrim-medium, #00000078);
     z-index: 900;
+    animation: octo-prov-scrim-in 140ms ease-out;
 }
 
 .octo-settings-modal {
@@ -1064,16 +1142,24 @@
     border: 1px solid transparent;
     cursor: pointer;
     box-sizing: border-box;
-    transition: background-color 110ms ease, border-color 110ms ease;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
 }
 
 .octo-prov-item:hover {
     background-color: var(--octopus-theme-list-hover-background, var(--arc-surface-muted));
 }
 
+.octo-prov-item:active {
+    transform: scale(0.99);
+}
+
 .octo-prov-item.selected {
     background-color: var(--arc-surface-raised, var(--arc-surface-muted));
     border-color: var(--arc-border-subtle);
+}
+
+.octo-prov-item-fade {
+    transition: opacity 150ms ease;
 }
 
 .octo-prov-item.disabled .octo-prov-item-fade {
@@ -1157,6 +1243,17 @@
     max-width: 740px;
     padding: 18px 24px 40px 24px;
     box-sizing: border-box;
+    animation: octo-prov-pane-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.octo-prov-tab-panel {
+    display: flex;
+    flex-direction: column;
+    animation: octo-prov-tab-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.octo-prov-reveal {
+    animation: octo-prov-reveal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-detail-hd {
@@ -1271,6 +1368,7 @@
     flex: 1;
     min-width: 0;
     gap: 1px;
+    transition: opacity 150ms ease;
 }
 
 .octo-prov-model-name {
@@ -1316,6 +1414,7 @@
     border-radius: var(--arc-radius-control, 8px);
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border-subtle);
+    animation: octo-prov-reveal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-who {
@@ -1431,6 +1530,7 @@
 
 .octo-prov-stat.testing .octo-prov-stat-dot {
     background-color: var(--arc-accent-strong, var(--arc-foreground));
+    animation: octo-prov-pulse 1.1s ease-in-out infinite;
 }
 
 /* Multi-protocol pills & hosted agent strip on provider list items */
@@ -1540,6 +1640,12 @@
     border-radius: 8px;
     border: 1px solid var(--arc-border-subtle);
     background-color: var(--arc-surface);
+    transition: border-color 130ms ease, background-color 130ms ease, opacity 150ms ease;
+    animation: octo-prov-reveal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.octo-prov-endpoint-card:hover {
+    border-color: var(--arc-border);
 }
 
 .octo-prov-endpoint-card.off {
@@ -1562,6 +1668,11 @@
     border-radius: 8px;
     border: 1px solid var(--arc-border-subtle);
     background-color: var(--arc-surface);
+    transition: border-color 130ms ease, background-color 130ms ease;
+}
+
+.octo-prov-host-card:hover {
+    border-color: var(--arc-border);
 }
 
 .octo-prov-host-row {
@@ -1593,6 +1704,7 @@
     border-radius: 7px;
     border: 1px solid var(--arc-border-subtle);
     background-color: var(--arc-surface-muted);
+    animation: octo-prov-reveal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-catalog-item {
@@ -1603,10 +1715,15 @@
     padding: 5px 8px;
     border-radius: 5px;
     cursor: pointer;
+    transition: background-color 100ms ease, opacity 140ms ease, transform 90ms ease;
 }
 
 .octo-prov-catalog-item:hover {
     background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+.octo-prov-catalog-item:active {
+    transform: scale(0.99);
 }
 
 /* Local inference discovery strip */
@@ -1619,6 +1736,7 @@
     border-radius: 8px;
     border: 1px solid var(--arc-border-subtle);
     background-color: var(--arc-surface);
+    animation: octo-prov-reveal-in 170ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Provider Diagnostics Test Modal (#图1-#图4) */
@@ -1634,6 +1752,7 @@
     background-color: var(--arc-surface);
     overflow: hidden;
     box-sizing: border-box;
+    animation: octo-prov-modal-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-test-hd {
@@ -1698,6 +1817,19 @@
     border: 1px solid var(--arc-border-subtle);
     background-color: var(--arc-surface-muted);
     box-sizing: border-box;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.octo-prov-metric-card.running {
+    border-color: var(--arc-accent-strong, var(--arc-border));
+}
+
+.octo-prov-metric-card.running .octo-prov-metric-value {
+    animation: octo-prov-pulse 1.15s ease-in-out infinite;
+}
+
+.octo-prov-metric-card.ready .octo-prov-metric-value {
+    animation: octo-prov-metric-pop 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-metric-label {
@@ -1804,10 +1936,16 @@
     padding: 9px 12px;
     border-bottom: 1px solid var(--arc-border-subtle);
     cursor: pointer;
+    transition: background-color 110ms ease;
 }
 
 .octo-prov-batch-row:hover {
     background-color: var(--arc-surface);
+}
+
+.octo-prov-batch-row.running {
+    background-color: var(--arc-surface);
+    animation: octo-prov-pulse 1.3s ease-in-out infinite;
 }
 
 /* Categorized Add Provider Modal */
@@ -1822,6 +1960,7 @@
     background-color: var(--arc-surface);
     overflow: hidden;
     box-sizing: border-box;
+    animation: octo-prov-modal-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-add-grid {
@@ -1843,12 +1982,258 @@
     background-color: var(--arc-surface-muted);
     cursor: pointer;
     box-sizing: border-box;
-    transition: border-color 110ms ease, background-color 110ms ease;
+    transition: border-color 120ms ease, background-color 120ms ease, transform 110ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .octo-prov-add-tile:hover {
     border-color: var(--arc-accent-strong);
     background-color: var(--arc-surface-raised, var(--arc-surface));
+    transform: translateY(-1px);
+}
+
+.octo-prov-add-tile:active {
+    transform: scale(0.985);
+}
+
+/* Unified Model Pool pinned overview card in left pane */
+.octo-prov-pool-card {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 8px 4px 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: border-color 120ms ease, background-color 120ms ease, transform 90ms ease;
+}
+
+.octo-prov-pool-card:hover {
+    border-color: var(--arc-border);
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+.octo-prov-pool-card:active {
+    transform: scale(0.99);
+}
+
+.octo-prov-pool-card.selected {
+    border-color: var(--arc-foreground);
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+.octo-prov-pool-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background-color: var(--arc-accent-soft, var(--arc-surface));
+    color: var(--arc-accent-strong, var(--arc-foreground));
+    flex-shrink: 0;
+}
+
+.octo-prov-pool-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+.octo-prov-pool-route {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    transition: background-color 110ms ease;
+}
+
+.octo-prov-pool-route:hover {
+    background-color: var(--arc-surface-raised, var(--arc-surface-muted));
+}
+
+/* Compact popover menus (header more actions & bulk model actions) */
+.octo-prov-menu-list {
+    display: flex;
+    flex-direction: column;
+    min-width: 176px;
+    padding: 4px;
+    gap: 2px;
+    animation: octo-prov-popover-in 130ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.octo-prov-menu-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: var(--arc-type-sm, 12.5px);
+    color: var(--arc-foreground);
+    cursor: pointer;
+    transition: background-color 90ms ease, transform 80ms ease;
+}
+
+.octo-prov-menu-item:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-prov-menu-item:active {
+    transform: scale(0.985);
+}
+
+.octo-prov-menu-item.danger {
+    color: var(--arc-danger);
+}
+
+.octo-prov-menu-sep {
+    height: 1px;
+    margin: 3px 6px;
+    background-color: var(--arc-border-subtle);
+}
+
+/* Compact auto-dismissing status toast inside provider detail */
+.octo-prov-toast {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 2px 0;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    font-size: var(--arc-type-sm, 12.5px);
+    color: var(--arc-foreground);
+    animation: octo-prov-reveal-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Clickable model ID copy + inline model editor + filter pills */
+.octo-prov-model-id-copy {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    color: var(--arc-text-muted);
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    width: fit-content;
+    max-width: 100%;
+    transition: color 100ms ease, transform 80ms ease;
+}
+
+.octo-prov-model-id-copy:hover {
+    color: var(--arc-foreground);
+}
+
+.octo-prov-model-id-copy:active {
+    transform: scale(0.98);
+}
+
+.octo-prov-model-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0 0 8px 36px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    animation: octo-prov-reveal-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.octo-prov-proto-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface);
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, transform 90ms ease;
+}
+
+.octo-prov-proto-toggle:active {
+    transform: scale(0.95);
+}
+
+.octo-prov-proto-toggle.active {
+    border-color: var(--arc-foreground);
+    background-color: var(--arc-foreground);
+    color: var(--arc-background);
+}
+
+.octo-prov-filter-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.octo-prov-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 90ms ease, color 90ms ease, border-color 90ms ease;
+}
+
+.octo-prov-filter-pill:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.octo-prov-filter-pill.active {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border-strong, var(--arc-border));
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octo-prov-agent-link {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-sm, 12.5px);
+    font-weight: 600;
+}
+
+.octo-prov-agent-link:hover {
+    color: var(--arc-accent-strong, var(--arc-foreground));
+}
+
+.octo-prov-catalog-item.added {
+    opacity: 0.65;
+    cursor: default;
 }
 
 /* Empty starter state (Plan B right pane) */

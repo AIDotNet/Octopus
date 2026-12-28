@@ -439,6 +439,7 @@ public static class HostRpcAccessPolicy
         {
             // Read-only / Viewer methods
             RemoteMethods.HostInfo
+                or RemoteMethods.WorkspaceSync
                 or RemoteMethods.ProjectList
                 or RemoteMethods.ProjectIcon
                 or RemoteMethods.ItemList
@@ -594,6 +595,7 @@ public static class HostRpcAccessPolicy
 
             // Maintainer / host administration methods
             RemoteMethods.ProjectCreate
+                or RemoteMethods.ProjectAppearance
                 or RemoteMethods.ProjectSetGroup
                 or RemoteMethods.ProjectGroupCreate
                 or RemoteMethods.ProjectGroupUpdate

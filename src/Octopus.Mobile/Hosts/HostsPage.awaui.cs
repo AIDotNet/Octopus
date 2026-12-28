@@ -9,7 +9,7 @@ public partial class HostsPage
 {
     private readonly PageRefresh _refresh;
 
-    public HostsPage() => _refresh = new PageRefresh(TimeSpan.FromSeconds(10), RefreshHosts);
+    public HostsPage() => _refresh = new PageRefresh(TimeSpan.FromSeconds(10), PollHosts);
 
     protected override void OnOpened()
     {
@@ -24,10 +24,11 @@ public partial class HostsPage
         _refresh.Reveal();
         if (!_refresh.IsShown) return;
         Vm.RefreshRelativeTimes();
-        RefreshHosts();
+        Vm.RefreshOnRevealAsync().SafeFireAndForget("HOSTS");
     }
 
     protected override void Close() => _refresh.Close();
 
     private void RefreshHosts() => Vm.RefreshAsync().SafeFireAndForget("HOSTS");
+    private void PollHosts() => Vm.RefreshOnPollAsync().SafeFireAndForget("HOSTS");
 }

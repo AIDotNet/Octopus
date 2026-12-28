@@ -182,11 +182,11 @@ internal sealed partial class RemoteWorkspace
             && !string.Equals(peer.Id, current?.DeviceId, StringComparison.Ordinal))];
     }
 
-    private async Task<CloudMachinesResult?> TryFetchCloudAsync(RelayEndpoint relay)
+    private async Task<CloudMachinesFetchResult?> TryFetchCloudConditionalAsync(RelayEndpoint relay)
     {
         try
         {
-            return await RelayCloudClient.ListMachinesAsync(relay).ConfigureAwait(false);
+            return await RelayCloudClient.ListMachinesConditionalAsync(relay, Volatile.Read(ref _cloudMachinesETag)).ConfigureAwait(false);
         }
         catch (RelayException)
         {

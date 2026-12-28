@@ -686,18 +686,17 @@
                         <Tap Name="BotHeaderPill" Class="botCenterAvatarAnchor" Style="justify-self: center; align-self: start; grid-column: 2; grid-row: 1;" Label="@Vm.ActiveBotName" OnClick="@Run(Vm.OpenBotSettingsCommand)" Disabled="@Off(Vm.OpenBotSettingsCommand)">
                             <div class="v">
                                 <div class="p" style="align-self: center; width: 52px; height: 52px;">
-                                    @if (Vm.ActiveBotUsesAppLogo)
-                                    {
-                                        <div class="p fill botAvatarHalo octoLogoTile" style="justify-self: center; align-self: center;">
-                                            <img src="@MobileAssets.Logo" data-name="HeaderOctopusLogo" style="justify-self: center; align-self: center; width: 38px; height: 38px; object-fit: contain;" />
-                                        </div>
-                                    }
-                                    @if (!Vm.ActiveBotUsesAppLogo)
-                                    {
-                                        <div class="p botAvatarHalo" style="justify-self: center; align-self: center; @Css("background", Vm.ActiveBotAvatarBrush)">
-                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 20px; font-weight: 700;">@Vm.ActiveBotInitial</text>
-                                        </div>
-                                    }
+                                    <div class="p fill botAvatarHalo" style="justify-self: center; align-self: center;">
+                                        <BotAvatarView Bot="@Vm.ActiveBot"
+                                                       Name="@Vm.ActiveBotName"
+                                                       Color="@(Vm.ActiveBot?.Color ?? RemoteBot.DefaultOctopusColor)"
+                                                       Icon="@(Vm.ActiveBot?.Icon ?? RemoteBot.DefaultOctopusIcon)"
+                                                       Size="40"
+                                                       CornerRadius="20"
+                                                       Animate="true"
+                                                       DataName="@(Vm.ActiveBotUsesAppLogo ? "HeaderOctopusLogo" : null)"
+                                                       Style="justify-self: center; align-self: center;" />
+                                    </div>
                                     @* Live online dot / busy spinner *@
                                     @if (Vm.IsHeaderStatusOnline)
                                     {
@@ -833,6 +832,24 @@
             {
                 <MSheet Name="HomeNewBotSheet" Open="@bots.IsNewBotOpen" OpenChanged="@(open => bots.IsNewBotOpen = open)" Title="@L(MobileLangResourceKind.BotsNewBotTitle)">
                     <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                            <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; width: 58px; height: 58px; border-radius: 16px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                <BotAvatarView Name="@(string.IsNullOrWhiteSpace(bots.NewBotName) ? "Bot" : bots.NewBotName)"
+                                               Color="@bots.NewBotAvatarColor"
+                                               Icon="@bots.NewBotAvatarIcon"
+                                               Size="48"
+                                               CornerRadius="12"
+                                               Animate="true"
+                                               Interactive="true"
+                                               DataName="NewBotAvatarPreview"
+                                               Style="justify-self: center; align-self: center;" />
+                            </div>
+                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                <text class="t" style="font-size: 13.5px; font-weight: 600;">@L(MobileLangResourceKind.BotAvatarCustomizeTitle)</text>
+                                <text class="t trim secondary" style="font-size: 11.5px;">@bots.NewBotAvatarSummary</text>
+                            </div>
+                            <MButton Text="@L(MobileLangResourceKind.BotAvatarRandomize)" Variant="MVariant.Tinted" Name="NewBotRandomizeAvatarButton" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(bots.RandomizeNewBotAvatarCommand)" Disabled="@Off(bots.RandomizeNewBotAvatarCommand)" />
+                        </div>
                         <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotHostLabel)</text>
                         <div class="wrap chipPicker">
                             @foreach (var (item, itemIndex) in (Watch(bots.OnlineHostNames)).Select((x, i) => (x, i)))

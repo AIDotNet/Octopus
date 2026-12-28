@@ -1210,6 +1210,15 @@
     <unit id="BotsSettingsTidyMemoryHint"><segment><source>Consolidate and archive daily context into long-term memory</source></segment></unit>
     <unit id="BotsSettingsRenameTitle"><segment><source>Rename Bot</source></segment></unit>
     <unit id="BotsSettingsRenamePlaceholder"><segment><source>Bot name</source></segment></unit>
+    <unit id="BotAvatarCustomizeTitle"><segment><source>Customize Avatar</source></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source></segment></unit>
+    <unit id="BotAvatarResetCustomImage"><segment><source>Use Bloub avatar</source></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Tap to react · Drag to comb plush</source></segment></unit>
     <unit id="BotsSettingsStatChats"><segment><source>Active chats</source></segment></unit>
     <unit id="BotsSettingsStatConnectors"><segment><source>Connectors</source></segment></unit>
     <unit id="BotsSettingsStatItems"><segment><source>Open items</source></segment></unit>

@@ -67,18 +67,19 @@
                             <div class="octo-row-between" style="gap: 10px;">
                                 <div class="octo-row-inline" style="gap: 10px; min-width: 0;">
                                     <div class="octo-bot-avatar-lg-wrap sm"
-                                         title="@(AwBotUiHelpers.IsRemote(bot) ? null : AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle))"
+                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
                                          @onclick="@(() => ToggleAvatarPicker(bot))">
-                                        <div class="octo-bot-avatar-lg sm"
-                                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
-                                            @BuildAvatarInner(bot, iconSizePx: 19)
-                                            @if (!AwBotUiHelpers.IsRemote(bot))
-                                            {
-                                                <div class="octo-avatar-edit-overlay">
-                                                    <Icon Document="@ArcIcons.Pencil" Size="13px" />
-                                                </div>
-                                            }
-                                        </div>
+                                        <AwBotAvatarView BotId="@bot.Id"
+                                                         Name="@bot.Name"
+                                                         Slug="@bot.Slug"
+                                                         Color="@bot.Color"
+                                                         Icon="@bot.Icon"
+                                                         Image="@bot.Image"
+                                                         Size="38"
+                                                         CornerRadius="10"
+                                                         Status="@AwBotUiHelpers.GetBotStatusKind(bot)"
+                                                         Animate="true"
+                                                         ShowEditOverlay="true" />
                                     </div>
                                     <text style="font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@bot.Name</text>
                                 </div>
@@ -90,7 +91,7 @@
                             </div>
                         </div>
 
-                        @if (ShowAvatarPicker && !AwBotUiHelpers.IsRemote(bot))
+                        @if (ShowAvatarPicker)
                         {
                             <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
                                 <AwBotAvatarPickerView BotId="@bot.Id"
@@ -98,6 +99,7 @@
                                                        InitialColor="@AwBotUiHelpers.NormalizeColor(bot.Color)"
                                                        InitialIcon="@bot.Icon"
                                                        InitialImage="@bot.Image"
+                                                       AllowImageUpload="@(!AwBotUiHelpers.IsRemote(bot))"
                                                        OnColorChanged="@(hex => ApplyAvatarColor(bot, hex))"
                                                        OnAvatarChanged="@(choice => ApplyAvatarChoice(bot, choice))" />
                             </div>
@@ -349,22 +351,23 @@
                     <!-- Tab 1: Home Overview (1:1 matching Avalonia BotRightPanelView) -->
                     var statusKind = AwBotUiHelpers.GetBotStatusKind(bot);
                     <div class="octo-col" style="gap: 16px;" data-slot="bot-right-home">
-                        <!-- Bot identity header: 44x44 rounded-12px clickable avatar + name + status + Settings & More -->
+                        <!-- Bot identity header: 44x44 clickable Bloub / custom avatar + name + status + Settings & More -->
                         <div class="octo-bots-identity-header" data-slot="bot-identity-header">
                             <div class="octo-bot-avatar-lg-wrap"
                                  data-action="edit-avatar"
-                                 title="@(AwBotUiHelpers.IsRemote(bot) ? null : AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle))"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
                                  @onclick="@(() => ToggleAvatarPicker(bot))">
-                                <div class="octo-bot-avatar-lg"
-                                     style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
-                                    @BuildAvatarInner(bot, iconSizePx: 22)
-                                    @if (!AwBotUiHelpers.IsRemote(bot))
-                                    {
-                                        <div class="octo-avatar-edit-overlay">
-                                            <Icon Document="@ArcIcons.Pencil" Size="15px" />
-                                        </div>
-                                    }
-                                </div>
+                                <AwBotAvatarView BotId="@bot.Id"
+                                                 Name="@bot.Name"
+                                                 Slug="@bot.Slug"
+                                                 Color="@bot.Color"
+                                                 Icon="@bot.Icon"
+                                                 Image="@bot.Image"
+                                                 Size="44"
+                                                 CornerRadius="12"
+                                                 Status="@statusKind"
+                                                 Animate="true"
+                                                 ShowEditOverlay="true" />
                                 <div class="@($"octo-bot-status-dot-lg {statusKind}")" data-slot="bot-identity-status-dot" />
                             </div>
 
@@ -429,7 +432,7 @@
                         }
 
                         <!-- Inline Avatar Picker when clicked -->
-                        @if (ShowAvatarPicker && !AwBotUiHelpers.IsRemote(bot))
+                        @if (ShowAvatarPicker)
                         {
                             <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
                                 <AwBotAvatarPickerView BotId="@bot.Id"
@@ -437,6 +440,7 @@
                                                        InitialColor="@AwBotUiHelpers.NormalizeColor(bot.Color)"
                                                        InitialIcon="@bot.Icon"
                                                        InitialImage="@bot.Image"
+                                                       AllowImageUpload="@(!AwBotUiHelpers.IsRemote(bot))"
                                                        OnColorChanged="@(hex => ApplyAvatarColor(bot, hex))"
                                                        OnAvatarChanged="@(choice => ApplyAvatarChoice(bot, choice))" />
                             </div>
@@ -1411,6 +1415,7 @@
 
     private AwBotRuntimeBridge? _subscribedBridge;
     private RemoteClientRuntime? _subscribedRemoteClient;
+    private IModelProviderService? _subscribedProviders;
     private readonly HashSet<string> _remoteAgentRefreshTriggered = new(StringComparer.Ordinal);
 
     public string CurrentTab => ActiveTab;
@@ -1513,6 +1518,11 @@
             _subscribedRemoteClient = remoteClient;
             _subscribedRemoteClient.AgentsChanged += OnRemoteAgentsChanged;
         }
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providers)
+        {
+            _subscribedProviders = providers;
+            _subscribedProviders.Changed += OnProvidersChanged;
+        }
     }
 
     protected override void OnUnmount()
@@ -1527,6 +1537,11 @@
         {
             _subscribedRemoteClient.AgentsChanged -= OnRemoteAgentsChanged;
             _subscribedRemoteClient = null;
+        }
+        if (_subscribedProviders is not null)
+        {
+            _subscribedProviders.Changed -= OnProvidersChanged;
+            _subscribedProviders = null;
         }
 
         _stageTransition?.Dispose();
@@ -1710,32 +1725,6 @@
         return items;
     }
 
-    private static Node BuildAvatarInner(BotDefinition bot, int iconSizePx)
-    {
-        var image = AwSidebarStyles.TryLoadIconImage(bot.Image, "bot-" + bot.Id);
-        if (image is not null)
-        {
-            return new Image
-            {
-                Source = image,
-                Alt = bot.Name,
-                Class = "octo-bot-avatar-img",
-            };
-        }
-
-        var lucide = AwBotIcons.ResolveAvatarIcon(bot.Icon) ?? AwSidebarStyles.ResolveProjectLucideIcon(bot.Icon);
-        if (lucide is not null)
-        {
-            return new Icon
-            {
-                Document = lucide,
-                Size = FormattableString.Invariant($"{iconSizePx}px"),
-            };
-        }
-
-        return new Text(AwBotUiHelpers.GetInitial(bot.Name));
-    }
-
     private static int ComputeNeedsCount(BotDefinition? bot)
     {
         if (bot is null)
@@ -1810,6 +1799,19 @@
         "members" => "members",
         _ => "only_you",
     };
+
+    private void OnProvidersChanged(object? sender, EventArgs e)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() => Revision++);
+        }
+        else
+        {
+            Revision++;
+        }
+    }
 
     private void OnRemoteAgentsChanged(string hostId)
     {
@@ -2512,12 +2514,9 @@
         Revision++;
     }
 
-    private void ToggleAvatarPicker(BotDefinition bot)
+    private void ToggleAvatarPicker(BotDefinition _)
     {
-        if (!AwBotUiHelpers.IsRemote(bot))
-        {
-            ShowAvatarPicker = !ShowAvatarPicker;
-        }
+        ShowAvatarPicker = !ShowAvatarPicker;
     }
 
     private void ApplyAvatarColor(BotDefinition bot, string hex)

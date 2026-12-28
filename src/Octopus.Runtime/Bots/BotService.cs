@@ -255,6 +255,7 @@ public sealed class BotService : IBotService
             WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory),
             Group = NormalizeGroup(request.Group),
             Color = color,
+            Icon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim(),
             Image = string.IsNullOrWhiteSpace(request.Image) ? null : request.Image.Trim(),
             TemplateId = request.TemplateId,
             Soul = string.IsNullOrWhiteSpace(request.Soul) ? null : request.Soul.Trim(),

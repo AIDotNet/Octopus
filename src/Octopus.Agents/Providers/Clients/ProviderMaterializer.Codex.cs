@@ -9,6 +9,43 @@ namespace Octopus.Agents.Providers;
 
 public sealed partial class ProviderMaterializer
 {
+    internal Func<IReadOnlyList<string>>? WindowsPipeEnumerator { get; init; }
+
+    /// <summary>Refreshes a single Octopus-managed isolated <c>CODEX_HOME/config.toml</c> from native <c>~/.codex/config.toml</c>.</summary>
+    public bool SyncIsolatedCodexConfig(string isolatedCodexHome) =>
+        CodexNativeConfigSync.SyncIsolatedCodexConfig(
+            isolatedCodexHome,
+            Path.Combine(_home, ".codex", "config.toml"),
+            WindowsPipeEnumerator);
+
+    /// <summary>Refreshes all Octopus-managed isolated Codex overlays under <c>provider-homes/codex</c> from native <c>~/.codex/config.toml</c>.</summary>
+    public int SyncAllIsolatedCodexConfigs()
+    {
+        var codexHomesRoot = Path.Combine(_paths.DataDirectory, "provider-homes", "codex");
+        if (!Directory.Exists(codexHomesRoot))
+        {
+            return 0;
+        }
+
+        var nativeConfig = Path.Combine(_home, ".codex", "config.toml");
+        var updated = 0;
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(codexHomesRoot))
+            {
+                if (CodexNativeConfigSync.SyncIsolatedCodexConfig(dir, nativeConfig, WindowsPipeEnumerator))
+                {
+                    updated++;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+
+        return updated;
+    }
+
     private ProviderMaterialization MaterializeCodexHome(
         AgentDefinition definition,
         AgentProviderCapability cap,
@@ -152,15 +189,10 @@ public sealed partial class ProviderMaterializer
             }
         }
 
-        // Preserve non-credential sections ([mcp_servers.*], [projects.*]) from the user's native ~/.codex/config.toml.
-        var preserved = ExtractCodexSafeSections(nativeConfig);
-        if (!string.IsNullOrWhiteSpace(preserved))
-        {
-            sb.AppendLine();
-            sb.Append(preserved);
-        }
-
-        AtomicFile.WriteAllText(configPath, sb.ToString());
+        // Preserve non-credential sections ([mcp_servers.*], [projects.*]) from the user's native ~/.codex/config.toml
+        // and keep runtime-volatile fields like SKY_CUA_NATIVE_PIPE_DIRECTORY synced with live pipes.
+        var preserved = CodexNativeConfigSync.ExtractSafeSections(nativeConfig, WindowsPipeEnumerator);
+        AtomicFile.WriteAllText(configPath, CodexNativeConfigSync.ComposeManagedConfig(sb.ToString(), preserved));
     }
 
     private static string? ResolveCodexWebSearchMode(string nativeConfigPath, bool officialOpenAi)
@@ -277,60 +309,4 @@ public sealed partial class ProviderMaterializer
         || id.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
         || id.StartsWith("o4", StringComparison.OrdinalIgnoreCase)
         || id.Contains("codex", StringComparison.OrdinalIgnoreCase);
-
-    private static string ExtractCodexSafeSections(string nativeConfigPath)
-    {
-        if (!File.Exists(nativeConfigPath)) return "";
-        try
-        {
-            var sb = new StringBuilder();
-            var keep = false;
-            foreach (var rawLine in File.ReadLines(nativeConfigPath))
-            {
-                var header = StripTomlComment(rawLine).Trim();
-                if (header.StartsWith('[') && header.EndsWith(']'))
-                {
-                    keep = header.StartsWith("[mcp_servers", StringComparison.Ordinal)
-                        || header.StartsWith("[projects", StringComparison.Ordinal);
-                }
-                if (keep)
-                {
-                    sb.AppendLine(rawLine);
-                }
-            }
-            return sb.ToString();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return "";
-        }
-    }
-
-    private static string StripTomlComment(string line)
-    {
-        var inDouble = false;
-        var inSingle = false;
-        var escaped = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var ch = line[i];
-            if (inDouble)
-            {
-                if (escaped) { escaped = false; continue; }
-                if (ch == '\\') { escaped = true; continue; }
-                if (ch == '"') inDouble = false;
-            }
-            else if (inSingle)
-            {
-                if (ch == '\'') inSingle = false;
-            }
-            else
-            {
-                if (ch == '"') inDouble = true;
-                else if (ch == '\'') inSingle = true;
-                else if (ch == '#') return line[..i];
-            }
-        }
-        return line;
-    }
 }

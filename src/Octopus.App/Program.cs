@@ -49,6 +49,7 @@ internal static class Program
 
         _ = AwCrashLog.Install();
         _ = AwCrashLog.InstallStderrMirror();
+        using var unixSignalGuard = AwUnixSignalGuard.Install();
         AwCrashLog.RecordBreadcrumb("main:enter");
 
         AwSingleInstanceGuard? instanceGuard = null;

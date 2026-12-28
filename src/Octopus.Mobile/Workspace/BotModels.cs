@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AwAUI.Graphics;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Octopus.Mobile.Workspace;
@@ -45,6 +46,8 @@ public sealed partial class RemoteBot : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UsesAppLogo))]
     public partial string? Icon { get; set; }
+    [ObservableProperty] public partial string? ImageKey { get; set; }
+    [ObservableProperty] public partial Bitmap? ImageBitmap { get; set; }
 
     /// <summary>True when this Bot should render the built-in Octopus app logo as its avatar.</summary>
     public bool UsesAppLogo =>
@@ -196,7 +199,8 @@ public sealed record CreateRemoteBotRequest(
     string? TemplateId = null,
     string? Soul = null,
     string? Model = null,
-    string? Surface = null);
+    string? Surface = null,
+    string? Icon = null);
 
 public sealed record CreateRemoteBotChatRequest(
     string? AgentId = null,

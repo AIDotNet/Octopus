@@ -45,6 +45,7 @@ public sealed class RelayPresenceStream : IAsyncDisposable
     private Task? _running;
     private bool _paused;
     private bool _unsupported;
+    private bool _isConnected;
 
     public RelayPresenceStream(IRelayGate gate) => _gate = gate;
 
@@ -56,6 +57,9 @@ public sealed class RelayPresenceStream : IAsyncDisposable
 
     /// <summary>True when the relay returned 404/405 for <c>/v1/presence</c> (older relay server).</summary>
     public bool IsUnsupported => Volatile.Read(ref _unsupported);
+
+    /// <summary>True while an active SSE <c>/v1/presence</c> stream is open and receiving live host presence events.</summary>
+    public bool IsConnected => Volatile.Read(ref _isConnected);
 
     public void Start()
     {
@@ -193,6 +197,7 @@ public sealed class RelayPresenceStream : IAsyncDisposable
                 else if (response.IsSuccessStatusCode)
                 {
                     failures = 0;
+                    Volatile.Write(ref _isConnected, true);
                     await ReadEventsAsync(response, streamCts.Token).ConfigureAwait(false);
                 }
                 else
@@ -210,6 +215,7 @@ public sealed class RelayPresenceStream : IAsyncDisposable
             }
             finally
             {
+                Volatile.Write(ref _isConnected, false);
                 lock (_stateGate)
                 {
                     if (ReferenceEquals(_activeStreamCts, streamCts)) _activeStreamCts = null;

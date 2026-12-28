@@ -54,21 +54,16 @@
                 <div @key="botUnifiedListItem" class="p projectCard @(botUnifiedListItem.HasAttention ? "attention" : "")" style="margin: 0 16px;">
                     <Tap Class="cardHeaderBtn" Style="padding: 11px 12px; min-height: 66px;" OnClick="@Run(botUnifiedListItem.OpenCommand)" Disabled="@Off(botUnifiedListItem.OpenCommand)">
                         <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
-                            @* Left 44×44 Avatar Slot: Single Bot tile OR 2×2 Group member grid *@
+                            @* Left 44×44 Avatar Slot: Single Bot Bloub/custom tile OR 2×2 Group member grid *@
                             <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 44px; height: 44px;">
-                                @* Single Bot: App Logo *@
-                                @if (botUnifiedListItem.UsesAppLogo)
+                                @* Single Bot *@
+                                @if (botUnifiedListItem.IsBot)
                                 {
-                                    <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px;">
-                                        <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 34px; height: 34px; object-fit: contain;" />
-                                    </div>
-                                }
-                                @* Single Bot: Colored Initial *@
-                                @if (botUnifiedListItem.ShowBotInitialAvatar)
-                                {
-                                    <div class="p" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px; @Css("background", botUnifiedListItem.AvatarBrush)">
-                                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 17px; font-weight: 700;">@botUnifiedListItem.Initial</text>
-                                    </div>
+                                    <BotAvatarView Bot="@botUnifiedListItem.Bot"
+                                                   Name="@botUnifiedListItem.Name"
+                                                   Size="44"
+                                                   CornerRadius="12"
+                                                   Style="justify-self: center; align-self: center;" />
                                 }
                                 @* Group: 2×2 Member Avatar Cluster inside matching 44×44 rounded container *@
                                 @if (botUnifiedListItem.IsGroup)
@@ -77,8 +72,14 @@
                                         <div class="g" style="grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));">
                                             @foreach (var botGroupAvatar in botUnifiedListItem.GroupAvatars)
                                             {
-                                                <div @key="botGroupAvatar" class="p" style="margin: 1px; border-radius: 4px; @Css("background", botGroupAvatar.Background)">
-                                                    <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9.5px; font-weight: 700;">@botGroupAvatar.Initial</text>
+                                                <div @key="botGroupAvatar" class="p" style="justify-self: center; align-self: center; margin: 1px;">
+                                                    <BotAvatarView Bot="@botGroupAvatar.Bot"
+                                                                   BotId="@botGroupAvatar.BotId"
+                                                                   Name="@botGroupAvatar.BotName"
+                                                                   Color="@botGroupAvatar.BotColor"
+                                                                   Icon="@botGroupAvatar.BotIcon"
+                                                                   Size="16"
+                                                                   CornerRadius="4" />
                                                 </div>
                                             }
                                         </div>

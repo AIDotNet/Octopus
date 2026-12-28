@@ -49,6 +49,11 @@ internal sealed class FakeRelay : IAsyncDisposable
     private readonly ConcurrentDictionary<string, (string Account, string Name, string Kind, string? PublicKey)> _devices = new();
     // What each online host said it offers (register.features, then "features" messages).
     private readonly ConcurrentDictionary<string, string[]> _features = new();
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;
+
+    /// <summary>Number of <c>GET /v1/devices</c> requests answered with <c>304 Not Modified</c>.</summary>
+    public int DevicesNotModifiedCount => Volatile.Read(ref _devicesNotModifiedCount);
+    private int _devicesNotModifiedCount;
 
     /// <summary>When set, this fake relay also exposes <c>/v1/info</c> and <c>/v1/auth/key*</c> as a self-hosted relay.</summary>
     public string? SelfHostedAccessKey { get; set; }
@@ -265,15 +270,28 @@ internal sealed class FakeRelay : IAsyncDisposable
                     ["online"] = online,
                     ["current"] = device.Key == caller.DeviceId,
                     ["passwordAccess"] = online && FeaturesOf(device.Key).Contains("password-access"),
-                    ["createdAt"] = DateTimeOffset.UtcNow,
-                    ["lastSeenAt"] = DateTimeOffset.UtcNow,
+                    ["createdAt"] = _startedAt,
+                    ["lastSeenAt"] = _startedAt,
                 };
                 if (online) row["features"] = FeaturesOf(device.Key);
                 if (includePublicKey && device.Value.PublicKey is { } pk) row["publicKey"] = pk;
                 return row;
             }).ToList();
             if (BeforeDevicesReplyAsync is { } beforeReply) await beforeReply().ConfigureAwait(false);
-            Respond(context, 200, JsonSerializer.Serialize(new Dictionary<string, object> { ["devices"] = devices }));
+            var payload = JsonSerializer.Serialize(new Dictionary<string, object> { ["devices"] = devices });
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(payload));
+            var etag = $"\"{Convert.ToHexStringLower(hash.AsSpan(0, 16))}\"";
+            context.Response.Headers["ETag"] = etag;
+            context.Response.Headers["Cache-Control"] = "no-cache";
+            var ifNoneMatch = context.Request.Headers["If-None-Match"];
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch) && ifNoneMatch.Split(',').Any(tag => string.Equals(tag.Trim(), etag, StringComparison.Ordinal)))
+            {
+                Interlocked.Increment(ref _devicesNotModifiedCount);
+                context.Response.StatusCode = 304;
+                context.Response.Close();
+                return;
+            }
+            Respond(context, 200, payload);
         }
         else if (path == "/v1/host" && context.Request.IsWebSocketRequest)
         {

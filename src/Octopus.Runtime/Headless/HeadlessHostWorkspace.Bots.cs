@@ -48,7 +48,8 @@ public sealed partial class HeadlessHostWorkspace
             HostDeviceKey: "local",
             Model: request.Model,
             Surface: request.Surface,
-            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)));
+            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef),
+            Icon: request.Icon));
         return Task.FromResult(ToBotMessage(bot));
     }
 
@@ -173,6 +174,13 @@ public sealed partial class HeadlessHostWorkspace
 
         if (!string.IsNullOrWhiteSpace(request.Name)) bots.RenameBot(bot.Id, request.Name);
         if (request.IsPaused.HasValue) bots.SetBotPaused(bot.Id, request.IsPaused.Value);
+        if (request.Color is not null || request.Icon is not null || request.ClearImage == true)
+        {
+            var nextColor = !string.IsNullOrWhiteSpace(request.Color) ? request.Color.Trim() : bot.Color;
+            var nextIcon = request.Icon is not null ? (string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim()) : bot.Icon;
+            var nextImage = request.ClearImage == true ? null : bot.Image;
+            bots.SetBotAppearance(bot.Id, nextColor, nextIcon, nextImage);
+        }
 
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
             || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
@@ -1370,6 +1378,7 @@ public sealed partial class HeadlessHostWorkspace
         BotId = turn.BotId,
         BotName = turn.BotName,
         BotColor = string.IsNullOrWhiteSpace(turn.BotColor) ? "#5b5bd6" : turn.BotColor,
+        BotIcon = turn.BotIcon ?? _bots?.Bots.FirstOrDefault(b => string.Equals(b.Id, turn.BotId, StringComparison.Ordinal))?.Icon,
         AgentId = string.IsNullOrWhiteSpace(turn.AgentId) ? "claude" : turn.AgentId,
         ChatId = turn.ChatId,
         Status = turn.Status switch

@@ -84,6 +84,12 @@ public sealed class ProcessRunner : IProcessRunner
         if (workingDirectory is not null)
             startInfo.WorkingDirectory = workingDirectory;
 
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+        {
+            return await RunIsolatedUnixAsync(fileName, startInfo, input, inputStream, bytesWritten, onLine, timeout, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var process = new Process { StartInfo = startInfo };
         try
         {
@@ -96,6 +102,8 @@ public sealed class ProcessRunner : IProcessRunner
             {
                 return new ProcessResult(-1, "", e.Message, false);
             }
+
+            ProcessLaunchLog.Record(process.Id, fileName, startInfo.ArgumentList);
 
             using var timeoutSource = new CancellationTokenSource();
             if (timeout is { } limit)
@@ -111,11 +119,11 @@ public sealed class ProcessRunner : IProcessRunner
             Task? writing;
             if (inputStream is not null)
             {
-                writing = WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token);
+                writing = WriteInputStreamAsync(process.StandardInput.BaseStream, () => CloseInput(process), () => KillTree(process), inputStream, bytesWritten, linked.Token);
             }
             else if (input is { } data)
             {
-                writing = WriteInputAsync(process, data);
+                writing = WriteInputAsync(process.StandardInput.BaseStream, () => CloseInput(process), data);
             }
             else
             {
@@ -160,6 +168,95 @@ public sealed class ProcessRunner : IProcessRunner
         }
     }
 
+    private static async Task<ProcessResult> RunIsolatedUnixAsync(
+        string fileName,
+        ProcessStartInfo startInfo,
+        ReadOnlyMemory<byte>? input,
+        Stream? inputStream,
+        IProgress<long>? bytesWritten,
+        Action<ProcessOutputLine>? onLine,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
+    {
+        OwnedProcess owned;
+        try
+        {
+            owned = OwnedProcess.Start(startInfo, isolateSession: true);
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException or ArgumentException)
+        {
+            return new ProcessResult(-1, "", e.Message, false);
+        }
+
+        using (owned)
+        {
+            ProcessLaunchLog.Record(owned.Id, fileName, startInfo.ArgumentList);
+
+            using var timeoutSource = new CancellationTokenSource();
+            if (timeout is { } limit)
+                timeoutSource.CancelAfter(limit);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+
+            using var stdoutReader = new StreamReader(owned.StandardOutput, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
+            using var stderrReader = new StreamReader(owned.StandardError, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
+
+            var lineGate = new Lock();
+            var stdout = ReadOutputAsync(stdoutReader, onLine, lineGate);
+            var stderr = ReadOutputAsync(stderrReader, onLine, lineGate);
+
+            Task? writing;
+            if (inputStream is not null)
+            {
+                writing = WriteInputStreamAsync(
+                    owned.StandardInput,
+                    owned.CloseStandardInput,
+                    () => _ = owned.TerminateGroupAsync(TimeSpan.FromMilliseconds(200), CancellationToken.None),
+                    inputStream,
+                    bytesWritten,
+                    linked.Token);
+            }
+            else if (input is { } data)
+            {
+                writing = WriteInputAsync(owned.StandardInput, owned.CloseStandardInput, data);
+            }
+            else
+            {
+                owned.CloseStandardInput();
+                writing = null;
+            }
+
+            var timedOut = false;
+            try
+            {
+                await owned.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await owned.TerminateGroupAsync(TimeSpan.FromMilliseconds(200), CancellationToken.None).ConfigureAwait(false);
+                await WithGrace(stdout).ConfigureAwait(false);
+                await WithGrace(stderr).ConfigureAwait(false);
+                if (writing is not null)
+                {
+                    try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+                    catch (Exception) { }
+                }
+                if (cancellationToken.IsCancellationRequested)
+                    throw;
+                timedOut = true;
+            }
+
+            if (!timedOut && writing is not null)
+            {
+                try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+                catch (TimeoutException) { }
+            }
+
+            var output = await WithGrace(stdout).ConfigureAwait(false);
+            var error = await WithGrace(stderr).ConfigureAwait(false);
+            return new ProcessResult(timedOut ? -1 : (owned.ExitCode ?? -1), output, error, timedOut);
+        }
+    }
+
     private static async Task<string> ReadOutputAsync(StreamReader reader, Action<ProcessOutputLine>? onLine, Lock lineGate)
     {
         if (onLine is null) return await reader.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
@@ -185,12 +282,12 @@ public sealed class ProcessRunner : IProcessRunner
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
-    private static async Task WriteInputAsync(Process process, ReadOnlyMemory<byte> data)
+    private static async Task WriteInputAsync(Stream destination, Action closeInput, ReadOnlyMemory<byte> data)
     {
         try
         {
-            await process.StandardInput.BaseStream.WriteAsync(data).ConfigureAwait(false);
-            await process.StandardInput.BaseStream.FlushAsync().ConfigureAwait(false);
+            await destination.WriteAsync(data).ConfigureAwait(false);
+            await destination.FlushAsync().ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {
@@ -199,17 +296,22 @@ public sealed class ProcessRunner : IProcessRunner
         }
         finally
         {
-            CloseInput(process);
+            closeInput();
         }
     }
 
-    private static async Task WriteInputStreamAsync(Process process, Stream input, IProgress<long>? bytesWritten, CancellationToken cancellationToken)
+    private static async Task WriteInputStreamAsync(
+        Stream destination,
+        Action closeInput,
+        Action killProcess,
+        Stream input,
+        IProgress<long>? bytesWritten,
+        CancellationToken cancellationToken)
     {
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
         long total = 0;
         try
         {
-            var destination = process.StandardInput.BaseStream;
             while (true)
             {
                 int read;
@@ -223,7 +325,7 @@ public sealed class ProcessRunner : IProcessRunner
                 }
                 catch (Exception)
                 {
-                    KillTree(process);
+                    killProcess();
                     throw;
                 }
                 if (read == 0) break;
@@ -251,7 +353,7 @@ public sealed class ProcessRunner : IProcessRunner
         finally
         {
             System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
-            CloseInput(process);
+            closeInput();
         }
     }
 

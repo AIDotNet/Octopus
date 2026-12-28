@@ -55,7 +55,7 @@ public partial class BotHomePage
     private bool _isCovered;
     private bool _closed;
 
-    public BotHomePage() => _refresh = new PageRefresh(TimeSpan.FromSeconds(12), () => Vm.RefreshAsync().SafeFireAndForget("BOTS"));
+    public BotHomePage() => _refresh = new PageRefresh(TimeSpan.FromSeconds(12), () => Vm.RefreshOnPollAsync().SafeFireAndForget("BOTS"));
 
     /// <summary>Where the chats of the Bot come from.</summary>
     public required IRemoteWorkspace Workspace { get; set; }
@@ -122,7 +122,7 @@ public partial class BotHomePage
         _refresh.Reveal();
         _conversation?.OnRevealed();
         _terminal?.OnRevealed();
-        if (!MobileHost.IsBackgrounded) Vm.RefreshAsync().SafeFireAndForget("BOTS");
+        if (!MobileHost.IsBackgrounded) Vm.RefreshOnRevealAsync().SafeFireAndForget("BOTS");
         _conversation?.ScrollToBottomOnEntry();
     }
 

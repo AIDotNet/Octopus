@@ -6,10 +6,14 @@ namespace Octopus.Remote.Protocol;
 public static class RemoteMethods
 {
     public const string HostInfo = "host/info";
+    /// <summary>Single-RPC incremental workspace sync using per-domain content digests (<see cref="CapabilityWorkspaceSyncV2"/>).</summary>
+    public const string WorkspaceSync = "workspace/sync";
     public const string ProjectList = "project/list";
     public const string ProjectCreate = "project/create";
     /// <summary>Fetches the custom thumbnail PNG of a project whose <see cref="ProjectMessage.Image"/> is set.</summary>
     public const string ProjectIcon = "project/icon";
+    /// <summary>Updates a project's color, icon (Lucide, pixel, or <c>bloub:...</c>), and optionally clears its custom image.</summary>
+    public const string ProjectAppearance = "project/appearance";
     /// <summary>Moves a project into a Desktop project group, or out of any group when <c>groupId</c> is null.</summary>
     public const string ProjectSetGroup = "project/setGroup";
     /// <summary>Creates a Desktop project group (<see cref="ProjectGroupMessage"/>).</summary>
@@ -358,6 +362,12 @@ public static class RemoteMethods
     public const string CapabilityHostSettings = "host.settings";
     /// <summary>The host exposes spawned subagent runs on items (<see cref="ItemMessage.Subagents"/>) and ACP snapshots/updates (<see cref="AcpSnapshotMessage.Subagents"/>).</summary>
     public const string CapabilitySubagents = "acp.subagents";
+    /// <summary>Both sides support single-RPC digest-based incremental workspace sync (<see cref="WorkspaceSync"/>).</summary>
+    public const string CapabilityWorkspaceSyncV2 = "workspace.sync.v2";
+    /// <summary>Both sides support incremental ACP conversation resume and entry-hash diff snapshots on <see cref="AcpAttach"/>.</summary>
+    public const string CapabilityAcpResume = "acp.resume";
+    /// <summary>Both sides support incremental delta reads on <see cref="BotGroupRead"/> (<c>afterSequence</c> + entry digests).</summary>
+    public const string CapabilityBotGroupDelta = "botGroup.delta";
     /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
     public const string CapabilityHostConfigSync = "host.configSync";
 
@@ -790,6 +800,15 @@ public sealed class SetProjectGroupMessage
     public string ProjectId { get; set; } = "";
     /// <summary>Target group id, or null to move the project out of any group.</summary>
     public string? GroupId { get; set; }
+}
+
+/// <summary>Updates a project's visual appearance (<see cref="RemoteMethods.ProjectAppearance"/>).</summary>
+public sealed class UpdateProjectAppearanceMessage
+{
+    public string ProjectId { get; set; } = "";
+    public string? Color { get; set; }
+    public string? Icon { get; set; }
+    public bool? ClearImage { get; set; }
 }
 
 public sealed class ProjectListMessage

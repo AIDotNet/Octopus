@@ -132,6 +132,9 @@ public partial interface IRemoteWorkspace
     /// <summary>True while background-to-foreground connection probe and snapshot recovery is in progress.</summary>
     bool IsResuming => false;
 
+    /// <summary>True while the relay's real-time SSE presence stream is connected, allowing periodic fallback polling to back off.</summary>
+    bool IsPresenceStreamActive => false;
+
     /// <summary>Raised on the UI thread when <see cref="IsResuming"/> starts or completes.</summary>
     event Action<bool>? ResumingChanged
     {
@@ -173,6 +176,15 @@ public partial interface IRemoteWorkspace
     /// <summary>Moves a project into a group, or out of any group when <paramref name="groupId"/> is null.</summary>
     Task SetProjectGroupAsync(RemoteProject project, string? groupId, CancellationToken cancellationToken = default) =>
         throw new IOException("Project groups are not supported by this host.");
+
+    /// <summary>Updates a project's visual appearance (color, icon/Bloub spec, and optionally clears its custom image).</summary>
+    Task<RemoteProject> UpdateProjectAppearanceAsync(
+        RemoteProject project,
+        string? color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default) =>
+        throw new IOException("Updating project appearance is not supported by this host.");
 
     // ---- Octopus Cloud (design/cloud/01 §8.3, §15) ----
 

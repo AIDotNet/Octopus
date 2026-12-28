@@ -21,9 +21,11 @@
                     ActiveMode="@ActiveMode"
                     SelectedBotId="@EffectiveSelectedBotId"
                     SelectedGroupId="@EffectiveSelectedGroupId"
+                    SelectedGroupThreadId="@EffectiveSelectedGroupThreadId"
                     SelectedChatId="@EffectiveSelectedChatId"
                     OnSelectBot="SelectBot"
                     OnSelectGroup="SelectGroup"
+                    OnSelectGroupThread="SelectGroupThread"
                     OnSelectChat="SelectChat"
                     OnNewChat="CreateNewChat"
                     OnCloseChat="CloseChat"
@@ -72,11 +74,13 @@
         {
             @if (selectedGroup is { } grp)
             {
-                <AwBotGroupRoomView Bridge="@Bridge"
+                <AwBotGroupRoomView @key="@grp.Id"
+                                    Bridge="@Bridge"
                                     Group="@grp"
                                     Members="@ResolveGroupMembers(bots, grp)"
                                     AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)"
-                                    OnGroupDeleted="@(_ => { SelectedGroupId = ""; ActiveMode = "bot"; Revision++; })" />
+                                    ThreadId="@EffectiveSelectedGroupThreadId"
+                                    OnGroupDeleted="@(_ => { SelectedGroupId = ""; SelectedGroupThreadId = ""; ActiveMode = "bot"; Revision++; })" />
             }
             else
             {
@@ -201,6 +205,9 @@
     private string _selectedGroupId = "";
 
     [State]
+    private string _selectedGroupThreadId = "";
+
+    [State]
     private string _selectedChatId = "";
 
     [State]
@@ -234,6 +241,12 @@
                 : []);
     private string EffectiveSelectedBotId => !string.IsNullOrEmpty(SelectedBotId) ? SelectedBotId : Bridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? "";
     private string EffectiveSelectedGroupId => !string.IsNullOrEmpty(SelectedGroupId) ? SelectedGroupId : Bridge?.SelectedGroupId ?? EffectiveGroups.FirstOrDefault()?.Id ?? "";
+    private string EffectiveSelectedGroupThreadId =>
+        Bridge is not null
+            ? (string.Equals(Bridge.SelectedGroupId, EffectiveSelectedGroupId, StringComparison.Ordinal)
+                ? (Bridge.SelectedGroupThreadId ?? "")
+                : "")
+            : SelectedGroupThreadId;
     private string EffectiveSelectedChatId => !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? SelectedBot?.ActiveChatId ?? "";
 
     private BotDefinition? SelectedBot
@@ -365,7 +378,16 @@
     private void SelectGroup(string groupId)
     {
         SelectedGroupId = groupId;
+        SelectedGroupThreadId = "";
         Bridge?.SelectGroup(groupId);
+        ActiveMode = "group";
+    }
+
+    private void SelectGroupThread(string groupId, string? threadId)
+    {
+        SelectedGroupId = groupId;
+        SelectedGroupThreadId = threadId ?? "";
+        Bridge?.SelectGroup(groupId, threadId);
         ActiveMode = "group";
     }
 
@@ -625,6 +647,7 @@
             SelectedGroupId = grp.Id;
         }
 
+        SelectedGroupThreadId = "";
         ActiveMode = "group";
         ActiveModal = "";
         Revision++;

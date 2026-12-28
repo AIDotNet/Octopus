@@ -104,6 +104,9 @@
         <PackageVersion Include="AwAUI.Arc.Mobile" Version="$(AwAUIArcVersion)" />
         <PackageVersion Include="AwAUI.Arc.Video" Version="$(AwAUIArcVersion)" />
         <PackageVersion Include="AwAUI.Arc.QrCode" Version="$(AwAUIArcVersion)" />
+        <!-- Animated Bloub AI agent avatars (Flat, Plush, Sticker, Matrix). -->
+        <PackageVersion Include="AwAUI.Bloub" Version="0.1.1" />
+        <PackageVersion Include="AwAUI.Bloub.Core" Version="0.1.1" />
         <!-- Roslyn source generator dependencies for UI-agnostic .xlf localization. No newer than
              the compiler of the pinned SDK, or it refuses to load the generator (CS9057). -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />

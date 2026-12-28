@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Remote.Protocol;
 
 /// <summary>Snapshot of one Bot Group on a host, including members, threads, reply mode, and latest preview.</summary>
@@ -61,6 +63,7 @@ public sealed class BotGroupTurnDto
     public string BotId { get; set; } = "";
     public string BotName { get; set; } = "";
     public string BotColor { get; set; } = "#5b5bd6";
+    public string? BotIcon { get; set; }
     public string AgentId { get; set; } = "claude";
     public string ChatId { get; set; } = "";
     /// <summary><c>queued</c>, <c>running</c>, <c>completed</c>, <c>stopped</c>, or <c>failed</c>.</summary>
@@ -110,6 +113,14 @@ public sealed class BotGroupRoomReadRequestMessage
     public string? ThreadId { get; set; }
     public long? BeforeSequence { get; set; }
     public int Limit { get; set; } = 60;
+    /// <summary>When set on a host with <see cref="RemoteMethods.CapabilityBotGroupDelta"/>, returns only new entries after this sequence plus any entries whose digest differs from <see cref="KnownEntryDigests"/>.</summary>
+    public long? AfterSequence { get; set; }
+    /// <summary>Group metadata revision already cached by the client.</summary>
+    public int? KnownGroupRevision { get; set; }
+    /// <summary>Per-entry content digests already cached by the client in the active window.</summary>
+    public Dictionary<string, string>? KnownEntryDigests { get; set; }
+    /// <summary>Content digest of the approval list already cached by the client.</summary>
+    public string? KnownApprovalsHash { get; set; }
 }
 
 public sealed class BotGroupRoomSnapshotMessage
@@ -119,6 +130,17 @@ public sealed class BotGroupRoomSnapshotMessage
     public List<BotGroupEntryDto> Messages { get; set; } = [];
     public List<BotGroupApprovalDto> Approvals { get; set; } = [];
     public bool HasEarlier { get; set; }
+    /// <summary>True when <see cref="Messages"/> contains only incremental additions/updates rather than a full window replacement.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDelta { get; set; }
+    /// <summary>True when <see cref="Group"/> was unchanged and omitted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GroupUnchanged { get; set; }
+    /// <summary>True when <see cref="Approvals"/> was unchanged and omitted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ApprovalsUnchanged { get; set; }
+    /// <summary>Content digest of the current approval list for subsequent delta reads.</summary>
+    public string? ApprovalsHash { get; set; }
 }
 
 public sealed class CreateBotGroupMessage

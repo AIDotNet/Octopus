@@ -20,20 +20,18 @@
                     </Tap>
                 </MGlass>
             </div>
-            @* Centered Large 84x84 Circular Bot Avatar with Overlapping ✏️ Edit Badge *@
+            @* Centered Large 84x84 Bloub / Custom Bot Avatar (tap to customize) with Overlapping ✏️ Rename Badge *@
             <div class="p" style="align-self: center; width: 90px; height: 90px; margin: -24px 0 0;">
-                @if (Vm.UsesAppLogo)
-                {
-                    <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px;">
-                        <img src="@MobileAssets.Logo" data-name="SettingsOctopusLogo" style="justify-self: center; align-self: center; width: 62px; height: 62px; object-fit: contain;" />
+                <Tap Name="CustomizeBotAvatarButton" Class="plainHit" Style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px;" Label="@L(MobileLangResourceKind.BotAvatarCustomizeTitle)" OnClick="@Run(Vm.OpenAvatarPickerCommand)" Disabled="@Off(Vm.OpenAvatarPickerCommand)">
+                    <div class="p fill" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px;">
+                        <BotAvatarView Bot="@Vm.Bot"
+                                       Size="70"
+                                       CornerRadius="35"
+                                       Animate="true"
+                                       DataName="@(Vm.UsesAppLogo ? "SettingsOctopusLogo" : null)"
+                                       Style="justify-self: center; align-self: center;" />
                     </div>
-                }
-                @if (!Vm.UsesAppLogo)
-                {
-                    <div class="p" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px; @Css("background", Vm.BotAvatarBrush)">
-                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 32px; font-weight: 700;">@Vm.BotInitial</text>
-                    </div>
-                }
+                </Tap>
                 @* Overlapping bottom-right ✏️ edit button *@
                 <Tap Name="RenameBotButton" Class="avatarEditBadge" Style="justify-self: end; align-self: end; margin: 0 1px 1px 0;" Label="@L(MobileLangResourceKind.BotsSettingsRenameTitle)" OnClick="@Run(Vm.OpenRenameBotCommand)" Disabled="@Off(Vm.OpenRenameBotCommand)">
                     <Glyph Icon="@ArcIcons.PenLine" Size="14" Style="color: var(--arc-foreground);" />
@@ -374,18 +372,10 @@
                                     </div>
                                     @* Centered Bot Emblem *@
                                     <div class="p" style="align-self: center; width: 34px; height: 34px;">
-                                        @if (Vm.UsesAppLogo)
-                                        {
-                                            <div class="p fill" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 10px; background: #fff3e6;">
-                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 24px; height: 24px; object-fit: contain;" />
-                                            </div>
-                                        }
-                                        @if (!Vm.UsesAppLogo)
-                                        {
-                                            <div class="p" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 17px; @Css("background", Vm.BotAvatarBrush)">
-                                                <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 14px; font-weight: 700;">@Vm.BotInitial</text>
-                                            </div>
-                                        }
+                                        <BotAvatarView Bot="@Vm.Bot"
+                                                       Size="34"
+                                                       CornerRadius="10"
+                                                       Style="justify-self: center; align-self: center;" />
                                     </div>
                                     @* Subtle address / runtime bar *@
                                     <div class="p" style="height: 16px; border-radius: 8px; background: #eff2f7; margin: 0 12px;">
@@ -822,6 +812,122 @@
         {
             <MSheet Name="AddBotConnectorSheet" Open="@Vm.IsAddConnectorOpen" OpenChanged="@(open => Vm.IsAddConnectorOpen = open)" Title="@Vm.ConnectorSheetTitle" MaxHeightFraction="0.88">
                 <BotConnectorSheetContent Vm="@Vm" />
+            </MSheet>
+        }
+        @* Customize Bot Bloub Avatar Sheet *@
+        @if (Once(Vm.IsAvatarPickerOpen, "BotAvatarSheet"))
+        {
+            var isZhAvatar = MobileLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var isDarkAvatar = ArcThemeManager.Appearance == ArcAppearance.Dark;
+            var previewTheme = isDarkAvatar ? BloubTheme.Dark : BloubTheme.Light;
+            var draftSpec = new BotAvatarSpec(
+                Vm.AvatarDraftShape,
+                Vm.AvatarDraftMaterial,
+                Vm.AvatarDraftExpression,
+                string.IsNullOrWhiteSpace(Vm.AvatarDraftColorKey) ? null : Vm.AvatarDraftColorKey,
+                Vm.AvatarDraftColor);
+            var draftColorValue = BotBloubMapper.ToColor(draftSpec);
+            var isCustomHexSelected = string.IsNullOrWhiteSpace(Vm.AvatarDraftColorKey);
+            var stageBg = string.Equals(draftSpec.ColorKey, "ink", StringComparison.OrdinalIgnoreCase)
+                ? (isDarkAvatar ? "#ffffff12" : "#18181b0f")
+                : (BotAvatarSpec.TryNormalizeHex(draftSpec.ColorHex, out var tintHex) ? tintHex + "18" : "var(--arc-surface-muted)");
+            var stageBorder = string.Equals(draftSpec.ColorKey, "ink", StringComparison.OrdinalIgnoreCase)
+                ? (isDarkAvatar ? "#ffffff24" : "#18181b1f")
+                : (BotAvatarSpec.TryNormalizeHex(draftSpec.ColorHex, out var borderHex) ? borderHex + "38" : "var(--arc-border-subtle)");
+            <MSheet Name="BotAvatarSheet" Open="@Vm.IsAvatarPickerOpen" OpenChanged="@(open => Vm.IsAvatarPickerOpen = open)" Title="@L(MobileLangResourceKind.BotAvatarCustomizeTitle)" MaxHeightFraction="0.92">
+                <div class="v" style="margin: 4px 16px 24px; gap: 14px;">
+                    @* Ambient tinted interactive hero preview + localized summary + Randomize *@
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 14px;">
+                        <div class="p botBloubPickerPreview" style="align-self: center; grid-column: 1; grid-row: 1; background: @stageBg; border-color: @stageBorder;">
+                            <BotAvatarView Name="@Vm.BotName"
+                                           Color="@Vm.AvatarDraftColor"
+                                           Icon="@Vm.AvatarPreviewIcon"
+                                           Size="76"
+                                           CornerRadius="20"
+                                           Animate="true"
+                                           Interactive="true"
+                                           DataName="MobileAvatarPickerPreview"
+                                           Style="justify-self: center; align-self: center;" />
+                        </div>
+                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 4px;">
+                            <text class="t trim" style="font-size: 14px; font-weight: 600;">@draftSpec.FormatSummary(isZhAvatar)</text>
+                            <text class="t wrap-text muted" style="font-size: 11.5px;">@L(MobileLangResourceKind.BotAvatarInteractiveHint)</text>
+                            @if (Vm.HasCustomAvatarImage)
+                            {
+                                <text class="t muted" style="font-size: 11px;">@L(MobileLangResourceKind.BotAvatarResetCustomImage)</text>
+                            }
+                        </div>
+                        <MButton Text="@L(MobileLangResourceKind.BotAvatarRandomize)" Variant="MVariant.Tinted" Name="RandomizeAvatarButton" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.RandomizeAvatarCommand)" Disabled="@Off(Vm.RandomizeAvatarCommand)" />
+                    </div>
+
+                    @* Equal-width 4-column Material segmented strip *@
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotAvatarMaterialLabel)</text>
+                    <div class="g chipPicker" style="grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 8px;">
+                        @foreach (var mat in BotAvatarSpec.Materials)
+                        {
+                            var capturedMat = mat.Key;
+                            <Tap @key="@($"m:{capturedMat}")" Class="lbi botBloubMaterialBtn @(string.Equals(Vm.AvatarDraftMaterial, capturedMat, StringComparison.OrdinalIgnoreCase) ? "selected" : "")" OnClick="@(_ => Vm.SelectAvatarMaterial(capturedMat))">
+                                <text class="t">@(isZhAvatar ? mat.LabelZh : mat.LabelEn)</text>
+                            </Tap>
+                        }
+                    </div>
+
+                    @* Exact 7x2 Shape Grid (zero awkward wrapping on any phone width) *@
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotAvatarShapeLabel)</text>
+                    <div class="g" style="grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: 6px; row-gap: 6px;">
+                        @foreach (var shape in BotAvatarSpec.Shapes)
+                        {
+                            var capturedShape = shape.Key;
+                            <Tap @key="@($"s:{capturedShape}")" Class="botBloubShapeBtn @(string.Equals(Vm.AvatarDraftShape, capturedShape, StringComparison.OrdinalIgnoreCase) ? "selected" : "")" Label="@(isZhAvatar ? shape.LabelZh : shape.LabelEn)" OnClick="@(_ => Vm.SelectAvatarShape(capturedShape))">
+                                <BloubBot Shape="@BotBloubMapper.ToShape(capturedShape)"
+                                          Material="BloubMaterialId.Flat"
+                                          Color="@draftColorValue"
+                                          Expression="@BotBloubMapper.ToExpression(Vm.AvatarDraftExpression)"
+                                          Theme="@previewTheme"
+                                          Size="26"
+                                          Paused="true"
+                                          Style="@("pointer-events: none;")" />
+                            </Tap>
+                        }
+                    </div>
+
+                    @* Balanced 6x2 Swatch Grid (11 theme swatches + live custom hex preview dot) *@
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                        <text class="t fieldLabel" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.BotAvatarColorLabel)</text>
+                        <text class="t muted" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px;">@Vm.AvatarDraftColor.ToUpperInvariant()</text>
+                    </div>
+                    <div class="g" style="grid-template-columns: repeat(6, minmax(0, 1fr)); column-gap: 8px; row-gap: 8px;">
+                        @foreach (var swatch in BotAvatarSpec.Palette)
+                        {
+                            var capturedSwatch = swatch;
+                            var swatchHex = isDarkAvatar ? capturedSwatch.DarkHex : capturedSwatch.LightHex;
+                            var selected = string.Equals(Vm.AvatarDraftColorKey, capturedSwatch.Key, StringComparison.OrdinalIgnoreCase);
+                            <Tap @key="@($"c:{capturedSwatch.Key}")" Class="botBloubSwatchBtn @(selected ? "selected" : "")" Style="justify-self: center;" Label="@(isZhAvatar ? capturedSwatch.LabelZh : capturedSwatch.LabelEn)" OnClick="@(_ => Vm.SelectAvatarColor(capturedSwatch))">
+                                <div class="p" style="width: 24px; height: 24px; border-radius: 12px; background: @swatchHex; border-color: var(--arc-border-subtle); border-width: 1px;"></div>
+                            </Tap>
+                        }
+                        <div class="p botBloubSwatchBtn @(isCustomHexSelected ? "selected" : "")" style="justify-self: center;">
+                            <div class="p" style="width: 24px; height: 24px; border-radius: 12px; background: @Vm.AvatarDraftColor; border-color: var(--arc-border); border-width: 1px;"></div>
+                        </div>
+                    </div>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                        <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; width: 26px; height: 26px; border-radius: 13px; background: @Vm.AvatarDraftColor; border-color: var(--arc-border); border-width: 1px;"></div>
+                        <MTextField Value="@Vm.AvatarCustomHex" ValueChanged="@(hex => Vm.AvatarCustomHex = hex)" Placeholder="@L(MobileLangResourceKind.BotAvatarCustomColorPlaceholder)" Label="@L(MobileLangResourceKind.BotAvatarColorLabel)" Style="grid-column: 2; grid-row: 1;" />
+                    </div>
+
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotAvatarExpressionLabel)</text>
+                    <div class="wrap chipPicker">
+                        @foreach (var expr in BotAvatarSpec.Expressions)
+                        {
+                            var capturedExpr = expr.Key;
+                            <Tap @key="@($"e:{capturedExpr}")" Class="lbi @(string.Equals(Vm.AvatarDraftExpression, capturedExpr, StringComparison.OrdinalIgnoreCase) ? "selected" : "")" OnClick="@(_ => Vm.SelectAvatarExpression(capturedExpr))">
+                                <text class="t">@(isZhAvatar ? expr.LabelZh : expr.LabelEn)</text>
+                            </Tap>
+                        }
+                    </div>
+
+                    <MButton Text="@L(MobileLangResourceKind.Save)" Name="SaveBotAvatarButton" OnClick="@Run(Vm.ConfirmSaveAvatarCommand)" Disabled="@Off(Vm.ConfirmSaveAvatarCommand)" />
+                </div>
             </MSheet>
         }
         @* Rename Bot Sheet *@

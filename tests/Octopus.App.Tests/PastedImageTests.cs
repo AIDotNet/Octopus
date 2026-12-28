@@ -4,7 +4,11 @@ using AwAUI.Headless;
 using AwAUI.Imaging;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.Acp.Dialects;
+using Octopus.Acp.Protocol;
+using Octopus.Agents;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Localization;
 using Xunit;
 
@@ -445,6 +449,114 @@ public sealed class PastedImageTests
         Assert.True(AwComposerClipboardPaste.IsRedundantFileText("file:///tmp/dir/a.png", files));
         Assert.False(AwComposerClipboardPaste.IsRedundantFileText("a.png 请看这张图", files));
         Assert.False(AwComposerClipboardPaste.IsRedundantFileText("帮我看下报错", files));
+    }
+
+    [Fact]
+    public async Task SendPromptAsync_waits_for_pasted_image_save_and_encodes_inline_base64_for_acp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var png = Png(8, 8);
+        var path = Path.Combine(session.Paths.Root, $"paste-{Guid.NewGuid():N}.png");
+        using var allowWrite = new ManualResetEventSlim();
+        var saving = AwPastedImages.Track(path, () =>
+        {
+            allowWrite.Wait();
+            File.WriteAllBytes(path, png);
+            return true;
+        });
+
+        IReadOnlyList<AcpPromptAttachment>? sentAttachments = null;
+        var fake = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = (_, attachments, written, _) =>
+            {
+                written?.Invoke();
+                sentAttachments = attachments;
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            },
+        };
+        var state = new AwAgentGuiTabState { AgentId = "agy", AgentName = "Antigravity CLI", WorkingDirectory = session.Paths.Root };
+        await using var controller = new AwAcpSessionController(state, fake, new AgentCatalog(session.Paths));
+        await controller.StartAsync(cancellationToken: ct);
+
+        var chip = new AwAttachmentChip("att-1", "图1", path, IsImage: true);
+        var sendTask = controller.SendPromptAsync("#图1 看一下", [chip], cancellationToken: ct);
+        Assert.False(sendTask.IsCompleted);
+
+        allowWrite.Set();
+        Assert.True(await saving.WaitAsync(TimeSpan.FromSeconds(30), ct));
+        await sendTask.WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+        var attachment = Assert.Single(sentAttachments!);
+        Assert.Equal("image", attachment.Kind);
+        Assert.Equal(path, attachment.Path);
+        Assert.Equal("image/png", attachment.MimeType);
+        Assert.Equal(Convert.ToBase64String(png), attachment.Base64Data);
+
+        var blocks = AcpProtocolParser.BuildPromptBlocks("#图1 看一下", sentAttachments, new AntigravityAcpDialect(), agentSupportsImages: true);
+        Assert.Equal(2, blocks.Count);
+        Assert.Equal("text", blocks[0]?["type"]?.GetValue<string>());
+        Assert.Equal("#图1 看一下", blocks[0]?["text"]?.GetValue<string>());
+        Assert.Equal("image", blocks[1]?["type"]?.GetValue<string>());
+        Assert.Equal("image/png", blocks[1]?["mimeType"]?.GetValue<string>());
+        Assert.Equal(Convert.ToBase64String(png), blocks[1]?["data"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task SendPromptAsync_sniffs_image_mime_and_keeps_path_fallback_for_unsupported_or_plain_files()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        byte[] jpegBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46];
+        var misnamedPath = Path.Combine(session.Paths.Root, "photo.png");
+        await File.WriteAllBytesAsync(misnamedPath, jpegBytes, ct);
+
+        var heicPath = Path.Combine(session.Paths.Root, "photo.heic");
+        await File.WriteAllBytesAsync(heicPath, [0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70], ct);
+
+        var textPath = Path.Combine(session.Paths.Root, "notes.txt");
+        await File.WriteAllTextAsync(textPath, "hello", ct);
+
+        IReadOnlyList<AcpPromptAttachment>? sentAttachments = null;
+        var fake = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = (_, attachments, written, _) =>
+            {
+                written?.Invoke();
+                sentAttachments = attachments;
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            },
+        };
+        var state = new AwAgentGuiTabState { AgentId = "agy", AgentName = "Antigravity CLI", WorkingDirectory = session.Paths.Root };
+        await using var controller = new AwAcpSessionController(state, fake, new AgentCatalog(session.Paths));
+        await controller.StartAsync(cancellationToken: ct);
+
+        AwAttachmentChip[] chips =
+        [
+            new("img-1", "图1", misnamedPath, IsImage: true),
+            new("img-2", "图2", heicPath, IsImage: true),
+            new("file-1", "notes.txt", textPath, IsImage: false),
+        ];
+
+        await controller.SendPromptAsync("check attachments", chips, cancellationToken: ct);
+
+        Assert.NotNull(sentAttachments);
+        Assert.Equal(3, sentAttachments.Count);
+
+        Assert.Equal("image", sentAttachments[0].Kind);
+        Assert.Equal("image/jpeg", sentAttachments[0].MimeType);
+        Assert.Equal(Convert.ToBase64String(jpegBytes), sentAttachments[0].Base64Data);
+
+        Assert.Equal("image", sentAttachments[1].Kind);
+        Assert.Equal(heicPath, sentAttachments[1].Path);
+        Assert.Null(sentAttachments[1].MimeType);
+        Assert.Null(sentAttachments[1].Base64Data);
+
+        Assert.Equal("file", sentAttachments[2].Kind);
+        Assert.Equal(textPath, sentAttachments[2].Path);
+        Assert.Null(sentAttachments[2].MimeType);
+        Assert.Null(sentAttachments[2].Base64Data);
     }
 
     private static byte[] Png(int width, int height)

@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.UI;
+using Octopus.App.Bots;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
@@ -366,7 +367,7 @@ public sealed class AwDeviceSwitcherView : Component
 
             var deviceImage = AwSidebarStyles.TryLoadIconImage(captured.IconImagePath, "device-" + captured.Id);
             var avatarContent = BuildDeviceAvatarNode(captured, deviceImage);
-            var avatarBg = deviceImage is not null ? "transparent" : captured.BackgroundHex;
+            var avatarBg = deviceImage is not null || captured.EffectiveBloubIcon is not null ? "transparent" : captured.BackgroundHex;
             var avatarOpacity = captured.Status == AwDeviceConnectionStatus.Offline ? "opacity:0.58;" : string.Empty;
 
             var rightNodes = new NodeList();
@@ -518,6 +519,19 @@ public sealed class AwDeviceSwitcherView : Component
                 Source = image,
                 Alt = device.Name,
                 Class = "octopus-rail-chip-img",
+            };
+        }
+
+        if (device.EffectiveBloubIcon is { } bloubIcon)
+        {
+            return new AwBotAvatarView
+            {
+                BotId = "device-" + device.Id,
+                Name = device.Name,
+                Color = device.BackgroundHex,
+                Icon = bloubIcon,
+                Size = 22f,
+                CornerRadius = 11f,
             };
         }
 

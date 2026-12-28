@@ -41,16 +41,12 @@
         <div class="octo-col" style="gap: 8px;" data-slot="bot-import-preview">
             <div class="octo-bot-card-surface" style="padding: 10px 12px;">
                 <div class="octo-row-inline" style="gap: 10px;">
-                    <div class="octo-bot-avatar-lg sm" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(payload.Color)};")">
-                        @if (AwBotIcons.ResolveAvatarIcon(payload.Icon) is { } iconDoc)
-                        {
-                            <Icon Document="@iconDoc" Size="18px" />
-                        }
-                        else
-                        {
-                            @AwBotUiHelpers.GetInitial(payload.Name)
-                        }
-                    </div>
+                    <AwBotAvatarView Name="@payload.Name"
+                                     Color="@payload.Color"
+                                     Icon="@payload.Icon"
+                                     Size="40"
+                                     CornerRadius="10"
+                                     Animate="true" />
                     <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
                         <text style="font-size: 13.5px; font-weight: 600;">@payload.Name</text>
                         <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">

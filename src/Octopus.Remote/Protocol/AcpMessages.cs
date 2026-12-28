@@ -38,6 +38,16 @@ public sealed class AcpAttachMessage
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
     /// <summary>When true, requests the host to reconnect an errored/disconnected/auth-required ACP conversation before returning.</summary>
     public bool Reconnect { get; set; }
+    /// <summary>Conversation epoch from a previous snapshot, used for ring-buffer delta resume (<see cref="RemoteMethods.CapabilityAcpResume"/>).</summary>
+    public string? ResumeEpoch { get; set; }
+    /// <summary>Last sequence applied by the client for <see cref="ResumeEpoch"/>.</summary>
+    public long? ResumeSequence { get; set; }
+    /// <summary>Content digest of the <see cref="AcpComposerMessage"/> cached by the client; host omits composer when unchanged.</summary>
+    public string? KnownComposerHash { get; set; }
+    /// <summary>Content digest of <see cref="AcpSnapshotMessage.SwitchableAgents"/> cached by the client; host omits list when unchanged.</summary>
+    public string? KnownSwitchableAgentsHash { get; set; }
+    /// <summary>Per-entry content digests cached by the client; when a full snapshot is needed, unchanged entries are omitted and referenced via <see cref="AcpSnapshotMessage.EntryOrder"/>.</summary>
+    public Dictionary<string, string>? KnownEntryHashes { get; set; }
 }
 
 /// <summary>Reads entries before a stable timeline id; null starts at the newest entry.</summary>
@@ -191,6 +201,25 @@ public sealed class AcpSnapshotMessage
     public bool CanFork { get; set; }
     /// <summary>True when the active ACP session supports listing/loading historical sessions.</summary>
     public bool CanListSessions { get; set; }
+    /// <summary>Opaque conversation lifecycle epoch; stays stable while the ring buffer can serve incremental resumes (<see cref="RemoteMethods.CapabilityAcpResume"/>).</summary>
+    public string? Epoch { get; set; }
+    /// <summary>True when the host resumed from <see cref="AcpAttachMessage.ResumeSequence"/>; client keeps existing entries and applies <see cref="MissedUpdates"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Resumed { get; set; }
+    /// <summary>Ordered updates missed since <see cref="AcpAttachMessage.ResumeSequence"/> when <see cref="Resumed"/> is true (may be empty if already caught up).</summary>
+    public List<AcpUpdateMessage>? MissedUpdates { get; set; }
+    /// <summary>True when <see cref="Composer"/> matched <see cref="AcpAttachMessage.KnownComposerHash"/> and was omitted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ComposerUnchanged { get; set; }
+    /// <summary>True when <see cref="SwitchableAgents"/> matched <see cref="AcpAttachMessage.KnownSwitchableAgentsHash"/> and was omitted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SwitchableAgentsUnchanged { get; set; }
+    /// <summary>When non-null, specifies the ordered entry IDs for the snapshot window; IDs missing from <see cref="Entries"/> are retained from the client's cached entries.</summary>
+    public List<string>? EntryOrder { get; set; }
+    /// <summary>Content digest of the authoritative <see cref="Composer"/> for subsequent resume requests.</summary>
+    public string? ComposerHash { get; set; }
+    /// <summary>Content digest of the authoritative <see cref="SwitchableAgents"/> for subsequent resume requests.</summary>
+    public string? SwitchableAgentsHash { get; set; }
 }
 
 /// <summary>What changed since the last update. Entries are sent whole whenever anything in them changed.</summary>

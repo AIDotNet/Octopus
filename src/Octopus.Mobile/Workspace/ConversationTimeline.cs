@@ -89,6 +89,15 @@ public sealed class ConversationTimeline
     /// <summary>The number of the last update applied (or of the snapshot).</summary>
     public long Sequence { get; private set; }
 
+    /// <summary>Conversation lifecycle epoch reported by the host (used for incremental resume).</summary>
+    public string? Epoch { get; private set; }
+
+    /// <summary>Content digest of the last applied <see cref="AcpComposerMessage"/>.</summary>
+    public string? ComposerHash { get; private set; }
+
+    /// <summary>Content digest of the last applied switchable-agents list.</summary>
+    public string? SwitchableAgentsHash { get; private set; }
+
     /// <summary>Wire protocol version reported by the last applied snapshot (1 for older hosts, 2 for ACP 2.0).</summary>
     public int ProtocolVersion { get; private set; } = AcpProtocolVersions.V1;
 
@@ -96,37 +105,110 @@ public sealed class ConversationTimeline
     public bool HasSnapshot { get; private set; }
 
     /// <summary>
-    /// Shows the conversation as a fresh attach returned it, then the updates that came early. Returns
-    /// <see cref="ConversationUpdateResult.Gap"/> when one of those shows that more were missed.
+    /// Shows the conversation as a fresh attach returned it, then the updates that came early. Supports both
+    /// Tier 1 ring-buffer resume (<see cref="AcpSnapshotMessage.Resumed"/>) and Tier 2 entry-hash diff snapshots
+    /// (<see cref="AcpSnapshotMessage.EntryOrder"/>). Returns <see cref="ConversationUpdateResult.Gap"/> when updates
+    /// were missed or a referenced cached entry is missing.
     /// </summary>
     public ConversationUpdateResult ApplySnapshot(AcpSnapshotMessage snapshot)
     {
         var target = _target;
-        Sequence = snapshot.Sequence;
         ProtocolVersion = snapshot.ProtocolVersion >= AcpProtocolVersions.V2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1;
-        HasSnapshot = true;
-        target.State = StateOf(snapshot.State);
-        target.StatusDetail = StatusLine(snapshot.StatusDetail);
-        target.ErrorText = NullIfEmpty(snapshot.ErrorText);
-        target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
-        target.AgentName = snapshot.AgentName;
-        target.HasEarlier = snapshot.HasEarlier;
-        target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
-        if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
-        else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
-        ApplyComposer(target.Composer, snapshot.Composer);
-        ApplySwitchableAgents(target, snapshot.SwitchableAgents);
-        var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-        Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
-        if (snapshot.Tasks is { } tasks)
+        if (!string.IsNullOrEmpty(snapshot.Epoch)) Epoch = snapshot.Epoch;
+        if (!string.IsNullOrEmpty(snapshot.ComposerHash)) ComposerHash = snapshot.ComposerHash;
+        if (!string.IsNullOrEmpty(snapshot.SwitchableAgentsHash)) SwitchableAgentsHash = snapshot.SwitchableAgentsHash;
+
+        if (snapshot.Resumed)
         {
-            _hasExplicitTasks = true;
-            ApplyTasks(target.Tasks, tasks);
+            HasSnapshot = true;
+            if (snapshot.MissedUpdates is { Count: > 0 } missed)
+            {
+                foreach (var update in missed)
+                {
+                    if (Apply(update) == ConversationUpdateResult.Gap)
+                    {
+                        Epoch = null;
+                        return ConversationUpdateResult.Gap;
+                    }
+                }
+            }
+            if (snapshot.Sequence > Sequence) Sequence = snapshot.Sequence;
+            target.State = StateOf(snapshot.State);
+            target.StatusDetail = StatusLine(snapshot.StatusDetail);
+            target.ErrorText = NullIfEmpty(snapshot.ErrorText);
+            target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
+            target.AgentName = snapshot.AgentName;
+            target.HasEarlier = snapshot.HasEarlier;
+            target.QueuedCount = snapshot.QueuedPrompts is { } resumedQueued ? resumedQueued.Count : snapshot.QueuedCount;
+            if (snapshot.QueuedPrompts is { } resumedInitialQueued) ApplyQueuedPrompts(target.QueuedPrompts, resumedInitialQueued);
+            else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
+            if (!snapshot.ComposerUnchanged) ApplyComposer(target.Composer, snapshot.Composer);
+            if (!snapshot.SwitchableAgentsUnchanged) ApplySwitchableAgents(target, snapshot.SwitchableAgents);
+            if (snapshot.Tasks is { } resumedTasks)
+            {
+                _hasExplicitTasks = true;
+                ApplyTasks(target.Tasks, resumedTasks);
+            }
+            else if (!_hasExplicitTasks)
+            {
+                SyncFallbackTasks(target);
+            }
         }
         else
         {
-            _hasExplicitTasks = false;
-            SyncFallbackTasks(target);
+            Sequence = snapshot.Sequence;
+            HasSnapshot = true;
+            target.State = StateOf(snapshot.State);
+            target.StatusDetail = StatusLine(snapshot.StatusDetail);
+            target.ErrorText = NullIfEmpty(snapshot.ErrorText);
+            target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
+            target.AgentName = snapshot.AgentName;
+            target.HasEarlier = snapshot.HasEarlier;
+            target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
+            if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
+            else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
+            if (!snapshot.ComposerUnchanged) ApplyComposer(target.Composer, snapshot.Composer);
+            if (!snapshot.SwitchableAgentsUnchanged) ApplySwitchableAgents(target, snapshot.SwitchableAgents);
+
+            var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            if (snapshot.EntryOrder is { } entryOrder)
+            {
+                var incomingById = snapshot.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                List<ConversationEntry> ordered = [with(capacity: entryOrder.Count)];
+                foreach (var id in entryOrder)
+                {
+                    if (incomingById.TryGetValue(id, out var message))
+                    {
+                        ordered.Add(Upsert(known.GetValueOrDefault(id), message));
+                    }
+                    else if (known.TryGetValue(id, out var cached))
+                    {
+                        ordered.Add(cached);
+                    }
+                    else
+                    {
+                        Reset();
+                        Epoch = null;
+                        return ConversationUpdateResult.Gap;
+                    }
+                }
+                Sync(target.Entries, ordered);
+            }
+            else
+            {
+                Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
+            }
+
+            if (snapshot.Tasks is { } tasks)
+            {
+                _hasExplicitTasks = true;
+                ApplyTasks(target.Tasks, tasks);
+            }
+            else
+            {
+                _hasExplicitTasks = false;
+                SyncFallbackTasks(target);
+            }
         }
 
         var early = _early.Where(update => update.Sequence > Sequence).OrderBy(update => update.Sequence).ToList();
@@ -136,6 +218,14 @@ public sealed class ConversationTimeline
             if (Apply(update) == ConversationUpdateResult.Gap) return ConversationUpdateResult.Gap;
         }
         return ConversationUpdateResult.Applied;
+    }
+
+    /// <summary>Clears cached resume epoch/hashes so the next attach requests a full clean snapshot.</summary>
+    public void ClearResumeState()
+    {
+        Epoch = null;
+        ComposerHash = null;
+        SwitchableAgentsHash = null;
     }
 
     /// <summary>Applies one update when it is the next one; see <see cref="ConversationUpdateResult"/> for the rest.</summary>

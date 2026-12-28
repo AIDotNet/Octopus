@@ -3,14 +3,14 @@
   "id": "pi",
   "name": "Pi",
   "icon": "pi",
-  "homepage": "https://github.com/badlogic/pi-mono",
+  "homepage": "https://github.com/earendil-works/pi-mono",
   "verified": false,
   "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["pi"],
     "versionArgs": ["--version"],
     "versionRegex": "(\\d+\\.\\d+\\.\\d+)",
-    "installHints": [{ "kind": "npm", "command": "npm i -g @mariozechner/pi-coding-agent" }]
+    "installHints": [{ "kind": "npm", "command": "npm i -g @earendil-works/pi-coding-agent" }]
   },
   "capabilities": {
     "model": {
@@ -39,12 +39,17 @@
   "acp": {
     "mode": "adapter",
     "dialect": "generic",
+    "env": {
+      "PI_SKIP_VERSION_CHECK": "1"
+    },
     "adapter": {
       "registryId": "pi-acp",
       "executables": [
         "pi-acp"
       ],
-      "npxPackage": "pi-acp"
+      "npxPackage": "pi-acp",
+      "nativeExecutableEnvVar": "PI_ACP_PI_COMMAND",
+      "resolveWindowsBatchShim": false
     }
   },
   "providerSupport": {

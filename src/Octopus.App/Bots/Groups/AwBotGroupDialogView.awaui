@@ -68,9 +68,14 @@
                         <div @key="@captured.Id" class="octo-bot-form-list-row" @onclick="@(() => SetMember(captured.Id, !picked))">
                             <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
                                 <AwA.Arc.Checkbox Checked="@picked" CheckedChanged="@(v => SetMember(captured.Id, v))" />
-                                <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(captured.Color)};")">
-                                    @AwBotUiHelpers.GetInitial(captured.Name)
-                                </div>
+                                <AwBotAvatarView BotId="@captured.Id"
+                                                 Name="@captured.Name"
+                                                 Slug="@captured.Slug"
+                                                 Color="@captured.Color"
+                                                 Icon="@captured.Icon"
+                                                 Image="@captured.Image"
+                                                 Size="22"
+                                                 CornerRadius="6" />
                                 <text style="font-weight: 500; font-size: 12.5px;">@captured.Name</text>
                             </div>
                             <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">

@@ -49,17 +49,29 @@
                         }
                         else if (effectiveMembers.Count == 1)
                         {
-                            <div class="octo-group-avatar-tile-single" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(effectiveMembers[0].Color)};")">
-                                @AwBotUiHelpers.GetInitial(effectiveMembers[0].Name)
-                            </div>
+                            var first = effectiveMembers[0];
+                            <AwBotAvatarView BotId="@first.Id"
+                                             Name="@first.Name"
+                                             Slug="@first.Slug"
+                                             Color="@first.Color"
+                                             Icon="@first.Icon"
+                                             Image="@first.Image"
+                                             Size="18"
+                                             CornerRadius="4" />
                         }
                         else
                         {
                             @foreach (var member in effectiveMembers.Take(4))
                             {
-                                <div @key="@member.Id" class="octo-group-avatar-tile" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
-                                    @AwBotUiHelpers.GetInitial(member.Name)
-                                </div>
+                                <AwBotAvatarView @key="@member.Id"
+                                                 BotId="@member.Id"
+                                                 Name="@member.Name"
+                                                 Slug="@member.Slug"
+                                                 Color="@member.Color"
+                                                 Icon="@member.Icon"
+                                                 Image="@member.Image"
+                                                 Size="9.5f"
+                                                 CornerRadius="2.5f" />
                             }
                         }
                     </div>
@@ -135,12 +147,19 @@
                             @foreach (var approval in roomPage.Approvals)
                             {
                                 var capturedApproval = approval;
+                                var approvalMember = effectiveMembers.FirstOrDefault(m => string.Equals(m.Id, capturedApproval.BotId, StringComparison.Ordinal));
                                 <div @key="@capturedApproval.ApprovalId" class="octo-bot-card" style="border-color: var(--arc-warning);">
                                     <div class="octo-row-between" style="gap: 8px;">
                                         <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
-                                            <div class="octo-bot-avatar" style="@($"width:20px;height:20px;font-size:10px;background-color:{AwBotUiHelpers.NormalizeColor(capturedApproval.BotColor)};")">
-                                                @AwBotUiHelpers.GetInitial(capturedApproval.BotName)
-                                            </div>
+                                            <AwBotAvatarView BotId="@capturedApproval.BotId"
+                                                             Name="@capturedApproval.BotName"
+                                                             Slug="@approvalMember?.Slug"
+                                                             Color="@capturedApproval.BotColor"
+                                                             Icon="@approvalMember?.Icon"
+                                                             Image="@approvalMember?.Image"
+                                                             Size="20"
+                                                             CornerRadius="5"
+                                                             Status="needsYou" />
                                             <text style="font-weight: 600; font-size: 12px;">@capturedApproval.BotName</text>
                                             <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusNeedsYou)</AwA.Arc.Badge>
                                         </div>
@@ -211,14 +230,21 @@
                                 @foreach (var turn in capturedMsg.Turns)
                                 {
                                     var capturedTurn = turn;
+                                    var turnMember = effectiveMembers.FirstOrDefault(m => string.Equals(m.Id, capturedTurn.BotId, StringComparison.Ordinal));
                                     var livePreview = GetTurnBodyText(svc, capturedTurn);
                                     var isTurnActive = capturedTurn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running;
                                     <div @key="@capturedTurn.OperationId" class="octo-bot-bubble" data-slot="group-turn-bubble" data-turn-status="@capturedTurn.Status.ToString().ToLowerInvariant()">
                                         <div class="octo-row-between" style="gap: 8px;">
                                             <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
-                                                <div class="octo-bot-avatar" style="@($"width:18px;height:18px;font-size:10px;background-color:{AwBotUiHelpers.NormalizeColor(capturedTurn.BotColor)};")">
-                                                    @AwBotUiHelpers.GetInitial(capturedTurn.BotName)
-                                                </div>
+                                                <AwBotAvatarView BotId="@capturedTurn.BotId"
+                                                                 Name="@capturedTurn.BotName"
+                                                                 Slug="@turnMember?.Slug"
+                                                                 Color="@capturedTurn.BotColor"
+                                                                 Icon="@(capturedTurn.BotIcon ?? turnMember?.Icon)"
+                                                                 Image="@turnMember?.Image"
+                                                                 Size="18"
+                                                                 CornerRadius="5"
+                                                                 Status="@(isTurnActive ? "running" : "idle")" />
                                                 <text style="font-weight: 600; font-size: var(--arc-type-xs);">@capturedTurn.BotName</text>
                                                 <AwA.Arc.Badge Variant="@ResolveTurnBadgeVariant(capturedTurn.Status)">
                                                     @FormatTurnStatus(capturedTurn.Status)
@@ -338,9 +364,14 @@
                                  data-action="mention-member"
                                  data-member-id="@capturedMember.Id"
                                  @onclick="@(() => InsertMention(capturedMember))">
-                                <div class="octo-bot-avatar" style="@($"width:16px;height:16px;font-size:9px;background-color:{AwBotUiHelpers.NormalizeColor(capturedMember.Color)};")">
-                                    @AwBotUiHelpers.GetInitial(capturedMember.Name)
-                                </div>
+                                <AwBotAvatarView BotId="@capturedMember.Id"
+                                                 Name="@capturedMember.Name"
+                                                 Slug="@capturedMember.Slug"
+                                                 Color="@capturedMember.Color"
+                                                 Icon="@capturedMember.Icon"
+                                                 Image="@capturedMember.Image"
+                                                 Size="16"
+                                                 CornerRadius="4" />
                                 <text>@($"@{capturedMember.Name}")</text>
                             </div>
                         }
@@ -515,6 +546,7 @@
     private readonly List<DiscoveredCustomization> _groupCustomAgents = [];
     private IBotGroupService? _subscribedGroupService;
     private AwBotRuntimeBridge? _subscribedBridge;
+    private bool _isUnmounted;
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public IBotGroupService? GroupService { get; set; }
@@ -587,6 +619,12 @@
         if (!string.IsNullOrWhiteSpace(ThreadId))
         {
             ActiveThreadId = ThreadId!;
+        }
+        else if (EffectiveGroupService is { } initialSvc
+            && Group is { } initialGroup
+            && string.Equals(initialSvc.CurrentGroup?.Id, initialGroup.Id, StringComparison.Ordinal))
+        {
+            ActiveThreadId = initialSvc.CurrentThreadId ?? "";
         }
 
         if (EffectiveGroupService is { } svc)
@@ -750,6 +788,7 @@
 
     protected override void OnUnmount()
     {
+        _isUnmounted = true;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedGroupService is not null)
         {
@@ -767,7 +806,17 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void OnBridgeChanged(object? sender, EventArgs e) => PostToUi(() => Revision++);
+    private void OnBridgeChanged(object? sender, EventArgs e) => PostToUi(() =>
+    {
+        if (EffectiveBridge is { } bridge
+            && Group is { } grp
+            && string.Equals(bridge.SelectedGroupId, grp.Id, StringComparison.Ordinal))
+        {
+            ActiveThreadId = bridge.SelectedGroupThreadId ?? "";
+        }
+
+        Revision++;
+    });
 
     private void OnGroupServiceChanged(object? sender, BotGroupChangedEventArgs e)
     {
@@ -776,7 +825,16 @@
             return;
         }
 
-        PostToUi(() => Revision++);
+        PostToUi(() =>
+        {
+            if (e.Kind == BotGroupChangeKind.Selection
+                && (Group is null || e.GroupId is null || string.Equals(e.GroupId, Group.Id, StringComparison.Ordinal)))
+            {
+                ActiveThreadId = e.ThreadId ?? "";
+            }
+
+            Revision++;
+        });
     }
 
     private void OnGroupStreamingUpdated(object? sender, BotGroupStreamingEventArgs e)
@@ -792,12 +850,28 @@
 
     private string? ResolveEffectiveThreadId(BotGroupDefinition? liveGroup)
     {
-        var candidate = !string.IsNullOrWhiteSpace(ActiveThreadId)
-            ? ActiveThreadId
-            : !string.IsNullOrWhiteSpace(ThreadId)
-                ? ThreadId
-                : null;
-        if (liveGroup is null || string.IsNullOrWhiteSpace(candidate))
+        if (liveGroup is null)
+        {
+            return null;
+        }
+
+        string? candidate;
+        if (EffectiveGroupService is { } svc
+            && svc.CurrentGroup is { } current
+            && string.Equals(current.Id, liveGroup.Id, StringComparison.Ordinal))
+        {
+            candidate = svc.CurrentThreadId;
+        }
+        else
+        {
+            candidate = !string.IsNullOrWhiteSpace(ActiveThreadId)
+                ? ActiveThreadId
+                : !string.IsNullOrWhiteSpace(ThreadId)
+                    ? ThreadId
+                    : null;
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
         {
             return null;
         }
@@ -1131,10 +1205,21 @@
 
     private void PostToUi(Action action)
     {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
         var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
         if (dispatcher is not null && !dispatcher.CheckAccess())
         {
-            dispatcher.Post(action);
+            dispatcher.Post(() =>
+            {
+                if (!_isUnmounted)
+                {
+                    action();
+                }
+            });
             return;
         }
 

@@ -8862,7 +8862,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
-        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames))
+        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames,
+            injector.NativeCodexConfigPath))
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {
@@ -12350,8 +12353,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     AwDeviceKind.Ssh => raw.ProjectCount,
                     _ => _projects.Projects.Count(p => string.Equals(p.RemoteHost, raw.Id, StringComparison.Ordinal)),
                 };
-                var pixelIconId = IsPixelIcon(appearance?.Icon) ? appearance!.Icon : null;
-                var lucideIconName = IsLucideIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var bloubIconSpec = BotAvatarSpec.IsBloubIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var pixelIconId = bloubIconSpec is null && IsPixelIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var lucideIconName = bloubIconSpec is null && IsLucideIcon(appearance?.Icon) ? appearance!.Icon : null;
                 devices.Add(raw with
                 {
                     Subtitle = AwDeviceSwitcherView.LocalizeSubtitle(raw),
@@ -12359,6 +12363,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     IconImagePath = ResolveProjectIconPath(appearance?.Image),
                     PixelIconId = pixelIconId,
                     LucideIconName = lucideIconName,
+                    BloubIconSpec = bloubIconSpec,
                     ProjectCount = projectCount,
                     HasCustomAppearance = appearance is not null,
                     IsCollabAllowed = raw.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud
@@ -12383,8 +12388,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         : !string.IsNullOrWhiteSpace(project.SshHost)
                             ? DeviceKeys.Ssh(project.SshHost)
                             : "local";
-                    var pixelIconId = IsPixelIcon(project.Icon) ? project.Icon : null;
-                    var lucideIconName = IsLucideIcon(project.Icon) ? project.Icon : null;
+                    var bloubIconSpec = BotAvatarSpec.IsBloubIcon(project.Icon) ? project.Icon : null;
+                    var pixelIconId = bloubIconSpec is null && IsPixelIcon(project.Icon) ? project.Icon : null;
+                    var lucideIconName = bloubIconSpec is null && IsLucideIcon(project.Icon) ? project.Icon : null;
 
                     var (sessions, projectActivity) = BuildProjectSessionRows(project, activityService);
 
@@ -12406,7 +12412,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         IconImagePath: ResolveProjectIconPath(project.Image),
                         RunConfigCount: project.RunConfigurations.Count,
                         SandboxBadge: sandboxBadge,
-                        LucideIconName: lucideIconName));
+                        LucideIconName: lucideIconName,
+                        BloubIconSpec: bloubIconSpec));
 
                     var workspaces = new List<AwWorkspaceGroupItem>();
                     if (project.Workspaces.Count > 0)
@@ -18096,6 +18103,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 try
                 {
                     claudeStatusLine.Start();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+                {
+                }
+            }
+
+            if (AwAppHost.TryGetExisting<CodexNativeConfigWatcher>() is { } codexNativeConfigWatcher)
+            {
+                try
+                {
+                    codexNativeConfigWatcher.Start();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
                 {

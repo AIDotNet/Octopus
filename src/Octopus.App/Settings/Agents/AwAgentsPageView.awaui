@@ -1308,6 +1308,8 @@
     public IAgentInstaller? Installer { get; set; }
     public AcpRegistryClient? RegistryClient { get; set; }
     public AcpAdapterInstaller? AdapterInstaller { get; set; }
+    public string? InitialAgentId { get; set; }
+    public string? InitialDetailTab { get; set; }
     public Action<string>? OnNavigateSection { get; set; }
 
     private AgentCliUpdates? _updates;
@@ -1617,6 +1619,15 @@
         AwSettingsStyles.EnsureRegistered();
         SyncGlobalsFromSettings();
         LoadAgents();
+        if (!string.IsNullOrWhiteSpace(InitialAgentId)
+            && _agents.Any(a => string.Equals(a.Id, InitialAgentId, StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectedAgentId = _agents.First(a => string.Equals(a.Id, InitialAgentId, StringComparison.OrdinalIgnoreCase)).Id;
+            if (!string.IsNullOrWhiteSpace(InitialDetailTab))
+            {
+                DetailTab = InitialDetailTab!;
+            }
+        }
         EnsureSelectedAgentDataLoaded();
         SyncElapsedTimer();
         AppLangResources.LanguageChanged += OnLanguageChanged;

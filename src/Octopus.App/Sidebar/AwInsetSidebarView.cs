@@ -584,10 +584,11 @@ public sealed class AwInsetSidebarView : Component
     private static Div BuildTile(AwProjectChipItem project, string cssClass, int pixelSize, string glyphSize, string fontSize)
     {
         var image = AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
+        var hasCustomTile = image is not null || project.EffectiveBloubIcon is not null;
         return new Div
         {
             Class = cssClass,
-            Style = $"background-color:{(image is null ? project.BackgroundHex : "transparent")};",
+            Style = $"background-color:{(hasCustomTile ? "transparent" : project.BackgroundHex)};",
             Children = [AwProjectRailView.BuildProjectGlyph(project, image, pixelSize, glyphSize, fontSize)],
         };
     }
@@ -948,12 +949,13 @@ public sealed class AwInsetSidebarView : Component
             _ => "octopus-status-dot offline",
         };
         var image = AwSidebarStyles.TryLoadIconImage(device.IconImagePath, device.Id);
+        var hasCustomAvatar = image is not null || device.EffectiveBloubIcon is not null;
         var children = new NodeList
         {
             new Div
             {
                 Class = "octopus-inset-device-avatar",
-                Style = $"background-color:{(image is null ? device.BackgroundHex : "transparent")};",
+                Style = $"background-color:{(hasCustomAvatar ? "transparent" : device.BackgroundHex)};",
                 Children = [AwDeviceSwitcherView.BuildDeviceAvatarNode(device, image)],
             },
             new Div

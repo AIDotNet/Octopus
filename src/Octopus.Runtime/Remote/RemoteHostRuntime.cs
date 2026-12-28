@@ -256,7 +256,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilitySystemMetrics, RemoteMethods.CapabilitySystemSignal, RemoteMethods.CapabilityProcessRun,
             RemoteMethods.CapabilityProtocolV2, RemoteMethods.CapabilityCompression, RemoteMethods.CapabilityFileStream,
             RemoteMethods.CapabilityLsp,
-            RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
+            RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityWorkspaceSyncV2, RemoteMethods.CapabilityAcpResume, RemoteMethods.CapabilityBotGroupDelta, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,

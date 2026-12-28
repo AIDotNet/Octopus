@@ -2270,6 +2270,42 @@ public static partial class AcpProtocolParser
         };
     }
 
+    /// <summary>
+    /// Extracts <c>_meta.piAcp.running</c> from a <c>session_info_update</c> metadata payload when present.
+    /// </summary>
+    public static bool TryGetPiAcpRunningState(JsonElement? meta, out bool running)
+    {
+        running = false;
+        if (meta is not { ValueKind: JsonValueKind.Object } root)
+        {
+            return false;
+        }
+
+        if (!root.TryGetProperty("piAcp", out var piAcp) || piAcp.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (!piAcp.TryGetProperty("running", out var runningProp))
+        {
+            return false;
+        }
+
+        if (runningProp.ValueKind == JsonValueKind.True)
+        {
+            running = true;
+            return true;
+        }
+
+        if (runningProp.ValueKind == JsonValueKind.False)
+        {
+            running = false;
+            return true;
+        }
+
+        return false;
+    }
+
     public static AcpSessionNotice? ParseSessionNotice(JsonElement obj)
     {
         var title = TryStr(obj, "title")?.Trim() ?? "";

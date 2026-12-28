@@ -3,6 +3,7 @@
 @using global::Octopus.Core.Agents
 
 <div class="octo-prov-add-modal"
+     @ref="_modalRef"
      data-slot="provider-add-dialog"
      data-rev="@Revision"
      tabindex="0"
@@ -116,7 +117,7 @@
         }
 
         <!-- Categorized Presets Grid -->
-        <div class="octo-prov-add-grid" data-slot="provider-add-grid">
+        <div @key="@($"add-grid-{SelectedCategory}")" class="octo-prov-add-grid octo-prov-reveal" data-slot="provider-add-grid">
             @foreach (var preset in FilteredPresets)
             {
                 var captured = preset;
@@ -197,6 +198,7 @@
     [State]
     private int _revision;
 
+    private readonly Ref<Element> _modalRef = new();
     private readonly List<DetectedLocalEngine> _localEngines = [];
     private bool _mounted;
 
@@ -251,6 +253,13 @@
     {
         _mounted = true;
         ScanLocalEngines();
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted && _modalRef.Current is { IsAttached: true } el)
+            {
+                el.Focus();
+            }
+        });
     }
 
     protected override void OnUnmount()
@@ -262,6 +271,7 @@
     {
         if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
+            e.StopPropagation();
             OnClose?.Invoke();
         }
     }

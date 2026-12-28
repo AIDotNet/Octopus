@@ -2566,7 +2566,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             case "session_info_update":
             {
                 var info = AcpProtocolParser.ParseSessionInfoUpdate(upd);
-                Emit(new AcpSessionInfoUpdatedEvent(info) { SessionId = sessionId });
+                Emit(new AcpSessionInfoUpdatedEvent(info) { IsReplay = isReplay, SessionId = sessionId });
                 if (!string.IsNullOrWhiteSpace(info.Title))
                 {
                     Emit(new AcpTitleUpdatedEvent(info.Title.Trim()) { SessionId = sessionId });

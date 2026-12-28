@@ -348,6 +348,42 @@ public sealed partial class HeadlessHostWorkspace
         Changed?.Invoke();
     }
 
+    public async Task<ProjectMessage> UpdateProjectAppearanceAsync(UpdateProjectAppearanceMessage request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProjectId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Project id is required.");
+        }
+
+        ProjectMessage updated;
+        lock (_projectsGate)
+        {
+            var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == request.ProjectId && ProjectLocation.IsOnThisComputer(p))
+                ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
+            var nextColor = request.Color is null
+                ? project.Color
+                : (string.IsNullOrWhiteSpace(request.Color) ? null : request.Color.Trim());
+            var nextIcon = request.Icon is null
+                ? project.Icon
+                : (string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim());
+            var nextImage = request.ClearImage == true ? null : project.Image;
+            if (_projectService is not null)
+            {
+                _projectService.SetProjectAppearance(project.Id, nextColor, nextIcon, nextImage);
+            }
+            else
+            {
+                project.Color = nextColor;
+                project.Icon = nextIcon;
+                project.Image = nextImage;
+            }
+            updated = ToProjectMessage(project);
+        }
+        await SaveProjectsAsync().ConfigureAwait(false);
+        Changed?.Invoke();
+        return updated;
+    }
+
     private static ProjectGroupMessage ToGroupMessage(ProjectGroup group) => new()
     {
         Id = group.Id,

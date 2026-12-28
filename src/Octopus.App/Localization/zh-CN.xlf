@@ -744,6 +744,7 @@
     <unit id="SettingsModifiedAgent"><segment><source>Modified</source><target state="translated">已修改</target></segment></unit>
     <unit id="SettingsPluginAgent"><segment><source>From {0}</source><target state="translated">来自 {0}</target></segment></unit>
     <unit id="IconCategoryLine"><segment><source>Line</source><target state="translated">线条</target></segment></unit>
+    <unit id="IconCategoryBloub"><segment><source>Bloub</source><target state="translated">Bloub</target></segment></unit>
     <unit id="IconCategoryFun"><segment><source>Fun</source><target state="translated">趣味</target></segment></unit>
     <unit id="IconCategoryNature"><segment><source>Nature</source><target state="translated">自然</target></segment></unit>
     <unit id="IconCategoryLife"><segment><source>Life</source><target state="translated">生活</target></segment></unit>
@@ -1829,6 +1830,13 @@
     <unit id="BotAvatarResetImage"><segment><source>Use icon instead</source><target state="translated">改用图标</target></segment></unit>
     <unit id="BotDialogUploadAvatar"><segment><source>Upload image</source><target state="translated">上传图片</target></segment></unit>
     <unit id="BotDialogRemoveAvatar"><segment><source>Remove image</source><target state="translated">移除图片</target></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source><target state="translated">造型</target></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source><target state="translated">材质</target></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source><target state="translated">表情</target></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source><target state="translated">#RRGGBB</target></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source><target state="translated">随机</target></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Click to react · Drag to comb plush</source><target state="translated">点击互动 · 毛绒可拖动抚摸</target></segment></unit>
     <unit id="BotConnectorTransportLabel"><segment><source>Transport</source><target state="translated">传输协议</target></segment></unit>
     <unit id="BotConnectorTokenLabel"><segment><source>Bearer Token (optional)</source><target state="translated">Bearer Token（可选）</target></segment></unit>
     <unit id="BotConnectorTokenPlaceholder"><segment><source>Saved securely in OS keychain</source><target state="translated">安全存入系统钥匙串，不写入配置文件</target></segment></unit>
@@ -3963,5 +3971,6 @@
     <unit id="AgentManualUninstallTitle"><segment><source>Uninstall {0}</source><target state="translated">卸载 {0}</target></segment></unit>
     <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">{0} 是通过官方脚本或独立二进制安装的，无法由包管理器自动卸载。你可以在文件管理器中打开安装位置手动删除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
     <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">未能识别管理这份 {0} 的包管理器，无法自动卸载。你可以在文件管理器中打开所在位置手动移除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
+    <unit id="AgentGuiCodexCuaPipeChanged"><segment><source>Codex Computer Use (node_repl) pipe is unavailable or changed. Click Reconnect to reload the MCP child process without restarting Octopus.</source><target state="translated">Codex Computer Use (node_repl) 管道不可用或已轮换，请点击“重新连接”以重载 MCP 子进程（无需重启 Octopus）。</target></segment></unit>
   </file>
 </xliff>

@@ -1,9 +1,11 @@
 using System.Globalization;
 using AwA.Arc;
+using AwA.Bloub;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents.Providers;
+using Octopus.App.Bots;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
@@ -11,6 +13,7 @@ using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.Core.Bots;
 using Octopus.FileSystem;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
@@ -1718,6 +1721,8 @@ public sealed class AwAppearanceDialogView : Component
     private string? _imagePath;
     private string _search = string.Empty;
     private string _category = "line";
+    private string _customHexDraft = "#6366F1";
+    private bool _showCustomHex;
     private bool _initialized;
 
     public AwAppearanceDialogRequest? Request { get; set; }
@@ -1732,6 +1737,7 @@ public sealed class AwAppearanceDialogView : Component
     {
         AwDialogStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
+        AwBotsStyles.EnsureRegistered();
     }
 
     public void HandleKeyDown(KeyEvent e)
@@ -1764,59 +1770,165 @@ public sealed class AwAppearanceDialogView : Component
             _color = string.IsNullOrWhiteSpace(req.InitialColor) ? PaletteColors[0] : req.InitialColor;
             _icon = req.InitialIcon;
             _imagePath = req.InitialImagePath;
+            _customHexDraft = _color;
+            _category = BotAvatarSpec.IsBloubIcon(_icon) ? "bloub" : "line";
+            _showCustomHex = BotAvatarSpec.IsBloubIcon(_icon) && BotAvatarSpec.FindSwatchByHex(_color) is null;
             _initialized = true;
         }
 
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var isDark = ArcThemeManager.Current.Appearance == ArcAppearance.Dark;
         var initial = string.IsNullOrWhiteSpace(req.EntityName)
             ? "?"
             : char.ConvertFromUtf32(char.ConvertToUtf32(req.EntityName.Trim(), 0)).ToUpperInvariant();
         var loadedImg = AwSidebarStyles.TryLoadIconImage(_imagePath);
+        var isBloub = loadedImg is null && BotAvatarSpec.IsBloubIcon(_icon);
+        var bloubSpec = isBloub || string.Equals(_category, "bloub", StringComparison.Ordinal)
+            ? BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName)
+            : null;
 
         Node previewInner;
+        string previewTileStyle;
         if (loadedImg is not null)
         {
             previewInner = new Image { Source = loadedImg, Alt = req.EntityName, Class = "octopus-rail-chip-img" };
+            previewTileStyle = "background-color:transparent;";
+        }
+        else if (isBloub && bloubSpec is not null)
+        {
+            previewInner = new AwBotAvatarView
+            {
+                Name = req.EntityName,
+                Color = _color,
+                Icon = _icon,
+                Size = 48f,
+                CornerRadius = req.IsDevice ? 24f : 10f,
+                Animate = true,
+                Interactive = true,
+            };
+            previewTileStyle = string.Equals(bloubSpec.ColorKey, "ink", StringComparison.OrdinalIgnoreCase)
+                ? (isDark ? "background-color:#ffffff12;border:1px solid #ffffff24;" : "background-color:#18181b0f;border:1px solid #18181b1f;")
+                : (BotAvatarSpec.TryNormalizeHex(bloubSpec.ColorHex, out var tintHex)
+                    ? $"background-color:{tintHex}18;border:1px solid {tintHex}36;"
+                    : "background-color:var(--arc-surface-muted);");
         }
         else if (PixelIcons.Parse(_icon) is { } pixel)
         {
             previewInner = new PixelIconView { Icon = pixel, Size = 36, Foreground = Color.White };
+            previewTileStyle = $"background-color:{_color};";
         }
         else if (AwSidebarStyles.ResolveProjectLucideIcon(_icon) is { } lucideSvg)
         {
             previewInner = new Svg(lucideSvg) { Style = "width:26px;height:26px;color:#FFFFFF;" };
+            previewTileStyle = $"background-color:{_color};";
         }
         else
         {
             previewInner = new Text(initial) { Style = "font-size:20px;font-weight:700;color:#FFFFFF;" };
+            previewTileStyle = $"background-color:{_color};";
         }
 
         var swatches = new NodeList();
-        foreach (var hex in PaletteColors)
+        if (string.Equals(_category, "bloub", StringComparison.Ordinal) || isBloub)
         {
-            var captured = hex;
-            var isSelected = string.Equals(_color, captured, StringComparison.OrdinalIgnoreCase);
-            swatches.Add(new Div
+            foreach (var swatch in BotAvatarSpec.Palette)
             {
-                Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                var capturedSwatch = swatch;
+                var swatchHex = isDark ? capturedSwatch.DarkHex : capturedSwatch.LightHex;
+                var isSelected = bloubSpec is not null
+                    && (string.Equals(bloubSpec.ColorKey, capturedSwatch.Key, StringComparison.OrdinalIgnoreCase)
+                        || (string.IsNullOrWhiteSpace(bloubSpec.ColorKey)
+                            && string.Equals(_color, capturedSwatch.LightHex, StringComparison.OrdinalIgnoreCase)));
+                var ring = new Div
+                {
+                    Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                    OnClick = _ =>
+                    {
+                        _color = capturedSwatch.LightHex;
+                        _customHexDraft = capturedSwatch.LightHex;
+                        _imagePath = null;
+                        if (BotAvatarSpec.IsBloubIcon(_icon) || string.Equals(_category, "bloub", StringComparison.Ordinal))
+                        {
+                            var baseSpec = BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName);
+                            _icon = (baseSpec with { ColorKey = capturedSwatch.Key, ColorHex = capturedSwatch.LightHex }).FormatIcon();
+                        }
+                        Invalidate();
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octo-appearance-swatch",
+                            Style = $"background-color:{swatchHex};",
+                        },
+                    ],
+                };
+                ring.Attributes["data-color-key"] = capturedSwatch.Key;
+                ring.Attributes["title"] = isZh ? capturedSwatch.LabelZh : capturedSwatch.LabelEn;
+                swatches.Add(ring);
+            }
+
+            var isCustomNonPaletteHex = bloubSpec is not null && string.IsNullOrWhiteSpace(bloubSpec.ColorKey);
+            var customBtn = new Div
+            {
+                Class = _showCustomHex || isCustomNonPaletteHex ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
                 OnClick = _ =>
                 {
-                    _color = captured;
-                    _imagePath = null;
+                    _showCustomHex = !_showCustomHex;
                     Invalidate();
                 },
                 Children =
                 [
-                    new Div
-                    {
-                        Class = "octo-appearance-swatch",
-                        Style = $"background-color:{captured};",
-                    },
+                    isCustomNonPaletteHex
+                        ? new Div { Class = "octo-appearance-swatch", Style = $"background-color:{_color};" }
+                        : new Svg(ArcIcons.Palette) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
                 ],
-            });
+            };
+            customBtn.Attributes["data-action"] = "appearance-custom-color";
+            customBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.BotAvatarCustomColorPlaceholder);
+            swatches.Add(customBtn);
+        }
+        else
+        {
+            foreach (var hex in PaletteColors)
+            {
+                var captured = hex;
+                var isSelected = string.Equals(_color, captured, StringComparison.OrdinalIgnoreCase);
+                swatches.Add(new Div
+                {
+                    Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                    OnClick = _ =>
+                    {
+                        _color = captured;
+                        _customHexDraft = captured;
+                        _imagePath = null;
+                        Invalidate();
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octo-appearance-swatch",
+                            Style = $"background-color:{captured};",
+                        },
+                    ],
+                });
+            }
         }
 
         var categories = new NodeList();
         AppendCategoryPill(categories, "line", AppLangResources.Get(AppLangResourceKind.IconCategoryLine));
+        AppendCategoryPill(categories, "bloub", AppLangResources.Get(AppLangResourceKind.IconCategoryBloub), () =>
+        {
+            _imagePath = null;
+            if (!BotAvatarSpec.IsBloubIcon(_icon))
+            {
+                var seeded = BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName);
+                _icon = seeded.FormatIcon();
+                _color = seeded.ColorHex;
+                _customHexDraft = seeded.ColorHex;
+            }
+        });
         AppendCategoryPill(categories, "fun", AppLangResources.Get(AppLangResourceKind.IconCategoryFun));
         AppendCategoryPill(categories, "nature", AppLangResources.Get(AppLangResourceKind.IconCategoryNature));
         AppendCategoryPill(categories, "life", AppLangResources.Get(AppLangResourceKind.IconCategoryLife));
@@ -1826,7 +1938,10 @@ public sealed class AwAppearanceDialogView : Component
         AppendCategoryPill(categories, "letters", AppLangResources.Get(AppLangResourceKind.IconCategoryLetters));
         AppendCategoryPill(categories, "other", AppLangResources.Get(AppLangResourceKind.IconCategoryOther));
 
-        var iconCells = BuildIconGridCells();
+        var isBloubTab = string.IsNullOrWhiteSpace(_search) && string.Equals(_category, "bloub", StringComparison.Ordinal);
+        Node iconArea = isBloubTab
+            ? BuildBloubCustomizerPanel(req, bloubSpec ?? BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName), isZh, isDark)
+            : new Div { Class = "octo-appearance-icon-grid", Children = BuildIconGridCells() };
 
         var searchInput = new UiInput
         {
@@ -1840,6 +1955,48 @@ public sealed class AwAppearanceDialogView : Component
             },
             OnKeyDown = HandleKeyDown,
         };
+
+        var colorFieldChildren = new NodeList
+        {
+            new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceColor)) { Class = "octo-dialog-label" },
+            new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;", Children = swatches },
+        };
+        if (_showCustomHex && (string.Equals(_category, "bloub", StringComparison.Ordinal) || isBloub))
+        {
+            var hexRow = new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;gap:8px;margin-top:4px;",
+                Children =
+                [
+                    new Div { Class = "octo-bloub-hex-preview-dot", Style = $"background-color:{_color};" },
+                    new UiInput
+                    {
+                        Value = _customHexDraft,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.BotAvatarCustomColorPlaceholder),
+                        Class = "octo-dialog-input",
+                        Style = "flex:1;min-width:0;",
+                        OnInput = e =>
+                        {
+                            _customHexDraft = e.Value;
+                            if (BotAvatarSpec.TryNormalizeHex(e.Value, out var normalized))
+                            {
+                                _color = normalized;
+                                if (BotAvatarSpec.IsBloubIcon(_icon) || string.Equals(_category, "bloub", StringComparison.Ordinal))
+                                {
+                                    var baseSpec = BotAvatarSpec.Resolve(_icon, normalized, botName: req.EntityName);
+                                    var matchedKey = BotAvatarSpec.FindSwatchByHex(normalized)?.Key;
+                                    _icon = (baseSpec with { ColorKey = matchedKey, ColorHex = normalized }).FormatIcon();
+                                }
+                                Invalidate();
+                            }
+                        },
+                        OnKeyDown = HandleKeyDown,
+                    },
+                ],
+            };
+            hexRow.Attributes["data-slot"] = "appearance-bloub-hex-input";
+            colorFieldChildren.Add(hexRow);
+        }
 
         var pickImageBtn = new ArcButton
         {
@@ -1890,7 +2047,7 @@ public sealed class AwAppearanceDialogView : Component
                                 new Div
                                 {
                                     Class = req.IsDevice ? "octo-appearance-preview-tile round" : "octo-appearance-preview-tile",
-                                    Style = $"background-color:{(loadedImg is not null ? "transparent" : _color)};",
+                                    Style = previewTileStyle,
                                     Children = [previewInner],
                                 },
                                 new Div
@@ -1899,7 +2056,7 @@ public sealed class AwAppearanceDialogView : Component
                                     Children =
                                     [
                                         new Text(req.EntityName) { Style = "font-size:13.5px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
-                                        new Text(req.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                                        new Text(isBloub && bloubSpec is not null ? bloubSpec.FormatSummary(isZh) : req.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
                                     ],
                                 },
                             ],
@@ -1907,11 +2064,7 @@ public sealed class AwAppearanceDialogView : Component
                         new Div
                         {
                             Class = "octo-dialog-field",
-                            Children =
-                            [
-                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceColor)) { Class = "octo-dialog-label" },
-                                new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;", Children = swatches },
-                            ],
+                            Children = colorFieldChildren,
                         },
                         new Div
                         {
@@ -1921,7 +2074,7 @@ public sealed class AwAppearanceDialogView : Component
                                 new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceIcon)) { Class = "octo-dialog-label" },
                                 searchInput,
                                 new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:2px;", Children = categories },
-                                new Div { Class = "octo-appearance-icon-grid", Children = iconCells },
+                                iconArea,
                             ],
                         },
                         new Div
@@ -1949,20 +2102,150 @@ public sealed class AwAppearanceDialogView : Component
         return root;
     }
 
-    private void AppendCategoryPill(NodeList target, string id, string label)
+    private void AppendCategoryPill(NodeList target, string id, string label, Action? onSelected = null)
     {
         var active = string.IsNullOrWhiteSpace(_search) && string.Equals(_category, id, StringComparison.Ordinal);
-        target.Add(new Div
+        var pill = new Div
         {
             Class = active ? "octo-appearance-cat-pill active" : "octo-appearance-cat-pill",
             OnClick = _ =>
             {
                 _category = id;
                 _search = string.Empty;
+                onSelected?.Invoke();
                 Invalidate();
             },
             Children = [new Text(label)],
-        });
+        };
+        pill.Attributes["data-category-key"] = id;
+        target.Add(pill);
+    }
+
+    private Div BuildBloubCustomizerPanel(AwAppearanceDialogRequest req, BotAvatarSpec spec, bool isZh, bool isDark)
+    {
+        var previewTheme = isDark ? BloubTheme.Dark : BloubTheme.Light;
+        var activeColorValue = BotBloubMapper.ToColor(spec);
+
+        var randomBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ =>
+            {
+                var next = BotAvatarSpec.Randomize();
+                _imagePath = null;
+                _color = next.ColorHex;
+                _customHexDraft = next.ColorHex;
+                _icon = next.FormatIcon();
+                Invalidate();
+            },
+            Children =
+            [
+                new Svg(ArcIcons.Sparkles) { Style = "width:12px;height:12px;" },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarRandomize)),
+            ],
+        };
+        var randomWrap = new Div { Children = [randomBtn] };
+        randomWrap.Attributes["data-action"] = "appearance-bloub-randomize";
+
+        var materialNodes = new NodeList();
+        foreach (var mat in BotAvatarSpec.Materials)
+        {
+            var capturedMat = mat.Key;
+            var active = string.Equals(spec.Material, capturedMat, StringComparison.OrdinalIgnoreCase);
+            var pill = new Div
+            {
+                Class = active ? "octo-bloub-chip octo-bloub-material-pill selected" : "octo-bloub-chip octo-bloub-material-pill",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Material = capturedMat }).FormatIcon();
+                    Invalidate();
+                },
+                Children = [new Text(isZh ? mat.LabelZh : mat.LabelEn)],
+            };
+            pill.Attributes["data-material-key"] = capturedMat;
+            materialNodes.Add(pill);
+        }
+
+        var shapeNodes = new NodeList();
+        foreach (var shape in BotAvatarSpec.Shapes)
+        {
+            var capturedShape = shape.Key;
+            var active = string.Equals(spec.Shape, capturedShape, StringComparison.OrdinalIgnoreCase);
+            var tile = new Div
+            {
+                Class = active ? "octo-bloub-shape-tile selected" : "octo-bloub-shape-tile",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Shape = capturedShape }).FormatIcon();
+                    Invalidate();
+                },
+                Children =
+                [
+                    new BloubBot
+                    {
+                        Key = $"app-bloub-shape-{capturedShape}",
+                        Shape = BotBloubMapper.ToShape(capturedShape),
+                        Material = BloubMaterialId.Flat,
+                        Color = activeColorValue,
+                        Expression = BotBloubMapper.ToExpression(spec.Expression),
+                        Theme = previewTheme,
+                        Size = 22f,
+                        Paused = true,
+                        Style = "pointer-events: none;",
+                    },
+                ],
+            };
+            tile.Attributes["data-bloub-shape"] = capturedShape;
+            tile.Attributes["title"] = isZh ? shape.LabelZh : shape.LabelEn;
+            shapeNodes.Add(tile);
+        }
+
+        var exprNodes = new NodeList();
+        foreach (var expr in BotAvatarSpec.Expressions)
+        {
+            var capturedExpr = expr.Key;
+            var active = string.Equals(spec.Expression, capturedExpr, StringComparison.OrdinalIgnoreCase);
+            var chip = new Div
+            {
+                Class = active ? "octo-bloub-chip selected" : "octo-bloub-chip",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Expression = capturedExpr }).FormatIcon();
+                    Invalidate();
+                },
+                Children = [new Text(isZh ? expr.LabelZh : expr.LabelEn)],
+            };
+            chip.Attributes["data-expression-key"] = capturedExpr;
+            exprNodes.Add(chip);
+        }
+
+        var panel = new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:8px;padding-top:4px;",
+            Children =
+            [
+                new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;",
+                    Children =
+                    [
+                        new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarMaterialLabel)) { Class = "octo-bloub-section-label" },
+                        randomWrap,
+                    ],
+                },
+                new Div { Class = "octo-bloub-material-grid", Children = materialNodes },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarShapeLabel)) { Class = "octo-bloub-section-label" },
+                new Div { Class = "octo-bloub-shape-grid", Children = shapeNodes },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarExpressionLabel)) { Class = "octo-bloub-section-label" },
+                new Div { Class = "octo-bloub-chip-row", Children = exprNodes },
+            ],
+        };
+        panel.Attributes["data-slot"] = "appearance-bloub-panel";
+        return panel;
     }
 
     private NodeList BuildIconGridCells()

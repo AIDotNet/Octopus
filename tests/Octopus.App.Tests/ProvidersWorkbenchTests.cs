@@ -669,6 +669,128 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(enableBtn);
     }
 
+    [Fact]
+    public void Unified_pool_overview_card_and_detail_aggregate_routes_across_providers()
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+
+        var page = new AwProvidersPageView
+        {
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            AgentCatalog = new AgentCatalog(session.Paths),
+        };
+
+        using var handle = session.MountNode(page, new Size(1120, 760));
+        var ds = page.AddFromPreset(ProviderPresets.All.First(static p => p.Id == "deepseek-anthropic"));
+        var or = page.AddFromPreset(ProviderPresets.All.First(static p => p.Id == "openrouter"));
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "providers-pool-card"));
+
+        page.SelectPoolOverview(drillIn: true);
+        session.PumpFrames(2);
+
+        var overview = FindBySlot(handle.Root.RootElement, "provider-pool-overview");
+        Assert.NotNull(overview);
+        var text = CollectText(overview!);
+        Assert.Contains($"{ds.Id}/deepseek-v4-pro", text, StringComparison.Ordinal);
+        Assert.Contains($"{or.Id}/", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Provider_duplicate_clear_key_bulk_cleanup_and_escape_dismissal_work()
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+        var fakeService = new FakeProviderService(providerStore, secretStore);
+
+        var page = new AwProvidersPageView
+        {
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            ModelProviderService = fakeService,
+            DiagnosticsService = new FakeDiagnosticsService(),
+            AgentCatalog = new AgentCatalog(session.Paths),
+        };
+
+        using var handle = session.MountNode(page, new Size(1120, 760));
+        var ds = page.AddFromPreset(ProviderPresets.All.First(static p => p.Id == "deepseek-anthropic"));
+        session.PumpFrames(2);
+
+        // Save key, then clear it -> status reverts to MissingKey.
+        Assert.True(page.SaveProvider(ds.Name, ds.Protocol, ds.BaseUrl, apiKey: "sk-live-123", modelsCsv: null, allowRemoteTunnel: true, existingId: ds.Id));
+        session.PumpFrames(2);
+        page.ClearApiKey(ds.Id);
+        session.PumpFrames(2);
+        var status = FindBySlot(handle.Root.RootElement, "provider-detail-status");
+        Assert.NotNull(status);
+        Assert.Equal("nokey", status!.GetAttribute("data-status"));
+
+        // Duplicate creates an independent multi-protocol copy.
+        var copy = page.DuplicateSelectedProvider(ds.Id);
+        session.PumpFrames(2);
+        Assert.NotNull(copy);
+        Assert.NotEqual(ds.Id, copy!.Id);
+        Assert.Equal(2, page.ProviderCount);
+        Assert.Equal(ds.GetEnabledEndpoints().Count, copy.GetEnabledEndpoints().Count);
+
+        // RemoveDisabledModels removes only disabled models.
+        page.ToggleModelEnabled(copy.Id, "deepseek-flash", false);
+        page.RemoveDisabledModels(copy.Id);
+        session.PumpFrames(2);
+        var updatedCopy = providerStore.Current.Providers.First(p => p.Id == copy.Id);
+        Assert.Single(updatedCopy.Models);
+        Assert.Equal("deepseek-v4-pro", updatedCopy.Models[0].Id);
+
+        // TryDismissInnerModal closes test modal cleanly without closing Settings.
+        page.OpenTestDialog(updatedCopy, ProviderProtocol.Anthropic, "deepseek-v4-pro", mode: "single");
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "providers-test-modal"));
+        Assert.True(page.TryDismissInnerModal());
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(handle.Root.RootElement, "providers-test-modal"));
+        Assert.False(page.TryDismissInnerModal());
+    }
+
+    [Fact]
+    public void Provider_test_dialog_offers_add_model_action_for_custom_tested_model()
+    {
+        using var session = AwTestApp.Fresh();
+        var provider = new ModelProviderRecord
+        {
+            Id = "ds-custom-test",
+            Name = "DeepSeek",
+            Endpoints = [new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "https://api.deepseek.com/anthropic", Enabled = true }],
+            Models = [new ManagedModelSpec { Id = "deepseek-v4-pro", DisplayName = "DeepSeek V4 Pro", Enabled = true }],
+        };
+        provider.SyncLegacyFieldsFromEndpoints();
+
+        string? addedModel = null;
+        var dialog = new AwProviderTestDialogView
+        {
+            Provider = provider,
+            InitialProtocol = ProviderProtocol.Anthropic,
+            InitialModelId = "deepseek-new-experimental",
+            DiagnosticsService = new FakeDiagnosticsService(),
+            OnAddModel = (mid, _) => addedModel = mid,
+        };
+
+        using var handle = session.MountNode(dialog, new Size(980, 680));
+        dialog.StartSingleTest();
+        Thread.Sleep(50);
+        session.PumpFrames(4);
+
+        var addBtn = FindByAttr(handle.Root.RootElement, "data-action", "provider-test-add-model");
+        Assert.NotNull(addBtn);
+        Assert.Null(addedModel);
+    }
+
     private sealed class StubLoginEnvironment : ILoginEnvironment
     {
         public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>

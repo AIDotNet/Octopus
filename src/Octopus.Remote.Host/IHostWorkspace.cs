@@ -40,6 +40,9 @@ public interface IHostWorkspace
     Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request);
     /// <summary>Reads the custom picture thumbnail of a project (<see cref="ProjectMessage.Image"/>); null when the project has none.</summary>
     Task<ProjectIconMessage?> GetProjectIconAsync(string projectId) => Task.FromResult<ProjectIconMessage?>(null);
+    /// <summary>Updates a project's color, icon (e.g. Bloub spec), or clears its custom picture.</summary>
+    Task<ProjectMessage> UpdateProjectAppearanceAsync(UpdateProjectAppearanceMessage request) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project appearance editing is not supported on this host.");
     Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId);
     /// <summary>Adds a terminal or agent to a project without bringing it to the front of this computer's window.</summary>
     Task<ItemMessage> CreateItemAsync(CreateItemMessage request);
@@ -417,6 +420,17 @@ public interface IAcpAttachment : IDisposable
 {
     /// <summary>The conversation when the view began; the first report is the first change after it.</summary>
     AcpSnapshotMessage Snapshot { get; }
+
+    /// <summary>
+    /// Attempts to return ordered missed updates since <paramref name="resumeSequence"/> for <paramref name="resumeEpoch"/>
+    /// from the conversation's bounded ring buffer (up to <see cref="Snapshot"/>'s sequence). Returns false when the epoch
+    /// does not match or the requested sequence was evicted from the buffer.
+    /// </summary>
+    bool TryGetMissedUpdates(string resumeEpoch, long resumeSequence, out IReadOnlyList<AcpUpdateMessage> missedUpdates)
+    {
+        missedUpdates = [];
+        return false;
+    }
 }
 
 /// <summary>

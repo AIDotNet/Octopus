@@ -1,97 +1,198 @@
+@using global::AwA.Arc
+@using global::AwA.Bloub
 @using global::AwAUI.Platform
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
-@using global::Octopus.App.Sidebar
 @using global::Octopus.Core.Bots
 @using global::Octopus.Platform
 
 @{
     SyncExternalProps();
-    var loadedImage = AwSidebarStyles.TryLoadIconImage(SelectedImage, string.IsNullOrWhiteSpace(BotId) ? null : "bot-" + BotId);
-    var resolvedIcon = loadedImage is null ? AwBotIcons.ResolveAvatarIcon(SelectedIcon) : null;
+    var isZh = AwBotUiHelpers.IsZh;
+    var isDark = ArcThemeManager.Current.Appearance == ArcAppearance.Dark;
+    var activeSpec = BuildCurrentSpec();
+    var hasCustomImage = !string.IsNullOrWhiteSpace(SelectedImage);
+    var activeColorValue = BotBloubMapper.ToColor(activeSpec);
+    var previewTheme = isDark ? BloubTheme.Dark : BloubTheme.Light;
+    var isCustomNonPaletteHex = string.IsNullOrWhiteSpace(SelectedColorKey);
+    var stageTint = BuildStageTint(activeSpec, isDark);
 }
 
-<div class="octo-col" style="gap: 10px;" data-slot="bot-avatar-picker" data-lang="@LangVersion" data-rev="@Revision">
-    <div class="octo-row-between" style="gap: 10px;">
-        <div class="octo-row-inline" style="gap: 10px; min-width: 0;">
-            <div class="octo-bot-avatar-lg" style="@($"width:40px;height:40px;font-size:16px;background-color:{SelectedColor};")">
-                @if (loadedImage is not null)
-                {
-                    <Image Source="@loadedImage"
-                           Alt="Avatar"
-                           Class="@("octo-bot-avatar-img")" />
-                }
-                else if (resolvedIcon is not null)
-                {
-                    <Icon Document="@resolvedIcon" Size="20px" />
-                }
-                else
-                {
-                    @Initial
-                }
-            </div>
-            <div class="octo-col" style="gap: 2px; min-width: 0;">
-                <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)</text>
-                <text class="octo-settings-mono">@(string.IsNullOrWhiteSpace(SelectedImage) ? SelectedColor : SelectedImage)</text>
-            </div>
+<div class="octo-col octo-bloub-picker" style="gap: 12px;" data-slot="bot-avatar-picker" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Live interactive hero stage + localized summary + Randomize / Upload / Remove -->
+    <div class="octo-bloub-hero-card">
+        <div class="octo-bloub-preview-stage"
+             data-slot="bot-avatar-preview"
+             style="@stageTint"
+             title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarInteractiveHint)">
+            <AwBotAvatarView BotId="@BotId"
+                             Name="@Initial"
+                             Color="@SelectedColor"
+                             Icon="@activeSpec.FormatIcon()"
+                             Image="@(hasCustomImage ? SelectedImage : null)"
+                             Size="58"
+                             CornerRadius="14"
+                             Animate="true"
+                             Interactive="true" />
         </div>
-        <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
-            <div data-action="avatar-upload">
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                Size="ControlSize.Small"
-                                OnClick="@(_ => HandleUploadImage())">
-                    <Icon Document="@AwBotIcons.Upload" Size="12px" />
-                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogUploadAvatar)</span>
-                </AwA.Arc.Button>
+        <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+            <div class="octo-row-between" style="gap: 6px;">
+                <text style="font-weight: 600; font-size: 13px; color: var(--arc-foreground);">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)</text>
+                <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                    <div data-action="avatar-randomize">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => HandleRandomize())">
+                            <Icon Document="@ArcIcons.Sparkles" Size="12px" />
+                            <span>@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarRandomize)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                    @if (AllowImageUpload)
+                    {
+                        <div data-action="avatar-upload">
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => HandleUploadImage())">
+                                <Icon Document="@AwBotIcons.Upload" Size="12px" />
+                                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogUploadAvatar)</span>
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                    @if (hasCustomImage)
+                    {
+                        <div data-action="avatar-remove">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => HandleRemoveImage())">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogRemoveAvatar)</span>
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                </div>
             </div>
-            @if (!string.IsNullOrWhiteSpace(SelectedImage))
+            <text style="font-size: 12px; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                @(hasCustomImage ? SelectedImage : activeSpec.FormatSummary(isZh))
+            </text>
+            @if (!hasCustomImage)
             {
-                <div data-action="avatar-remove">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                    Size="ControlSize.Small"
-                                    OnClick="@(_ => HandleRemoveImage())">
-                        <Icon Document="@ArcIcons.X" Size="12px" />
-                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogRemoveAvatar)</span>
-                    </AwA.Arc.Button>
+                <text style="font-size: 11px; color: var(--arc-text-muted);">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotAvatarInteractiveHint)
+                </text>
+            }
+        </div>
+    </div>
+
+    <!-- Material selector: 4-column equal-width segmented strip -->
+    <div class="octo-col" style="gap: 5px;">
+        <text class="octo-bloub-section-label">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarMaterialLabel)</text>
+        <div class="octo-bloub-material-grid" data-slot="bot-avatar-material-row">
+            @foreach (var mat in BotAvatarSpec.Materials)
+            {
+                var capturedMat = mat.Key;
+                var active = !hasCustomImage && string.Equals(SelectedMaterial, capturedMat, StringComparison.OrdinalIgnoreCase);
+                <div @key="@($"mat:{capturedMat}")"
+                     class="@(active ? "octo-bloub-chip octo-bloub-material-pill selected" : "octo-bloub-chip octo-bloub-material-pill")"
+                     data-material-key="@capturedMat"
+                     @onclick="@(() => PickMaterial(capturedMat))">
+                    <text>@(isZh ? mat.LabelZh : mat.LabelEn)</text>
                 </div>
             }
         </div>
     </div>
 
-    <div class="octo-settings-swatch-row">
-        @foreach (var hex in BotCatalog.AvatarPalette)
+    <!-- 14 Bloub Shapes: balanced 7x2 CSS grid -->
+    <div class="octo-col" style="gap: 5px;">
+        <text class="octo-bloub-section-label">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarShapeLabel)</text>
+        <div class="octo-bloub-shape-grid" data-slot="bot-avatar-icon-grid">
+            @foreach (var shape in BotAvatarSpec.Shapes)
+            {
+                var capturedShape = shape.Key;
+                var isSelected = !hasCustomImage && string.Equals(SelectedShape, capturedShape, StringComparison.OrdinalIgnoreCase);
+                <div @key="@($"shape:{capturedShape}")"
+                     class="@(isSelected ? "octo-bloub-shape-tile selected" : "octo-bloub-shape-tile")"
+                     data-icon-key="@capturedShape"
+                     title="@(isZh ? shape.LabelZh : shape.LabelEn)"
+                     @onclick="@(() => PickShape(capturedShape))">
+                    <BloubBot Shape="@BotBloubMapper.ToShape(capturedShape)"
+                              Material="BloubMaterialId.Flat"
+                              Color="@activeColorValue"
+                              Expression="@BotBloubMapper.ToExpression(SelectedExpression)"
+                              Theme="@previewTheme"
+                              Size="22"
+                              Paused="true"
+                              Style="@("pointer-events: none;")" />
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- 11 Theme-Aware Bloub Swatches + Custom Hex Trigger & Input -->
+    <div class="octo-col" style="gap: 6px;">
+        <div class="octo-row-between" style="gap: 8px;">
+            <text class="octo-bloub-section-label">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarColorLabel)</text>
+            <text class="octo-settings-mono">@SelectedColor.ToUpperInvariant()</text>
+        </div>
+        <div class="octo-settings-swatch-row" data-slot="bot-avatar-color-row">
+            @foreach (var swatch in BotAvatarSpec.Palette)
+            {
+                var capturedSwatch = swatch;
+                var swatchHex = isDark ? capturedSwatch.DarkHex : capturedSwatch.LightHex;
+                var active = string.Equals(SelectedColorKey, capturedSwatch.Key, StringComparison.OrdinalIgnoreCase)
+                    || (string.IsNullOrWhiteSpace(SelectedColorKey)
+                        && string.Equals(SelectedColor, capturedSwatch.LightHex, StringComparison.OrdinalIgnoreCase));
+                <div @key="@($"swatch:{capturedSwatch.Key}")"
+                     class="@(active ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                     data-color-key="@capturedSwatch.Key"
+                     title="@(isZh ? capturedSwatch.LabelZh : capturedSwatch.LabelEn)"
+                     @onclick="@(() => PickColorSwatch(capturedSwatch))">
+                    <div class="octo-settings-swatch-dot" style="@($"background-color:{swatchHex};")" />
+                </div>
+            }
+            <div class="@(ShowCustomHex || isCustomNonPaletteHex ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                 data-action="avatar-custom-color"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarCustomColorPlaceholder)"
+                 @onclick="@(() => ShowCustomHex = !ShowCustomHex)">
+                @if (isCustomNonPaletteHex)
+                {
+                    <div class="octo-settings-swatch-dot" style="@($"background-color:{SelectedColor};")" />
+                }
+                else
+                {
+                    <Icon Document="@ArcIcons.Palette" Size="12px" />
+                }
+            </div>
+        </div>
+        @if (ShowCustomHex)
         {
-            var captured = hex;
-            var active = string.Equals(SelectedColor, captured, StringComparison.OrdinalIgnoreCase);
-            <div @key="@captured"
-                 class="@(active ? "octo-settings-swatch selected" : "octo-settings-swatch")"
-                 @onclick="@(() => PickColor(captured))">
-                <div class="octo-settings-swatch-dot" style="@($"background-color:{captured};")" />
+            <div class="octo-row-inline" style="gap: 8px;" data-slot="bot-avatar-hex-input">
+                <div class="octo-bloub-hex-preview-dot" style="@($"background-color:{SelectedColor};")" />
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@CustomHexDraft"
+                                   ValueChanged="HandleCustomHexChanged"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarCustomColorPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
             </div>
         }
     </div>
 
-    <div class="octo-bot-avatar-icon-grid" data-slot="bot-avatar-icon-grid">
-        @foreach (var iconName in BotCatalog.AvatarIcons)
-        {
-            var capturedIcon = iconName;
-            var isSelected = string.IsNullOrWhiteSpace(SelectedImage)
-                && string.Equals(SelectedIcon ?? string.Empty, capturedIcon, StringComparison.OrdinalIgnoreCase);
-            var iconDoc = AwBotIcons.ResolveAvatarIcon(capturedIcon);
-            <div @key="@($"icon:{capturedIcon}")"
-                 class="@(isSelected ? "octo-bot-avatar-icon-tile selected" : "octo-bot-avatar-icon-tile")"
-                 data-icon-key="@capturedIcon"
-                 @onclick="@(() => PickIcon(capturedIcon))">
-                @if (iconDoc is not null)
-                {
-                    <Icon Document="@iconDoc" Size="14px" />
-                }
-                else
-                {
-                    <text style="font-size: 12px; font-weight: 600;">@Initial</text>
-                }
-            </div>
-        }
+    <!-- 9 Bloub Expressions -->
+    <div class="octo-col" style="gap: 5px;">
+        <text class="octo-bloub-section-label">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarExpressionLabel)</text>
+        <div class="octo-bloub-chip-row" data-slot="bot-avatar-expression-row">
+            @foreach (var expr in BotAvatarSpec.Expressions)
+            {
+                var capturedExpr = expr.Key;
+                var active = !hasCustomImage && string.Equals(SelectedExpression, capturedExpr, StringComparison.OrdinalIgnoreCase);
+                <div @key="@($"expr:{capturedExpr}")"
+                     class="@(active ? "octo-bloub-chip selected" : "octo-bloub-chip")"
+                     data-expression-key="@capturedExpr"
+                     @onclick="@(() => PickExpression(capturedExpr))">
+                    <text>@(isZh ? expr.LabelZh : expr.LabelEn)</text>
+                </div>
+            }
+        </div>
     </div>
 </div>
 
@@ -100,11 +201,13 @@
 
     public string Initial { get; set; } = "B";
 
-    public string InitialColor { get; set; } = AwBotUiHelpers.DefaultAvatarColor;
+    public string InitialColor { get; set; } = BotAvatarSpec.DefaultColorHex;
 
     public string? InitialIcon { get; set; }
 
     public string? InitialImage { get; set; }
+
+    public bool AllowImageUpload { get; set; } = true;
 
     public Action<string>? OnColorChanged { get; set; }
 
@@ -115,13 +218,28 @@
     public Action<AwBotAvatarChoice>? OnAvatarChanged { get; set; }
 
     [State]
-    private string _selectedColor = AwBotUiHelpers.DefaultAvatarColor;
+    private string _selectedColor = BotAvatarSpec.DefaultColorHex;
 
     [State]
-    private string _selectedIcon = "";
+    private string _selectedColorKey = "orange";
+
+    [State]
+    private string _selectedShape = BotAvatarSpec.DefaultShape;
+
+    [State]
+    private string _selectedMaterial = BotAvatarSpec.DefaultMaterial;
+
+    [State]
+    private string _selectedExpression = BotAvatarSpec.DefaultExpression;
 
     [State]
     private string _selectedImage = "";
+
+    [State]
+    private string _customHexDraft = BotAvatarSpec.DefaultColorHex;
+
+    [State]
+    private bool _showCustomHex;
 
     [State]
     private int _langVersion;
@@ -133,23 +251,45 @@
     private string _lastSyncedIcon = "";
     private string _lastSyncedImage = "";
 
+    private static string BuildStageTint(BotAvatarSpec spec, bool isDark)
+    {
+        if (string.Equals(spec.ColorKey, "ink", StringComparison.OrdinalIgnoreCase))
+        {
+            return isDark
+                ? "background-color: #ffffff12; border-color: #ffffff24;"
+                : "background-color: #18181b0f; border-color: #18181b1f;";
+        }
+
+        return BotAvatarSpec.TryNormalizeHex(spec.ColorHex, out var hex)
+            ? $"background-color: {hex}18; border-color: {hex}36;"
+            : string.Empty;
+    }
+
     private void SyncExternalProps()
     {
-        if (!string.IsNullOrWhiteSpace(InitialColor)
-            && !string.Equals(InitialColor, _lastSyncedColor, StringComparison.OrdinalIgnoreCase))
-        {
-            _lastSyncedColor = InitialColor;
-            SelectedColor = InitialColor;
-        }
+        var normalizedColor = string.IsNullOrWhiteSpace(InitialColor) ? BotAvatarSpec.DefaultColorHex : InitialColor.Trim();
+        var normalizedIcon = string.IsNullOrWhiteSpace(InitialIcon) ? "" : InitialIcon.Trim();
+        var normalizedImage = string.IsNullOrWhiteSpace(InitialImage) ? "" : InitialImage.Trim();
 
-        var normalizedIcon = string.IsNullOrWhiteSpace(InitialIcon) ? "" : InitialIcon;
-        if (!string.Equals(normalizedIcon, _lastSyncedIcon, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(normalizedColor, _lastSyncedColor, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(normalizedIcon, _lastSyncedIcon, StringComparison.OrdinalIgnoreCase))
         {
+            _lastSyncedColor = normalizedColor;
             _lastSyncedIcon = normalizedIcon;
-            SelectedIcon = normalizedIcon;
+
+            var spec = BotAvatarSpec.Resolve(
+                string.IsNullOrEmpty(normalizedIcon) ? null : normalizedIcon,
+                normalizedColor,
+                BotId,
+                Initial);
+            SelectedShape = spec.Shape;
+            SelectedMaterial = spec.Material;
+            SelectedExpression = spec.Expression;
+            SelectedColor = spec.ColorHex;
+            SelectedColorKey = spec.ColorKey ?? "";
+            CustomHexDraft = spec.ColorHex;
         }
 
-        var normalizedImage = string.IsNullOrWhiteSpace(InitialImage) ? "" : InitialImage;
         if (!string.Equals(normalizedImage, _lastSyncedImage, StringComparison.Ordinal))
         {
             _lastSyncedImage = normalizedImage;
@@ -162,34 +302,90 @@
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        ArcThemeManager.Changed += OnThemeChanged;
         SyncExternalProps();
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        ArcThemeManager.Changed -= OnThemeChanged;
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void PickColor(string hex)
-    {
-        SelectedColor = hex;
-        OnColorChanged?.Invoke(hex);
-        NotifyChoice();
-    }
+    private void OnThemeChanged(ArcThemeState _) => Revision++;
 
-    private void PickIcon(string iconName)
+    private BotAvatarSpec BuildCurrentSpec() => new(
+        SelectedShape,
+        SelectedMaterial,
+        SelectedExpression,
+        string.IsNullOrWhiteSpace(SelectedColorKey) ? null : SelectedColorKey,
+        SelectedColor);
+
+    private void PickShape(string shapeKey)
     {
         SelectedImage = "";
-        SelectedIcon = string.IsNullOrWhiteSpace(iconName) ? "" : iconName;
-        OnIconChanged?.Invoke(string.IsNullOrWhiteSpace(SelectedIcon) ? null : SelectedIcon);
-        OnImageChanged?.Invoke(null);
-        NotifyChoice();
+        SelectedShape = BotAvatarSpec.NormalizeShape(shapeKey);
+        EmitBloubChange();
+    }
+
+    private void PickMaterial(string materialKey)
+    {
+        SelectedImage = "";
+        SelectedMaterial = BotAvatarSpec.NormalizeMaterial(materialKey);
+        EmitBloubChange();
+    }
+
+    private void PickExpression(string expressionKey)
+    {
+        SelectedImage = "";
+        SelectedExpression = BotAvatarSpec.NormalizeExpression(expressionKey);
+        EmitBloubChange();
+    }
+
+    private void PickColorSwatch(BotBloubColorSwatch swatch)
+    {
+        SelectedColor = swatch.LightHex;
+        SelectedColorKey = swatch.Key;
+        CustomHexDraft = swatch.LightHex;
+        OnColorChanged?.Invoke(swatch.LightHex);
+        EmitChoice();
+    }
+
+    private void HandleCustomHexChanged(string raw)
+    {
+        CustomHexDraft = raw;
+        if (!BotAvatarSpec.TryNormalizeHex(raw, out var normalized))
+        {
+            return;
+        }
+
+        SelectedColor = normalized;
+        SelectedColorKey = BotAvatarSpec.FindSwatchByHex(normalized)?.Key ?? "";
+        OnColorChanged?.Invoke(normalized);
+        EmitChoice();
+    }
+
+    private void HandleRandomize()
+    {
+        var next = BotAvatarSpec.Randomize();
+        SelectedImage = "";
+        SelectedShape = next.Shape;
+        SelectedMaterial = next.Material;
+        SelectedExpression = next.Expression;
+        SelectedColor = next.ColorHex;
+        SelectedColorKey = next.ColorKey ?? "";
+        CustomHexDraft = next.ColorHex;
+        OnColorChanged?.Invoke(next.ColorHex);
+        EmitBloubChange();
     }
 
     private void HandleRemoveImage()
     {
         SelectedImage = "";
         OnImageChanged?.Invoke(null);
-        NotifyChoice();
+        EmitChoice();
     }
 
     private void HandleUploadImage()
@@ -222,7 +418,7 @@
             {
                 SelectedImage = storedFileName;
                 OnImageChanged?.Invoke(storedFileName);
-                NotifyChoice();
+                EmitChoice();
             };
 
             if (!platform.Dispatcher.CheckAccess())
@@ -262,14 +458,22 @@
         return fileName;
     }
 
-    private void NotifyChoice()
+    private void EmitBloubChange()
+    {
+        var formatted = BuildCurrentSpec().FormatIcon();
+        OnIconChanged?.Invoke(formatted);
+        OnImageChanged?.Invoke(null);
+        EmitChoice();
+    }
+
+    private void EmitChoice()
     {
         Revision++;
-        var icon = string.IsNullOrWhiteSpace(SelectedIcon) ? null : SelectedIcon;
+        var formattedIcon = BuildCurrentSpec().FormatIcon();
         var image = string.IsNullOrWhiteSpace(SelectedImage) ? null : SelectedImage;
         OnAvatarChanged?.Invoke(new AwBotAvatarChoice(
             SelectedColor,
-            image is null ? icon : null,
+            formattedIcon,
             image));
     }
 }

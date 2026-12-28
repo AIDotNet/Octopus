@@ -22,6 +22,8 @@ public sealed partial class ProviderMaterializer
     private readonly IAppPaths _paths;
     private readonly string _home;
 
+    internal string NativeHome => _home;
+
     public ProviderMaterializer(IAppPaths paths, string? home = null)
     {
         _paths = paths;

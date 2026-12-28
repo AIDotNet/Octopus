@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Runtime;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.Agents.Signals;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
@@ -39,6 +40,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
     private readonly IPluginStateStore? _pluginState;
     private readonly ISignalHub? _signalHub;
     private readonly ClaudeStatusLineWatcher? _claudeStatusLine;
+    private readonly CodexNativeConfigWatcher? _codexNativeConfigWatcher;
     private readonly CollabMcpServer? _collabMcp;
     private readonly HeadlessCollabHandler? _collabHandler;
     private readonly BotScheduleMcpServer? _botScheduleMcp;
@@ -88,7 +90,8 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         IProjectScheduleStore? projectScheduleStore = null,
         RemoteHostRuntime? hostRuntime = null,
         SleepPreventionService? sleepPrevention = null,
-        CrossHostBotDelegationService? crossHostDelegation = null)
+        CrossHostBotDelegationService? crossHostDelegation = null,
+        CodexNativeConfigWatcher? codexNativeConfigWatcher = null)
     {
         _projects = projects;
         _scanner = scanner;
@@ -97,6 +100,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         _pluginState = pluginState;
         _signalHub = signalHub;
         _claudeStatusLine = claudeStatusLine;
+        _codexNativeConfigWatcher = codexNativeConfigWatcher;
         _collabMcp = collabMcp;
         _collabHandler = collabHandler;
         _botScheduleMcp = botScheduleMcp;
@@ -141,6 +145,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         TryStart("bot-schedule-mcp", () => _botScheduleMcp?.Start());
         TryStart("plugin-mcp", () => _pluginMcp?.Start());
         TryStart("claude-statusline", () => _claudeStatusLine?.Start());
+        TryStart("codex-native-config", () => _codexNativeConfigWatcher?.Start());
         TryStart("tunnels", () => _tunnels?.Initialize());
         TryStart("sleep-prevention", () => _sleepPrevention?.Start());
     }
@@ -307,6 +312,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         SafeRun(() => _botScheduleMcp?.Dispose());
         SafeRun(() => _collabMcp?.Dispose());
         SafeRun(() => _claudeStatusLine?.Dispose());
+        SafeRun(() => _codexNativeConfigWatcher?.Dispose());
         SafeRun(() => _signalHub?.Dispose());
         SafeRun(() => _hostRuntime?.Dispose());
 

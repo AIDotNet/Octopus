@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 
@@ -5,6 +6,33 @@ namespace Octopus.Mobile.Remote;
 
 internal sealed partial class RemoteWorkspace
 {
+    private sealed class BotGroupRoomCacheState
+    {
+        public Dictionary<string, (BotGroupEntryDto Entry, string Digest)> Entries { get; } = new(StringComparer.Ordinal);
+        public List<BotGroupApprovalDto> Approvals { get; set; } = [];
+        public string? ApprovalsHash { get; set; }
+        public long MaxSequence { get; set; }
+        public bool HasEarlier { get; set; }
+    }
+
+    private readonly ConcurrentDictionary<(string HostId, string GroupId, string ThreadKey), BotGroupRoomCacheState> _botGroupRoomCache = new();
+
+    private void ClearBotGroupRoomCache(string? hostId = null)
+    {
+        if (hostId is null)
+        {
+            _botGroupRoomCache.Clear();
+            return;
+        }
+        foreach (var key in _botGroupRoomCache.Keys)
+        {
+            if (string.Equals(key.HostId, hostId, StringComparison.Ordinal))
+            {
+                _botGroupRoomCache.TryRemove(key, out _);
+            }
+        }
+    }
+
     public bool SupportsBotGroups(RemoteHost host) =>
         _connections.ClientOf(host.Id) is { SupportsBotGroups: true };
 
@@ -79,17 +107,89 @@ internal sealed partial class RemoteWorkspace
         try
         {
             var client = _connections.ClientOf(group.Host.Id) ?? await _connections.ConnectAsync(group.Host.Id).ConfigureAwait(false);
-            var snapshot = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage
+            var cacheKey = (group.Host.Id, group.Id, threadId ?? "");
+            var request = new BotGroupRoomReadRequestMessage
             {
                 GroupId = group.Id,
                 ThreadId = threadId,
                 BeforeSequence = beforeSequence,
                 Limit = limit,
-            }, cancellationToken).ConfigureAwait(false);
-            var syncedGroup = await UiAsync(() => UpsertBotGroup(group.Host, snapshot.Group)).ConfigureAwait(false);
-            var entries = snapshot.Messages.Select(MapBotGroupEntry).ToList();
-            var approvals = snapshot.Approvals.Select(MapBotGroupApproval).ToList();
-            return new RemoteBotGroupRoomSnapshot(syncedGroup, snapshot.ThreadId, entries, approvals, snapshot.HasEarlier);
+            };
+
+            if (beforeSequence is null && client.SupportsBotGroupDelta && _botGroupRoomCache.TryGetValue(cacheKey, out var cached))
+            {
+                lock (cached)
+                {
+                    if (cached.Entries.Count > 0)
+                    {
+                        request.AfterSequence = cached.MaxSequence;
+                        request.KnownGroupRevision = group.Revision;
+                        request.KnownEntryDigests = cached.Entries.ToDictionary(kv => kv.Key, kv => kv.Value.Digest, StringComparer.Ordinal);
+                        request.KnownApprovalsHash = cached.ApprovalsHash;
+                    }
+                }
+            }
+
+            var snapshot = await client.ReadBotGroupRoomAsync(request, cancellationToken).ConfigureAwait(false);
+            var syncedGroup = snapshot.GroupUnchanged
+                ? group
+                : await UiAsync(() => UpsertBotGroup(group.Host, snapshot.Group)).ConfigureAwait(false);
+
+            List<BotGroupEntryDto> mergedEntries;
+            List<BotGroupApprovalDto> mergedApprovals;
+            var hasEarlier = snapshot.HasEarlier;
+
+            if (beforeSequence is null)
+            {
+                var roomCache = _botGroupRoomCache.GetOrAdd(cacheKey, _ => new BotGroupRoomCacheState());
+                lock (roomCache)
+                {
+                    if (!snapshot.IsDelta)
+                    {
+                        roomCache.Entries.Clear();
+                    }
+                    foreach (var entry in snapshot.Messages)
+                    {
+                        roomCache.Entries[entry.Id] = (entry, SyncDigest.ComputeBotGroupEntry(entry));
+                    }
+
+                    var ordered = roomCache.Entries.Values
+                        .Select(static v => v.Entry)
+                        .OrderBy(static e => e.Sequence)
+                        .ToList();
+                    if (ordered.Count > limit)
+                    {
+                        var trim = ordered.Count - limit;
+                        for (var i = 0; i < trim; i++)
+                        {
+                            roomCache.Entries.Remove(ordered[i].Id);
+                        }
+                        ordered.RemoveRange(0, trim);
+                        hasEarlier = true;
+                    }
+
+                    roomCache.MaxSequence = ordered.Count > 0 ? ordered[^1].Sequence : 0;
+                    roomCache.HasEarlier = hasEarlier;
+
+                    if (!snapshot.ApprovalsUnchanged)
+                    {
+                        roomCache.Approvals = [.. snapshot.Approvals];
+                        roomCache.ApprovalsHash = snapshot.ApprovalsHash ?? SyncDigest.ComputeBotGroupApprovals(snapshot.Approvals);
+                    }
+
+                    mergedEntries = ordered;
+                    mergedApprovals = [.. roomCache.Approvals];
+                }
+            }
+            else
+            {
+                mergedEntries = snapshot.Messages;
+                mergedApprovals = snapshot.Approvals;
+            }
+
+            var entries = mergedEntries.Select(MapBotGroupEntry).ToList();
+            var approvals = mergedApprovals.Select(MapBotGroupApproval).ToList();
+            return new RemoteBotGroupRoomSnapshot(syncedGroup, snapshot.ThreadId, entries, approvals, hasEarlier);
         }
         catch (RemoteException e)
         {
@@ -216,15 +316,24 @@ internal sealed partial class RemoteWorkspace
     private void ApplyBotGroups(RemoteHost host, IReadOnlyList<BotGroupMessageDto> groupMessages)
     {
         List<RemoteBotGroup> target = [with(capacity: groupMessages.Count)];
+        List<RemoteBotGroup> changedRooms = [];
         foreach (var msg in groupMessages)
         {
-            var group = host.BotGroups.FirstOrDefault(known => string.Equals(known.Id, msg.Id, StringComparison.Ordinal))
-                ?? new RemoteBotGroup(host, msg.Id, msg.Name);
+            var existing = host.BotGroups.FirstOrDefault(known => string.Equals(known.Id, msg.Id, StringComparison.Ordinal));
+            var group = existing ?? new RemoteBotGroup(host, msg.Id, msg.Name);
+            var roomChanged = existing is null
+                || existing.Revision != msg.Revision
+                || existing.LatestAt != msg.LatestAt
+                || !string.Equals(existing.LatestText, msg.LatestText, StringComparison.Ordinal)
+                || existing.IsWorking != msg.IsWorking
+                || existing.PendingApprovalCount != msg.PendingApprovalCount
+                || existing.Threads.Count != msg.Threads.Count;
             SyncBotGroupFields(group, msg);
             target.Add(group);
+            if (roomChanged) changedRooms.Add(group);
         }
         Replace(host.BotGroups, target);
-        foreach (var group in target) group.InvalidateRoom();
+        foreach (var group in changedRooms) group.InvalidateRoom();
     }
 
     private static RemoteBotGroup UpsertBotGroup(RemoteHost host, BotGroupMessageDto msg)
@@ -260,6 +369,7 @@ internal sealed partial class RemoteWorkspace
                 ?? new RemoteBotGroupMember(m.BotId, m.ChatId, m.BotName);
             member.BotName = m.BotName;
             member.BotColor = string.IsNullOrWhiteSpace(m.BotColor) ? "#5B5BD6" : m.BotColor;
+            member.BotIcon = m.BotIcon;
             member.AgentId = string.IsNullOrWhiteSpace(m.AgentId) ? "claude" : m.AgentId;
             member.IsPaused = m.IsPaused;
             return member;
@@ -286,6 +396,7 @@ internal sealed partial class RemoteWorkspace
                 ?? new RemoteBotGroupMember(m.BotId, m.ChatId, m.BotName);
             member.BotName = m.BotName;
             member.BotColor = string.IsNullOrWhiteSpace(m.BotColor) ? "#5B5BD6" : m.BotColor;
+            member.BotIcon = m.BotIcon;
             member.AgentId = string.IsNullOrWhiteSpace(m.AgentId) ? "claude" : m.AgentId;
             member.IsPaused = m.IsPaused;
             return member;
@@ -313,6 +424,7 @@ internal sealed partial class RemoteWorkspace
             BotId = t.BotId,
             BotName = t.BotName,
             BotColor = string.IsNullOrWhiteSpace(t.BotColor) ? "#5B5BD6" : t.BotColor,
+            BotIcon = t.BotIcon,
             AgentId = string.IsNullOrWhiteSpace(t.AgentId) ? "claude" : t.AgentId,
             ChatId = t.ChatId,
             Status = string.IsNullOrWhiteSpace(t.Status) ? "queued" : t.Status,

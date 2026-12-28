@@ -14,8 +14,10 @@ public sealed partial class OwnedProcess
         private const int PosixSpawnSetProcessGroup = 0x0002;
         private const int PosixSpawnSetSigDefault = 0x0004;
         private const int PosixSpawnSetSigMask = 0x0008;
+        private static int PosixSpawnSetSid => OperatingSystem.IsMacOS() ? 0x0400 : 0x0080;
         private const int PosixSpawnCloexecDefault = 0x4000;
         private const int EIntr = 4;
+        private const int EInval = 22;
         private const int EPERM = 1;
         private const int ESrch = 3;
         private const int EChild = 10;
@@ -64,12 +66,12 @@ public sealed partial class OwnedProcess
             _standardError = standardError;
         }
 
-        public static IOwnedProcessBackend? TryStart(ProcessStartInfo startInfo)
+        public static IOwnedProcessBackend? TryStart(ProcessStartInfo startInfo, bool isolateSession = false)
         {
             if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux()) return null;
             var needsChdir = !string.IsNullOrWhiteSpace(startInfo.WorkingDirectory);
             if (!TryGetSpawnSupport(needsChdir, out var useStandardChdir)) return null;
-            return StartCore(startInfo, useStandardChdir);
+            return StartCore(startInfo, useStandardChdir, isolateSession);
         }
 
         public event Action? Exited;
@@ -181,7 +183,7 @@ public sealed partial class OwnedProcess
             catch (OperationCanceledException) { }
         }
 
-        private static UnixOwnedProcessBackend StartCore(ProcessStartInfo startInfo, bool useStandardChdir)
+        private static UnixOwnedProcessBackend StartCore(ProcessStartInfo startInfo, bool useStandardChdir, bool isolateSession)
         {
             var executable = ResolveExecutable(startInfo);
             var environment = BuildEnvironment(startInfo);
@@ -232,17 +234,35 @@ public sealed partial class OwnedProcess
                     CheckSpawnResult(PosixSpawnFileActionsAddClose(actions.Pointer, fd.Fd), "close pipe");
                 }
 
-                CheckSpawnResult(PosixSpawnAttrSetProcessGroup(attributes.Pointer, 0), "set process group");
                 CheckSpawnResult(PosixSpawnAttrSetSigDefault(attributes.Pointer, defaultSignals.Pointer), "set default signals");
                 CheckSpawnResult(PosixSpawnAttrSetSigMask(attributes.Pointer, emptySignalMask.Pointer), "set signal mask");
-                var spawnFlags = PosixSpawnSetProcessGroup | PosixSpawnSetSigDefault | PosixSpawnSetSigMask;
+
+                var baseFlags = PosixSpawnSetSigDefault | PosixSpawnSetSigMask;
                 if (OperatingSystem.IsMacOS())
                 {
-                    spawnFlags |= PosixSpawnCloexecDefault;
+                    baseFlags |= PosixSpawnCloexecDefault;
                 }
-                CheckSpawnResult(PosixSpawnAttrSetFlags(attributes.Pointer, (short)spawnFlags), "set spawn flags");
 
-                var spawnResult = PosixSpawn(ref pid, executablePath.Pointer, actions.Pointer, attributes.Pointer, argv.Pointer, envp.Pointer);
+                int spawnResult;
+                if (isolateSession)
+                {
+                    // Start helper commands in a dedicated session (setsid) so they cannot send SIGHUP to the desktop app's session/pgrp.
+                    CheckSpawnResult(PosixSpawnAttrSetFlags(attributes.Pointer, (short)(baseFlags | PosixSpawnSetSid)), "set spawn flags");
+                    spawnResult = PosixSpawn(ref pid, executablePath.Pointer, actions.Pointer, attributes.Pointer, argv.Pointer, envp.Pointer);
+                    if (spawnResult == EInval)
+                    {
+                        // Fall back to a dedicated process group if the host libc rejects POSIX_SPAWN_SETSID.
+                        CheckSpawnResult(PosixSpawnAttrSetProcessGroup(attributes.Pointer, 0), "set process group");
+                        CheckSpawnResult(PosixSpawnAttrSetFlags(attributes.Pointer, (short)(baseFlags | PosixSpawnSetProcessGroup)), "set spawn flags");
+                        spawnResult = PosixSpawn(ref pid, executablePath.Pointer, actions.Pointer, attributes.Pointer, argv.Pointer, envp.Pointer);
+                    }
+                }
+                else
+                {
+                    CheckSpawnResult(PosixSpawnAttrSetProcessGroup(attributes.Pointer, 0), "set process group");
+                    CheckSpawnResult(PosixSpawnAttrSetFlags(attributes.Pointer, (short)(baseFlags | PosixSpawnSetProcessGroup)), "set spawn flags");
+                    spawnResult = PosixSpawn(ref pid, executablePath.Pointer, actions.Pointer, attributes.Pointer, argv.Pointer, envp.Pointer);
+                }
                 if (spawnResult != 0)
                 {
                     throw new System.ComponentModel.Win32Exception(spawnResult, FormatPosixSpawnFailure(executable, spawnResult));

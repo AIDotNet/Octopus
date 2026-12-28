@@ -41,7 +41,8 @@ public sealed record NewBotRequest(
     string? PermissionMode = null,
     string? ProviderId = null,
     string? CreatedByBotId = null,
-    int CreationDepth = 0);
+    int CreationDepth = 0,
+    string? Icon = null);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.

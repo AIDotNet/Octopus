@@ -53,6 +53,7 @@ public sealed partial class RemoteBotGroupMember : ObservableObject
 
     [ObservableProperty] public partial string BotName { get; set; }
     [ObservableProperty] public partial string BotColor { get; set; } = "#5B5BD6";
+    [ObservableProperty] public partial string? BotIcon { get; set; }
     [ObservableProperty] public partial string AgentId { get; set; } = "claude";
     [ObservableProperty] public partial bool IsPaused { get; set; }
 }
@@ -81,6 +82,7 @@ public sealed record RemoteBotGroupTurn
     public string BotId { get; init; } = "";
     public string BotName { get; init; } = "";
     public string BotColor { get; init; } = "#5B5BD6";
+    public string? BotIcon { get; init; }
     public string AgentId { get; init; } = "claude";
     public string ChatId { get; init; } = "";
     /// <summary><c>queued</c>, <c>running</c>, <c>completed</c>, <c>stopped</c>, or <c>failed</c>.</summary>

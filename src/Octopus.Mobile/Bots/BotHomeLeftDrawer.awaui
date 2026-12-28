@@ -66,18 +66,10 @@
                             <Tap @key="botHomeDrawerItem" Class="drawerRow @(botHomeDrawerItem.IsActive ? "active" : "")" OnClick="@Run(botHomeDrawerItem.SelectCommand)" Disabled="@Off(botHomeDrawerItem.SelectCommand)">
                                 <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
                                     <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 32px; height: 32px;">
-                                        @if (botHomeDrawerItem.UsesAppLogo)
-                                        {
-                                            <div class="p fill octoLogoTile" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px;">
-                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 22px; height: 22px; object-fit: contain;" />
-                                            </div>
-                                        }
-                                        @if (!botHomeDrawerItem.UsesAppLogo)
-                                        {
-                                            <div class="p" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px; @Css("background", botHomeDrawerItem.AvatarBrush)">
-                                                <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 12px; font-weight: 700;">@botHomeDrawerItem.Initial</text>
-                                            </div>
-                                        }
+                                        <BotAvatarView Bot="@botHomeDrawerItem.Bot"
+                                                       Size="32"
+                                                       CornerRadius="16"
+                                                       Style="justify-self: center; align-self: center;" />
                                     </div>
                                     <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
                                         <div class="h" style="gap: 5px;">

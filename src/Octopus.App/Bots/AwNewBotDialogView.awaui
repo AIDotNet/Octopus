@@ -146,10 +146,10 @@
     private string _workingDir = "";
 
     [State]
-    private string _avatarColor = AwBotUiHelpers.DefaultAvatarColor;
+    private string _avatarColor = BotAvatarSpec.DefaultColorHex;
 
     [State]
-    private string _avatarIcon = "";
+    private string _avatarIcon = BotAvatarSpec.ForTemplate("blank").FormatIcon();
 
     [State]
     private string _avatarImage = "";
@@ -254,6 +254,7 @@
     }
 
     private RemoteClientRuntime? _subscribedRemoteClient;
+    private IModelProviderService? _subscribedProviders;
     private readonly HashSet<string> _remoteRefreshHosts = new(StringComparer.Ordinal);
 
     protected override void OnMount()
@@ -266,6 +267,11 @@
             _subscribedRemoteClient = remoteClient;
             _subscribedRemoteClient.AgentsChanged += OnRemoteAgentsChanged;
         }
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providers)
+        {
+            _subscribedProviders = providers;
+            _subscribedProviders.Changed += OnProvidersChanged;
+        }
     }
 
     protected override void OnUnmount()
@@ -275,6 +281,24 @@
         {
             _subscribedRemoteClient.AgentsChanged -= OnRemoteAgentsChanged;
             _subscribedRemoteClient = null;
+        }
+        if (_subscribedProviders is not null)
+        {
+            _subscribedProviders.Changed -= OnProvidersChanged;
+            _subscribedProviders = null;
+        }
+    }
+
+    private void OnProvidersChanged(object? sender, EventArgs e)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() => LangVersion++);
+        }
+        else
+        {
+            LangVersion++;
         }
     }
 
@@ -304,7 +328,10 @@
 
         BotName = AwBotUiHelpers.IsZh ? tpl.DefaultName : tpl.EnglishName;
         Soul = AwBotUiHelpers.IsZh ? tpl.DefaultSoulZh : tpl.DefaultSoulEn;
-        AvatarColor = tpl.Color;
+        var tplSpec = BotAvatarSpec.ForTemplate(id, tpl.Color);
+        AvatarColor = tplSpec.ColorHex;
+        AvatarIcon = tplSpec.FormatIcon();
+        AvatarImage = "";
     }
 
     private void HandleBrowseWorkingDir()

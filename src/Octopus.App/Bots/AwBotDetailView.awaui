@@ -24,9 +24,15 @@
             <div class="octo-bots-topbar">
                 <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
                     <div class="octo-bot-avatar-wrap">
-                        <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
-                            @AwBotUiHelpers.GetInitial(bot.Name)
-                        </div>
+                        <AwBotAvatarView BotId="@bot.Id"
+                                         Name="@bot.Name"
+                                         Slug="@bot.Slug"
+                                         Color="@bot.Color"
+                                         Icon="@bot.Icon"
+                                         Image="@bot.Image"
+                                         Size="22"
+                                         CornerRadius="6"
+                                         Status="@AwBotUiHelpers.GetBotStatusKind(bot)" />
                         <div class="@($"octo-bot-status-dot {AwBotUiHelpers.GetBotStatusKind(bot)}")" />
                     </div>
                     <div class="octo-col" style="gap: 1px; min-width: 0;">
@@ -63,9 +69,17 @@
                 @if (_messages.Count == 0)
                 {
                     <div class="octo-bots-workspace-empty" data-slot="bot-chat-empty">
-                        <div class="octo-bot-avatar-lg" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
-                            @AwBotUiHelpers.GetInitial(bot.Name)
-                        </div>
+                        <AwBotAvatarView BotId="@bot.Id"
+                                         Name="@bot.Name"
+                                         Slug="@bot.Slug"
+                                         Color="@bot.Color"
+                                         Icon="@bot.Icon"
+                                         Image="@bot.Image"
+                                         Size="56"
+                                         CornerRadius="14"
+                                         Status="@AwBotUiHelpers.GetBotStatusKind(bot)"
+                                         Animate="true"
+                                         Interactive="true" />
                         <text style="font-size: 14px; font-weight: 600;">@bot.Name</text>
                         <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 340px;">
                             @AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)

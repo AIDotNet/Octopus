@@ -395,6 +395,18 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsSessionResume =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilitySessionResume);
 
+    /// <summary>Both sides support single-RPC digest-based incremental workspace sync (<see cref="RemoteMethods.WorkspaceSync"/>).</summary>
+    public bool SupportsWorkspaceSyncV2 =>
+        _sharedCapabilities.Contains(RemoteMethods.CapabilityWorkspaceSyncV2);
+
+    /// <summary>Both sides support incremental ACP conversation resume and entry-hash diff snapshots on <see cref="RemoteMethods.AcpAttach"/>.</summary>
+    public bool SupportsAcpResume =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpResume);
+
+    /// <summary>Both sides support incremental delta reads on <see cref="RemoteMethods.BotGroupRead"/>.</summary>
+    public bool SupportsBotGroupDelta =>
+        SupportsBotGroups && _sharedCapabilities.Contains(RemoteMethods.CapabilityBotGroupDelta);
+
     /// <summary>Both sides support WebRTC P2P direct transport negotiation (<see cref="RemoteMethods.CapabilityTransportP2p"/>).</summary>
     public bool SupportsTransportP2p =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityTransportP2p);
@@ -473,11 +485,21 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<ProjectListMessage> ListProjectsWithGroupsAsync(CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ProjectList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.ProjectListMessage, cancellationToken);
 
+    /// <summary>
+    /// Synchronizes agents, projects, groups, per-project items, bots, and bot groups in a single RPC, returning only
+    /// domains and project item lists whose content digest differs from <paramref name="request"/>.
+    /// </summary>
+    public Task<WorkspaceSyncMessage> SyncWorkspaceAsync(WorkspaceSyncRequestMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.WorkspaceSync, request, RemoteJsonContext.Default.WorkspaceSyncRequestMessage, RemoteJsonContext.Default.WorkspaceSyncMessage, cancellationToken);
+
     public Task<ProjectGroupMessage> CreateProjectGroupAsync(CreateProjectGroupMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ProjectGroupCreate, request, RemoteJsonContext.Default.CreateProjectGroupMessage, RemoteJsonContext.Default.ProjectGroupMessage, cancellationToken);
 
     public Task<ProjectGroupMessage> UpdateProjectGroupAsync(UpdateProjectGroupMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ProjectGroupUpdate, request, RemoteJsonContext.Default.UpdateProjectGroupMessage, RemoteJsonContext.Default.ProjectGroupMessage, cancellationToken);
+
+    public Task<ProjectMessage> UpdateProjectAppearanceAsync(UpdateProjectAppearanceMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.ProjectAppearance, request, RemoteJsonContext.Default.UpdateProjectAppearanceMessage, RemoteJsonContext.Default.ProjectMessage, cancellationToken);
 
     public Task DeleteProjectGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ProjectGroupDelete, new ProjectGroupRefMessage { GroupId = groupId }, RemoteJsonContext.Default.ProjectGroupRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
@@ -948,7 +970,13 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// local provider and requesting the host to reconnect an errored/disconnected/auth-required ACP session.
     /// </summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, bool reconnect, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider, Reconnect = reconnect }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
+        AttachConversationAsync(new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider, Reconnect = reconnect }, cancellationToken);
+
+    /// <summary>
+    /// Attaches to a GUI conversation with explicit resume/diff parameters (<see cref="RemoteMethods.CapabilityAcpResume"/>).
+    /// </summary>
+    public Task<AcpSnapshotMessage> AttachConversationAsync(AcpAttachMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpAttach, request, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
 
     /// <summary>True when the host answers <see cref="ReadConversationHistoryAsync"/>.</summary>
     public bool SupportsAcpHistory => HostHello.Capabilities.Contains(RemoteMethods.CapabilityAcpHistory);

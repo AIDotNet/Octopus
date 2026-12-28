@@ -134,6 +134,7 @@ public sealed partial class DemoWorkspace
             DefaultModelId = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
             CanEditDefaultModel = true,
             Color = string.IsNullOrWhiteSpace(request.Color) ? "#5B5BD6" : request.Color,
+            Icon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim(),
             SoulSummary = string.IsNullOrWhiteSpace(request.Soul) ? $"由移动端创建的 {name}" : request.Soul.Trim(),
             HomeChatId = "bchat-" + _nextId,
             ShareLink = $"octopus://bot/import?data=demo-{id}",
@@ -194,6 +195,23 @@ public sealed partial class DemoWorkspace
         }
         if (defaultModelId is not null) bot.DefaultModelId = defaultModelId.Length == 0 ? null : defaultModelId;
         if (backendRef is not null) bot.BackendRef = backendRef.Length == 0 ? null : backendRef;
+        return Task.FromResult(bot);
+    }
+
+    public Task<RemoteBot> UpdateBotAppearanceAsync(
+        RemoteBot bot,
+        string color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(color)) bot.Color = color.Trim();
+        bot.Icon = string.IsNullOrWhiteSpace(icon) ? null : icon.Trim();
+        if (clearImage)
+        {
+            bot.ImageKey = null;
+            bot.ImageBitmap = null;
+        }
         return Task.FromResult(bot);
     }
 

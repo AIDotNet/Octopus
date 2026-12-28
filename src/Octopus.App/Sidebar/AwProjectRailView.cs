@@ -4,6 +4,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.UI;
+using Octopus.App.Bots;
 using Octopus.App.Common.Icons;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
@@ -404,30 +405,17 @@ public sealed class AwProjectRailView : Component
         return WrapRailTooltip(slot, botTooltip, "rail-bot-tip");
     }
 
-    private static Node BuildSingleBotAvatar(AwBotRailAvatar bot)
-    {
-        var image = AwSidebarStyles.TryLoadIconImage(bot.IconImagePath, "bot-" + bot.Id);
-        if (image is not null)
+    private static Node BuildSingleBotAvatar(AwBotRailAvatar bot) =>
+        new AwBotAvatarView
         {
-            return new Image
-            {
-                Source = image,
-                Alt = bot.Name,
-                Class = "octopus-rail-chip-img",
-            };
-        }
-
-        var lucide = AwSidebarStyles.ResolveProjectLucideIcon(bot.LucideIconName);
-        Node inner = lucide is not null
-            ? new Svg(lucide) { Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;" }
-            : new Text(bot.Initial) { Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;" };
-
-        return new Div
-        {
-            Style = $"display:flex;align-items:center;justify-content:center;width:100%;height:100%;background-color:{bot.BackgroundHex};border-radius:var(--arc-radius-panel, 8px);",
-            Children = [inner],
+            BotId = bot.Id,
+            Name = bot.Name,
+            Color = bot.BackgroundHex,
+            Icon = bot.LucideIconName,
+            Image = bot.IconImagePath,
+            Size = 26f,
+            CornerRadius = 7f,
         };
-    }
 
     private static Div BuildBotAvatarGrid(AwSidebarState? state, int count)
     {
@@ -440,28 +428,24 @@ public sealed class AwProjectRailView : Component
             var bot = i < avatars.Count
                 ? avatars[i]
                 : new AwBotRailAvatar($"bot-{i + 1}", $"B{i + 1}", FallbackBotPalette[i % FallbackBotPalette.Length]);
-            var img = AwSidebarStyles.TryLoadIconImage(bot.IconImagePath, "bot-" + bot.Id);
-            if (img is not null)
+            tiles.Add(new Div
             {
-                tiles.Add(new Div
-                {
-                    Class = "octopus-rail-bot-mini",
-                    Children = [new Image { Source = img, Alt = bot.Name, Class = "octopus-rail-chip-img" }],
-                });
-            }
-            else
-            {
-                var lucide = AwSidebarStyles.ResolveProjectLucideIcon(bot.LucideIconName);
-                Node inner = lucide is not null
-                    ? new Svg(lucide) { Style = "width:7.5px;height:7.5px;color:#FFFFFF;flex-shrink:0;" }
-                    : new Text(bot.Initial) { Style = "font-size:7.5px;font-weight:700;line-height:1;color:#FFFFFF;" };
-                tiles.Add(new Div
-                {
-                    Class = "octopus-rail-bot-mini",
-                    Style = $"background-color:{bot.BackgroundHex};",
-                    Children = [inner],
-                });
-            }
+                Class = "octopus-rail-bot-mini",
+                Children =
+                [
+                    new AwBotAvatarView
+                    {
+                        Key = $"rail-bot-{i}-{bot.Id}",
+                        BotId = bot.Id,
+                        Name = bot.Name,
+                        Color = bot.BackgroundHex,
+                        Icon = bot.LucideIconName,
+                        Image = bot.IconImagePath,
+                        Size = 11f,
+                        CornerRadius = 3f,
+                    },
+                ],
+            });
         }
 
         return new Div
@@ -917,6 +901,19 @@ public sealed class AwProjectRailView : Component
             return new Image { Source = image, Alt = project.Name, Class = "octopus-rail-chip-img" };
         }
 
+        if (project.EffectiveBloubIcon is { } bloubIcon)
+        {
+            return new AwBotAvatarView
+            {
+                BotId = "project-" + project.Id,
+                Name = project.Name,
+                Color = project.BackgroundHex,
+                Icon = bloubIcon,
+                Size = Math.Max(pixelSize + 4, 16),
+                CornerRadius = 6f,
+            };
+        }
+
         if (project.Pixel is { } pixel)
         {
             return new PixelIconView { Icon = pixel, Size = pixelSize, Foreground = Color.White };
@@ -947,8 +944,9 @@ public sealed class AwProjectRailView : Component
             glyphSize: "var(--octopus-project-chip-icon-size, 14px)",
             fontSize: "var(--arc-type-sm, 12px)");
 
-        var bg = image is not null ? "transparent" : project.BackgroundHex;
-        var chipClass = isActive || image is not null
+        var isBloub = image is null && project.EffectiveBloubIcon is not null;
+        var bg = image is not null || isBloub ? "transparent" : project.BackgroundHex;
+        var chipClass = isActive || image is not null || isBloub
             ? "octopus-rail-tile active"
             : "octopus-rail-tile inactive";
         if (isDragging)

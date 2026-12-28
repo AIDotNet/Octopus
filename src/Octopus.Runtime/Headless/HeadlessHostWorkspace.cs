@@ -2344,6 +2344,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         Id = project.Id,
         Name = project.Name,
         Path = project.Path,
+        Color = project.Color,
+        Icon = project.Icon,
+        Image = project.Image,
         GroupId = project.GroupId,
     };
 

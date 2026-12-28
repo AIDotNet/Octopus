@@ -90,6 +90,9 @@ public sealed record CloudPlansResult(bool Enabled, IReadOnlyList<CloudPlanInfo>
 
 public sealed record CloudMachinesResult(bool Enabled, IReadOnlyList<CloudMachineInfo> Machines, CloudDefaultBotConfigInfo? DefaultBot = null);
 
+/// <summary>Result of a conditional <c>GET /v1/cloud/machines</c> request supporting HTTP <c>ETag</c> / <c>304 Not Modified</c>.</summary>
+public sealed record CloudMachinesFetchResult(bool NotModified, CloudMachinesResult? Result, string? ETag);
+
 public sealed record CloudPreviewInfo(string MachineId, int Port, string Url, string? HostOrPath, DateTimeOffset? ExpiresAt);
 
 /// <summary>Client for Octopus Cloud management endpoints (<c>/v1/cloud/*</c>, design/cloud/01 §12.2).</summary>
@@ -171,8 +174,27 @@ public static class RelayCloudClient
 
     public static async Task<CloudMachinesResult?> ListMachinesAsync(RelayEndpoint relay, CancellationToken cancellationToken = default)
     {
-        var (status, bytes) = await SendAsync(HttpMethod.Get, relay, "v1/cloud/machines", null, cancellationToken).ConfigureAwait(false);
-        if (status == HttpStatusCode.NotFound) return null;
+        var fetched = await ListMachinesConditionalAsync(relay, ifNoneMatch: null, cancellationToken).ConfigureAwait(false);
+        return fetched.Result;
+    }
+
+    /// <summary>
+    /// Conditional <c>GET /v1/cloud/machines</c> supporting HTTP <c>If-None-Match</c> / <c>304 Not Modified</c>.
+    /// </summary>
+    public static async Task<CloudMachinesFetchResult> ListMachinesConditionalAsync(
+        RelayEndpoint relay,
+        string? ifNoneMatch,
+        CancellationToken cancellationToken = default)
+    {
+        var (status, bytes, etag) = await SendWithETagAsync(HttpMethod.Get, relay, "v1/cloud/machines", null, ifNoneMatch, cancellationToken).ConfigureAwait(false);
+        if (status == HttpStatusCode.NotModified)
+        {
+            return new CloudMachinesFetchResult(NotModified: true, Result: null, ETag: etag ?? ifNoneMatch);
+        }
+        if (status == HttpStatusCode.NotFound)
+        {
+            return new CloudMachinesFetchResult(NotModified: false, Result: null, ETag: null);
+        }
         ThrowOnFailure(status, bytes, "list cloud machines");
         var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudMachinesResponse)
             ?? throw new RelayException(RelayFailure.Protocol, "The relay returned an invalid cloud machines response.");
@@ -182,7 +204,8 @@ public static class RelayCloudClient
             var cacheKey = relay.Http("v1/cloud/machines").GetLeftPart(UriPartial.Authority);
             DefaultBotCache[cacheKey] = new CachedDefaultBotEntry(defaultBot, null, DateTimeOffset.UtcNow + DefaultBotCacheTtl);
         }
-        return new CloudMachinesResult(parsed.Enabled, [.. (parsed.Machines ?? []).Select(ToMachine)], defaultBot);
+        var result = new CloudMachinesResult(parsed.Enabled, [.. (parsed.Machines ?? []).Select(ToMachine)], defaultBot);
+        return new CloudMachinesFetchResult(NotModified: false, Result: result, ETag: etag);
     }
 
     public static async Task<CloudMachineInfo> CreateMachineAsync(RelayEndpoint relay, string? name = null, string? planId = null, string? region = null, CancellationToken cancellationToken = default)
@@ -269,8 +292,24 @@ public static class RelayCloudClient
 
     private static async Task<(HttpStatusCode Status, byte[] Body)> SendAsync(HttpMethod method, RelayEndpoint relay, string path, byte[]? body, CancellationToken cancellationToken)
     {
+        var (status, bytes, _) = await SendWithETagAsync(method, relay, path, body, ifNoneMatch: null, cancellationToken).ConfigureAwait(false);
+        return (status, bytes);
+    }
+
+    private static async Task<(HttpStatusCode Status, byte[] Body, string? ETag)> SendWithETagAsync(
+        HttpMethod method,
+        RelayEndpoint relay,
+        string path,
+        byte[]? body,
+        string? ifNoneMatch,
+        CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(method, relay.Http(path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", relay.Token);
+        if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+        {
+            request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch.Trim());
+        }
         if (body is not null)
         {
             request.Content = new ByteArrayContent(body) { Headers = { ContentType = new MediaTypeHeaderValue("application/json") } };
@@ -279,10 +318,15 @@ public static class RelayCloudClient
         try
         {
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            var etag = response.Headers.ETag?.ToString();
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                return (HttpStatusCode.NotModified, [], etag ?? ifNoneMatch);
+            }
             var bytes = response.Content.Headers.ContentLength > 256 * 1024
                 ? []
                 : await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return (response.StatusCode, bytes);
+            return (response.StatusCode, bytes, etag);
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {

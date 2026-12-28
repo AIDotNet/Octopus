@@ -3308,6 +3308,22 @@ public sealed class AwAgentTurnBridge : IDisposable
                     TitleUpdated?.Invoke(this, infoEvt.Info.Title.Trim());
                 }
 
+                // pi-acp can continue running outside a user turn (spawning a streaming assistant item on a pending
+                // tool call) and signal completion via _meta.piAcp.running=false. Finalize any lingering streaming
+                // item when no user/autonomous turn is active, and ignore late notifications during an active turn.
+                if (!infoEvt.IsReplay
+                    && !IsTurnActive
+                    && _activeAssistantItem is { IsStreaming: true }
+                    && AcpProtocolParser.TryGetPiAcpRunningState(infoEvt.Info.Meta, out var piRunning)
+                    && !piRunning)
+                {
+                    CloseLingeringAssistantOnUi();
+                    if (!_state.Composer.IsTurnActive)
+                    {
+                        _state.StatusText = string.Empty;
+                    }
+                }
+
                 break;
 
             case AcpPromptSuggestionsUpdatedEvent suggestionsEvt:

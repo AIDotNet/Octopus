@@ -268,6 +268,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private readonly List<AcpEntryMessage> _entries = [];
     private readonly List<QueuedPromptItem> _queuedPrompts = [];
     private readonly List<Action<AcpUpdateMessage>> _subscribers = [];
+    private const int MaxResumeJournalUpdates = 256;
+    private readonly Queue<AcpUpdateMessage> _updateJournal = new();
+    private string _resumeEpoch = Guid.NewGuid().ToString("N")[..12];
+    private long _updateSequence;
+    private long _journalFloor;
     private readonly Dictionary<string, PendingPermission> _pendingPermissions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingQuestion> _pendingQuestions = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _sessionMcpLeases = [];
@@ -433,6 +438,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         ArgumentNullException.ThrowIfNull(updated);
 
         AcpSnapshotMessage snapshot;
+        string epoch;
+        long journalFloor;
+        long snapshotSequence;
+        AcpUpdateMessage[] journalCopy;
         var shouldStart = false;
         lock (_gate)
         {
@@ -447,6 +456,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 shouldStart = true;
             }
             snapshot = BuildSnapshotLocked();
+            epoch = _resumeEpoch;
+            journalFloor = _journalFloor;
+            snapshotSequence = _updateSequence;
+            journalCopy = [.. _updateJournal];
         }
 
         if (shouldStart)
@@ -454,7 +467,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             EnsureConnectStarted();
         }
 
-        return new Subscription(this, updated, snapshot);
+        return new Subscription(this, updated, snapshot, epoch, journalFloor, snapshotSequence, journalCopy);
     }
 
     public AcpHistoryMessage ReadHistory(AcpHistoryRequestMessage request)
@@ -1009,6 +1022,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
             removedIds = [.. _entries.Select(static e => e.Id)];
             _entries.Clear();
+            ResetResumeJournalLocked();
             _activeAssistant = null;
 
             droppedPrompts = [.. _queuedPrompts];
@@ -1923,6 +1937,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 removed.AddRange(_entries.Select(static e => e.Id));
                 _entries.Clear();
+                ResetResumeJournalLocked();
                 _activeAssistant = null;
             }
         }
@@ -3084,7 +3099,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             ItemId = _item.Id,
             ProtocolVersion = AcpProtocolVersions.V2,
-            Sequence = 0,
+            Epoch = _resumeEpoch,
+            Sequence = _updateSequence,
             State = _state,
             StatusDetail = _statusDetail,
             ErrorText = _errorText,
@@ -3342,15 +3358,37 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         });
     }
 
+    private void ResetResumeJournalLocked()
+    {
+        _resumeEpoch = Guid.NewGuid().ToString("N")[..12];
+        _updateJournal.Clear();
+        _journalFloor = _updateSequence;
+    }
+
     private void Broadcast(AcpUpdateMessage update)
     {
-        Action<AcpUpdateMessage>[] targets;
+        Action<AcpUpdateMessage>[]? targets;
         lock (_gate)
         {
-            if (_subscribers.Count == 0) return;
-            targets = [.. _subscribers];
+            var seq = ++_updateSequence;
+            update.Sequence = seq;
+            if (update.Resync)
+            {
+                ResetResumeJournalLocked();
+            }
+            else
+            {
+                _updateJournal.Enqueue(update);
+                while (_updateJournal.Count > MaxResumeJournalUpdates)
+                {
+                    var dropped = _updateJournal.Dequeue();
+                    _journalFloor = dropped.Sequence;
+                }
+            }
+            targets = _subscribers.Count == 0 ? null : [.. _subscribers];
         }
 
+        if (targets is null) return;
         foreach (var target in targets)
         {
             try { target(update); } catch { }
@@ -3886,11 +3924,51 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private sealed class Subscription(
         HeadlessAcpConversation owner,
         Action<AcpUpdateMessage> callback,
-        AcpSnapshotMessage snapshot) : IAcpAttachment
+        AcpSnapshotMessage snapshot,
+        string epoch,
+        long journalFloor,
+        long snapshotSequence,
+        AcpUpdateMessage[] journal) : IAcpAttachment
     {
         private int _disposed;
 
         public AcpSnapshotMessage Snapshot { get; } = snapshot;
+
+        public bool TryGetMissedUpdates(string resumeEpoch, long resumeSequence, out IReadOnlyList<AcpUpdateMessage> missedUpdates)
+        {
+            if (!string.Equals(resumeEpoch, epoch, StringComparison.Ordinal)
+                || resumeSequence < journalFloor
+                || resumeSequence > snapshotSequence)
+            {
+                missedUpdates = [];
+                return false;
+            }
+
+            if (resumeSequence == snapshotSequence)
+            {
+                missedUpdates = [];
+                return true;
+            }
+
+            List<AcpUpdateMessage> result = [];
+            foreach (var item in journal)
+            {
+                if (item.Sequence > resumeSequence && item.Sequence <= snapshotSequence)
+                {
+                    result.Add(item);
+                }
+            }
+
+            // Ensure contiguous coverage from resumeSequence + 1 through snapshotSequence.
+            if (result.Count == 0 || result[0].Sequence != resumeSequence + 1 || result[^1].Sequence != snapshotSequence)
+            {
+                missedUpdates = [];
+                return false;
+            }
+
+            missedUpdates = result;
+            return true;
+        }
 
         public void Dispose()
         {

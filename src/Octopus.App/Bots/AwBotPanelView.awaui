@@ -12,6 +12,7 @@
     var activeMode = EffectiveActiveMode;
     var selectedBotId = EffectiveSelectedBotId;
     var selectedGroupId = EffectiveSelectedGroupId;
+    var selectedThreadId = EffectiveSelectedThreadId;
     var selectedChatId = EffectiveSelectedChatId;
     var hasAnyContent = bots.Count > 0 || groups.Count > 0;
     var hasRemoteBots = bots.Any(AwBotUiHelpers.IsRemote);
@@ -217,14 +218,16 @@
                 @foreach (var tpl in StarterTemplates)
                 {
                     var capturedTpl = tpl;
+                    var tplAvatar = BotAvatarSpec.ForTemplate(capturedTpl.Id, capturedTpl.Color);
                     <div @key="@capturedTpl.Id"
                          class="octo-bot-template-card"
                          data-template-id="@capturedTpl.Id"
                          @onclick="@(_ => HandleTemplateClicked(capturedTpl))">
-                        <div class="octo-bot-template-icon"
-                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedTpl.Color)};")">
-                            <Icon Document="@ResolveTemplateIcon(capturedTpl.IconName)" Size="14px" />
-                        </div>
+                        <AwBotAvatarView BotId="@($"template-{capturedTpl.Id}")"
+                                         Name="@capturedTpl.EnglishName"
+                                         Color="@tplAvatar.ColorHex"
+                                         Icon="@tplAvatar.FormatIcon()"
+                                         Size="26" />
                         <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
                             <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                 @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultName : capturedTpl.EnglishName)
@@ -285,20 +288,28 @@
                                                 else if (memberBots.Count == 1)
                                                 {
                                                     var single = memberBots[0];
-                                                    <div class="octo-group-avatar-tile-single"
-                                                         style="@($"background-color:{AwBotUiHelpers.NormalizeColor(single.Color)};")">
-                                                        @AwBotUiHelpers.GetInitial(single.Name)
-                                                    </div>
+                                                    <AwBotAvatarView BotId="@single.Id"
+                                                                     Name="@single.Name"
+                                                                     Slug="@single.Slug"
+                                                                     Color="@single.Color"
+                                                                     Icon="@single.Icon"
+                                                                     Image="@single.Image"
+                                                                     Size="18"
+                                                                     CornerRadius="4" />
                                                 }
                                                 else
                                                 {
                                                     @foreach (var member in memberBots.Take(4))
                                                     {
-                                                        <div @key="@member.Id"
-                                                             class="octo-group-avatar-tile"
-                                                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
-                                                            @AwBotUiHelpers.GetInitial(member.Name)
-                                                        </div>
+                                                        <AwBotAvatarView @key="@member.Id"
+                                                                         BotId="@member.Id"
+                                                                         Name="@member.Name"
+                                                                         Slug="@member.Slug"
+                                                                         Color="@member.Color"
+                                                                         Icon="@member.Icon"
+                                                                         Image="@member.Image"
+                                                                         Size="9.5f"
+                                                                         CornerRadius="2.5f" />
                                                     }
                                                 }
                                             </div>
@@ -334,7 +345,8 @@
                             @if (groupExpanded)
                             {
                                 <div class="octo-bot-children-rail">
-                                    <div class="@(groupSelected && string.IsNullOrEmpty(SelectedThreadId) ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                    <div class="@(groupSelected && string.IsNullOrEmpty(selectedThreadId) ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                         data-slot="bot-group-main-room"
                                          @onclick="@(() => SelectGroupRoom(capturedGroup.Id, ""))">
                                         <div class="octo-bot-child-icon">
                                             <Icon Document="@ArcIcons.MessageSquare" Size="11px" />
@@ -345,15 +357,17 @@
                                     @foreach (var thread in threads)
                                     {
                                         var capturedThread = thread;
-                                        var threadSelected = groupSelected && string.Equals(SelectedThreadId, capturedThread.Id, StringComparison.Ordinal);
-                                        <div @key="@capturedThread.Id"
-                                             class="@(threadSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
-                                             @onclick="@(() => SelectGroupRoom(capturedGroup.Id, capturedThread.Id))">
-                                            <div class="octo-bot-child-icon">
-                                                <Icon Document="@ArcIcons.Hash" Size="11px" />
+                                        var threadSelected = groupSelected && string.Equals(selectedThreadId, capturedThread.Id, StringComparison.Ordinal);
+                                        <ContextMenu @key="@capturedThread.Id" Items="@BuildGroupThreadContextMenu(capturedGroup.Id, capturedThread)">
+                                            <div class="@(threadSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                                 data-thread-id="@capturedThread.Id"
+                                                 @onclick="@(() => SelectGroupRoom(capturedGroup.Id, capturedThread.Id))">
+                                                <div class="octo-bot-child-icon">
+                                                    <Icon Document="@ArcIcons.Hash" Size="11px" />
+                                                </div>
+                                                <text style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@capturedThread.Title</text>
                                             </div>
-                                            <text style="flex: 1;">@capturedThread.Title</text>
-                                        </div>
+                                        </ContextMenu>
                                     }
 
                                     <div class="octo-bot-child-row"
@@ -426,28 +440,20 @@
                                         }
                                         else
                                         {
-                                            var avatarImg = AwSidebarStyles.TryLoadIconImage(capturedBot.Image, "bot-" + capturedBot.Id);
-                                            var avatarIcon = avatarImg is null ? AwBotIcons.ResolveAvatarIcon(capturedBot.Icon) : null;
                                             <div class="octo-row-inline"
                                                  style="flex: 1; min-width: 0; gap: 7px;"
                                                  @onclick="@(() => HandleBotClick(capturedBot))">
-                                                <!-- 22x22 rounded-6px avatar + 8px bottom-right status dot (07b PNG) -->
+                                                <!-- 22x22 Bloub / custom avatar + 8px bottom-right status dot -->
                                                 <div class="octo-bot-avatar-wrap">
-                                                    <div class="octo-bot-avatar"
-                                                         style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedBot.Color)};")">
-                                                        @if (avatarImg is not null)
-                                                        {
-                                                            <Image Source="@avatarImg" Alt="@capturedBot.Name" Class="@("octo-bot-avatar-img")" />
-                                                        }
-                                                        else if (avatarIcon is not null)
-                                                        {
-                                                            <Icon Document="@avatarIcon" Size="12px" />
-                                                        }
-                                                        else
-                                                        {
-                                                            @AwBotUiHelpers.GetInitial(capturedBot.Name)
-                                                        }
-                                                    </div>
+                                                    <AwBotAvatarView BotId="@capturedBot.Id"
+                                                                     Name="@capturedBot.Name"
+                                                                     Slug="@capturedBot.Slug"
+                                                                     Color="@capturedBot.Color"
+                                                                     Icon="@capturedBot.Icon"
+                                                                     Image="@capturedBot.Image"
+                                                                     Size="22"
+                                                                     CornerRadius="6"
+                                                                     Status="@statusKind" />
                                                     <div class="@($"octo-bot-status-dot {statusKind}")" data-status="@statusKind" />
                                                 </div>
 
@@ -800,9 +806,11 @@
     public string ActiveMode { get; set; } = "bot";
     public string SelectedBotId { get; set; } = "";
     public string SelectedGroupId { get; set; } = "";
+    public string? SelectedGroupThreadId { get; set; }
     public string SelectedChatId { get; set; } = "";
     public Action<string>? OnSelectBot { get; set; }
     public Action<string>? OnSelectGroup { get; set; }
+    public Action<string, string?>? OnSelectGroupThread { get; set; }
     public Action<string, string>? OnSelectChat { get; set; }
     public Action<string>? OnNewChat { get; set; }
     public Action<string, string>? OnCloseChat { get; set; }
@@ -863,6 +871,7 @@
     private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<LocalGroupThread>> _localGroupThreads = new(StringComparer.Ordinal);
     private AwBotRuntimeBridge? _subscribedBridge;
+    private bool _isUnmounted;
 
     private static readonly IReadOnlyList<BotTemplateDefinition> StarterTemplates =
         [.. BotCatalog.Templates.Where(static t => !string.Equals(t.Id, "blank", StringComparison.OrdinalIgnoreCase))];
@@ -872,6 +881,12 @@
     private string EffectiveActiveMode => Bridge is not null && string.IsNullOrEmpty(ActiveMode) ? Bridge.ActiveMode : ActiveMode;
     private string EffectiveSelectedBotId => !string.IsNullOrEmpty(SelectedBotId) ? SelectedBotId : Bridge?.SelectedBotId ?? "";
     private string EffectiveSelectedGroupId => !string.IsNullOrEmpty(SelectedGroupId) ? SelectedGroupId : Bridge?.SelectedGroupId ?? "";
+    private string EffectiveSelectedThreadId =>
+        Bridge is not null
+            ? (string.Equals(Bridge.SelectedGroupId, EffectiveSelectedGroupId, StringComparison.Ordinal)
+                ? (Bridge.SelectedGroupThreadId ?? "")
+                : "")
+            : SelectedGroupThreadId ?? SelectedThreadId;
     private string EffectiveSelectedChatId => !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? "";
 
     protected override void OnMount()
@@ -894,6 +909,7 @@
 
     protected override void OnUnmount()
     {
+        _isUnmounted = true;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedBridge is not null)
         {
@@ -913,14 +929,6 @@
         }
     }
 
-    private static SvgDocument ResolveTemplateIcon(string iconName) => iconName switch
-    {
-        "GitPullRequest" => AwBotIcons.GitPullRequest,
-        "Activity" => ArcIcons.Activity,
-        "CalendarClock" => AwBotIcons.CalendarClock,
-        _ => ArcIcons.Sparkles,
-    };
-
     private static SvgDocument ResolveChatIcon(BotChatKind kind) => kind switch
     {
         BotChatKind.Home => AwBotIcons.Home,
@@ -932,7 +940,28 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void OnBridgeChanged(object? sender, EventArgs e) => Revision++;
+    private void OnBridgeChanged(object? sender, EventArgs e)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() =>
+            {
+                if (!_isUnmounted)
+                {
+                    Revision++;
+                }
+            });
+            return;
+        }
+
+        Revision++;
+    }
 
     private IReadOnlyList<BotDefinition> GetFilteredBots(IReadOnlyList<BotDefinition> bots)
     {
@@ -1153,14 +1182,16 @@
 
     private IReadOnlyList<LocalGroupThread> GetGroupThreads(string groupId)
     {
-        if (Bridge?.GroupService?.FindGroup(groupId) is { Threads.Count: > 0 } liveGroup)
+        if (Bridge?.GroupService?.FindGroup(groupId) is { } liveGroup)
         {
-            return
-            [
-                .. liveGroup.Threads.Select(t => new LocalGroupThread(
-                    t.Id,
-                    string.IsNullOrWhiteSpace(t.Title) ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread) : t.Title!)),
-            ];
+            return liveGroup.Threads.Count == 0
+                ? []
+                :
+                [
+                    .. liveGroup.Threads.Select(t => new LocalGroupThread(
+                        t.Id,
+                        string.IsNullOrWhiteSpace(t.Title) ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread) : t.Title!)),
+                ];
         }
 
         return _localGroupThreads.TryGetValue(groupId, out var list) ? list : [];
@@ -1280,6 +1311,22 @@
             Icon: ArcIcons.Trash2,
             Danger: true,
             OnClick: () => HandleDeleteGroup(group.Id)),
+    ];
+
+    private IReadOnlyList<ArcMenuItem> BuildGroupThreadContextMenu(string groupId, LocalGroupThread thread) =>
+    [
+        new ArcMenuItem(
+            Id: $"grp-thread-ctx-open-{thread.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatOpen),
+            Icon: ArcIcons.Hash,
+            OnClick: () => SelectGroupRoom(groupId, thread.Id)),
+        ArcMenuItem.Separator($"grp-thread-ctx-sep-del-{thread.Id}"),
+        new ArcMenuItem(
+            Id: $"grp-thread-ctx-delete-{thread.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotGroupMenuDeleteThread),
+            Icon: ArcIcons.Trash2,
+            Danger: true,
+            OnClick: () => HandleDeleteGroupThread(groupId, thread.Id)),
     ];
 
     private void BeginRename(string kind, string id, string parentId, string currentName)
@@ -1557,13 +1604,18 @@
     private void SelectGroupRoom(string groupId, string threadId)
     {
         SelectedThreadId = threadId;
-        if (OnSelectGroup is not null)
+        var normalizedThreadId = string.IsNullOrWhiteSpace(threadId) ? null : threadId;
+        if (OnSelectGroupThread is not null)
         {
-            OnSelectGroup.Invoke(groupId);
+            OnSelectGroupThread.Invoke(groupId, normalizedThreadId);
         }
         else if (Bridge is not null)
         {
-            Bridge.SelectGroup(groupId, string.IsNullOrEmpty(threadId) ? null : threadId);
+            Bridge.SelectGroup(groupId, normalizedThreadId);
+        }
+        else
+        {
+            OnSelectGroup?.Invoke(groupId);
         }
     }
 
@@ -1591,7 +1643,15 @@
                 $"{AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread)} {list.Count + 1}");
             list.Add(thread);
             SelectedThreadId = thread.Id;
-            OnSelectGroup?.Invoke(groupId);
+            if (OnSelectGroupThread is not null)
+            {
+                OnSelectGroupThread.Invoke(groupId, thread.Id);
+            }
+            else
+            {
+                OnSelectGroup?.Invoke(groupId);
+            }
+
             Revision++;
         }
     }
@@ -1606,9 +1666,29 @@
                 var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
                 Action apply = () =>
                 {
-                    SelectedThreadId = created.Id;
-                    OnSelectGroup?.Invoke(groupId);
-                    Revision++;
+                    if (!_isUnmounted)
+                    {
+                        SelectedThreadId = created.Id;
+                    }
+
+                    if (OnSelectGroupThread is not null)
+                    {
+                        OnSelectGroupThread.Invoke(groupId, created.Id);
+                    }
+                    else if (OnSelectGroup is not null)
+                    {
+                        OnSelectGroup.Invoke(groupId);
+                        bridge.SelectGroup(groupId, created.Id);
+                    }
+                    else
+                    {
+                        bridge.SelectGroup(groupId, created.Id);
+                    }
+
+                    if (!_isUnmounted)
+                    {
+                        Revision++;
+                    }
                 };
                 if (dispatcher is not null && !dispatcher.CheckAccess())
                 {
@@ -1618,6 +1698,66 @@
                 {
                     apply();
                 }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
+    }
+
+    private void HandleDeleteGroupThread(string groupId, string threadId)
+    {
+        if (Bridge?.GroupService is not null)
+        {
+            _ = DeleteGroupThreadViaBridgeAsync(Bridge, groupId, threadId);
+            return;
+        }
+
+        if (_localGroupThreads.TryGetValue(groupId, out var list))
+        {
+            list.RemoveAll(t => string.Equals(t.Id, threadId, StringComparison.Ordinal));
+            if (string.Equals(SelectedThreadId, threadId, StringComparison.Ordinal))
+            {
+                SelectedThreadId = "";
+                if (OnSelectGroupThread is not null)
+                {
+                    OnSelectGroupThread.Invoke(groupId, null);
+                }
+                else
+                {
+                    OnSelectGroup?.Invoke(groupId);
+                }
+            }
+
+            Revision++;
+        }
+    }
+
+    private async Task DeleteGroupThreadViaBridgeAsync(AwBotRuntimeBridge bridge, string groupId, string threadId)
+    {
+        try
+        {
+            await bridge.DeleteGroupThreadAsync(groupId, threadId).ConfigureAwait(false);
+            var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+            Action apply = () =>
+            {
+                if (!_isUnmounted)
+                {
+                    if (string.Equals(SelectedThreadId, threadId, StringComparison.Ordinal))
+                    {
+                        SelectedThreadId = "";
+                    }
+
+                    Revision++;
+                }
+            };
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.Post(apply);
+            }
+            else
+            {
+                apply();
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

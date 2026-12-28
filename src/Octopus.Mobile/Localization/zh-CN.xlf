@@ -1210,6 +1210,15 @@
     <unit id="BotsSettingsTidyMemoryHint"><segment><source>Consolidate and archive daily context into long-term memory</source><target state="translated">自动整理并归档每日上下文与长期记忆</target></segment></unit>
     <unit id="BotsSettingsRenameTitle"><segment><source>Rename Bot</source><target state="translated">重命名 Bot</target></segment></unit>
     <unit id="BotsSettingsRenamePlaceholder"><segment><source>Bot name</source><target state="translated">输入新的 Bot 名称</target></segment></unit>
+    <unit id="BotAvatarCustomizeTitle"><segment><source>Customize Avatar</source><target state="translated">自定义头像</target></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source><target state="translated">造型</target></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source><target state="translated">材质</target></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source><target state="translated">表情</target></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source><target state="translated">#RRGGBB</target></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source><target state="translated">随机</target></segment></unit>
+    <unit id="BotAvatarResetCustomImage"><segment><source>Use Bloub avatar</source><target state="translated">恢复 Bloub 头像</target></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Tap to react · Drag to comb plush</source><target state="translated">轻点互动 · 毛绒可滑动抚摸</target></segment></unit>
     <unit id="BotsSettingsStatChats"><segment><source>Active chats</source><target state="translated">活跃会话</target></segment></unit>
     <unit id="BotsSettingsStatConnectors"><segment><source>Connectors</source><target state="translated">连接器</target></segment></unit>
     <unit id="BotsSettingsStatItems"><segment><source>Open items</source><target state="translated">待处理</target></segment></unit>

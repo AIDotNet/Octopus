@@ -107,6 +107,7 @@ public sealed class CreateBotMessage
     /// <summary>Optional preferred chat surface (<c>gui</c> or <c>terminal</c>); defaults to <c>gui</c>.</summary>
     public string? Surface { get; set; }
     public string? Color { get; set; }
+    public string? Icon { get; set; }
     public string? TemplateId { get; set; }
     public string? Soul { get; set; }
 }
@@ -153,6 +154,9 @@ public sealed class UpdateBotMessage
     public bool? IsPaused { get; set; }
     public bool? LookAroundEnabled { get; set; }
     public bool? TidyUpMemoryEnabled { get; set; }
+    public string? Color { get; set; }
+    public string? Icon { get; set; }
+    public bool? ClearImage { get; set; }
 }
 
 public sealed class CreateBotChatMessage

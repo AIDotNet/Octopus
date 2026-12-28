@@ -235,6 +235,29 @@ public static class AwProvidersWorkbenchLogic
         return record;
     }
 
+    /// <summary>Creates an editable duplicate of an existing provider (without copying its OS keychain secret).</summary>
+    public static ModelProviderRecord DuplicateProvider(
+        ModelProviderRecord source,
+        IReadOnlyList<ModelProviderRecord> existing,
+        bool isChinese)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        var copy = CloneProvider(source);
+        var baseId = string.IsNullOrWhiteSpace(source.Id) ? "provider" : source.Id;
+        var (id, suffix) = AllocateUniqueId($"{baseId}-copy", existing);
+        var label = string.IsNullOrWhiteSpace(source.Name) ? baseId : source.Name.Trim();
+        var copyTag = isChinese ? "副本" : "Copy";
+        copy.Id = id;
+        copy.Name = suffix <= 1 ? $"{label} ({copyTag})" : $"{label} ({copyTag} {suffix})";
+        copy.ExternalId = null;
+        copy.Source = null;
+        copy.CreatedAt = DateTimeOffset.UtcNow;
+        copy.Enabled = true;
+        copy.SyncLegacyFieldsFromEndpoints();
+        return copy;
+    }
+
     /// <summary>
     /// Merges remote <c>/models</c> results into an existing provider's model list, preserving user-chosen
     /// enabled toggles, role tiers, custom display names, and existing effort/context metadata.

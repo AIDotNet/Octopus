@@ -20,6 +20,7 @@ using Octopus.App.Platform;
 using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
 using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Plugins.Customizations;
@@ -60,6 +61,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private IAwAgentTransport? _transport;
     private ProviderSessionLease? _providerLease;
+    private string? _launchedCodexCuaPipe;
+    private int _codexCuaPipeFailureObserved;
+
+    internal Func<IReadOnlyList<string>>? CodexWindowsPipeEnumerator { get; set; }
 
     // Keep the user's choice separate from the effective provider. Reconnects and forks must not
     // accidentally turn a following session into an explicit selection of the last active route.
@@ -467,6 +472,129 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private static bool IsSchedulingTool(string? name) =>
         name is "ScheduleWakeup" or "CronCreate" or "Monitor" or "Workflow";
+
+    private string? CaptureLaunchedCodexCuaPipe(
+        IReadOnlyDictionary<string, string>? launchEnv,
+        IReadOnlyList<AcpMcpServerConfig> mcpServers)
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var codexHome = ResolveEnvValue(launchEnv, "CODEX_HOME") ?? Path.Combine(ResolveUserHome(), ".codex");
+        var fromConfig = CodexNativeConfigSync.TryReadSkyCuaPipe(Path.Combine(codexHome, "config.toml"));
+        if (!string.IsNullOrWhiteSpace(fromConfig))
+        {
+            return fromConfig;
+        }
+
+        foreach (var server in mcpServers)
+        {
+            if (server.Env is null) continue;
+            foreach (var (k, v) in server.Env)
+            {
+                if (string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(v))
+                {
+                    return v.Trim();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveEffectiveCodexCuaPipe() =>
+        CodexNativeConfigSync.ResolveEffectiveSkyCuaPipe(
+            CodexNativeConfigSync.NativeConfigPath(ResolveUserHome()),
+            CodexWindowsPipeEnumerator);
+
+    private bool ShouldReconnectForCodexCuaPipeChange()
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase)
+            || !IsConnected
+            || State.IsBusy
+            || Bridge.IsTurnActive
+            || Volatile.Read(ref _promptSendInFlight) > 1
+            || IsIdleSuspended
+            || !CanReopenSession()
+            || Volatile.Read(ref _holdsProcessBoundWork))
+        {
+            return false;
+        }
+
+        var currentPipe = ResolveEffectiveCodexCuaPipe();
+        if (string.IsNullOrWhiteSpace(currentPipe))
+        {
+            return false;
+        }
+
+        var launchedPipe = _launchedCodexCuaPipe;
+        if (!string.IsNullOrWhiteSpace(launchedPipe))
+        {
+            return !string.Equals(launchedPipe, currentPipe, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return Volatile.Read(ref _codexCuaPipeFailureObserved) != 0;
+    }
+
+    private void ObserveCodexComputerUseFailure(AcpRuntimeEvent evt)
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase)
+            || evt is not AcpToolCallEvent { IsReplay: false, Update: { } update }
+            || !HasComputerUsePipeError(update))
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _codexCuaPipeFailureObserved, 1) != 0)
+        {
+            return;
+        }
+
+        CodexNativeConfigSync.TryRefreshManagedCodexHome(
+            _transport?.LaunchEnvironment ?? AccountEnvironment,
+            ResolveUserHome(),
+            CodexWindowsPipeEnumerator);
+
+        var banner = AppLangResources.Get(AppLangResourceKind.AgentGuiCodexCuaPipeChanged);
+        RunOnUi(() =>
+        {
+            if (!_disposed && string.IsNullOrWhiteSpace(State.ErrorBanner))
+            {
+                State.ErrorBanner = banner;
+            }
+        });
+    }
+
+    private static bool HasComputerUsePipeError(AcpToolCallUpdate update)
+    {
+        if (CodexNativeConfigSync.IsComputerUsePipeError(update.Stderr)
+            || CodexNativeConfigSync.IsComputerUsePipeError(update.Stdout))
+        {
+            return true;
+        }
+
+        foreach (var text in update.TextOutputs)
+        {
+            if (CodexNativeConfigSync.IsComputerUsePipeError(text))
+            {
+                return true;
+            }
+        }
+
+        if (update.RawOutput is { } raw)
+        {
+            var text = raw.ValueKind == JsonValueKind.String ? raw.GetString() : raw.GetRawText();
+            if (CodexNativeConfigSync.IsComputerUsePipeError(text))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Timeouts below a day only apply to sessions nobody is looking at and whose process holds nothing that would be
@@ -1637,9 +1765,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.BeginHistoryReplay(generation, acceptReplay, replaceExistingOnNonEmptyReplay: hasReplaceablePreHydration);
 
         Volatile.Write(ref _holdsProcessBoundWork, false);
+        Volatile.Write(ref _codexCuaPipeFailureObserved, 0);
         void OnTransportEvent(AcpRuntimeEvent evt)
         {
             TrackProcessBoundWork(evt);
+            ObserveCodexComputerUseFailure(evt);
             Bridge.EnqueueEvent(evt, generation);
         }
 
@@ -1720,6 +1850,20 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var explicitInitialPermissionId = string.IsNullOrWhiteSpace(ConfiguredInitialPermissionId) ? null : ConfiguredInitialPermissionId.Trim();
         var launchBackendRef = ConfiguredBackendRef;
 
+        string? preStartCodexHome = null;
+        string? preStartCodexCuaPipe = null;
+        if (string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            CodexNativeConfigSync.TryRefreshManagedCodexHome(
+                AccountEnvironment,
+                ResolveUserHome(),
+                CodexWindowsPipeEnumerator);
+            // Capture the pipe before spawning codex-acp so a background config sync while the process is booting
+            // cannot mask the stale pipe value that the child node_repl process actually inherited.
+            preStartCodexHome = ResolveEnvValue(AccountEnvironment, "CODEX_HOME") ?? Path.Combine(ResolveUserHome(), ".codex");
+            preStartCodexCuaPipe = CaptureLaunchedCodexCuaPipe(AccountEnvironment, resolvedMcpServers);
+        }
+
         var request = new AwAgentTransportStartRequest(
             AgentId: State.AgentId,
             WorkingDirectory: State.WorkingDirectory,
@@ -1786,6 +1930,21 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         var fellBackToNew = !string.IsNullOrWhiteSpace(resumeSessionId)
             && string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            var actualCodexHome = ResolveEnvValue(transport.LaunchEnvironment ?? AccountEnvironment, "CODEX_HOME")
+                ?? Path.Combine(ResolveUserHome(), ".codex");
+            var pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            _launchedCodexCuaPipe = string.Equals(actualCodexHome, preStartCodexHome, pathComparison)
+                ? preStartCodexCuaPipe
+                : CaptureLaunchedCodexCuaPipe(transport.LaunchEnvironment ?? AccountEnvironment, resolvedMcpServers);
+        }
+        else
+        {
+            _launchedCodexCuaPipe = null;
+        }
         LaunchedBackendRef = launchBackendRef;
         Bridge.FinishHistoryReplay(generation, discard: fellBackToNew);
         Bridge.ApplySessionStart(started, transport.SourceLabel, transport.ProtocolVersion, transport.Initialized);
@@ -2592,6 +2751,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     resumeSessionId: SessionId ?? ConfiguredResumeSessionId,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
             }
+            else if (ShouldReconnectForCodexCuaPipeChange())
+            {
+                CodexNativeConfigSync.TryRefreshManagedCodexHome(
+                    _transport?.LaunchEnvironment ?? AccountEnvironment,
+                    ResolveUserHome(),
+                    CodexWindowsPipeEnumerator);
+                await StartWithTimelinePreservationAsync(
+                    SessionId ?? ConfiguredResumeSessionId,
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             if (pendingConnectQueuedId is not null)
             {
@@ -2715,7 +2884,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 wirePrompt = intercept.Prompt;
             }
 
-            var acpAttachments = ConvertAttachments(attachments);
             var turnStart = 0;
             RunOnUi(() =>
             {
@@ -2748,6 +2916,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             try
             {
                 await AwPastedImages.WhenSavedAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
+                var acpAttachments = await ConvertAttachmentsAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
                 var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turn.Cts.Token).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(handoffContext))
                 {
@@ -5435,7 +5604,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _dispatcher.Post(action);
     }
 
-    private static IReadOnlyList<AcpPromptAttachment>? ConvertAttachments(IReadOnlyList<AwAttachmentChip>? chips)
+    private const long MaxInlineImageBytes = 20L * 1024 * 1024;
+
+    private static async Task<IReadOnlyList<AcpPromptAttachment>?> ConvertAttachmentsAsync(
+        IReadOnlyList<AwAttachmentChip>? chips,
+        CancellationToken cancellationToken)
     {
         if (chips is not { Count: > 0 })
         {
@@ -5445,16 +5618,70 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var list = new List<AcpPromptAttachment>(chips.Count);
         foreach (var chip in chips)
         {
+            var path = chip.FullPath ?? chip.Label;
+            string? mimeType = null;
+            string? base64Data = null;
+
+            if (chip.IsImage && !string.IsNullOrWhiteSpace(chip.FullPath))
+            {
+                (mimeType, base64Data) = await TryReadInlineImageAsync(chip.FullPath, cancellationToken).ConfigureAwait(false);
+            }
+
             list.Add(new AcpPromptAttachment
             {
                 Kind = chip.IsImage ? "image" : "file",
-                Path = chip.FullPath ?? chip.Label,
+                Path = path,
                 DisplayName = chip.Label,
+                MimeType = mimeType,
+                Base64Data = base64Data,
             });
         }
 
         return list;
     }
+
+    private static async Task<(string? MimeType, string? Base64Data)> TryReadInlineImageAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length is <= 0 or > MaxInlineImageBytes)
+            {
+                return (null, null);
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+            if (bytes.Length == 0)
+            {
+                return (null, null);
+            }
+
+            var mime = ImageMimeSniffer.Sniff(bytes) ?? ResolveInlineImageMimeType(path);
+            if (mime is null)
+            {
+                return (null, null);
+            }
+
+            return (mime, Convert.ToBase64String(bytes));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? ResolveInlineImageMimeType(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            _ => null,
+        };
 
     private static string FormatControllerError(string message)
     {

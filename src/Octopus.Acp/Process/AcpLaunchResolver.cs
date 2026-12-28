@@ -33,7 +33,8 @@ public sealed class AcpLaunchResolver(
     ISystemProxy? systemProxy = null,
     AcpAdapterInstaller? adapterInstaller = null,
     IShellCommandBuilder? shellCommandBuilder = null,
-    AcpDialectRegistry? dialects = null)
+    AcpDialectRegistry? dialects = null,
+    ProviderMaterializer? providerMaterializer = null)
 {
     private readonly IShellCommandBuilder _shell = shellCommandBuilder ?? new ShellCommandBuilder();
     private readonly AcpDialectRegistry _dialects = dialects ?? new AcpDialectRegistry();
@@ -198,6 +199,25 @@ public sealed class AcpLaunchResolver(
         var dialect = _dialects.Resolve(acp.Dialect);
         dialect.ApplyLaunchPreferences(env, initialModelId, initialEffortId);
         dialect.ApplyPromptSuggestionPreference(env, settings.IsPromptSuggestionsEnabled(definition.Id));
+
+        // Re-sync Octopus-managed isolated CODEX_HOME overlays right before spawning codex-acp so rotating
+        // native MCP settings (e.g. Computer Use SKY_CUA_NATIVE_PIPE_DIRECTORY) are never stale on launch/reconnect.
+        if (string.Equals(definition.Id, "codex", StringComparison.OrdinalIgnoreCase)
+            && env.TryGetValue("CODEX_HOME", out var codexHome)
+            && !string.IsNullOrWhiteSpace(codexHome))
+        {
+            if (providerMaterializer is not null)
+            {
+                providerMaterializer.SyncIsolatedCodexConfig(codexHome);
+            }
+            else
+            {
+                var homeFromEnv = OperatingSystem.IsWindows()
+                    ? (env.GetValueOrDefault("USERPROFILE") ?? env.GetValueOrDefault("HOME"))
+                    : (env.GetValueOrDefault("HOME") ?? env.GetValueOrDefault("USERPROFILE"));
+                CodexNativeConfigSync.TryRefreshManagedCodexHome(env, homeFromEnv);
+            }
+        }
 
         if (IsRemoteTransport(acp.Transport))
         {
