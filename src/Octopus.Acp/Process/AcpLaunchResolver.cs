@@ -34,7 +34,8 @@ public sealed class AcpLaunchResolver(
     AcpAdapterInstaller? adapterInstaller = null,
     IShellCommandBuilder? shellCommandBuilder = null,
     AcpDialectRegistry? dialects = null,
-    ProviderMaterializer? providerMaterializer = null)
+    ProviderMaterializer? providerMaterializer = null,
+    IAppPaths? appPaths = null)
 {
     private readonly IShellCommandBuilder _shell = shellCommandBuilder ?? new ShellCommandBuilder();
     private readonly AcpDialectRegistry _dialects = dialects ?? new AcpDialectRegistry();
@@ -273,6 +274,17 @@ public sealed class AcpLaunchResolver(
                 var stdioIdx = args.IndexOf("stdio");
                 if (stdioIdx >= 0) args.InsertRange(stdioIdx, acp.FullAccessArgs);
                 else args.AddRange(acp.FullAccessArgs);
+            }
+            if (acp.UsesSharedHost
+                && !(env.TryGetValue("RPI_BIN", out var explicitBin) && !string.IsNullOrWhiteSpace(explicitBin)))
+            {
+                // rpi-acp spawns one `rpi --mode rpc` child per session; --acp itself cannot take --host.
+                // Routing those children through a Host area keeps one Host process per config directory
+                // instead of one per session. An explicit RPI_BIN always wins.
+                if (EnsureHostRoutedWrapper(definition.Id, executable) is { } hostWrapper)
+                {
+                    env["RPI_BIN"] = hostWrapper;
+                }
             }
             sourceLabel = $"{Path.GetFileName(executable)} {string.Join(' ', args)}".Trim();
         }
@@ -541,6 +553,9 @@ public sealed class AcpLaunchResolver(
         }
     }
 
+    /// <summary>Host area name Octopus uses for an agent whose ACP sessions run in a shared Host process.</summary>
+    private const string HostArea = "octopus";
+
     private string EnsureNativeCommandWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
     {
         if (OperatingSystem.IsWindows() || adapterInstaller is null || prefixArgs.Count == 0)
@@ -572,6 +587,56 @@ public sealed class AcpLaunchResolver(
             return resolvedExecutable;
         }
     }
+
+    /// <summary>
+    /// A shim for <c>RPI_BIN</c> that turns rpi-acp's per-session <c>--mode rpc</c> children into Host-area
+    /// attachments (<c>rpi --host &lt;area&gt; --mode rpc</c>). Other invocations (auth, setup) pass through unchanged.
+    /// Returns null when no writable cache directory is available; callers then keep the unwrapped executable.
+    /// </summary>
+    private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable)
+    {
+        if (string.IsNullOrWhiteSpace(resolvedExecutable)) return null;
+        try
+        {
+            var executable = _shell.Build(resolvedExecutable, [], ShellKind.Posix);
+            var script =
+                "#!/bin/sh\n" +
+                "# Octopus: route rpi-acp's per-session RPC children into one shared Host area.\n" +
+                "is_rpc=0\n" +
+                "prev=\n" +
+                "for a in \"$@\"; do\n" +
+                "  if [ \"$prev\" = --mode ] && [ \"$a\" = rpc ]; then is_rpc=1; fi\n" +
+                "  prev=$a\n" +
+                "done\n" +
+                "if [ \"$is_rpc\" = 1 ]; then\n" +
+                $"  exec {executable} --host {HostArea} \"$@\"\n" +
+                "fi\n" +
+                $"exec {executable} \"$@\"\n";
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)))[..16];
+            if (string.IsNullOrWhiteSpace(appPaths?.CacheDirectory)) return null;
+            var dir = Path.Combine(appPaths!.CacheDirectory, "acp-adapters", SanitizeWrapperSegment(agentId), "wrappers");
+            Directory.CreateDirectory(dir);
+            var wrapperPath = Path.Combine(dir, $"host-{hash}.sh");
+            if (!File.Exists(wrapperPath))
+            {
+                var tempPath = Path.Combine(dir, $"host-{hash}.{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(tempPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.SetUnixFileMode(tempPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+                    | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                File.Move(tempPath, wrapperPath, overwrite: true);
+            }
+            return wrapperPath;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string SanitizeWrapperSegment(string value) =>
+        string.Concat(value.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_'));
 
     private static void SetMergedEnv(Dictionary<string, string> env, string key, string value)
     {

@@ -66,7 +66,9 @@
       "RPI_ACP_NO_AUTO_REGISTER_ZED": "1"
     },
     "dialect": "generic",
-    "minVersion": "1.4.0"
+    "minVersion": "1.4.0",
+    // rpi keeps one Host process per area and serves independent ACP sessions from it (`rpi --host <area>`).
+    "hostMode": true
   },
   "providerSupport": {
     "protocols": [

@@ -797,6 +797,8 @@ public class CatalogTests
         Assert.Equal("1.4.0", def.Acp.MinVersion);
         // rpi has no native modes; Full maps to the permission-gate extension's --bypass switch.
         Assert.Equal(["--bypass"], def.Acp.FullAccessArgs);
+        // ACP sessions share one rpi Host process per area instead of one RPC process per session.
+        Assert.True(def.Acp.HostMode);
 
         Assert.True(def.SupportsManagedProviders);
         Assert.Equal(ProviderMaterializeStrategies.PiAgentDirOverlay, def.ProviderSupport!.Strategy);

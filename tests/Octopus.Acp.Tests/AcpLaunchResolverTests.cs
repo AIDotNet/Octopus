@@ -24,6 +24,33 @@ public class AcpLaunchResolverTests
     }
 
     [Fact]
+    public async Task Host_mode_routes_rpc_children_through_one_host_area()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
+        using var paths = new TempAppPaths();
+        var locator = new FakeLocator(new() { ["rpi"] = "/usr/local/bin/rpi" });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), appPaths: paths);
+        var def = new AgentDefinition
+        {
+            Id = "rpi",
+            Name = "rpi",
+            Detect = new() { Executables = ["rpi"] },
+            Acp = new() { Mode = "native", Args = ["--acp"], HostMode = true },
+        };
+        var install = new AgentInstallation { AgentId = "rpi", Path = "/usr/local/bin/rpi", Version = "1.4.0" };
+
+        var plan = await resolver.ResolveAsync(def, install, new AgentSettings(), "/tmp/repo", PermissionModes.Default);
+
+        Assert.True(plan.Environment.TryGetValue("RPI_BIN", out var wrapper));
+        Assert.True(File.Exists(wrapper));
+        var script = await File.ReadAllTextAsync(wrapper!);
+        Assert.Contains("--host octopus", script);
+        Assert.Contains("--mode", script);
+        // The ACP server itself still starts as usual; only its rpc children are re-routed.
+        Assert.Equal("--acp", plan.Arguments.Single());
+    }
+
+    [Fact]
     public async Task Resolves_native_acp_with_env_and_grok_full_access_insertion()
     {
         var locator = new FakeLocator(new() { ["grok"] = "/usr/local/bin/grok" });
