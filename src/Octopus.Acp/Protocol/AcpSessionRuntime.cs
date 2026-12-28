@@ -2323,24 +2323,60 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 var channel = kind == "agent_thought_chunk" ? "reasoning" : "assistant";
                 var messageId = AcpProtocolParser.TryStr(upd, "messageId");
-                if (AcpProtocolParser.TryObj(upd, "content") is { } block)
+                if (AcpProtocolParser.TryObj(upd, "content") is not { } block)
                 {
-                    if (kind == "agent_message_chunk" && AcpProtocolParser.ExtractImageContent(block) is { } img)
+                    break;
+                }
+
+                var subagentStreamId = _options.Dialect.ExtractSubagentStreamId(upd);
+                if (!string.IsNullOrEmpty(subagentStreamId))
+                {
+                    // Subagent work reported on the root session envelope belongs to that subagent's row, never to the
+                    // parent conversation. Replayed subagent text is omitted like child-session replay text in the GUI.
+                    if (!isReplay && AcpProtocolParser.ExtractContentBlockText(block) is { Length: > 0 } subText)
                     {
-                        Emit(new AcpImageEvent(img, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                    }
-                    else if (kind == "agent_message_chunk" && AcpProtocolParser.ExtractAudioContent(block) is { } audio)
-                    {
-                        Emit(new AcpAudioEvent(audio, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                    }
-                    else
-                    {
-                        var text = AcpProtocolParser.ExtractContentBlockText(block);
-                        if (!string.IsNullOrEmpty(text))
+                        Emit(new AcpTextDeltaEvent(channel, subText, messageId)
                         {
-                            Emit(new AcpTextDeltaEvent(channel, text, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                        }
+                            IsReplay = false,
+                            SessionId = subagentStreamId,
+                        });
                     }
+                    break;
+                }
+
+                if (kind == "agent_message_chunk"
+                    && AcpProtocolParser.ExtractImageContent(block) is { } img)
+                {
+                    Emit(new AcpImageEvent(img, messageId) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                else if (kind == "agent_message_chunk"
+                    && AcpProtocolParser.ExtractAudioContent(block) is { } audio)
+                {
+                    Emit(new AcpAudioEvent(audio, messageId) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                else
+                {
+                    var text = AcpProtocolParser.ExtractContentBlockText(block);
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        break;
+                    }
+
+                    if (string.IsNullOrEmpty(messageId)
+                        && _options.Dialect.ExtractMessageChunkNotice(kind, upd, text) is { } notice)
+                    {
+                        if (!isReplay)
+                        {
+                            if (notice.Severity is "warning" or "error")
+                            {
+                                Emit(new AcpDiagnosticEvent($"ACP {notice.Severity} notice: {notice.FormatDisplayText()}"));
+                            }
+                            Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+                        }
+                        break;
+                    }
+
+                    Emit(new AcpTextDeltaEvent(channel, text, messageId) { IsReplay = isReplay, SessionId = sessionId });
                 }
                 break;
             }
@@ -2386,7 +2422,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Emit(new AcpToolCallEvent(tc)
                 {
                     IsReplay = isReplay,
-                    SessionId = sessionId,
+                    SessionId = _options.Dialect.ExtractSubagentStreamId(upd) is { Length: > 0 } subToolStreamId
+                        ? subToolStreamId
+                        : sessionId,
                     IsToolCallUpdate = kind == "tool_call_update",
                 });
                 break;

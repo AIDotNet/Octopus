@@ -113,6 +113,20 @@ public interface IAcpDialect
     /// <summary>Normalizes agent-specific <c>tool_call</c> / <c>tool_call_update</c> fields into unified Command/Stdout/Stderr/ExitCode/Diff.</summary>
     void NormalizeToolUpdate(AcpToolCallUpdate update) { }
 
+    /// <summary>
+    /// Extracts a subagent identifier from a <c>session/update</c> frame when the agent delivers subagent work on the
+    /// root session envelope (for example Copilot CLI's <c>_meta["github.com/copilot"].agentId</c>). Non-null routes
+    /// the emitted runtime event to that subagent's stream instead of the main assistant conversation.
+    /// </summary>
+    string? ExtractSubagentStreamId(JsonElement update) => null;
+
+    /// <summary>
+    /// Converts an agent-specific session-level notice or error that the agent forwards as an <c>agent_message_chunk</c>
+    /// (for example Copilot CLI forwarding <c>session.info</c> warnings/errors without a <c>messageId</c>) into an
+    /// <see cref="AcpSessionNotice"/> so it is surfaced as a notice rather than as assistant output.
+    /// </summary>
+    AcpSessionNotice? ExtractMessageChunkNotice(string sessionUpdateKind, JsonElement update, string text) => null;
+
     /// <summary>Inline skill token spelling and local discovery roots; null when the agent has no skill surface.</summary>
     AcpSkillProfile? SkillProfile => null;
 

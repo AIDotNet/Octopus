@@ -165,6 +165,68 @@ public sealed class SubagentTrackingTests
         Assert.Contains("1/2", state.ActivityTray.SummaryText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Copilot_subagent_chunks_on_root_envelope_and_session_notices_stay_out_of_parent_assistant()
+    {
+        var (state, bridge) = Start("copilot", "sess-root");
+        using var _ = bridge;
+
+        // Copilot's ACP bridge delivers session.info warnings as agent_message_chunk with no messageId; the runtime
+        // converts them to session notices so they render as system notices, not as a message from the model.
+        bridge.EnqueueEvent(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Warning: 11 of 53 skills exceeded the 15,000-character skill prompt budget.",
+        })
+        { SessionId = "sess-root" });
+
+        Assert.Contains(state.Messages, static m => m.Kind == AwTimelineItemKind.System && m.Text.Contains("skill prompt budget", StringComparison.Ordinal));
+        Assert.DoesNotContain(state.Messages, static m => m.Kind == AwTimelineItemKind.Assistant);
+
+        var epoch = bridge.BeginUserTurn("定位 agent loop");
+        var taskLaunch = Frame("copilot", """
+            {
+              "toolCallId": "call_task1", "title": "find cron file", "kind": "other", "status": "pending",
+              "rawInput": { "agent_type": "explore", "description": "find cron file", "prompt": "Find cron file" }
+            }
+            """) with { SessionId = "sess-root" };
+        bridge.EnqueueEvent(taskLaunch);
+
+        // Inner subagent frames arrive on the root ACP session envelope but carry _meta["github.com/copilot"].agentId,
+        // which the runtime surfaces as the event's SessionId.
+        bridge.EnqueueEvent(Frame("copilot", """
+            {
+              "toolCallId": "call_inner1", "title": "Viewing Program.cs", "kind": "read", "status": "completed",
+              "rawInput": { "path": "Program.cs" },
+              "_meta": { "github.com/copilot": { "agentId": "guid-sub-1" } }
+            }
+            """) with { SessionId = "guid-sub-1" });
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "subagent secret answer", "sub-m1") { SessionId = "guid-sub-1" });
+
+        var searchLaunch = Frame("copilot", """
+            {
+              "toolCallId": "call_search1", "title": "search_code_subagent", "kind": "search", "status": "pending",
+              "rawInput": { "query": "agent loop" }
+            }
+            """) with { SessionId = "sess-root" };
+        bridge.EnqueueEvent(searchLaunch);
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "<final_answer>\nD:/repo/a.ts:1-10\n</final_answer>", null) { SessionId = "call_search1" });
+
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "主对话最终回答", "m-main") { SessionId = "sess-root" });
+        bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+
+        Assert.Equal(2, state.ActivityTray.Subagents.Count);
+        var taskRow = state.ActivityTray.Subagents.First(static s => s.AgentType == "explore");
+        Assert.Equal("call_inner1", Assert.Single(taskRow.Steps).Id);
+        Assert.Contains("subagent secret answer", taskRow.Summary, StringComparison.Ordinal);
+        var searchRow = state.ActivityTray.Subagents.First(static s => s.AgentType == "search");
+        Assert.Contains("<final_answer>", searchRow.Summary, StringComparison.Ordinal);
+
+        var parentTurns = state.Messages.Where(static m => m.Kind == AwTimelineItemKind.Assistant).ToList();
+        Assert.Equal("主对话最终回答", Assert.Single(parentTurns).MarkdownText);
+        Assert.All(parentTurns, static t => Assert.Empty(t.ToolCalls));
+    }
+
     private static (AwAgentGuiTabState State, AwAgentTurnBridge Bridge) Start(string agentId, string sessionId)
     {
         var state = new AwAgentGuiTabState { AgentId = agentId };
