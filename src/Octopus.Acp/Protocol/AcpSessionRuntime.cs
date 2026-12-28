@@ -1933,7 +1933,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 req.IsPlanApproval = true;
                 req.PlanMarkdown ??= dialectHandled.PlanMarkdown ?? req.ToolCall.PlanMarkdown;
             }
-            else if (string.Equals(req.ToolCall.WorkflowAction, "exit_plan", StringComparison.Ordinal))
+            else if (string.Equals(req.ToolCall.WorkflowAction, "exit_plan", StringComparison.Ordinal)
+                || IsPlanImplementationPermission(req))
             {
                 req.IsPlanApproval = true;
                 req.PlanMarkdown ??= req.ToolCall.PlanMarkdown
@@ -3644,5 +3645,25 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             var ceiled = Math.Ceiling(milliseconds);
             return ceiled >= MaxTimerDelayMilliseconds ? MaxTimerDelayMilliseconds : (int)ceiled;
         }
+    }
+
+    /// <summary>
+    /// Detects ACP plan-implementation confirmation gates such as Codex's <c>switch_mode</c>
+    /// <c>Implement this plan?</c> prompt (<c>implement_plan</c>/<c>revise_plan</c>), which must never be
+    /// auto-approved even under full-access mode (#552).
+    /// </summary>
+    private static bool IsPlanImplementationPermission(AcpPermissionRequest request)
+    {
+        if (request.Options.Any(o =>
+            string.Equals(o.OptionId, "implement_plan", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(o.OptionId, "revise_plan", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return string.Equals(request.ToolCall.Kind, "switch_mode", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(request.ToolCall.Title)
+            && request.ToolCall.Title.Contains("implement", StringComparison.OrdinalIgnoreCase)
+            && request.ToolCall.Title.Contains("plan", StringComparison.OrdinalIgnoreCase);
     }
 }

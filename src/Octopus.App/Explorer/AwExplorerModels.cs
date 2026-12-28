@@ -277,12 +277,41 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     public int TotalChangeCount => StagedChanges.Count + UnstagedChanges.Count;
 
     private int _branchGraphLoad;
+    private readonly object _branchGraphLoadLock = new();
+    private CancellationTokenSource? _branchGraphLoadCts;
 
     /// <summary>How many commits the branch graph should show. Kept apart from what is loaded, so a refresh cannot undo "load more".</summary>
     internal int WantedBranchGraphCommits { get; set; }
 
-    /// <summary>Starts a load of the branch graph and makes every earlier one stale.</summary>
-    internal int BeginBranchGraphLoad() => Interlocked.Increment(ref _branchGraphLoad);
+    /// <summary>Starts a load of the branch graph, cancelling any superseded in-flight git log process (#550).</summary>
+    internal (int Load, CancellationToken Token) BeginBranchGraphLoad(CancellationToken externalToken = default)
+    {
+        var load = Interlocked.Increment(ref _branchGraphLoad);
+        var next = externalToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
+            : new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_branchGraphLoadLock)
+        {
+            previous = _branchGraphLoadCts;
+            _branchGraphLoadCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            previous.Dispose();
+        }
+
+        return (load, next.Token);
+    }
 
     internal bool IsCurrentBranchGraphLoad(int load) => Volatile.Read(ref _branchGraphLoad) == load;
 
@@ -1228,6 +1257,15 @@ public sealed partial class AwExplorerPanelState : ObservableObject
             collapsed,
             gains,
             OverflowButtonReserve);
+
+        // If the user explicitly pinned/ordered a plugin tab to the front, keep at least that pinned tab inline
+        // even when the explorer panel is narrowed; the tab strip scrolls horizontally to keep it reachable (#553).
+        if (inlineCount == 0
+            && SavedPluginOrder.Count > 0
+            && string.Equals(ordered[0].Id, SavedPluginOrder[0], StringComparison.Ordinal))
+        {
+            inlineCount = 1;
+        }
 
         if (inlineCount >= ordered.Count)
         {

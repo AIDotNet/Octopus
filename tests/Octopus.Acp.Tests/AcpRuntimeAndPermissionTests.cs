@@ -4411,4 +4411,105 @@ public class AcpRuntimeAndPermissionTests
             && d.Contains("shell_no_channel", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Codex_plan_implementation_permission_requires_manual_approval_under_full_access_552(bool useCodexDialect)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var permissionCallbackCalls = 0;
+        AcpPermissionRequest? capturedRequest = null;
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = useCodexDialect ? new CodexAdapterDialect() : GenericAcpDialect.Instance,
+                GetActivePermissionMode = () => PermissionModes.Full,
+                OnPermissionRequest = (req, _) =>
+                {
+                    permissionCallbackCalls++;
+                    capturedRequest = req;
+                    return Task.FromResult<string?>("revise_plan");
+                },
+            });
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentInfo"] = new JsonObject { ["name"] = "codex-acp", ["version"] = "2.13.0" },
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "sess-codex-plan" },
+            });
+
+            using var promptDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var promptId = promptDoc.RootElement.GetProperty("id").GetInt32();
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = "perm-plan-552",
+                ["method"] = "session/request_permission",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-codex-plan",
+                    ["toolCall"] = new JsonObject
+                    {
+                        ["toolCallId"] = "tc-plan-552",
+                        ["title"] = "Implement this plan?",
+                        ["kind"] = "switch_mode",
+                    },
+                    ["options"] = new JsonArray
+                    {
+                        new JsonObject { ["optionId"] = "implement_plan", ["name"] = "Yes, implement this plan", ["kind"] = "allow_once" },
+                        new JsonObject { ["optionId"] = "revise_plan", ["name"] = "No, keep revising", ["kind"] = "reject_once" },
+                    },
+                },
+            });
+            using var replyDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            Assert.Equal("selected", replyDoc.RootElement.GetProperty("result").GetProperty("outcome").GetProperty("outcome").GetString());
+            Assert.Equal("revise_plan", replyDoc.RootElement.GetProperty("result").GetProperty("outcome").GetProperty("optionId").GetString());
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptId,
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            });
+        }, ct);
+
+        await runtime.StartSessionAsync("/tmp/workspace", cancellationToken: ct);
+        await runtime.PromptAsync("plan only", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(1, permissionCallbackCalls);
+        Assert.NotNull(capturedRequest);
+        Assert.True(capturedRequest!.IsPlanApproval);
+    }
+
 }

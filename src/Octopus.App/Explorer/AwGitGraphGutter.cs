@@ -10,16 +10,17 @@ namespace Octopus.App.Explorer;
 /// <summary>The branch line under the pointer, shared by all gutters of one graph. Gutters repaint on their own: no row is rebuilt.</summary>
 internal sealed class AwGitGraphHighlight
 {
-    public event Action? Changed;
+    public event Action<int?, int?>? Changed;
 
     public int? Line { get; private set; }
 
     public void Set(int? line)
     {
-        if (Line != line)
+        var previous = Line;
+        if (previous != line)
         {
             Line = line;
-            Changed?.Invoke();
+            Changed?.Invoke(previous, line);
         }
     }
 }
@@ -112,7 +113,9 @@ internal sealed class AwGitGraphGutter : Component
         {
             Ref = _surface,
             PaintVersion = HashCode.Combine(_version, ArcThemeManager.Current.Appearance),
-            ClipToBounds = false,
+            // All gutter strokes and nodes stay within [0..width, 0..height]; keeping clipping enabled avoids
+            // allocating unclipped overflow layers per row on D3D11/Intel GPUs when 40-400 rows are mounted (#550).
+            ClipToBounds = true,
             Style = FormattableString.Invariant($"display: block; align-self: stretch; flex-shrink: 0; width: {width:0.#}px; pointer-events: none;"),
             Attributes = { ["data-slot"] = "git-graph-gutter" },
         };
@@ -120,7 +123,50 @@ internal sealed class AwGitGraphGutter : Component
 
     private static Color[] Parse(params string[] colors) => [.. colors.Select(static c => Color.Parse(c))];
 
-    private void HandleHighlightChanged() => _surface.InvalidateIfRendered();
+    private void HandleHighlightChanged(int? previousLine, int? currentLine)
+    {
+        // Only repaint gutters whose visual dimming/highlighting actually changes (#550).
+        if ((previousLine is null) != (currentLine is null)
+            || TouchesLine(previousLine)
+            || TouchesLine(currentLine))
+        {
+            _surface.InvalidateIfRendered();
+        }
+    }
+
+    private bool TouchesLine(int? line)
+    {
+        if (line is not { } target)
+        {
+            return false;
+        }
+
+        if (!PassThrough && !FadeOut && Row.Line == target)
+        {
+            return true;
+        }
+
+        if (!PassThrough && !FadeOut)
+        {
+            foreach (var link in Row.Above)
+            {
+                if (link.Line == target)
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (var link in Row.Below)
+        {
+            if (link.Line == target)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void Paint(DrawingSurfacePaintContext ctx)
     {

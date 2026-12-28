@@ -692,12 +692,24 @@ public sealed class AwProjectDockController : IDisposable
     {
         _detachedPlaceholders.Remove(itemId);
         _deferredPaneIds.Remove(itemId);
-        if (_disposed || !_panes.TryGetValue(itemId, out var pane))
+        if (_disposed)
         {
             return;
         }
 
         var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (!_panes.TryGetValue(itemId, out var pane))
+        {
+            // When the user closed the placeholder tab while the session ran in its own window, reopen the
+            // session tab as long as the item still belongs to this project (#559).
+            if (item is null)
+            {
+                return;
+            }
+
+            pane = OpenItem(item, activate: true);
+        }
+
         var handle = _registry.Find(itemId);
         Node? restored = null;
         if (handle is not null)
@@ -728,6 +740,7 @@ public sealed class AwProjectDockController : IDisposable
             pane.Content = restored;
         }
 
+        ActivatePane(pane);
         SyncGroupWarmVisibility(pane.Group);
         Changed?.Invoke(this, EventArgs.Empty);
     }

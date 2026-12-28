@@ -298,18 +298,28 @@ public sealed class AwExplorerTabStrip : Component
                 button.Attributes["data-plugin-panel-id"] = item.PluginPanelId!;
             }
 
+            Node tabNode = !string.IsNullOrWhiteSpace(item.Tooltip)
+                ? new Tooltip
+                {
+                    Key = $"{item.Key}:tip",
+                    Content = item.Tooltip,
+                    Side = global::AwAUI.Controls.Primitives.Side.Bottom,
+                    Children = new NodeList { button },
+                }
+                : button;
+
             if (item.ContextMenuItems is { Count: > 0 } menuItems)
             {
                 innerChildren.Add(new ContextMenu
                 {
                     Key = $"{item.Key}:ctx",
                     Items = menuItems,
-                    Children = new NodeList { button },
+                    Children = new NodeList { tabNode },
                 });
             }
             else
             {
-                innerChildren.Add(button);
+                innerChildren.Add(tabNode);
             }
         }
 

@@ -228,7 +228,7 @@ public sealed class DetachedSessionPlaceholderView : Component
                 Variant = ButtonVariant.Primary,
                 Size = ControlSize.Small,
                 OnClick = _ => OnFocusWindow(),
-                Children = [new Text(AppLangResources.Get(AppLangResourceKind.DetachedWindowBadge))],
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.FocusDetachedWindow))],
             });
         }
 
@@ -239,7 +239,7 @@ public sealed class DetachedSessionPlaceholderView : Component
                 Variant = ButtonVariant.Secondary,
                 Size = ControlSize.Small,
                 OnClick = _ => OnReattach(),
-                Children = [new Text(AppLangResources.Get(AppLangResourceKind.DetachedExpandCapsuleTip))],
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.MoveBackToMainWindow))],
             });
         }
 
@@ -911,7 +911,7 @@ public sealed class DetachedSessionWindowHost : Component
             OnClose = () => model.RequestClose(),
         };
 
-    private static Div BuildToolbarIconButton(
+    private static Node BuildToolbarIconButton(
         SvgDocument icon,
         string tooltip,
         string actionId,
@@ -938,7 +938,15 @@ public sealed class DetachedSessionWindowHost : Component
         btn.Attributes["data-window-region"] = "client";
         btn.Attributes["title"] = tooltip;
         btn.Attributes["aria-label"] = tooltip;
-        return btn;
+        return string.IsNullOrWhiteSpace(tooltip)
+            ? btn
+            : new Tooltip
+            {
+                Key = $"tip-{actionId}",
+                Content = tooltip,
+                Side = global::AwAUI.Controls.Primitives.Side.Bottom,
+                Children = new NodeList { btn },
+            };
     }
 
     private Div BuildMiniCapsule(DetachedSessionWindowModel model)

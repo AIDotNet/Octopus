@@ -296,7 +296,7 @@ public sealed class DetachedSessionWindowManager : IDisposable
             }
         }
 
-        if (!entry.Window.IsShown)
+        if (!entry.Window.IsShown && !entry.Window.IsClosed)
         {
             entry.Window.Content = null;
         }

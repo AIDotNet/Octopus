@@ -37,7 +37,9 @@
     border: 1px solid var(--arc-border-subtle);
     box-sizing: border-box;
     min-width: 0;
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     flex-shrink: 1;
 }
 

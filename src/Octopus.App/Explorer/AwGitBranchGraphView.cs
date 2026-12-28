@@ -294,6 +294,10 @@ public sealed class AwGitBranchGraphView : Component
             facts.Children.Add(new Span { Class = "octopus-git-graph-removed", Children = { new Text(Signed('−', commit.Deletions)) } });
             facts.Children.Add(new Text(AppLangResources.Format(AppLangResourceKind.ExplorerCommitFiles, files)));
         }
+        else if (!entry.IsLoadingFiles && entry.ChangedFiles.Count > 0)
+        {
+            facts.Children.Add(new Text(AppLangResources.Format(AppLangResourceKind.ExplorerCommitFiles, entry.ChangedFiles.Count)));
+        }
 
         detail.Children.Add(facts);
         if (commit.ParentHashes.Count > 0)

@@ -567,6 +567,7 @@
     <unit id="UpdatePublished"><segment><source>released {0}</source><target state="translated">{0} 发布</target></segment></unit>
     <unit id="UpdateNotes"><segment><source>Release notes</source><target state="translated">更新说明</target></segment></unit>
     <unit id="UpdateNotesTitle"><segment><source>What's new in {0}</source><target state="translated">{0} 更新内容</target></segment></unit>
+    <unit id="UpdateNotesHeading"><segment><source>What's new</source><target state="translated">更新内容</target></segment></unit>
     <unit id="AgentWaitingToast"><segment><source>{0} is waiting for you</source><target state="translated">{0} 在等你回复</target></segment></unit>
     <unit id="AgentWaitingView"><segment><source>View</source><target state="translated">查看</target></segment></unit>
     <unit id="ItemWaitingTip"><segment><source>Waiting for your reply</source><target state="translated">等待你的回复</target></segment></unit>
@@ -2624,6 +2625,7 @@
     <unit id="TabStripNoMatchingTabs"><segment><source>No matching tabs</source><target state="translated">没有匹配的标签</target></segment></unit>
     <unit id="OpenInNewWindow"><segment><source>Open in New Window</source><target state="translated">在独立窗口中打开</target></segment></unit>
     <unit id="FocusDetachedWindow"><segment><source>Focus Window</source><target state="translated">聚焦独立窗口</target></segment></unit>
+    <unit id="MoveBackToMainWindow"><segment><source>Move to Main Window</source><target state="translated">移回主窗口</target></segment></unit>
     <unit id="DetachedWindowBadge"><segment><source>Window</source><target state="translated">独立窗</target></segment></unit>
     <unit id="DetachedPlaceholderTitle"><segment><source>Open in a separate window</source><target state="translated">已在独立窗口中打开</target></segment></unit>
     <unit id="DetachedPlaceholderDescription"><segment><source>This session is running in its own window. Close that window to bring it back here.</source><target state="translated">此会话正在独立窗口中运行，关闭该窗口后将自动回到此处。</target></segment></unit>

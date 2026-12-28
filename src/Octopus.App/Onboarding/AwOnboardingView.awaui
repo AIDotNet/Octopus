@@ -84,7 +84,8 @@
                         {
                             var stepDef = VisibleWizardSteps[i];
                             var stepPos = i;
-                            var isDone = StepIndex > stepDef.StepIndex;
+                            var isDone = StepIndex > stepDef.StepIndex
+                                && (stepDef.StepIndex != StepProject || !string.IsNullOrWhiteSpace(ProjectPath));
                             var isActive = StepIndex == stepDef.StepIndex;
                             var itemClass = isActive
                                 ? "octo-onb-step-item active"
@@ -1569,12 +1570,35 @@
             return null;
         }
 
-        var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+        StorageFolder? folder;
+        try
         {
-            Title = AppLangResources.Get(AppLangResourceKind.NewProjectFolder),
-        }, ct).ConfigureAwait(false);
+            folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AppLangResources.Get(AppLangResourceKind.NewProjectFolder),
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
 
-        var picked = folder?.Path;
+                ShowManualProjectInput = true;
+                StepError = ex.Message;
+                Revision++;
+            });
+            return null;
+        }
+
+        var picked = folder?.Path?.Trim();
         if (string.IsNullOrWhiteSpace(picked))
         {
             return null;
@@ -1587,18 +1611,30 @@
                 return;
             }
 
-            ProjectPath = picked;
-            ProjectName = InferFolderName(picked);
-            StepError = string.Empty;
-            if (EffectiveProjectService is { } projectService)
+            try
             {
-                var existing = projectService.Projects.FirstOrDefault(p =>
-                    string.Equals(p.Path, picked, StringComparison.OrdinalIgnoreCase));
-                if (existing is null)
+                ProjectPath = picked;
+                ProjectName = InferFolderName(picked);
+                StepError = string.Empty;
+                if (EffectiveProjectService is { } projectService)
                 {
-                    _ = projectService.AddProject(picked, ProjectName);
-                    LoadExistingProjects();
+                    var existing = projectService.Projects.FirstOrDefault(p =>
+                        string.Equals(p.Path, picked, StringComparison.OrdinalIgnoreCase));
+                    if (existing is null)
+                    {
+                        _ = projectService.AddProject(picked, ProjectName);
+                        LoadExistingProjects();
+                    }
+                    else
+                    {
+                        LoadExistingProjects();
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                ShowManualProjectInput = true;
+                StepError = ex.Message;
             }
 
             Revision++;

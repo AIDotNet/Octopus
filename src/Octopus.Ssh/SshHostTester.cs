@@ -92,7 +92,10 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
     public static IReadOnlyList<string> Arguments(SshHostDraft draft) => Arguments(draft, allowPasswordAuth: false);
 
     /// <summary>Builds ssh test arguments, enabling <c>SSH_ASKPASS</c> password auth when <paramref name="allowPasswordAuth"/> is true (#437).</summary>
-    public static IReadOnlyList<string> Arguments(SshHostDraft draft, bool allowPasswordAuth)
+    public static IReadOnlyList<string> Arguments(SshHostDraft draft, bool allowPasswordAuth) =>
+        Arguments(draft, allowPasswordAuth, SshHostCatalog.UserHome);
+
+    internal static IReadOnlyList<string> Arguments(SshHostDraft draft, bool allowPasswordAuth, string homeDirectory)
     {
         var args = new List<string>
         {
@@ -121,7 +124,8 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
                 ? "exit 0"
                 : draft.TestCommand.Trim();
         args.AddRange(["--", host, command]);
-        return args;
+        // Non-ASCII Host aliases (e.g. "Host arm开发机") are rejected by OpenSSH before it reads ~/.ssh/config (#537).
+        return SshAlias.Prepare(args, homeDirectory);
     }
 
     private static void AddOption(List<string> args, string flag, string? value)

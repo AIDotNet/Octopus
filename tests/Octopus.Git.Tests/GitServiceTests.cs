@@ -347,8 +347,9 @@ public class GitServiceTests : IDisposable
         var featCommit = graph.Single(c => c.Subject == "feat commit");
         Assert.Equal("v0.1.0", featCommit.Tag);
         Assert.Contains("feat/graph", featCommit.Branches);
-        Assert.Equal(1, featCommit.Files);
-        Assert.Equal(2, featCommit.Additions);
-        Assert.Equal(0, featCommit.Deletions);
+        // Bulk branch graph queries omit --shortstat for speed (#550); per-commit files are loaded on demand.
+        Assert.Null(featCommit.Files);
+        Assert.Null(featCommit.Additions);
+        Assert.Null(featCommit.Deletions);
     }
 }

@@ -281,6 +281,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.OnToolCalled = (toolName, toolKind, status) =>
             PluginHost?.Agents.NotifyToolCalled(ItemId, State.AgentId, toolName, toolKind, status);
         Bridge.TitleUpdated += HandleBridgeTitleUpdated;
+        Bridge.CustomConfigOptionChanged += HandleBridgeCustomConfigOptionChanged;
         Bridge.OnPlanRevisionFeedback = HandlePlanRevisionFeedback;
         Bridge.OnActivityChanged = activity =>
         {
@@ -3569,6 +3570,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _settings?.Changed -= HandleSettingsChanged;
 
         Bridge.TitleUpdated -= HandleBridgeTitleUpdated;
+        Bridge.CustomConfigOptionChanged -= HandleBridgeCustomConfigOptionChanged;
         Bridge.OnActivityChanged = null;
         Bridge.OnTurnCancelledActivity = null;
         Bridge.OnSessionClosedActivity = null;
@@ -3851,6 +3853,37 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private void HandleBridgeTitleUpdated(object? sender, string title) =>
         SessionTitleUpdated?.Invoke(this, title);
+
+    private void HandleBridgeCustomConfigOptionChanged(object? sender, AwCustomConfigOption option)
+    {
+        if (_disposed || _syncingComposerFromController || Bridge.IsSyncingComposer || !IsConnected)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(option.Id))
+        {
+            return;
+        }
+
+        var configId = option.Id;
+        if (option.IsBoolean)
+        {
+            var boolValue = option.BoolValue;
+            _ = ForwardSafelyAsync(() =>
+                _transport is { IsConnected: true } t
+                    ? t.SetBooleanConfigOptionAsync(configId, boolValue, _lifetimeCts.Token)
+                    : Task.CompletedTask);
+        }
+        else if (!string.IsNullOrWhiteSpace(option.SelectedChoiceId))
+        {
+            var choiceValue = option.SelectedChoiceId;
+            _ = ForwardSafelyAsync(() =>
+                _transport is { IsConnected: true } t
+                    ? t.SetConfigOptionAsync(configId, choiceValue, _lifetimeCts.Token)
+                    : Task.CompletedTask);
+        }
+    }
 
     private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

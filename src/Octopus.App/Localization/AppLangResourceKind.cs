@@ -596,6 +596,7 @@ public enum AppLangResourceKind
     UpdatePublished,
     UpdateNotes,
     UpdateNotesTitle,
+    UpdateNotesHeading,
     AgentWaitingToast,
     AgentWaitingView,
     ItemWaitingTip,
@@ -2673,6 +2674,7 @@ public enum AppLangResourceKind
     // Detached session windows & floating mini capsule.
     OpenInNewWindow,
     FocusDetachedWindow,
+    MoveBackToMainWindow,
     DetachedWindowBadge,
     DetachedPlaceholderTitle,
     DetachedPlaceholderDescription,

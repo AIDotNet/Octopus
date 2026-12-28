@@ -112,22 +112,26 @@ public sealed partial class AwWorkbenchRuntime
 
         var limit = string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost) ? BranchGraphMaxCount : BranchGraphRemoteMaxCount;
         var count = Math.Clamp(repo.WantedBranchGraphCommits, BranchGraphCommitCount, limit);
-        var load = repo.BeginBranchGraphLoad();
+        var (load, loadToken) = repo.BeginBranchGraphLoad(cancellationToken);
         // A refresh of commits already on screen stays quiet: it follows every saved file.
         var isVisibleLoad = repo.BranchGraphCommits.Count == 0
             || (repo.CanLoadMoreBranchGraph && repo.WantedBranchGraphCommits > repo.BranchGraphCommits.Count);
         RunOnUi(() =>
         {
-            if (!_disposed && repo.IsCurrentBranchGraphLoad(load))
+            if (!_disposed && repo.IsCurrentBranchGraphLoad(load) && repo.IsLoadingBranchGraph != isVisibleLoad)
             {
-                repo.IsLoadingBranchGraph = isVisibleLoad;
+                using (ExplorerState.BeginBatchUpdate())
+                {
+                    repo.IsLoadingBranchGraph = isVisibleLoad;
+                }
+
                 NotifyStateChanged();
             }
         });
 
         try
         {
-            var commits = await ResolveGitService().GetBranchGraphAsync(repo.RootPath, count, cancellationToken).ConfigureAwait(false);
+            var commits = await ResolveGitService().GetBranchGraphAsync(repo.RootPath, count, loadToken).ConfigureAwait(false);
             var branches = commits
                 .SelectMany(static c => c.Branches)
                 .Where(static b => !string.IsNullOrWhiteSpace(b))
@@ -160,8 +164,12 @@ public sealed partial class AwWorkbenchRuntime
         {
             if (!_disposed && repo.IsCurrentBranchGraphLoad(load))
             {
-                apply();
-                repo.IsLoadingBranchGraph = false;
+                using (ExplorerState.BeginBatchUpdate())
+                {
+                    apply();
+                    repo.IsLoadingBranchGraph = false;
+                }
+
                 NotifyStateChanged();
             }
         });

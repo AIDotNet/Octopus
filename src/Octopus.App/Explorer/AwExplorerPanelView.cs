@@ -1348,7 +1348,26 @@ public sealed class AwExplorerPanelView : Component
         }
 
         _gitVersion++;
-        _filesVersion++;
+        // Branch graph, commit message, and git-panel UI state do not alter file-tree badges (#550).
+        if (e.PropertyName is not (
+            nameof(AwGitRepositoryGroup.IsBranchGraphVisible)
+            or nameof(AwGitRepositoryGroup.IsLoadingBranchGraph)
+            or nameof(AwGitRepositoryGroup.BranchGraphCommits)
+            or nameof(AwGitRepositoryGroup.CanLoadMoreBranchGraph)
+            or nameof(AwGitRepositoryGroup.BranchGraphSummary)
+            or nameof(AwGitRepositoryGroup.CommitMessage)
+            or nameof(AwGitRepositoryGroup.IsAmendCommit)
+            or nameof(AwGitRepositoryGroup.StatusMessage)
+            or nameof(AwGitRepositoryGroup.LastStatusMessage)
+            or nameof(AwGitRepositoryGroup.StatusIsError)
+            or nameof(AwGitRepositoryGroup.IsBusy)
+            or nameof(AwGitRepositoryGroup.BusyAction)
+            or nameof(AwGitRepositoryGroup.CanLoadMoreCommits)
+            or nameof(AwGitRepositoryGroup.IsLoadingMoreCommits)))
+        {
+            _filesVersion++;
+        }
+
         Invalidate();
     }
 

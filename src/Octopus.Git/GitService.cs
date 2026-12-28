@@ -169,10 +169,12 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
     public async Task<IReadOnlyList<GitGraphCommit>> GetBranchGraphAsync(string repositoryRoot, int count = 20, CancellationToken cancellationToken = default)
     {
         if (count <= 0) return [];
+        // Omit --shortstat from the bulk graph query: computing diff stats for 40-400 commits makes `git log`
+        // ~18x slower on real repositories, while commit files are loaded on demand when a commit is expanded (#550).
         var result = await RunAsync(
             ["-C", repositoryRoot, "log", "--branches", "HEAD", "--topo-order",
              "-n", count.ToString(CultureInfo.InvariantCulture),
-             "--decorate=full", "--shortstat",
+             "--decorate=full",
              "--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%D%x1f%s%x1f%b%x1f%an%x1f%aI%x1f"],
             null, cancellationToken).ConfigureAwait(false);
         if (result is not { Succeeded: true }) return [];
@@ -189,7 +191,6 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
             var parents = fields[2].Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var (branches, tag) = ParseDecorations(fields[3]);
             var body = fields[5].Replace("\r\n", "\n").Trim();
-            var (files, additions, deletions) = fields.Length > 8 ? ParseShortStat(fields[8]) : (null, null, null);
             commits.Add(new GitGraphCommit(
                 hash,
                 fields[1].Trim(),
@@ -199,10 +200,7 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
                 fields[4].TrimEnd('\r', '\n'),
                 body.Length > 0 ? body : null,
                 fields[6].Trim(),
-                date,
-                additions,
-                deletions,
-                files));
+                date));
         }
         return commits;
     }
@@ -236,24 +234,6 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
             }
         }
         return (branches, tag);
-    }
-
-    private static (int? Files, int? Additions, int? Deletions) ParseShortStat(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return (null, null, null);
-        int? files = null;
-        int? additions = null;
-        int? deletions = null;
-        foreach (var segment in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var space = segment.IndexOf(' ');
-            if (space <= 0 || !int.TryParse(segment[..space], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)) continue;
-            if (segment.Contains("file", StringComparison.Ordinal)) files = value;
-            else if (segment.Contains("insertion", StringComparison.Ordinal)) additions = value;
-            else if (segment.Contains("deletion", StringComparison.Ordinal)) deletions = value;
-        }
-        if (files is null && additions is null && deletions is null) return (null, null, null);
-        return (files, additions ?? 0, deletions ?? 0);
     }
 
     /// <summary>A file bigger than this is not read to be shown as "all added".</summary>

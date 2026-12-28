@@ -1799,6 +1799,77 @@ public sealed class CodexAdapterDialect : IAcpDialect
         return null;
     }
 
+    public AcpDialectRequestHandling? TryHandleRequest(string method, JsonElement? parameters, string requestId)
+    {
+        if (method != "session/request_permission" || parameters is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return null;
+        }
+
+        var tc = DialectJsonHelpers.Obj(obj, "toolCall");
+        var kind = DialectJsonHelpers.Str(tc, "kind") ?? "";
+        var title = DialectJsonHelpers.Str(tc, "title") ?? "";
+        var hasPlanOption = false;
+        if (obj.TryGetProperty("options", out var optionsEl) && optionsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var opt in optionsEl.EnumerateArray())
+            {
+                var optId = DialectJsonHelpers.Str(opt, "optionId") ?? DialectJsonHelpers.Str(opt, "id") ?? "";
+                if (string.Equals(optId, "implement_plan", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(optId, "revise_plan", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasPlanOption = true;
+                    break;
+                }
+            }
+        }
+
+        var isPlanSwitch = hasPlanOption
+            || (string.Equals(kind, "switch_mode", StringComparison.OrdinalIgnoreCase)
+                && title.Contains("implement", StringComparison.OrdinalIgnoreCase)
+                && title.Contains("plan", StringComparison.OrdinalIgnoreCase));
+        if (!isPlanSwitch)
+        {
+            return null;
+        }
+
+        var rawInput = DialectJsonHelpers.Obj(tc, "rawInput");
+        var plan = DialectJsonHelpers.Str(rawInput, "plan")
+            ?? DialectJsonHelpers.Str(rawInput, "planMarkdown");
+        if (string.IsNullOrWhiteSpace(plan)
+            && tc is { ValueKind: JsonValueKind.Object } tcObj
+            && tcObj.TryGetProperty("content", out var contentArr)
+            && contentArr.ValueKind == JsonValueKind.Array)
+        {
+            var parts = new List<string>();
+            foreach (var block in contentArr.EnumerateArray())
+            {
+                if (DialectJsonHelpers.Str(block, "type") == "content"
+                    && DialectJsonHelpers.Obj(block, "content") is { } inner
+                    && DialectJsonHelpers.Str(inner, "text") is { Length: > 0 } text)
+                {
+                    parts.Add(text);
+                }
+                else if (DialectJsonHelpers.Str(block, "text") is { Length: > 0 } directText)
+                {
+                    parts.Add(directText);
+                }
+            }
+
+            if (parts.Count > 0)
+            {
+                plan = string.Join("\n\n", parts);
+            }
+        }
+
+        return new AcpDialectRequestHandling
+        {
+            RequireManualApproval = true,
+            IsPlanApproval = true,
+            PlanMarkdown = plan,
+        };
+    }
+
     private static readonly HashSet<string> CodexCollabToolNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "spawnAgent", "spawn_agent",
