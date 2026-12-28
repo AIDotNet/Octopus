@@ -1,7 +1,7 @@
 <Project>
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AwAUIVersion>0.3.28</AwAUIVersion>
+        <AwAUIVersion>0.3.29</AwAUIVersion>
         <AwAUIArcVersion>0.3.11</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
