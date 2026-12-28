@@ -779,6 +779,8 @@ public class CatalogTests
         Assert.Equal(["rpi"], def.Detect.Executables);
         Assert.Equal("rpi\\s+(\\d+\\.\\d+\\.\\d+)", def.Detect.VersionRegex);
         Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@bigfishnpm/rpi", StringComparison.Ordinal));
+        Assert.Equal("github", def.Detect.Latest?.Kind);
+        Assert.Equal("bigfish1913/pi-rust", def.Detect.Latest?.Package);
 
         Assert.Equal(["--model", "{value}"], def.Capabilities.Model!.Args);
         Assert.Equal(["--thinking", "{value}"], def.Capabilities.Effort!.Args);
@@ -793,6 +795,10 @@ public class CatalogTests
         Assert.Equal("1", def.Acp.Env["RPI_ACP_NO_AUTO_REGISTER_ZED"]);
         Assert.Equal("generic", def.Acp.Dialect);
         Assert.Equal("1.4.0", def.Acp.MinVersion);
+        // rpi has no native modes; Full maps to the permission-gate extension's --bypass switch.
+        Assert.Equal(["--bypass"], def.Acp.FullAccessArgs);
+        // ACP sessions share one rpi Host process per area instead of one RPC process per session.
+        Assert.True(def.Acp.HostMode);
 
         Assert.True(def.SupportsManagedProviders);
         Assert.Equal(ProviderMaterializeStrategies.PiAgentDirOverlay, def.ProviderSupport!.Strategy);
@@ -802,5 +808,12 @@ public class CatalogTests
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.OpenAIResponses));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Anthropic));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Gemini));
+
+        Assert.NotNull(def.ProviderTakeover);
+        Assert.True(def.ProviderTakeover!.Supports(ProviderProtocol.OpenAIChat));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.OpenAIResponses));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.Anthropic));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.Gemini));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.GeminiOfficialKey));
     }
 }

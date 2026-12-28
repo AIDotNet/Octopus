@@ -24,6 +24,76 @@ public class AcpLaunchResolverTests
     }
 
     [Fact]
+    public async Task Host_mode_routes_rpc_children_through_one_host_area()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        var binDir = Path.Combine(paths.DataDirectory, "bin with space");
+        Directory.CreateDirectory(binDir);
+        var fakeRpi = Path.Combine(binDir, "rpi");
+        await File.WriteAllTextAsync(fakeRpi, "#!/bin/sh\nprintf '%s|' \"$@\"\n", ct);
+        File.SetUnixFileMode(fakeRpi, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var locator = new FakeLocator(new() { ["rpi"] = fakeRpi });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), appPaths: paths);
+        var def = new AgentDefinition
+        {
+            Id = "rpi",
+            Name = "rpi",
+            Detect = new() { Executables = ["rpi"] },
+            Acp = new() { Mode = "native", Args = ["--acp"], HostMode = true },
+        };
+        var install = new AgentInstallation { AgentId = "rpi", Path = fakeRpi, Version = "1.4.0" };
+
+        var plan = await resolver.ResolveAsync(def, install, new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: ct);
+
+        Assert.True(plan.Environment.TryGetValue("RPI_BIN", out var wrapper));
+        Assert.NotNull(wrapper);
+        Assert.True(File.Exists(wrapper));
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+            File.GetUnixFileMode(wrapper));
+        // The ACP server itself still starts as usual; only its rpc children are re-routed.
+        Assert.Equal("--acp", plan.Arguments.Single());
+
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(wrapper, ["--mode", "rpc"], ct));
+        Assert.Equal("--host|octopus|--mode=rpc|", await RunWrapperAsync(wrapper, ["--mode=rpc"], ct));
+        Assert.Equal("--host|custom|--mode|rpc|", await RunWrapperAsync(wrapper, ["--host", "custom", "--mode", "rpc"], ct));
+        Assert.Equal("--version|", await RunWrapperAsync(wrapper, ["--version"], ct));
+
+        // Command override with prefix arguments preserves prefix args in the generated wrapper.
+        var envRunner = "/usr/bin/env";
+        var prefixSettings = new AgentSettings();
+        prefixSettings.ProfileOf("rpi").Command = $"{envRunner} RPI_TEST_FLAG=1 \"{fakeRpi}\"";
+        var prefixPlan = await resolver.ResolveAsync(def, install, prefixSettings, "/tmp/repo", PermissionModes.Default, cancellationToken: ct);
+        Assert.True(prefixPlan.Environment.TryGetValue("RPI_BIN", out var prefixWrapper));
+        Assert.NotNull(prefixWrapper);
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(prefixWrapper, ["--mode", "rpc"], ct));
+    }
+
+    private static async Task<string> RunWrapperAsync(string wrapperPath, string[] args, CancellationToken ct)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add(wrapperPath);
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+        await proc.WaitForExitAsync(ct);
+        Assert.Equal(0, proc.ExitCode);
+        return stdout;
+    }
+
+    [Fact]
     public async Task Resolves_native_acp_with_env_and_grok_full_access_insertion()
     {
         var locator = new FakeLocator(new() { ["grok"] = "/usr/local/bin/grok" });

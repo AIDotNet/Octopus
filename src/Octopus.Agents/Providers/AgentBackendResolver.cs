@@ -326,7 +326,11 @@ public sealed class AgentBackendResolver(
             }
 
             var poolModels = _gateway.BuildPoolModels(poolProtocol, exposed);
-            var poolLease = _gateway.OpenPool(poolProtocol, defaultPid, exposed, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
+            var poolParent = inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null;
+            var poolSharedKey = definition.Acp?.UsesSharedHost == true
+                ? $"host:{definition.Id}:pool:{poolProtocol}:{defaultPid ?? ""}:{string.Join(',', exposed ?? [])}:{poolParent ?? ""}"
+                : null;
+            var poolLease = _gateway.OpenPool(poolProtocol, defaultPid, exposed, poolParent, poolSharedKey);
             try
             {
                 var syntheticPool = new ModelProviderRecord
@@ -432,7 +436,11 @@ public sealed class AgentBackendResolver(
                     {
                         throw new InvalidOperationException("Provider address or credential unavailable.");
                     }
-                    lease = _gateway.Open(projectedProvider, inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null);
+                    var providerParent = inherited && entry is not null ? ProviderGateway.Fingerprint(entry.Token) : null;
+                    var providerSharedKey = definition.Acp?.UsesSharedHost == true
+                        ? $"host:{definition.Id}:provider:{projectedProvider.Id}:{resolvedProtocol}:{providerParent ?? ""}"
+                        : null;
+                    lease = _gateway.Open(projectedProvider, providerParent, providerSharedKey);
                     secret = lease.Token;
                     baseUrlOverride = _gateway.ClientUrl(resolvedProtocol);
                 }

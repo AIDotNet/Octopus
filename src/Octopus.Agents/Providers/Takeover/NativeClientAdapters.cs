@@ -36,6 +36,7 @@ internal sealed class NativeClientAdapters(
             case "cline": Cline(); break;
             case "codebuddy": CodeBuddy(); break;
             case "pi": Pi(); break;
+            case "rpi": Rpi(); break;
             case "omp": Omp(); break;
             case "deepseek-harness": DeepSeek(); break;
             case "kimi": Kimi(); break;
@@ -175,17 +176,46 @@ internal sealed class NativeClientAdapters(
         var entries = new JsonArray();
         foreach (var spec in models)
         {
-            var entry = new JsonObject { ["id"] = spec.Id, ["name"] = spec.EffectiveLabel };
-            if (spec.ContextWindow is > 0) entry["contextWindow"] = spec.ContextWindow.Value;
-            entries.Add((JsonNode)entry);
+            entries.Add((JsonNode)ModelEntry(spec));
         }
         return new JsonObject { ["api"] = Api, ["baseUrl"] = SdkUrl, ["apiKey"] = token, ["models"] = entries };
+    }
+
+    private static JsonObject ModelEntry(ManagedModelSpec spec)
+    {
+        var entry = new JsonObject { ["id"] = spec.Id, ["name"] = spec.EffectiveLabel };
+        if (spec.ContextWindow is > 0) entry["contextWindow"] = spec.ContextWindow.Value;
+        return entry;
     }
 
     private void Pi()
     {
         var dir = Location("PI_CODING_AGENT_DIR", ".pi/agent");
         plan.Edit(Path.Combine(dir, "models.json")).SetRaw("providers.octopus", PiProvider().ToJsonString());
+        var settings = plan.Edit(Path.Combine(dir, "settings.json"));
+        settings.Set("defaultProvider", "octopus");
+        settings.Set("defaultModel", model);
+    }
+
+    private void Rpi()
+    {
+        var dir = Location("RPI_CODING_AGENT_DIR", ".rpi/agent");
+        var entries = new JsonArray();
+        foreach (var spec in models)
+        {
+            var entry = ModelEntry(spec);
+            // rpi reads thinking levels from its models.json; without them the model has no reasoning control.
+            ProviderMaterializer.AddRpiThinkingMetadata(entry, spec, protocol);
+            entries.Add((JsonNode)entry);
+        }
+        var provider = new JsonObject
+        {
+            ["api"] = Api,
+            ["baseUrl"] = SdkUrl,
+            ["apiKey"] = token,
+            ["models"] = entries,
+        };
+        plan.Edit(Path.Combine(dir, "models.json")).SetRaw("providers.octopus", provider.ToJsonString());
         var settings = plan.Edit(Path.Combine(dir, "settings.json"));
         settings.Set("defaultProvider", "octopus");
         settings.Set("defaultModel", model);

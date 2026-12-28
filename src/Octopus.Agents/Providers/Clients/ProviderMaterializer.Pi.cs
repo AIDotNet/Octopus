@@ -53,7 +53,12 @@ public sealed partial class ProviderMaterializer
             ["api"] = api,
             // Pi (>= 1.x) and rpi expand $ENV_VAR references in models.json (bare values are sent as literal keys);
             // omp still looks up the bare environment variable name directly.
-            ["apiKey"] = usesDollarPrefixedApiKeyEnv ? $"${ProviderKeyEnvName}" : ProviderKeyEnvName,
+            // rpi's shared Host daemon keeps the environment of the first session that started it, so a `$VAR`
+            // reference would pin every later session to a revoked credential. In Host mode write the
+            // current credential into the private models.json, which rpi re-reads for each new session.
+            ["apiKey"] = isRpi && definition.Acp?.UsesSharedHost == true && !string.IsNullOrEmpty(apiKey)
+                ? apiKey
+                : usesDollarPrefixedApiKeyEnv ? $"${ProviderKeyEnvName}" : ProviderKeyEnvName,
             ["models"] = modelsArr,
         };
         if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
@@ -102,7 +107,7 @@ public sealed partial class ProviderMaterializer
         return new ProviderMaterialization(env, unsets, prefix, isolatedDir);
     }
 
-    private static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)
+    internal static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)
     {
         var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, protocol);
         if (efforts.Count == 0) return;

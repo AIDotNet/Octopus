@@ -30,12 +30,14 @@ public sealed class ProviderGateway : IDisposable
 
     // The route and its lifetime are captured together. Only an inherited session has a parent;
     // two explicit launches of the very same provider are still independent authorizations.
-    private sealed class Registration(ProviderRoute route, string? parent) : IDisposable
+    private sealed class Registration(ProviderRoute route, string? parent, string? sharedKey = null) : IDisposable
     {
         private readonly CancellationTokenSource _lifetime = new();
         private CancellationTokenSource? _sockets;
         public ProviderRoute Route { get; private set; } = route;
         public string? Parent { get; private set; } = parent;
+        public string? SharedKey { get; } = sharedKey;
+        public int RefCount { get; set; } = 1;
 
         public CancellationToken Lifetime(bool socket) => socket
             ? (_sockets ??= CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)).Token
@@ -76,6 +78,12 @@ public sealed class ProviderGateway : IDisposable
                 var current = _providers.Find(entry.Route.ProviderId);
                 if (current is not { Enabled: true } || !current.SupportsProtocol(entry.Route.Protocol))
                 {
+                    if (entry.SharedKey is not null
+                        && _sharedTokens.TryGetValue(entry.SharedKey, out var shared)
+                        && shared.Fingerprint == id)
+                    {
+                        _sharedTokens.Remove(entry.SharedKey);
+                    }
                     _routes[id] = new Registration(entry.Route, entry.Parent);
                     entry.Dispose();
                 }
@@ -85,6 +93,7 @@ public sealed class ProviderGateway : IDisposable
 
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Registration> _routes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Fingerprint, string Token)> _sharedTokens = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
     private readonly HttpClient _http = new(new SocketsHttpHandler
     {
@@ -144,10 +153,9 @@ public sealed class ProviderGateway : IDisposable
     internal string ClientUrl(ProviderProtocol protocol) => RootUrl +
         (protocol is ProviderProtocol.OpenAIChat or ProviderProtocol.OpenAIResponses ? "/v1" : "");
 
-    internal ProviderSessionLease Open(ModelProviderRecord provider, string? parent = null)
+    internal ProviderSessionLease Open(ModelProviderRecord provider, string? parent = null, string? sharedKey = null)
     {
         Start();
-        var token = NewToken();
         var route = new ProviderRoute(provider.Id, provider.Protocol);
         lock (_gate)
         {
@@ -156,19 +164,34 @@ public sealed class ProviderGateway : IDisposable
             {
                 throw new InvalidOperationException("The agent takeover changed during launch. Retry the launch.");
             }
-            _routes.Add(Fingerprint(token), new Registration(route, parent));
+            if (sharedKey is not null
+                && _sharedTokens.TryGetValue(sharedKey, out var shared)
+                && _routes.TryGetValue(shared.Fingerprint, out var existing)
+                && existing.Route == route
+                && existing.Parent == parent)
+            {
+                existing.RefCount++;
+                return new ProviderSessionLease(this, shared.Token, isShared: true);
+            }
+            var token = NewToken();
+            var fp = Fingerprint(token);
+            _routes.Add(fp, new Registration(route, parent, sharedKey));
+            if (sharedKey is not null)
+            {
+                _sharedTokens[sharedKey] = (fp, token);
+            }
+            return new ProviderSessionLease(this, token, isShared: sharedKey is not null);
         }
-        return new ProviderSessionLease(this, token);
     }
 
     internal ProviderSessionLease OpenPool(
         ProviderProtocol protocol,
         string? defaultProviderId = null,
         IReadOnlyList<string>? allowedProviderIds = null,
-        string? parent = null)
+        string? parent = null,
+        string? sharedKey = null)
     {
         Start();
-        var token = NewToken();
         var route = new ProviderRoute(defaultProviderId ?? "", protocol, IsUnifiedPool: true, AllowedProviderIds: allowedProviderIds);
         lock (_gate)
         {
@@ -177,9 +200,24 @@ public sealed class ProviderGateway : IDisposable
             {
                 throw new InvalidOperationException("The agent takeover changed during launch. Retry the launch.");
             }
-            _routes.Add(Fingerprint(token), new Registration(route, parent));
+            if (sharedKey is not null
+                && _sharedTokens.TryGetValue(sharedKey, out var shared)
+                && _routes.TryGetValue(shared.Fingerprint, out var existing)
+                && existing.Route == route
+                && existing.Parent == parent)
+            {
+                existing.RefCount++;
+                return new ProviderSessionLease(this, shared.Token, isShared: true);
+            }
+            var token = NewToken();
+            var fp = Fingerprint(token);
+            _routes.Add(fp, new Registration(route, parent, sharedKey));
+            if (sharedKey is not null)
+            {
+                _sharedTokens[sharedKey] = (fp, token);
+            }
+            return new ProviderSessionLease(this, token, isShared: sharedKey is not null);
         }
-        return new ProviderSessionLease(this, token);
     }
 
     internal void Bind(string fingerprint, ProviderRoute route)
@@ -200,16 +238,50 @@ public sealed class ProviderGateway : IDisposable
         }
     }
 
+    internal void Release(string fingerprint)
+    {
+        lock (_gate)
+        {
+            if (!_routes.TryGetValue(fingerprint, out var entry)) return;
+            if (entry.RefCount > 1)
+            {
+                entry.RefCount--;
+                return;
+            }
+            _routes.Remove(fingerprint);
+            RemoveSharedTokenLocked(entry, fingerprint);
+            entry.Dispose();
+        }
+    }
+
     internal void Revoke(string fingerprint, bool includeFollowers = false)
     {
         lock (_gate)
         {
-            if (_routes.Remove(fingerprint, out var entry)) entry.Dispose();
+            if (_routes.Remove(fingerprint, out var entry))
+            {
+                RemoveSharedTokenLocked(entry, fingerprint);
+                entry.Dispose();
+            }
             if (!includeFollowers) return;
             foreach (var (id, child) in _routes)
             {
-                if (child.Parent == fingerprint && _routes.Remove(id)) child.Dispose();
+                if (child.Parent == fingerprint && _routes.Remove(id))
+                {
+                    RemoveSharedTokenLocked(child, id);
+                    child.Dispose();
+                }
             }
+        }
+    }
+
+    private void RemoveSharedTokenLocked(Registration entry, string fingerprint)
+    {
+        if (entry.SharedKey is not null
+            && _sharedTokens.TryGetValue(entry.SharedKey, out var shared)
+            && shared.Fingerprint == fingerprint)
+        {
+            _sharedTokens.Remove(entry.SharedKey);
         }
     }
 
@@ -720,12 +792,15 @@ public sealed class ProviderGateway : IDisposable
 public sealed class ProviderSessionLease : IDisposable
 {
     private readonly ProviderGateway _gateway;
+    private readonly bool _isShared;
+    private int _disposed;
     internal string Token { get; }
     public string? CurrentProviderId => _gateway.CurrentProviderId(ProviderGateway.Fingerprint(Token));
 
-    internal ProviderSessionLease(ProviderGateway gateway, string token)
+    internal ProviderSessionLease(ProviderGateway gateway, string token, bool isShared = false)
     {
         _gateway = gateway;
+        _isShared = isShared;
         Token = token;
     }
 
@@ -740,5 +815,11 @@ public sealed class ProviderSessionLease : IDisposable
         return _gateway.TrySwitch(ProviderGateway.Fingerprint(Token), ProviderGateway.Fingerprint(next.Token));
     }
 
-    public void Dispose() => _gateway.Revoke(ProviderGateway.Fingerprint(Token));
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        var fp = ProviderGateway.Fingerprint(Token);
+        if (_isShared) _gateway.Release(fp);
+        else _gateway.Revoke(fp);
+    }
 }
