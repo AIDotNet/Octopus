@@ -7,6 +7,7 @@ using Octopus.Agents.Signals;
 using Octopus.Core.Agents;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Platform.Unix;
 
 namespace Octopus.Acp.Process;
 
@@ -281,7 +282,7 @@ public sealed class AcpLaunchResolver(
                 // rpi-acp spawns one `rpi --mode rpc` child per session; --acp itself cannot take --host.
                 // Routing those children through a Host area keeps one Host process per config directory
                 // instead of one per session. An explicit RPI_BIN always wins.
-                if (EnsureHostRoutedWrapper(definition.Id, executable) is { } hostWrapper)
+                if (EnsureHostRoutedWrapper(definition.Id, executable, cmdPrefix) is { } hostWrapper)
                 {
                     env["RPI_BIN"] = hostWrapper;
                 }
@@ -556,6 +557,8 @@ public sealed class AcpLaunchResolver(
     /// <summary>Host area name Octopus uses for an agent whose ACP sessions run in a shared Host process.</summary>
     private const string HostArea = "octopus";
 
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private string EnsureNativeCommandWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
     {
         if (OperatingSystem.IsWindows() || adapterInstaller is null || prefixArgs.Count == 0)
@@ -593,44 +596,69 @@ public sealed class AcpLaunchResolver(
     /// attachments (<c>rpi --host &lt;area&gt; --mode rpc</c>). Other invocations (auth, setup) pass through unchanged.
     /// Returns null when no writable cache directory is available; callers then keep the unwrapped executable.
     /// </summary>
-    private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable)
+    private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
     {
         if (OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(resolvedExecutable)) return null;
+        var cacheDir = appPaths?.CacheDirectory;
+        if (string.IsNullOrWhiteSpace(cacheDir)) return null;
+        string? tempPath = null;
         try
         {
-            var executable = _shell.Build(resolvedExecutable, [], ShellKind.Posix);
+            var executable = _shell.Build(resolvedExecutable, prefixArgs, ShellKind.Posix);
+            var execPrefix = prefixArgs.Count == 0 ? "exec --" : "exec";
             var script =
                 "#!/bin/sh\n" +
                 "# Octopus: route rpi-acp's per-session RPC children into one shared Host area.\n" +
                 "is_rpc=0\n" +
+                "has_host=0\n" +
                 "prev=\n" +
                 "for a in \"$@\"; do\n" +
-                "  if [ \"$prev\" = --mode ] && [ \"$a\" = rpc ]; then is_rpc=1; fi\n" +
+                "  case \"$a\" in\n" +
+                "    --mode=rpc) is_rpc=1 ;;\n" +
+                "    --host|--host=*) has_host=1 ;;\n" +
+                "  esac\n" +
+                "  case \"$prev:$a\" in\n" +
+                "    --mode:rpc) is_rpc=1 ;;\n" +
+                "  esac\n" +
                 "  prev=$a\n" +
                 "done\n" +
-                "if [ \"$is_rpc\" = 1 ]; then\n" +
-                $"  exec {executable} --host {HostArea} \"$@\"\n" +
+                "if [ \"$is_rpc\" = 1 ] && [ \"$has_host\" = 0 ]; then\n" +
+                $"  {execPrefix} {executable} --host {HostArea} \"$@\"\n" +
                 "fi\n" +
-                $"exec {executable} \"$@\"\n";
-            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)))[..16];
-            if (string.IsNullOrWhiteSpace(appPaths?.CacheDirectory)) return null;
-            var dir = Path.Combine(appPaths!.CacheDirectory, "acp-adapters", SanitizeWrapperSegment(agentId), "wrappers");
-            Directory.CreateDirectory(dir);
+                $"{execPrefix} {executable} \"$@\"\n";
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Utf8NoBom.GetBytes(script)))[..16];
+            var dir = Path.Combine(cacheDir, "acp-adapters", SanitizeWrapperSegment(agentId), "wrappers");
+            UnixFile.EnsurePrivateDirectory(dir);
             var wrapperPath = Path.Combine(dir, $"host-{hash}.sh");
-            if (!File.Exists(wrapperPath))
+            var existingInfo = new FileInfo(wrapperPath);
+            var canReuse = existingInfo.Exists
+                && existingInfo.LinkTarget is null
+                && UnixFile.IsExecutableFile(wrapperPath);
+            if (!canReuse)
             {
-                var tempPath = Path.Combine(dir, $"host-{hash}.{Guid.NewGuid():N}.tmp");
-                File.WriteAllText(tempPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.SetUnixFileMode(tempPath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                    | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
-                    | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                tempPath = Path.Combine(dir, $"host-{hash}.{Guid.NewGuid():N}.tmp");
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                };
+                using (var writer = new StreamWriter(new FileStream(tempPath, options), Utf8NoBom))
+                {
+                    writer.Write(script);
+                }
                 File.Move(tempPath, wrapperPath, overwrite: true);
+                tempPath = null;
             }
             return wrapperPath;
         }
-        catch
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
+            if (tempPath is not null)
+            {
+                try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
             return null;
         }
     }

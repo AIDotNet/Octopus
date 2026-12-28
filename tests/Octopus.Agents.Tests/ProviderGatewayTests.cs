@@ -232,6 +232,30 @@ public sealed class ProviderGatewayTests : IDisposable
     }
 
     [Fact]
+    public async Task Rpi_shared_host_sessions_share_one_gateway_token_until_last_session_closes()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
+        await SaveAsync("a", "https://provider.invalid/v1", ProviderProtocol.OpenAIChat);
+        var rpi = Builtins.Get("rpi");
+        var profile = new AgentProfile { DefaultBackend = "provider:a" };
+
+        var first = await _resolver.ResolveAsync(rpi, profile, cancellationToken: Ct);
+        var second = await _resolver.ResolveAsync(rpi, profile, cancellationToken: Ct);
+        Assert.NotNull(first.Lease);
+        Assert.NotNull(second.Lease);
+        Assert.Equal(first.Lease!.Token, second.Lease!.Token);
+
+        // Disposing the second session must keep the shared token valid for the still-open first session.
+        second.Lease.Dispose();
+        second.Lease.Dispose();
+        Assert.Equal("a", first.Lease.CurrentProviderId);
+
+        // Once the last session closes, the shared token is revoked cleanly.
+        first.Lease.Dispose();
+        Assert.Null(first.Lease.CurrentProviderId);
+    }
+
+    [Fact]
     public async Task OpenCode_requires_both_context_and_output_limits_in_native_and_session_settings()
     {
         var provider = await SaveAsync("a", "https://provider.invalid/v1", ProviderProtocol.OpenAIChat);

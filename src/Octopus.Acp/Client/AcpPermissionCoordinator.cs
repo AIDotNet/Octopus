@@ -79,9 +79,10 @@ public static class AcpPermissionCoordinator
     internal static string? ResolveKind(AcpToolCallUpdate toolCall)
     {
         if (!string.IsNullOrWhiteSpace(toolCall.Kind)) return toolCall.Kind;
-        if (!string.IsNullOrWhiteSpace(toolCall.Name) && ToolNameKinds.TryGetValue(toolCall.Name.Trim(), out var byName))
+        if (!string.IsNullOrWhiteSpace(toolCall.Command)) return "execute";
+        if (!string.IsNullOrWhiteSpace(toolCall.Name))
         {
-            return byName;
+            return ToolNameKinds.TryGetValue(toolCall.Name.Trim(), out var byName) ? byName : null;
         }
         var title = toolCall.Title?.Trim();
         const string prefix = "Allow ";

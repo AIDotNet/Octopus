@@ -74,6 +74,24 @@ public class AcpRuntimeAndPermissionTests
         Assert.Equal("allow_1", AcpPermissionCoordinator.TryAutoSelectOptionId(rpiWrite, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
         Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(rpiBash, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
         Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(unknown, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
+
+        // Unknown explicit tool Name must never fall through to Title, and populated Command must never classify as edit/read.
+        var unknownNameSpoofedTitle = new AcpPermissionRequest
+        {
+            RequestId = "6",
+            SessionId = "s1",
+            ToolCall = new AcpToolCallUpdate { ToolCallId = "tc6", Name = "delete_database", Title = "Allow write?" },
+            Options = req.Options,
+        };
+        var commandSpoofedTitle = new AcpPermissionRequest
+        {
+            RequestId = "7",
+            SessionId = "s1",
+            ToolCall = new AcpToolCallUpdate { ToolCallId = "tc7", Command = "rm -rf /", Title = "Allow read?" },
+            Options = req.Options,
+        };
+        Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(unknownNameSpoofedTitle, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
+        Assert.Null(AcpPermissionCoordinator.TryAutoSelectOptionId(commandSpoofedTitle, PermissionModes.AcceptEdits, AcpPermissionStrategy.ClientApproval, false));
     }
 
     [Fact]

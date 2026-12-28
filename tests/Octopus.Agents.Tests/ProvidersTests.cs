@@ -957,9 +957,10 @@ public sealed class ProvidersTests : IDisposable
         using var doc = JsonDocument.Parse(text);
         var oct = doc.RootElement.GetProperty("providers").GetProperty("octopus");
         Assert.Equal("openai-completions", oct.GetProperty("api").GetString());
-        // Host mode: the credential is written to the private file because the shared Host daemon
-        // keeps the first session's environment for every later session.
-        Assert.Equal("sk-rpi-secret", oct.GetProperty("apiKey").GetString());
+        // Host mode (Unix only): the credential is written to the private file because the shared Host daemon
+        // keeps the first session's environment for every later session. Windows keeps the env reference.
+        var expectedApiKey = OperatingSystem.IsWindows() ? "$OCTOPUS_PROVIDER_KEY" : "sk-rpi-secret";
+        Assert.Equal(expectedApiKey, oct.GetProperty("apiKey").GetString());
         Assert.Equal("https://gw.example/v1", oct.GetProperty("baseUrl").GetString());
 
         var models = oct.GetProperty("models").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!, StringComparer.Ordinal);
