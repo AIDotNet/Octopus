@@ -3721,9 +3721,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     Task ICollabSessionBridge.CancelActiveTurnAsync() => CancelTurnAsync();
 
-    public string ReadRecentSummary(int maxTurns = 5)
+    public string ReadRecentSummary(int maxTurns = 5) => ReadSummary(maxTurns, null);
+
+    string ICollabSessionBridge.ReadSession(int maxTurns, int maxChars) => ReadSummary(maxTurns * 2, maxChars);
+
+    private string ReadSummary(int messageCount, int? maxChars)
     {
-        if (_disposed || maxTurns <= 0)
+        if (_disposed || messageCount <= 0)
         {
             return string.Empty;
         }
@@ -3733,7 +3737,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             try
             {
-                RunOnUi(() => snapshot = SnapshotRecentMessages(maxTurns));
+                RunOnUi(() => snapshot = SnapshotRecentMessages(messageCount));
             }
             catch (OperationCanceledException)
             {
@@ -3742,7 +3746,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
         else
         {
-            snapshot = SnapshotRecentMessages(maxTurns);
+            snapshot = SnapshotRecentMessages(messageCount);
         }
 
         if (snapshot is null || snapshot.Count == 0)
@@ -3760,7 +3764,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 continue;
             }
 
-            var preview = text.Length > 200 ? text[..200] + "…" : text;
+            var preview = maxChars is int limit
+                ? ICollabSessionBridge.LimitMessage(text, limit)
+                : text.Length > 200 ? text[..200] + "…" : text;
             sb.Append('[').Append(msg.Kind).Append("] ").Append(preview).Append('\n');
         }
 

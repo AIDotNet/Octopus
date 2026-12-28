@@ -305,8 +305,21 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
     {
         var itemId = Str(args, "item_id") ?? Str(args, "target_item_id");
         if (string.IsNullOrWhiteSpace(itemId)) return Error("item_id is required.");
-        var maxTurns = args?["max_turns"]?.GetValue<int>() ?? 5;
-        if (DeviceOf(itemId) is { } deviceId) return await ReadDeviceSessionAsync(deviceId, itemId, maxTurns, ct).ConfigureAwait(false);
+        var maxTurns = 5;
+        var maxChars = 1200;
+        if (args?["max_turns"] is { } turns && (turns is not JsonValue t || !t.TryGetValue(out maxTurns) || maxTurns is < 1 or > 20))
+        {
+            return Error("max_turns must be an integer from 1 to 20.");
+        }
+        if (args?["max_chars"] is { } chars && (chars is not JsonValue c || !c.TryGetValue(out maxChars) || maxChars is < 32 or > 16384))
+        {
+            return Error("max_chars must be an integer from 32 to 16384.");
+        }
+        if (DeviceOf(itemId) is { } deviceId)
+        {
+            // Device snapshots already return the full text unless a limit was requested.
+            return await ReadDeviceSessionAsync(deviceId, itemId, maxTurns, args?["max_chars"] is null ? null : maxChars, ct).ConfigureAwait(false);
+        }
         var target = _sessions()?.FindCollabBridge(itemId);
         if (target is null) return Error($"No live session found for '{itemId}'.");
         return Ok(new JsonObject
@@ -314,7 +327,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             ["item_id"] = itemId,
             ["busy"] = target.IsBusy,
             ["connected"] = target.IsConnected,
-            ["summary"] = target.ReadRecentSummary(maxTurns),
+            ["summary"] = target.ReadSession(maxTurns, maxChars),
         });
     }
 
@@ -2273,8 +2286,13 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             new JsonObject()));
         array.Add((JsonNode)Tool(
             "read_session",
-            "Read a concise summary of recent turns from a peer session.",
-            new JsonObject { ["item_id"] = StrProp("Peer session item id.") },
+            "Read recent peer messages. For '… [truncated]', increase max_chars up to 16384.",
+            new JsonObject
+            {
+                ["item_id"] = StrProp("Peer session item id."),
+                ["max_turns"] = IntProp("Recent turns to inspect (1–20, default 5). Counts up to two user or assistant messages per turn."),
+                ["max_chars"] = IntProp("Limit per message (32–16384 UTF-16 units). Defaults to 1200 locally and full text on other devices."),
+            },
             "item_id"));
         array.Add((JsonNode)BuildReadDelegatedArtifactSchema());
         array.Add((JsonNode)BuildPrepareSourceSnapshotSchema());

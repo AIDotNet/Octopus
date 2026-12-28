@@ -356,6 +356,19 @@ public sealed class CollabDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_session_advertises_and_validates_its_limits()
+    {
+        var tool = Assert.Single(_handler.ListTools()!, t => t?["name"]?.GetValue<string>() == "read_session");
+        var properties = tool!["inputSchema"]!["properties"]!;
+        foreach (var key in new[] { "max_turns", "max_chars" })
+        {
+            Assert.Equal("integer", properties[key]?["type"]?.GetValue<string>());
+            var error = await CallAsync("read_session", new() { ["item_id"] = "unused", [key] = int.MaxValue }, expectError: true);
+            Assert.Contains(key, Text(error, "error"), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Follow_up_message_and_reading_go_to_the_device_and_never_start_a_local_agent()
     {
         AllowDevice();
@@ -365,13 +378,16 @@ public sealed class CollabDelegationTests : IDisposable
 
         var sent = await CallAsync("send_message", new() { ["item_id"] = "remote-item", ["message"] = "Now test it" });
         Assert.Contains("Now test it", Assert.Single(_devices.Connection.Prompts), StringComparison.Ordinal);
-        _devices.Connection.Finish("Tests pass.");
+        var answer = "Tests pass." + new string('x', 1500);
+        _devices.Connection.Finish(answer);
         var reply = await ReplyAsync(Text(sent, "thread_id"));
         var read = await CallAsync("read_session", new() { ["item_id"] = "remote-item" });
 
         Assert.Contains("Tests pass.", Text(reply, "summary"), StringComparison.Ordinal);
         Assert.DoesNotContain("Done.", Text(reply, "summary"), StringComparison.Ordinal);
-        Assert.Contains("Tests pass.", Text(read, "summary"), StringComparison.Ordinal);
+        Assert.Contains(answer, Text(read, "summary"), StringComparison.Ordinal);
+        var limited = await CallAsync("read_session", new() { ["item_id"] = "remote-item", ["max_chars"] = 32 });
+        Assert.EndsWith("… [truncated]", Text(limited, "summary"), StringComparison.Ordinal);
         Assert.False(_sessions.HasSession("remote-item"));
     }
 

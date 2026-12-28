@@ -1,4 +1,3 @@
-using System.Text;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
@@ -284,31 +283,32 @@ public sealed partial class HeadlessAcpConversation
         return matches ? CancelTurnAsync() : Task.CompletedTask;
     }
 
-    public string ReadRecentSummary(int maxTurns = 5)
+    public string ReadRecentSummary(int maxTurns = 5) => ReadSummary(maxTurns, null);
+
+    string ICollabSessionBridge.ReadSession(int maxTurns, int maxChars) => ReadSummary(maxTurns, maxChars);
+
+    private string ReadSummary(int maxTurns, int? maxChars)
     {
-        var limit = Math.Clamp(maxTurns, 1, 20);
+        var limit = Math.Clamp(maxTurns, 1, 20) * 2;
         lock (_gate)
         {
-            if (_entries.Count == 0) return "";
-            var sb = new StringBuilder();
-            var start = Math.Max(0, _entries.Count - (limit * 2));
-            for (var i = start; i < _entries.Count; i++)
+            // Keep the original preview window. For read_session, approvals and questions
+            // appended after the assistant entry must not crowd its final answer out.
+            var start = maxChars is null ? Math.Max(0, _entries.Count - limit) : 0;
+            var lines = new Stack<string>();
+            for (var i = _entries.Count - 1; i >= start && lines.Count < limit; i--)
             {
                 var entry = _entries[i];
-                if (entry.Kind == AcpEntryKinds.User && !string.IsNullOrWhiteSpace(entry.Text))
-                {
-                    sb.Append("User: ").AppendLine(TruncateText(entry.Text, 800));
-                }
-                else if (entry.Kind == AcpEntryKinds.Assistant)
-                {
-                    var text = ExtractFinalMarkdown(entry);
-                    if (!string.IsNullOrWhiteSpace(text))
-                    {
-                        sb.Append("Assistant: ").AppendLine(TruncateText(text, 1200));
-                    }
-                }
+                if (entry.Kind is not (AcpEntryKinds.User or AcpEntryKinds.Assistant)) continue;
+                var user = entry.Kind == AcpEntryKinds.User;
+                var text = user ? entry.Text : ExtractFinalMarkdown(entry);
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                var preview = maxChars is int chars
+                    ? ICollabSessionBridge.LimitMessage(text, chars)
+                    : TruncateText(text, user ? 800 : 1200);
+                lines.Push((user ? "User: " : "Assistant: ") + preview);
             }
-            return sb.ToString().Trim();
+            return string.Join(Environment.NewLine, lines).Trim();
         }
     }
 
