@@ -545,6 +545,74 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void AppearanceChatTypographyRoundTripAndRangeValidationStayIndependent()
+    {
+        using var paths = new TempPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+
+        File.WriteAllText(paths.SettingsFile, """
+            {
+              "appearance": {
+                "fontFamily": "Inter",
+                "fontSize": 16,
+                "agentChatFontFamily": "   ",
+                "agentChatFontSize": 3
+              }
+            }
+            """);
+        using (var store = new JsonSettingsStore(paths))
+        {
+            store.Load();
+            Assert.Equal("Inter", store.Current.Appearance.FontFamily);
+            Assert.Equal(16, store.Current.Appearance.FontSize);
+            Assert.Null(store.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(AppearanceSettings.MinFontSize, store.Current.Appearance.AgentChatFontSize);
+
+            store.Update(s =>
+            {
+                s.Appearance.AgentChatFontFamily = "  Noto Sans CJK SC  ";
+                s.Appearance.AgentChatFontSize = 48;
+            });
+            Assert.Equal("Noto Sans CJK SC", store.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(AppearanceSettings.MaxFontSize, store.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", store.Current.Appearance.FontFamily);
+            Assert.Equal(16, store.Current.Appearance.FontSize);
+
+            store.Update(s => s.Appearance.AgentChatFontSize = double.NaN);
+            Assert.Null(store.Current.Appearance.AgentChatFontSize);
+
+            store.Update(s => s.Appearance.AgentChatFontSize = 21);
+            Assert.Equal(21, store.Current.Appearance.AgentChatFontSize);
+            store.Flush();
+        }
+
+        using (var reloaded = new JsonSettingsStore(paths))
+        {
+            reloaded.Load();
+            Assert.Equal("Noto Sans CJK SC", reloaded.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(21, reloaded.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", reloaded.Current.Appearance.FontFamily);
+            Assert.Equal(16, reloaded.Current.Appearance.FontSize);
+
+            reloaded.Update(s =>
+            {
+                s.Appearance.AgentChatFontFamily = "";
+                s.Appearance.AgentChatFontSize = null;
+            });
+            reloaded.Flush();
+        }
+
+        using (var afterReset = new JsonSettingsStore(paths))
+        {
+            afterReset.Load();
+            Assert.Null(afterReset.Current.Appearance.AgentChatFontFamily);
+            Assert.Null(afterReset.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", afterReset.Current.Appearance.FontFamily);
+            Assert.Equal(16, afterReset.Current.Appearance.FontSize);
+        }
+    }
+
+    [Fact]
     public void WriteFailureIsRecordedNotThrown()
     {
         using var paths = new TempPaths();

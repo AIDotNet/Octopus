@@ -2389,6 +2389,11 @@
     <unit id="SettingsUiFontSize"><segment><source>Interface font size</source><target state="translated">界面字号</target></segment></unit>
     <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source><target state="translated">在 8–24 范围内调节界面基础字号，可随时恢复跟随当前界面风格与主题默认。</target></segment></unit>
     <unit id="SettingsTypographyReset"><segment><source>Reset</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="SettingsChatFont"><segment><source>Chat font</source><target state="translated">会话字体</target></segment></unit>
+    <unit id="SettingsChatFontHint"><segment><source>Font family for chat messages and the composer input. Interface, sidebar, terminal and code editor fonts stay independent.</source><target state="translated">用于会话消息与输入框的字体。界面、侧边栏、终端与代码编辑器字体保持独立不受影响。</target></segment></unit>
+    <unit id="SettingsChatFontDefault"><segment><source>Follow default</source><target state="translated">跟随默认</target></segment></unit>
+    <unit id="SettingsChatFontSize"><segment><source>Chat font size</source><target state="translated">会话字号</target></segment></unit>
+    <unit id="SettingsChatFontSizeHint"><segment><source>Adjust the chat message and composer input font size (8–24). Reset to follow the default.</source><target state="translated">在 8–24 范围内调节会话消息与输入框字号，可随时恢复跟随默认。</target></segment></unit>
     <unit id="BotWorkItemNewButton"><segment><source>New item</source><target state="translated">新建待办</target></segment></unit>
     <unit id="BotWorkItemEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
     <unit id="BotWorkItemDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>

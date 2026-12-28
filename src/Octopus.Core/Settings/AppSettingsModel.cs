@@ -454,6 +454,10 @@ public sealed class AppearanceSettings
     public string? FontFamily { get; set; }
     /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
     public double? FontSize { get; set; }
+    /// <summary>Custom font family for agent chat messages and composer input; null follows the UI font.</summary>
+    public string? AgentChatFontFamily { get; set; }
+    /// <summary>Custom font size for agent chat messages and composer input (8–24); null follows the default.</summary>
+    public double? AgentChatFontSize { get; set; }
     /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
     public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
     /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>

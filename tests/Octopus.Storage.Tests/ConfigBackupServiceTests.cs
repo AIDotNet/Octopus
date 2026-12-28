@@ -556,6 +556,8 @@ public sealed class ConfigBackupServiceTests : IDisposable
         srcSettings.Update(s =>
         {
             s.Appearance.Theme = "dark";
+            s.Appearance.AgentChatFontFamily = "Noto Sans SC";
+            s.Appearance.AgentChatFontSize = 19;
             s.Agents.Profiles["codex"] = new AgentProfile { Model = "gpt-5" };
             s.Agents.McpServers.Add(new McpServerRecord { Id = "mcp-b", Name = "server-b", Transport = McpTransportKinds.Stdio, Command = "uvx" });
         });
@@ -593,6 +595,7 @@ public sealed class ConfigBackupServiceTests : IDisposable
         dstSettings.Update(s =>
         {
             s.Appearance.Theme = "light";
+            s.Appearance.FontFamily = "Inter";
             s.Agents.Profiles["claude"] = new AgentProfile { Model = "sonnet" };
             s.Agents.McpServers.Add(new McpServerRecord { Id = "mcp-a", Name = "server-a", Transport = McpTransportKinds.Stdio, Command = "npx" });
         });
@@ -627,6 +630,9 @@ public sealed class ConfigBackupServiceTests : IDisposable
         Assert.True(mergeResult.Success, mergeResult.Error);
 
         Assert.Equal("light", dstSettings.Current.Appearance.Theme);
+        Assert.Equal("Inter", dstSettings.Current.Appearance.FontFamily);
+        Assert.Equal("Noto Sans SC", dstSettings.Current.Appearance.AgentChatFontFamily);
+        Assert.Equal(19, dstSettings.Current.Appearance.AgentChatFontSize);
         Assert.True(dstSettings.Current.Agents.Profiles.ContainsKey("claude"));
         Assert.True(dstSettings.Current.Agents.Profiles.ContainsKey("codex"));
         Assert.Equal(2, dstSettings.Current.Agents.McpServers.Count);
@@ -645,6 +651,9 @@ public sealed class ConfigBackupServiceTests : IDisposable
         Assert.True(overwriteResult.Success, overwriteResult.Error);
 
         Assert.Equal("dark", dstSettings.Current.Appearance.Theme);
+        Assert.Null(dstSettings.Current.Appearance.FontFamily);
+        Assert.Equal("Noto Sans SC", dstSettings.Current.Appearance.AgentChatFontFamily);
+        Assert.Equal(19, dstSettings.Current.Appearance.AgentChatFontSize);
         Assert.False(dstSettings.Current.Agents.Profiles.ContainsKey("claude"));
         Assert.True(dstSettings.Current.Agents.Profiles.ContainsKey("codex"));
         Assert.Single(dstSettings.Current.Agents.McpServers);

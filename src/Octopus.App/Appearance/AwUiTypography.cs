@@ -79,6 +79,33 @@ public static class AwUiTypography
 {
     public const string PresetSlot = "octopus.typography";
 
+    /// <summary>CSS variable carrying the custom agent chat font family stack.</summary>
+    public const string AgentChatFontFamilyVariable = "--octopus-agent-chat-font-family";
+
+    /// <summary>CSS variable carrying the custom agent chat font size in pixels.</summary>
+    public const string AgentChatFontSizeVariable = "--octopus-agent-chat-font-size";
+
+    /// <summary>Default agent chat Markdown font size used when no custom size is configured.</summary>
+    public const double DefaultAgentChatFontSize = 14.0;
+
+    private static readonly string[] AgentChatMarkdownFallbackFamilies =
+    [
+        "Inter",
+        "-apple-system",
+        "SF Pro Text",
+        "Segoe UI",
+        "PingFang SC",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Hiragino Sans GB",
+        "HarmonyOS Sans SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "sans-serif",
+    ];
+
     /// <summary>
     /// Cross-platform UI body font stack with explicit Simplified Chinese sans-serif fallbacks after Geist so
     /// CJK text never falls through to English-OS mixed-font fallbacks (e.g. Yu Gothic UI + Microsoft YaHei UI).
@@ -253,15 +280,39 @@ public static class AwUiTypography
             return null;
         }
 
+        var doubleQuotes = 0;
+        var singleQuotes = 0;
         foreach (var ch in normalized)
         {
             if (char.IsControl(ch) || ch is ';' or '{' or '}' or '<' or '>')
             {
                 return null;
             }
+
+            if (ch == '"')
+            {
+                doubleQuotes++;
+            }
+            else if (ch == '\'')
+            {
+                singleQuotes++;
+            }
         }
 
-        return normalized;
+        if ((doubleQuotes & 1) != 0 || (singleQuotes & 1) != 0)
+        {
+            return null;
+        }
+
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(part.Trim().Trim('"', '\'')))
+            {
+                return normalized;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Computes the effective top-row / dock tab strip height so enlarged dock tabs never clip inside their strip.</summary>
@@ -352,6 +403,62 @@ public static class AwUiTypography
         {
             target["--arc-dock-strip-height"] = Px(ResolveTopRowHeight(metrics, typography));
         }
+    }
+
+    /// <summary>Writes agent chat font family and size CSS variables into <paramref name="target"/> when customized.</summary>
+    public static void WriteAgentChatCssVariables(
+        IDictionary<string, string> target,
+        AwAgentChatTypographySpec typography)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(typography);
+
+        var validFontFamily = TryNormalizeCssFontFamily(typography.FontFamily);
+        if (validFontFamily is not null)
+        {
+            target[AgentChatFontFamilyVariable] = BuildCustomFontStack(validFontFamily);
+        }
+
+        var fontSize = AppearanceSettings.NormalizeFontSize(typography.FontSize);
+        if (fontSize is { } size)
+        {
+            target[AgentChatFontSizeVariable] = Px(size);
+        }
+    }
+
+    /// <summary>Builds the ordered Markdown font family list for a custom agent chat font, or null for Arc defaults.</summary>
+    public static IReadOnlyList<string>? BuildAgentChatMarkdownFontFamilies(string? fontFamily)
+    {
+        var normalized = TryNormalizeCssFontFamily(fontFamily);
+        if (normalized is null)
+        {
+            return null;
+        }
+
+        var families = new List<string>();
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var name = part.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                families.Add(name);
+            }
+        }
+
+        if (families.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var fallback in AgentChatMarkdownFallbackFamilies)
+        {
+            if (!families.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+            {
+                families.Add(fallback);
+            }
+        }
+
+        return families;
     }
 
     private static string BuildCustomFontStack(string family)

@@ -96,6 +96,51 @@
                 }
             </div>
         </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsChatFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontHint)">
+            <div class="octo-row-inline">
+                <div style="width: 240px;">
+                    <AwA.Arc.Select Value="@SelectedChatFontFamily"
+                                    ValueChanged="OnChatFontFamilyChanged"
+                                    Options="@ChatFontOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomChatFontFamily)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetChatFontFamily">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontSizeHint)">
+            <div class="octo-row-inline">
+                <div style="width: 140px;">
+                    <AwA.Arc.Slider Value="@ChatFontSize"
+                                    ValueChanged="OnChatFontSizeChanged"
+                                    Min="8"
+                                    Max="24"
+                                    Step="1" />
+                </div>
+                <div style="width: 150px;">
+                    <AwA.Arc.NumberField Value="@ChatFontSize"
+                                         ValueChanged="OnChatFontSizeChanged"
+                                         Min="8"
+                                         Max="24"
+                                         Step="1"
+                                         Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomChatFontSize)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetChatFontSize">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
     </AwSettingsGroup>
 
     <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealGroup)">
@@ -368,6 +413,18 @@
     private bool _hasCustomFontSize;
 
     [State]
+    private string _selectedChatFontFamily = "";
+
+    [State]
+    private bool _hasCustomChatFontFamily;
+
+    [State]
+    private double _chatFontSize = AwUiTypography.DefaultAgentChatFontSize;
+
+    [State]
+    private bool _hasCustomChatFontSize;
+
+    [State]
     private string _streamRevealEffect = StreamRevealEffectValues.Fade;
 
     [State]
@@ -441,48 +498,72 @@
 
     private IReadOnlyList<SelectOption>? _cachedFontOptions;
     private string _cachedFontDefaultLabel = "";
+    private string _cachedSelectedFontFamily = "";
+    private IReadOnlyList<SelectOption>? _cachedChatFontOptions;
+    private string _cachedChatFontDefaultLabel = "";
+    private string _cachedSelectedChatFontFamily = "";
 
-    private IReadOnlyList<SelectOption> FontOptions
+    private IReadOnlyList<SelectOption> FontOptions =>
+        GetFontOptions(
+            AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault),
+            SelectedFontFamily,
+            ref _cachedFontOptions,
+            ref _cachedFontDefaultLabel,
+            ref _cachedSelectedFontFamily);
+
+    private IReadOnlyList<SelectOption> ChatFontOptions =>
+        GetFontOptions(
+            AppLangResources.Get(AppLangResourceKind.SettingsChatFontDefault),
+            SelectedChatFontFamily,
+            ref _cachedChatFontOptions,
+            ref _cachedChatFontDefaultLabel,
+            ref _cachedSelectedChatFontFamily);
+
+    private static IReadOnlyList<SelectOption> GetFontOptions(
+        string defaultLabel,
+        string selectedFamily,
+        ref IReadOnlyList<SelectOption>? cachedOptions,
+        ref string cachedDefaultLabel,
+        ref string cachedSelectedFamily)
     {
-        get
+        if (cachedOptions is not null
+            && string.Equals(cachedDefaultLabel, defaultLabel, StringComparison.Ordinal)
+            && string.Equals(cachedSelectedFamily, selectedFamily, StringComparison.Ordinal))
         {
-            var defaultLabel = AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault);
-            if (_cachedFontOptions is not null && string.Equals(_cachedFontDefaultLabel, defaultLabel, StringComparison.Ordinal))
-            {
-                return _cachedFontOptions;
-            }
-
-            var options = new List<SelectOption>
-            {
-                new("", defaultLabel),
-            };
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var font in CuratedUiFonts)
-            {
-                if (seen.Add(font))
-                {
-                    options.Add(new SelectOption(font, font));
-                }
-            }
-
-            foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
-            {
-                if (seen.Add(font))
-                {
-                    options.Add(new SelectOption(font, font));
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(SelectedFontFamily) && seen.Add(SelectedFontFamily.Trim()))
-            {
-                var custom = SelectedFontFamily.Trim();
-                options.Add(new SelectOption(custom, custom));
-            }
-
-            _cachedFontDefaultLabel = defaultLabel;
-            _cachedFontOptions = options;
-            return options;
+            return cachedOptions;
         }
+
+        var options = new List<SelectOption>
+        {
+            new("", defaultLabel),
+        };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var font in CuratedUiFonts)
+        {
+            if (seen.Add(font))
+            {
+                options.Add(new SelectOption(font, font));
+            }
+        }
+
+        foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
+        {
+            if (seen.Add(font))
+            {
+                options.Add(new SelectOption(font, font));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedFamily) && seen.Add(selectedFamily.Trim()))
+        {
+            var custom = selectedFamily.Trim();
+            options.Add(new SelectOption(custom, custom));
+        }
+
+        cachedDefaultLabel = defaultLabel;
+        cachedSelectedFamily = selectedFamily;
+        cachedOptions = options;
+        return options;
     }
 
     private IReadOnlyList<SelectOption> StreamRevealEffectOptions =>
@@ -628,6 +709,10 @@
             HasCustomFontFamily = theme.FontFamily is not null;
             FontSize = theme.EffectiveFontSize;
             HasCustomFontSize = theme.FontSize is not null;
+            SelectedChatFontFamily = theme.AgentChatFontFamily ?? "";
+            HasCustomChatFontFamily = theme.AgentChatFontFamily is not null;
+            ChatFontSize = theme.AgentChatFontSize ?? AwUiTypography.DefaultAgentChatFontSize;
+            HasCustomChatFontSize = theme.AgentChatFontSize is not null;
             StreamRevealEffect = theme.StreamRevealEffect;
             StreamRevealUnit = theme.StreamRevealUnit;
         }
@@ -771,6 +856,36 @@
         HasCustomFontSize = false;
         EffectiveThemeService?.SetFontSize(null);
         FontSize = EffectiveThemeService?.EffectiveFontSize ?? 13.0;
+    }
+
+    private void OnChatFontFamilyChanged(string value)
+    {
+        SelectedChatFontFamily = value;
+        var normalized = AppearanceSettings.NormalizeFontFamily(value);
+        HasCustomChatFontFamily = normalized is not null;
+        EffectiveThemeService?.SetAgentChatFontFamily(normalized);
+    }
+
+    private void OnResetChatFontFamily(global::AwAUI.UI.PointerEvent _)
+    {
+        SelectedChatFontFamily = "";
+        HasCustomChatFontFamily = false;
+        EffectiveThemeService?.SetAgentChatFontFamily(null);
+    }
+
+    private void OnChatFontSizeChanged(double value)
+    {
+        var clamped = AppearanceSettings.NormalizeFontSize(value) ?? AwUiTypography.DefaultAgentChatFontSize;
+        ChatFontSize = clamped;
+        HasCustomChatFontSize = true;
+        EffectiveThemeService?.SetAgentChatFontSize(clamped);
+    }
+
+    private void OnResetChatFontSize(global::AwAUI.UI.PointerEvent _)
+    {
+        HasCustomChatFontSize = false;
+        EffectiveThemeService?.SetAgentChatFontSize(null);
+        ChatFontSize = EffectiveThemeService?.AgentChatFontSize ?? AwUiTypography.DefaultAgentChatFontSize;
     }
 
     private void OnStreamRevealEffectChanged(string value)

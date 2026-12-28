@@ -158,6 +158,55 @@ public sealed class ThemeSystemTests
     }
 
     [Fact]
+    public void Agent_chat_typography_applies_css_variables_live_and_resets_independently()
+    {
+        using var session = AwTestApp.Fresh();
+        var theme = session.ThemeService;
+
+        theme.SetFontFamily("Inter");
+        theme.SetFontSize(18);
+        theme.SetAgentChatFontFamily("  Noto Sans SC  ");
+        theme.SetAgentChatFontSize(20);
+
+        Assert.Equal("Noto Sans SC", theme.AgentChatFontFamily);
+        Assert.Equal(20d, theme.AgentChatFontSize);
+        Assert.Equal("Noto Sans SC", AwAgentChatTypographyRuntime.Current.FontFamily);
+        Assert.Equal(20d, AwAgentChatTypographyRuntime.Current.FontSize);
+
+        var vars = theme.BuildCurrentCssVariables();
+        Assert.StartsWith("\"Noto Sans SC\",", vars[AwUiTypography.AgentChatFontFamilyVariable], StringComparison.Ordinal);
+        Assert.Equal("20px", vars[AwUiTypography.AgentChatFontSizeVariable]);
+        Assert.Equal("18px", vars["--arc-type-base"]);
+        Assert.StartsWith("\"Inter\",", vars["--arc-font-body"], StringComparison.Ordinal);
+
+        theme.SetAgentChatFontSize(99);
+        Assert.Equal(AppearanceSettings.MaxFontSize, theme.AgentChatFontSize);
+        Assert.Equal("24px", theme.BuildCurrentCssVariables()[AwUiTypography.AgentChatFontSizeVariable]);
+
+        theme.SetAgentChatFontSize(2);
+        Assert.Equal(AppearanceSettings.MinFontSize, theme.AgentChatFontSize);
+
+        theme.SetAgentChatFontSize(null);
+        Assert.Null(theme.AgentChatFontSize);
+        Assert.Equal("Noto Sans SC", theme.AgentChatFontFamily);
+        var afterSizeReset = theme.BuildCurrentCssVariables();
+        Assert.False(afterSizeReset.ContainsKey(AwUiTypography.AgentChatFontSizeVariable));
+        Assert.True(afterSizeReset.ContainsKey(AwUiTypography.AgentChatFontFamilyVariable));
+        Assert.Equal("18px", afterSizeReset["--arc-type-base"]);
+        Assert.StartsWith("\"Inter\",", afterSizeReset["--arc-font-body"], StringComparison.Ordinal);
+
+        theme.SetAgentChatFontFamily("   ");
+        Assert.Null(theme.AgentChatFontFamily);
+        Assert.Equal("Inter", theme.FontFamily);
+        var afterReset = theme.BuildCurrentCssVariables();
+        Assert.False(afterReset.ContainsKey(AwUiTypography.AgentChatFontFamilyVariable));
+        Assert.False(afterReset.ContainsKey(AwUiTypography.AgentChatFontSizeVariable));
+        Assert.True(AwAgentChatTypographyRuntime.Current.IsDefault);
+        Assert.Equal(18d, theme.FontSize);
+        Assert.Equal("18px", afterReset["--arc-type-base"]);
+    }
+
+    [Fact]
     public void Plugin_composed_theme_projects_workbench_colors_floating_islands_and_reduce_transparency()
     {
         using var session = AwTestApp.Fresh();
