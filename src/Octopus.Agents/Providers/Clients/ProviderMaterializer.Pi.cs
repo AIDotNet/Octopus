@@ -102,7 +102,7 @@ public sealed partial class ProviderMaterializer
         return new ProviderMaterialization(env, unsets, prefix, isolatedDir);
     }
 
-    private static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)
+    internal static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)
     {
         var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, protocol);
         if (efforts.Count == 0) return;

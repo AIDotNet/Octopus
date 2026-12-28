@@ -802,5 +802,12 @@ public class CatalogTests
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.OpenAIResponses));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Anthropic));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Gemini));
+
+        Assert.NotNull(def.ProviderTakeover);
+        Assert.True(def.ProviderTakeover!.Supports(ProviderProtocol.OpenAIChat));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.OpenAIResponses));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.Anthropic));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.Gemini));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.GeminiOfficialKey));
     }
 }

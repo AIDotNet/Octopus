@@ -5,6 +5,7 @@
   "icon": "rpi",
   "homepage": "https://github.com/bigfish1913/pi-rust",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic"] },
   "detect": {
     "executables": ["rpi"],
     "versionArgs": ["--version"],

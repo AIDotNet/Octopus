@@ -167,6 +167,7 @@ public sealed class ProviderGatewayTests : IDisposable
     [InlineData("gemini", ProviderProtocol.Gemini, ".gemini/.env")]
     [InlineData("kimi", ProviderProtocol.OpenAIChat, ".kimi-code/config.toml")]
     [InlineData("pi", ProviderProtocol.Anthropic, ".pi/agent/models.json")]
+    [InlineData("rpi", ProviderProtocol.OpenAIChat, ".rpi/agent/models.json")]
     [InlineData("omp", ProviderProtocol.OpenAIChat, ".omp/agent/models.yml")]
     [InlineData("cline", ProviderProtocol.OpenAIChat, ".cline/data/settings/providers.json")]
     [InlineData("codebuddy", ProviderProtocol.OpenAIChat, ".codebuddy/models.json")]
@@ -190,6 +191,44 @@ public sealed class ProviderGatewayTests : IDisposable
         Assert.Equal(TakeoverResult.Restored, await _takeovers.RestoreAsync(agentId, Ct));
         Assert.False(_takeovers.HasTakeovers);
         Assert.False(File.Exists(file) && File.ReadAllText(file).Contains("oct-local-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Rpi_takeover_writes_thinking_levels_and_restores_its_native_agent_home()
+    {
+        var provider = await SaveAsync("a", "https://provider.invalid/v1", ProviderProtocol.OpenAIChat);
+        provider.Models[0].ContextWindow = 655360;
+        provider.Models[0].SupportedEfforts = ["low", "medium", "high"];
+        await _providers.SaveAsync(provider, cancellationToken: Ct);
+        var dir = Path.Combine(_temp.Path, ".rpi/agent");
+        Directory.CreateDirectory(dir);
+        var models = Path.Combine(dir, "models.json");
+        const string original = """
+            {"providers":{"17an":{"api":"openai-completions","baseUrl":"https://ai.17an.com/v1","models":[{"id":"old"}]}}}
+            """;
+        await File.WriteAllTextAsync(models, original, Ct);
+
+        Assert.Equal(TakeoverResult.Applied, await _takeovers.ApplyAsync("rpi", "a", cancellationToken: Ct));
+
+        var settings = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "settings.json"), Ct));
+        Assert.Equal("octopus", (string?)settings?["defaultProvider"]);
+        Assert.Equal("test-model", (string?)settings?["defaultModel"]);
+        var octopus = JsonNode.Parse(await File.ReadAllTextAsync(models, Ct))?["providers"]?["octopus"];
+        Assert.Equal("openai-completions", (string?)octopus?["api"]);
+        Assert.Equal(_gateway.RootUrl + "/v1", (string?)octopus?["baseUrl"]);
+        Assert.StartsWith("oct-local-", (string?)octopus?["apiKey"], StringComparison.Ordinal);
+        Assert.DoesNotContain("private-a", await File.ReadAllTextAsync(models, Ct), StringComparison.Ordinal);
+        var model = octopus?["models"]?[0];
+        Assert.Equal("test-model", (string?)model?["id"]);
+        Assert.Equal(655360, (int?)model?["contextWindow"]);
+        Assert.True((bool?)model?["reasoning"]);
+        Assert.Equal(
+            ["off", "low", "medium", "high"],
+            model?["supportedThinkingLevels"]?.AsArray().Select(v => (string?)v).ToArray());
+
+        Assert.Equal(TakeoverResult.Restored, await _takeovers.RestoreAsync("rpi", Ct));
+        Assert.Equal(original, await File.ReadAllTextAsync(models, Ct));
+        Assert.False(File.Exists(Path.Combine(dir, "settings.json")));
     }
 
     [Fact]
