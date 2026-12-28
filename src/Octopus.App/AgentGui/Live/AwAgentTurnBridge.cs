@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Octopus.Acp.Client;
+using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
@@ -197,6 +198,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly AwBackgroundShellTracker _backgroundShells;
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _autoPreviewedPlanToolCallIds = new(StringComparer.Ordinal);
+    private string? _lastAutoPreviewedPlanMarkdown;
 
     private List<QueuedUiEvent> _eventQueue = [with(capacity: 16)];
     private List<QueuedUiEvent> _drainBuffer = [with(capacity: 16)];
@@ -569,6 +572,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             _impactedFileDetails.Clear();
             _pendingHiddenToolDiffs.Clear();
             _pendingHiddenToolOutputs.Clear();
+            _autoPreviewedPlanToolCallIds.Clear();
+            _lastAutoPreviewedPlanMarkdown = null;
+            _state.ClosePlanPreview();
             _impactedStatsDirtyWhileHidden = false;
             RefreshImpactedStatsOnUi();
             HydrationSource = AwTimelineHydrationSource.None;
@@ -1921,7 +1927,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         if (isPlan)
         {
-            var planMd = request.PlanMarkdown ?? request.ToolCall.PlanMarkdown;
+            var planMd = ResolvePlanMarkdown(request);
             if (!string.IsNullOrWhiteSpace(planMd))
             {
                 card.PlanMarkdown = planMd;
@@ -2440,6 +2446,16 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Approval = card,
                 TimestampText = FormatTimestamp(),
             });
+            if (card.Kind == AwApprovalKind.Plan && (card.HasPlanMarkdown || card.PlanSteps.Count > 0))
+            {
+                var previewMd = BuildPlanPreviewMarkdown(card);
+                if (!string.IsNullOrWhiteSpace(previewMd))
+                {
+                    _lastAutoPreviewedPlanMarkdown = previewMd;
+                    _state.OpenPlanPreview(card.Title, previewMd, card);
+                }
+            }
+
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusWaiting);
             OnActivityChanged?.Invoke(ItemActivity.Waiting);
         });
@@ -2495,7 +2511,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         return false;
     }
 
-    private static void CompleteApprovalCard(AwApprovalCardState card, string resolutionText)
+    private void CompleteApprovalCard(AwApprovalCardState card, string resolutionText)
     {
         if (card.IsResolved)
         {
@@ -2504,6 +2520,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         card.IsResolved = true;
         card.ResolutionText = resolutionText;
+        _state.ClosePlanPreviewForApproval(card);
     }
 
     private async Task DismissResolvedPermissionCardAsync(string cardId)
@@ -3184,7 +3201,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpPlanEvent planEvt:
-                if (planEvt.Entries.Count > 0)
+                if (planEvt.Entries.Count > 0 || !string.IsNullOrWhiteSpace(planEvt.Markdown))
                 {
                     if (!planEvt.IsReplay)
                     {
@@ -3196,6 +3213,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 if (planEvt.Entries.Count == 0) OnPlanCleared?.Invoke();
                 SyncWorkflowTasksOnUi(planEvt.Entries);
+                if (!planEvt.IsReplay && !string.IsNullOrWhiteSpace(planEvt.Markdown))
+                {
+                    TryAutoOpenReadOnlyPlanPreviewOnUi(planEvt.Markdown);
+                }
+
                 break;
 
             case AcpPlanRemovedEvent:
@@ -3488,6 +3510,19 @@ public sealed class AwAgentTurnBridge : IDisposable
         if (update.WorkflowTasks.Count > 0)
         {
             SyncWorkflowTasksOnUi(update.WorkflowTasks);
+        }
+
+        if (!toolEvt.IsReplay && string.Equals(update.WorkflowAction, "exit_plan", StringComparison.OrdinalIgnoreCase))
+        {
+            var exitPlanMd = ResolveToolPlanMarkdown(update);
+            if (!string.IsNullOrWhiteSpace(exitPlanMd))
+            {
+                var toolKey = string.IsNullOrWhiteSpace(update.ToolCallId) ? exitPlanMd : update.ToolCallId;
+                if (_autoPreviewedPlanToolCallIds.Add(toolKey))
+                {
+                    TryAutoOpenReadOnlyPlanPreviewOnUi(exitPlanMd);
+                }
+            }
         }
 
         if (!toolEvt.IsReplay)
@@ -6593,6 +6628,80 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         return toolCall.RawInput?.GetRawText() ?? string.Empty;
     }
+
+    private static string? ResolvePlanMarkdown(AcpPermissionRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.PlanMarkdown))
+        {
+            return request.PlanMarkdown;
+        }
+
+        var fromTool = ResolveToolPlanMarkdown(request.ToolCall);
+        if (!string.IsNullOrWhiteSpace(fromTool))
+        {
+            return fromTool;
+        }
+
+        return !string.IsNullOrWhiteSpace(request.ActionDetail) ? request.ActionDetail : null;
+    }
+
+    private static string? ResolveToolPlanMarkdown(AcpToolCallUpdate toolCall)
+    {
+        if (!string.IsNullOrWhiteSpace(toolCall.PlanMarkdown))
+        {
+            return toolCall.PlanMarkdown;
+        }
+
+        if (toolCall.Locations.Count > 0)
+        {
+            foreach (var loc in toolCall.Locations)
+            {
+                var fromFile = GeminiTrackerReader.TryReadPlanMarkdown(loc.Path);
+                if (!string.IsNullOrWhiteSpace(fromFile))
+                {
+                    return fromFile;
+                }
+            }
+        }
+
+        if (toolCall.TextOutputs.Count > 0)
+        {
+            var joined = string.Join("\n\n", toolCall.TextOutputs);
+            if (!string.IsNullOrWhiteSpace(joined))
+            {
+                return joined;
+            }
+        }
+
+        return null;
+    }
+
+    private void TryAutoOpenReadOnlyPlanPreviewOnUi(string planMarkdown)
+    {
+        if (string.IsNullOrWhiteSpace(planMarkdown))
+        {
+            return;
+        }
+
+        // Never overwrite an active interactive plan approval modal with a read-only preview.
+        if (_state.ExpandedPlanApproval is { IsResolved: false })
+        {
+            return;
+        }
+
+        if (string.Equals(_lastAutoPreviewedPlanMarkdown, planMarkdown, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastAutoPreviewedPlanMarkdown = planMarkdown;
+        _state.OpenPlanPreview(AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), planMarkdown);
+    }
+
+    private static string BuildPlanPreviewMarkdown(AwApprovalCardState card) =>
+        card.HasPlanMarkdown
+            ? card.PlanMarkdown
+            : string.Join("\n", card.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
 
     private static void PopulatePlanSteps(AwApprovalCardState card, string? planMarkdown)
     {

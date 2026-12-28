@@ -978,6 +978,18 @@
                     {
                         <text style="font-size: 11.5px; color: var(--arc-success); flex-shrink: 1; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@approval.ResolutionText</text>
                     }
+                    @if (approval.IsResolved
+                         && approval.Kind == AwApprovalKind.Plan
+                         && (approval.HasPlanMarkdown || approval.PlanSteps.Count > 0)
+                         && OnExpandPlan is not null)
+                    {
+                        <div data-slot="approval-plan-expand-header">
+                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
+                                <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
+                                <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
+                            </ArcButton>
+                        </div>
+                    }
                 </div>
 
                 <AwCollapsibleSection IsExpanded="@(!approval.IsResolved)"
@@ -1195,15 +1207,15 @@
                                 @if (approval.HasPlanMarkdown)
                                 {
                                     <CopyButton Text="@approval.PlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                                    @if (OnExpandPlan is not null)
-                                    {
-                                        <div data-slot="approval-plan-expand">
-                                            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
-                                                <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
-                                                <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
-                                            </ArcButton>
-                                        </div>
-                                    }
+                                }
+                                @if ((approval.HasPlanMarkdown || approval.PlanSteps.Count > 0) && OnExpandPlan is not null)
+                                {
+                                    <div data-slot="approval-plan-expand">
+                                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
+                                            <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
+                                            <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
+                                        </ArcButton>
+                                    </div>
                                 }
                                 <div data-slot="approval-plan-revise-toggle">
                                     <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleTogglePlanRevision(approval))">

@@ -373,28 +373,80 @@
 
     @if (State.IsPlanPreviewModalOpen)
     {
+        var activePlanApproval = State.ExpandedPlanApproval;
+        var hasPendingPlanActions = activePlanApproval is { Kind: AwApprovalKind.Plan, IsResolved: false };
         <div class="aw-script-modal-scrim"
              data-slot="agent-plan-preview-modal"
              tabindex="0"
              @onclick="HandleClosePlanPreview"
              @onkeydown="HandlePlanPreviewKeyDown">
-            <div class="aw-script-modal" @onclick="@(e => e.StopPropagation())">
-                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
-                    <text style="font-weight: 600; font-size: 13px;">@(string.IsNullOrWhiteSpace(State.ExpandedPlanTitle) ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : State.ExpandedPlanTitle)</text>
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+            <div class="aw-script-modal aw-plan-preview-modal" @onclick="@(e => e.StopPropagation())">
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 7px; min-width: 0; flex: 1;">
+                        <Icon Document="@ArcIcons.ListChecks" Size="14px" />
+                        <text style="font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@(hasPendingPlanActions ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanGateTitle) : (string.IsNullOrWhiteSpace(State.ExpandedPlanTitle) ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : State.ExpandedPlanTitle))</text>
+                    </div>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
                         <CopyButton Text="@State.ExpandedPlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
                         <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
                             <Icon Document="@ArcIcons.X" Size="13px" />
                         </ArcButton>
                     </div>
                 </div>
-                <div style="flex: 1; min-height: 240px; max-height: 460px; overflow-y: auto; padding: 14px 16px;">
+                <div style="flex: 1; min-height: 240px; overflow-y: auto; padding: 16px 20px;">
                     <Markdown Text="@State.ExpandedPlanMarkdown"
                               Services="@PlanMarkdownServices"
                               ImageBaseUri="@PlanImageBase"
                               OpensLinks="false"
                               OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
                 </div>
+                @if (hasPendingPlanActions && activePlanApproval is not null)
+                {
+                    <div class="aw-plan-preview-footer" data-slot="plan-preview-actions">
+                        @if (activePlanApproval.IsRevisionFeedbackOpen)
+                        {
+                            <div class="aw-approval-plan-revise-box" data-slot="plan-preview-revise-box">
+                                <div style="flex: 1; min-width: 0;">
+                                    <ArcInput Value="@activePlanApproval.RevisionFeedbackText"
+                                              ValueChanged="@(val => HandlePlanPreviewRevisionFeedbackChanged(activePlanApproval, val))"
+                                              Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiPlanRevisePlaceholder)"
+                                              Size="ControlSize.Small" />
+                                </div>
+                                <div data-slot="plan-preview-revise-send">
+                                    <ArcButton Variant="ButtonVariant.Secondary"
+                                               Size="ControlSize.Small"
+                                               OnClick="@(_ => HandlePlanPreviewRequestRevisions(activePlanApproval))">
+                                        @AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseSend)
+                                    </ArcButton>
+                                </div>
+                            </div>
+                        }
+                        <div style="display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                            <div data-slot="plan-preview-reject">
+                                <ArcButton Variant="ButtonVariant.Ghost"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewReject(activePlanApproval))">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel)
+                                </ArcButton>
+                            </div>
+                            <div data-slot="plan-preview-revise-toggle">
+                                <ArcButton Variant="ButtonVariant.Secondary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewToggleRevision(activePlanApproval))">
+                                    <Icon Document="@ArcIcons.Pencil" Size="11.5px" />
+                                    <text style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseToggle)</text>
+                                </ArcButton>
+                            </div>
+                            <div data-slot="plan-preview-approve">
+                                <ArcButton Variant="ButtonVariant.Primary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewApprove(activePlanApproval))">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiSend)
+                                </ArcButton>
+                            </div>
+                        </div>
+                    </div>
+                }
             </div>
         </div>
     }
@@ -924,6 +976,10 @@
             or nameof(AwAgentGuiTabState.EditingTurnPreview)
             or nameof(AwAgentGuiTabState.IsPromptTocOpen)
             or nameof(AwAgentGuiTabState.FilteredPromptEntries)
+            or nameof(AwAgentGuiTabState.IsPlanPreviewModalOpen)
+            or nameof(AwAgentGuiTabState.ExpandedPlanTitle)
+            or nameof(AwAgentGuiTabState.ExpandedPlanMarkdown)
+            or nameof(AwAgentGuiTabState.ExpandedPlanApproval)
             or null
             or "")
         {
@@ -1175,7 +1231,100 @@
     private void HandleExpandPlan(AwApprovalCardState approval)
     {
         var md = approval.HasPlanMarkdown ? approval.PlanMarkdown : string.Join("\n", approval.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
-        State.OpenPlanPreview(approval.Title, md);
+        State.OpenPlanPreview(approval.Title, md, approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewApprove(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        if (approval.OnApprove is not null)
+        {
+            approval.OnApprove(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.AgentGuiToolDone);
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewReject(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        if (approval.OnReject is not null)
+        {
+            approval.OnReject(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel);
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewToggleRevision(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            return;
+        }
+
+        approval.IsRevisionFeedbackOpen = !approval.IsRevisionFeedbackOpen;
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewRevisionFeedbackChanged(AwApprovalCardState approval, string? value)
+    {
+        approval.RevisionFeedbackText = value ?? string.Empty;
+    }
+
+    private void HandlePlanPreviewRequestRevisions(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        var feedback = approval.RevisionFeedbackText?.Trim() ?? string.Empty;
+        approval.IsRevisionFeedbackOpen = false;
+        if (approval.OnRequestRevisions is not null)
+        {
+            approval.OnRequestRevisions(approval, feedback);
+        }
+        else if (approval.OnReject is not null)
+        {
+            approval.OnReject(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = string.IsNullOrWhiteSpace(feedback)
+                ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseToggle)
+                : feedback;
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
         Invalidate();
     }
 

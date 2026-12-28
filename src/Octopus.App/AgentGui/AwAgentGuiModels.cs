@@ -6121,6 +6121,9 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private string _expandedPlanMarkdown = string.Empty;
 
     [ObservableProperty]
+    private AwApprovalCardState? _expandedPlanApproval;
+
+    [ObservableProperty]
     private string _exportFormat = "markdown";
 
     [ObservableProperty]
@@ -6137,16 +6140,26 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     public const int DefaultVisibleTailCount = 256;
 
-    public void OpenPlanPreview(string title, string markdown)
+    public void OpenPlanPreview(string title, string markdown, AwApprovalCardState? approval = null)
     {
         ExpandedPlanTitle = title ?? string.Empty;
         ExpandedPlanMarkdown = markdown ?? string.Empty;
+        ExpandedPlanApproval = approval;
         IsPlanPreviewModalOpen = true;
     }
 
     public void ClosePlanPreview()
     {
         IsPlanPreviewModalOpen = false;
+        ExpandedPlanApproval = null;
+    }
+
+    public void ClosePlanPreviewForApproval(AwApprovalCardState? approval)
+    {
+        if (approval is not null && IsPlanPreviewModalOpen && ReferenceEquals(ExpandedPlanApproval, approval))
+        {
+            ClosePlanPreview();
+        }
     }
 
     public AwScriptPreviewState ScriptPreview { get; } = new();

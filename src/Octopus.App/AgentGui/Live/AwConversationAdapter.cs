@@ -521,6 +521,7 @@ public class AwConversationAdapter : IDisposable
             {
                 if (removedSet.Contains(State.Messages[i].Id))
                 {
+                    State.ClosePlanPreviewForApproval(State.Messages[i].Approval);
                     State.Messages.RemoveAt(i);
                 }
             }
@@ -639,23 +640,50 @@ public class AwConversationAdapter : IDisposable
         var mapped = CreateTimelineMessage(entry);
         if (existingIndex >= 0)
         {
+            var previousApproval = State.Messages[existingIndex].Approval;
             State.Messages[existingIndex] = mapped;
+            if (previousApproval is not null && mapped.Approval is { IsResolved: true })
+            {
+                State.ClosePlanPreviewForApproval(previousApproval);
+            }
+
             return;
         }
 
         if (!string.IsNullOrWhiteSpace(entry.AfterId))
         {
+            var inserted = false;
             for (var i = 0; i < State.Messages.Count; i++)
             {
                 if (string.Equals(State.Messages[i].Id, entry.AfterId, StringComparison.Ordinal))
                 {
                     State.Messages.Insert(i + 1, mapped);
-                    return;
+                    inserted = true;
+                    break;
                 }
             }
+
+            if (!inserted)
+            {
+                State.Messages.Add(mapped);
+            }
+        }
+        else
+        {
+            State.Messages.Add(mapped);
         }
 
-        State.Messages.Add(mapped);
+        if (mapped.Approval is { Kind: AwApprovalKind.Plan, IsResolved: false } newPlan
+            && (newPlan.HasPlanMarkdown || newPlan.PlanSteps.Count > 0))
+        {
+            var previewMd = newPlan.HasPlanMarkdown
+                ? newPlan.PlanMarkdown
+                : string.Join("\n", newPlan.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
+            if (!string.IsNullOrWhiteSpace(previewMd))
+            {
+                State.OpenPlanPreview(newPlan.Title, previewMd, newPlan);
+            }
+        }
     }
 
     private void ApplyBlockDelta(AcpBlockDeltaMessage delta)
@@ -800,36 +828,84 @@ public class AwConversationAdapter : IDisposable
             || string.Equals(o.Detail, "reject_always", StringComparison.OrdinalIgnoreCase)
             || string.Equals(o.Detail, "reject", StringComparison.OrdinalIgnoreCase))?.Id;
 
+        var isPlan = string.Equals(permission.Title, "Approve plan", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(permission.Title, AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), StringComparison.OrdinalIgnoreCase);
+
         var card = new AwApprovalCardState
         {
             Id = entryId,
-            Kind = AwApprovalKind.ToolPermission,
-            Title = permission.Title ?? string.Empty,
-            Description = permission.Detail ?? string.Empty,
+            Kind = isPlan ? AwApprovalKind.Plan : AwApprovalKind.ToolPermission,
+            Title = isPlan ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : (permission.Title ?? string.Empty),
+            Description = isPlan ? string.Empty : (permission.Detail ?? string.Empty),
+            PlanMarkdown = isPlan ? (permission.Detail ?? string.Empty) : string.Empty,
             WarningMessage = permission.Warning ?? string.Empty,
-            SupportsApproveAlways = !string.IsNullOrWhiteSpace(allowAlwaysOptionId),
+            SupportsApproveAlways = !isPlan && !string.IsNullOrWhiteSpace(allowAlwaysOptionId),
             IsResolved = permission.IsResolved,
             ResolutionText = permission.ResolvedSummary ?? string.Empty,
         };
 
-        foreach (var opt in permission.Options)
+        if (!isPlan)
         {
-            var variant = opt.Detail is "allow_once" or "allow" or "allow_always"
-                ? "primary"
-                : opt.Detail is "reject_once" or "reject_always" or "reject"
-                    ? "danger"
-                    : "secondary";
-            card.ActionOptions.Add(new AwApprovalActionOption(
-                Id: opt.Id,
-                Label: string.IsNullOrWhiteSpace(opt.Label) ? opt.Id : opt.Label,
-                Variant: variant));
+            foreach (var opt in permission.Options)
+            {
+                var variant = opt.Detail is "allow_once" or "allow" or "allow_always"
+                    ? "primary"
+                    : opt.Detail is "reject_once" or "reject_always" or "reject"
+                        ? "danger"
+                        : "secondary";
+                card.ActionOptions.Add(new AwApprovalActionOption(
+                    Id: opt.Id,
+                    Label: string.IsNullOrWhiteSpace(opt.Label) ? opt.Id : opt.Label,
+                    Variant: variant));
+            }
         }
 
         card.OnSelectActionOption = (_, optionId) => Discard(RespondPermissionAsync(entryId, optionId));
-        card.OnApprove = _ => Discard(RespondPermissionAsync(entryId, allowOptionId));
-        card.OnApproveAlways = _ => Discard(RespondPermissionAsync(entryId, allowAlwaysOptionId ?? allowOptionId));
-        card.OnReject = _ => Discard(RespondPermissionAsync(entryId, rejectOptionId));
-        card.OnDecline = _ => Discard(RespondPermissionAsync(entryId, rejectOptionId));
+        card.OnApprove = c =>
+        {
+            State.ClosePlanPreviewForApproval(c);
+            Discard(RespondPermissionAsync(entryId, allowOptionId));
+        };
+        card.OnApproveAlways = c =>
+        {
+            State.ClosePlanPreviewForApproval(c);
+            Discard(RespondPermissionAsync(entryId, allowAlwaysOptionId ?? allowOptionId));
+        };
+        card.OnReject = c =>
+        {
+            State.ClosePlanPreviewForApproval(c);
+            Discard(RespondPermissionAsync(entryId, rejectOptionId));
+        };
+        card.OnDecline = c =>
+        {
+            State.ClosePlanPreviewForApproval(c);
+            Discard(RespondPermissionAsync(entryId, rejectOptionId));
+        };
+        if (isPlan)
+        {
+            card.OnRequestRevisions = (c, feedback) =>
+            {
+                State.ClosePlanPreviewForApproval(c);
+                Discard(RespondPermissionAsync(entryId, rejectOptionId));
+                var trimmed = feedback?.Trim() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(trimmed))
+                {
+                    Discard(SendPromptAsync(
+                        new AwComposerSendPayload(
+                            Text: trimmed,
+                            Attachments: [],
+                            ModeId: State.Composer.SelectedModeId,
+                            CustomAgentId: State.Composer.SelectedCustomAgentId,
+                            ModelId: State.Composer.SelectedModelId,
+                            PermissionId: State.Composer.SelectedPermissionId,
+                            EffortIndex: State.Composer.SelectedEffortIndex,
+                            FastMode: State.Composer.FastMode,
+                            ThinkingEnabled: State.Composer.ThinkingEnabled),
+                        immediate: false));
+                }
+            };
+        }
+
         return card;
     }
 

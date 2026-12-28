@@ -4552,6 +4552,21 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     overflow: hidden;
 }
 
+.aw-plan-preview-modal {
+    width: 820px;
+    max-width: 100%;
+    max-height: 82%;
+}
+
+.aw-plan-preview-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px;
+    background-color: var(--arc-surface-muted);
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
 /* Phase 6A: Session History Scope/Sort Controls & Pagination */
 .aw-history-controls {
     display: flex;

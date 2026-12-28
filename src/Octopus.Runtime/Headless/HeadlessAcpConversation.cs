@@ -2474,6 +2474,19 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         AcpEntryMessage entry;
         AgentGuiPendingApproval approval;
 
+        if (request.IsPlanApproval && string.IsNullOrWhiteSpace(request.PlanMarkdown) && request.ToolCall.Locations.Count > 0)
+        {
+            foreach (var loc in request.ToolCall.Locations)
+            {
+                var fromFile = GeminiTrackerReader.TryReadPlanMarkdown(loc.Path);
+                if (!string.IsNullOrWhiteSpace(fromFile))
+                {
+                    request.PlanMarkdown = fromFile;
+                    break;
+                }
+            }
+        }
+
         lock (_gate)
         {
             if (_disposed) return null;
@@ -2483,7 +2496,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 ? "Approve plan"
                 : Blank(request.ToolCall.Title) ?? Blank(request.ToolCall.Name) ?? "Permission required";
             var detail = request.IsPlanApproval
-                ? Blank(request.PlanMarkdown) ?? Blank(request.ActionDetail)
+                ? Blank(request.PlanMarkdown)
+                    ?? Blank(request.ToolCall.PlanMarkdown)
+                    ?? (request.ToolCall.TextOutputs.Count > 0 ? Blank(string.Join("\n\n", request.ToolCall.TextOutputs)) : null)
+                    ?? Blank(request.ActionDetail)
                 : Blank(request.ActionDetail) ?? Blank(request.ToolCall.Command) ?? request.ToolCall.Locations.FirstOrDefault()?.Path;
 
             var entryId = NextEntryIdLocked();

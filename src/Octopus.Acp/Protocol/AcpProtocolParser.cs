@@ -1289,6 +1289,8 @@ public static partial class AcpProtocolParser
                     ?? TryStr(ri, "markdown")
                     ?? TryStr(ri, "content");
                 var planPath = TryStr(ri, "plan_file")
+                    ?? TryStr(ri, "planFilePath")
+                    ?? TryStr(ri, "plan_file_path")
                     ?? TryStr(ri, "planPath")
                     ?? TryStr(ri, "spec_file")
                     ?? TryStr(ri, "specPath")
