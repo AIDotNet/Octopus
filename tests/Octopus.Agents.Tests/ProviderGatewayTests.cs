@@ -222,9 +222,9 @@ public sealed class ProviderGatewayTests : IDisposable
         Assert.Equal("test-model", (string?)model?["id"]);
         Assert.Equal(655360, (int?)model?["contextWindow"]);
         Assert.True((bool?)model?["reasoning"]);
-        Assert.Equal(
-            ["off", "low", "medium", "high"],
-            model?["supportedThinkingLevels"]?.AsArray().Select(v => (string?)v).ToArray());
+        var levels = Assert.IsType<JsonArray>(model?["supportedThinkingLevels"])
+            .Select(v => v!.GetValue<string>()).ToArray();
+        Assert.Equal(["off", "low", "medium", "high"], levels);
 
         Assert.Equal(TakeoverResult.Restored, await _takeovers.RestoreAsync("rpi", Ct));
         Assert.Equal(original, await File.ReadAllTextAsync(models, Ct));
