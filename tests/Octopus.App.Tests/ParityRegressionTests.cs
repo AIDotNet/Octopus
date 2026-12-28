@@ -755,6 +755,7 @@ public sealed class ParityRegressionTests
         var inlineCount = int.Parse(tabBar!.GetAttribute("data-inline-plugin-count")!, CultureInfo.InvariantCulture);
         var overflowCount = int.Parse(tabBar.GetAttribute("data-overflow-plugin-count")!, CultureInfo.InvariantCulture);
         Assert.Equal(5, inlineCount + overflowCount);
+        Assert.True(inlineCount >= 1, "The first (pinned) plugin tab must stay inline even when width is tight.");
         Assert.True(overflowCount > 0);
 
         var overflowBtn = FindBySlot(handle.Root.RootElement, "plugin-overflow-button");
@@ -766,10 +767,8 @@ public sealed class ParityRegressionTests
         session.PumpFrames(2);
         Assert.Equal("p-5", updatedOrder[0]);
         var inlineTabs = FindAllWithAttribute(handle.Root.RootElement, "data-plugin-panel-id");
-        if (inlineTabs.Count > 0)
-        {
-            Assert.Equal("p-5", inlineTabs[0].GetAttribute("data-plugin-panel-id"));
-        }
+        Assert.NotEmpty(inlineTabs);
+        Assert.Equal("p-5", inlineTabs[0].GetAttribute("data-plugin-panel-id"));
 
         // Expanding width budget eliminates overflow button and renders all 5 inline tabs in saved order
         explorerState.AvailableTabBarWidth = 640.0;

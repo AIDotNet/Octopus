@@ -37,6 +37,7 @@
     border: 1px solid var(--arc-border-subtle);
     box-sizing: border-box;
     min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -51,6 +52,7 @@
     gap: 2px;
     height: 100%;
     min-width: 0;
+    flex-shrink: 0;
 }
 
 .octopus-explorer-tab-pill {

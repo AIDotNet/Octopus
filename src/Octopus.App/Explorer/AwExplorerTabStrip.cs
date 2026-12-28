@@ -1,6 +1,8 @@
 using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Motion;
+using AwAUI.Controls.Primitives;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.Common;
@@ -54,8 +56,10 @@ public sealed class AwExplorerTabStrip : Component
     private const double MinTabWidth = 24.0;
     private const double RectEpsilon = 0.5;
 
+    private readonly Ref<Element> _trackViewportRef = new();
     private readonly Ref<Element> _trackInnerRef = new();
     private readonly Ref<Element> _pillRef = new();
+    private readonly ScrollController _scrollController = new();
     private readonly Dictionary<string, TabVisualState> _tabStates = new(StringComparer.Ordinal);
     private readonly List<string> _lastTabKeys = [];
     private MotionValue? _pillX;
@@ -298,16 +302,7 @@ public sealed class AwExplorerTabStrip : Component
                 button.Attributes["data-plugin-panel-id"] = item.PluginPanelId!;
             }
 
-            Node tabNode = !string.IsNullOrWhiteSpace(item.Tooltip)
-                ? new Tooltip
-                {
-                    Key = $"{item.Key}:tip",
-                    Content = item.Tooltip,
-                    Side = global::AwAUI.Controls.Primitives.Side.Bottom,
-                    Children = new NodeList { button },
-                }
-                : button;
-
+            var tabNode = WrapTabTooltip(item, button);
             if (item.ContextMenuItems is { Count: > 0 } menuItems)
             {
                 innerChildren.Add(new ContextMenu
@@ -325,7 +320,11 @@ public sealed class AwExplorerTabStrip : Component
 
         return new Div
         {
+            Key = "track",
+            Ref = _trackViewportRef,
             Class = "octopus-explorer-tab-track",
+            ScrollController = _scrollController,
+            OnWheel = HandleTrackWheel,
             Attributes =
             {
                 ["data-slot"] = "explorer-tab-strip",
@@ -341,6 +340,54 @@ public sealed class AwExplorerTabStrip : Component
                 },
             },
         };
+    }
+
+    private static Node WrapTabTooltip(AwExplorerTabItem item, Node child)
+    {
+        if (string.IsNullOrWhiteSpace(item.Tooltip))
+        {
+            return child;
+        }
+
+        return new Tooltip
+        {
+            Key = $"{item.Key}:tip",
+            Content = item.Tooltip,
+            Side = Side.Bottom,
+            SideOffset = 6f,
+            Children = [child],
+        };
+    }
+
+    private void HandleTrackWheel(WheelEvent e)
+    {
+        var maxX = double.IsFinite(_scrollController.MaxOffset.X) ? Math.Max(0.0, _scrollController.MaxOffset.X) : 0.0;
+        if (maxX <= 0.5)
+        {
+            return;
+        }
+
+        // Let native horizontal trackpad / Shift+Wheel scrolling pass directly to AwAUI ScrollManager.
+        if (Math.Abs(e.DeltaX) > 0.01f || Math.Abs(e.DeltaY) <= 0.01f)
+        {
+            return;
+        }
+
+        var deltaPx = e.DeltaMode switch
+        {
+            WheelDeltaMode.Line => e.DeltaY * 36.0,
+            WheelDeltaMode.Page => e.DeltaY * Math.Max(120.0, _scrollController.ViewportSize.Width * 0.8),
+            _ => e.DeltaY,
+        };
+
+        var targetX = Math.Clamp(_scrollController.OffsetX + deltaPx, 0.0, maxX);
+        if (Math.Abs(targetX - _scrollController.OffsetX) > 0.25)
+        {
+            _scrollController.JumpTo(targetX, 0.0);
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -526,6 +573,7 @@ public sealed class AwExplorerTabStrip : Component
         }
 
         MeasureAllExpandedWidths();
+        EnsureActiveTabVisible();
 
         var selectedIndex = FindActiveIndex(ActiveKey);
         if (selectedIndex < 0)
@@ -679,6 +727,54 @@ public sealed class AwExplorerTabStrip : Component
         }
 
         return false;
+    }
+
+    private void EnsureActiveTabVisible()
+    {
+        var viewportEl = _trackViewportRef.Current;
+        if (viewportEl is null
+            || !_tabStates.TryGetValue(ActiveKey, out var state)
+            || state.ButtonRef.Current is not { } buttonEl)
+        {
+            return;
+        }
+
+        var viewport = viewportEl.GetBoundingRect();
+        var button = buttonEl.GetBoundingRect();
+        if (viewport.Width <= 0.0 || button.Width <= 0.0)
+        {
+            return;
+        }
+
+        var maxX = double.IsFinite(_scrollController.MaxOffset.X) ? Math.Max(0.0, _scrollController.MaxOffset.X) : 0.0;
+        if (maxX <= 0.5)
+        {
+            return;
+        }
+
+        var delta = 0.0;
+        if (button.Width >= viewport.Width || button.X < viewport.X)
+        {
+            delta = button.X - viewport.X;
+        }
+        else if (button.X + button.Width > viewport.X + viewport.Width)
+        {
+            delta = button.X + button.Width - (viewport.X + viewport.Width);
+        }
+
+        if (Math.Abs(delta) <= 0.5)
+        {
+            return;
+        }
+
+        var target = Math.Clamp(_scrollController.OffsetX + delta, 0.0, maxX);
+        if (Math.Abs(target - _scrollController.OffsetX) <= 0.5)
+        {
+            return;
+        }
+
+        _scrollController.JumpTo(target, 0.0);
+        ScheduleLayoutSync();
     }
 
     private void SnapPill(TabRect rect)
