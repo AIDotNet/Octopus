@@ -198,6 +198,10 @@ public sealed record BotAvatarSpec(
             "pr" => new("hexagon", "flat", "focus", "blue", "#1e86fc"),
             "ci" => new("squircle", "matrix", "curious", "orange", "#fe6a10"),
             "daily" => new("flower", "flat", "smile", "green", "#13c16f"),
+            "product" => new("spark", "flat", "smile", "purple", "#905afa"),
+            "architecture" => new("diamond", "sticker", "focus", "turquoise", "#15b8a3"),
+            "qa" => new("pentagon", "flat", "firm", "amber", "#f69312"),
+            "research" => new("cloud", "plush", "curious", "pink", "#f93498"),
             "octopus-default" => new("octopus", "flat", "natural", "orange", "#fe6a10"),
             _ => Resolve(null, fallbackColor ?? "#905afa", botId: "template:blank", botName: "Octopus", slug: "octopus"),
         };
