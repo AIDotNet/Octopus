@@ -4038,4 +4038,7 @@ public enum AppLangResourceKind
     AgentGuiImpactedTrayShowMoreSingular,
     AgentGuiImpactedTrayShowLess,
     AgentGuiImpactedTrayOpenDiffTooltip,
+    AgentGuiImpactedTrayUnavailable,
+    AgentGuiImpactedTrayPrevious,
+    AgentGuiImpactedTrayNext,
 }

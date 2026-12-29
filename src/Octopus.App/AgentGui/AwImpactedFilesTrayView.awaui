@@ -1,28 +1,30 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using AwAUI.Platform
 @using Octopus.App.Common
 @using Octopus.App.Localization
 
 @if (ShouldShow)
 {
     var files = State.ImpactedFiles;
-    var visibleCount = _showAllFiles ? files.Count : Math.Min(files.Count, DefaultVisibleCount);
+    var visibleCount = VisibleCount;
     var remainingCount = Math.Max(0, files.Count - visibleCount);
 
     <div class="aw-impacted-tray"
          data-slot="impacted-files-tray"
          data-expanded="@(_isExpanded ? "true" : "false")"
          data-file-count="@files.Count">
-        <div class="aw-impacted-tray-header" data-slot="impacted-files-tray-header">
+        <div class="aw-activity-tray-header" data-slot="impacted-files-tray-header">
             <div class="aw-impacted-tray-lead"
                  data-slot="impacted-files-tray-toggle"
                  @onclick="HandleToggleExpanded">
                 <span class="aw-impacted-tray-icon">
-                    <Icon Document="@ArcIcons.FileCode2" Size="14px" />
+                    <Icon Document="@ArcIcons.FileCode2" Size="13px" />
                 </span>
-                <div class="aw-impacted-tray-copy">
-                    <text class="aw-impacted-tray-title" data-slot="impacted-files-tray-title">@HeaderTitle</text>
+                <text class="aw-impacted-tray-title" data-slot="impacted-files-tray-title">@HeaderTitle</text>
+                @if (State.ImpactedAdded > 0 || State.ImpactedRemoved > 0)
+                {
                     <div class="aw-impacted-tray-totals" data-slot="impacted-files-tray-totals">
                         @if (State.ImpactedAdded > 0)
                         {
@@ -32,19 +34,15 @@
                         {
                             <text class="aw-impacted-tray-stat del">@State.ImpactedRemovedText</text>
                         }
-                        @if (State.ImpactedAdded == 0 && State.ImpactedRemoved == 0)
-                        {
-                            <text class="aw-impacted-tray-stat muted">@State.ImpactedFilesCountText</text>
-                        }
                     </div>
-                </div>
+                }
             </div>
 
             <div class="aw-impacted-tray-actions">
                 <div data-slot="impacted-files-tray-review">
                     <ArcButton Variant="ButtonVariant.Secondary"
                                Size="ControlSize.Small"
-                               OnClick="HandleReviewFirst">
+                               OnClick="HandleReview">
                         <text style="font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayReview)</text>
                     </ArcButton>
                 </div>
@@ -67,7 +65,9 @@
         <AwCollapsibleSection IsExpanded="@_isExpanded"
                               LazyMount="true"
                               DataSlot="impacted-files-tray-collapse">
-            <div class="aw-impacted-tray-body" data-slot="impacted-files-tray-list">
+            <div class="@(_previewFile is null ? "aw-impacted-tray-body" : "aw-impacted-tray-body previewing")"
+                 data-slot="impacted-files-tray-list"
+                 @ref="_listRef">
                 @for (var i = 0; i < visibleCount; i++)
                 {
                     var capturedFile = files[i];
@@ -75,37 +75,56 @@
                     var badgeClass = capturedFile.IsCreated
                         ? "aw-impact-badge add"
                         : (capturedFile.IsDeleted ? "aw-impact-badge del" : "aw-impact-badge mod");
-                    <div @key="@capturedFile.Path"
-                         class="aw-impacted-tray-row"
-                         data-slot="impacted-files-tray-row"
-                         data-path="@capturedFile.Path"
-                         title="@($"{displayPath} — {AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayOpenDiffTooltip)}")"
-                         @onclick="@(_ => HandleOpenFileDiff(capturedFile))">
-                        <div class="aw-impacted-tray-row-left">
-                            <span class="@badgeClass">
-                                <text>@capturedFile.Status</text>
-                            </span>
-                            <text class="aw-impacted-tray-path" data-slot="impacted-files-tray-path">@displayPath</text>
-                        </div>
-                        <div class="aw-impacted-tray-row-right">
-                            @if (capturedFile.Added > 0)
-                            {
-                                <text class="aw-impacted-tray-stat add">@capturedFile.AddedText</text>
-                            }
-                            @if (capturedFile.Removed > 0)
-                            {
-                                <text class="aw-impacted-tray-stat del">@capturedFile.RemovedText</text>
-                            }
-                            @if (OnOpenImpactedFilePath is not null)
-                            {
-                                <span class="aw-header-icon-btn icon-only"
-                                      data-slot="impacted-files-tray-open-file"
-                                      title="@AppLangResources.Get(AppLangResourceKind.AgentGuiOpenFile)"
-                                      @onclick="@(ev => { ev.StopPropagation(); OnOpenImpactedFilePath?.Invoke(capturedFile.Path); })">
-                                    <Icon Document="@ArcIcons.ExternalLink" Size="11px" />
+                    var selected = ReferenceEquals(capturedFile, _previewFile);
+                    <div @key="@capturedFile.Path" class="aw-impacted-tray-entry" data-selected="@(selected ? "true" : "false")">
+                        <div class="@(selected ? "aw-impacted-tray-row selected" : "aw-impacted-tray-row")"
+                             role="button"
+                             tabindex="0"
+                             aria-expanded="@(selected ? "true" : "false")"
+                             data-slot="impacted-files-tray-row"
+                             data-path="@capturedFile.Path"
+                             title="@($"{displayPath} — {AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayOpenDiffTooltip)}")"
+                             @onkeydown="@(e => HandleRowKeyDown(e, capturedFile))"
+                             @onclick="@(_ => TogglePreview(capturedFile))">
+                            <div class="aw-impacted-tray-row-left">
+                                <span class="@(selected ? "aw-step-chevron expanded" : "aw-step-chevron")">
+                                    <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
                                 </span>
-                            }
+                                <span class="@badgeClass">
+                                    <text>@capturedFile.Status</text>
+                                </span>
+                                <div class="aw-impacted-path" data-slot="impacted-files-tray-path">
+                                    <text class="aw-impacted-tray-path">@capturedFile.FileName</text>
+                                    @if (capturedFile.HasDirectoryPath)
+                                    {
+                                        <text class="aw-impacted-directory">@capturedFile.DirectoryPath</text>
+                                    }
+                                </div>
+                            </div>
+                            <div class="aw-impacted-tray-row-right">
+                                @if (capturedFile.Added > 0)
+                                {
+                                    <text class="aw-impacted-tray-stat add">@capturedFile.AddedText</text>
+                                }
+                                @if (capturedFile.Removed > 0)
+                                {
+                                    <text class="aw-impacted-tray-stat del">@capturedFile.RemovedText</text>
+                                }
+                                @if (OnOpenImpactedFilePath is not null)
+                                {
+                                    <span class="aw-header-icon-btn icon-only"
+                                          data-slot="impacted-files-tray-open-file"
+                                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiOpenFile)"
+                                          @onclick="@(ev => { ev.StopPropagation(); OnOpenImpactedFilePath?.Invoke(capturedFile.Path); })">
+                                        <Icon Document="@ArcIcons.ExternalLink" Size="11px" />
+                                    </span>
+                                }
+                            </div>
                         </div>
+                        @if (selected)
+                        {
+                            <AwImpactedFilePreviewView File="@capturedFile" />
+                        }
                     </div>
                 }
 
@@ -140,9 +159,13 @@
 
     private AwAgentGuiTabState? _subscribedState;
     private AwComposerState? _subscribedComposer;
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _listRef = new();
+    private AwImpactedFileItem? _previewFile;
     private bool _isExpanded = true;
     private bool _showAllFiles;
     private string? _dismissedSignature;
+
+    private int VisibleCount => _showAllFiles ? State.ImpactedFiles.Count : Math.Min(State.ImpactedFiles.Count, DefaultVisibleCount);
 
     private bool ShouldShow =>
         State.ImpactedFiles.Count > 0
@@ -197,6 +220,9 @@
         }
 
         Unsubscribe();
+        _previewFile = null;
+        _showAllFiles = false;
+        _dismissedSignature = null;
         _subscribedState = State;
         _subscribedComposer = State.Composer;
         _subscribedState.PropertyChanged += HandleStateChanged;
@@ -237,6 +263,13 @@
     {
         if (e.PropertyName is nameof(AwComposerState.IsTurnActive))
         {
+            if (State.Composer.IsTurnActive)
+            {
+                _previewFile = null;
+                _showAllFiles = false;
+                _dismissedSignature = null;
+            }
+
             Invalidate();
         }
     }
@@ -248,7 +281,19 @@
             _showAllFiles = false;
         }
 
+        ClearHiddenPreview();
         Invalidate();
+    }
+
+    private void ClearHiddenPreview()
+    {
+        if (_previewFile is null) return;
+        for (var i = 0; i < VisibleCount; i++)
+        {
+            if (ReferenceEquals(State.ImpactedFiles[i], _previewFile)) return;
+        }
+
+        _previewFile = null;
     }
 
     private void HandleToggleExpanded(global::AwAUI.UI.PointerEvent e)
@@ -262,38 +307,74 @@
     {
         e.StopPropagation();
         _showAllFiles = !_showAllFiles;
+        ClearHiddenPreview();
         Invalidate();
     }
 
     private void HandleDismiss(global::AwAUI.UI.PointerEvent e)
     {
         e.StopPropagation();
+        _previewFile = null;
         _dismissedSignature = ComputeSignature();
         Invalidate();
     }
 
-    private void HandleReviewFirst(global::AwAUI.UI.PointerEvent e)
+    private void HandleReview(global::AwAUI.UI.PointerEvent e)
     {
-        if (State.ImpactedFiles.Count > 0)
-        {
-            HandleOpenFileDiff(State.ImpactedFiles[0]);
-        }
-    }
+        e.StopPropagation();
+        if (State.ImpactedFiles.Count == 0) return;
 
-    private void HandleOpenFileDiff(AwImpactedFileItem file)
-    {
+        var file = _previewFile ?? State.ImpactedFiles[0];
         if (OnOpenImpactedFileDiff is not null)
         {
             OnOpenImpactedFileDiff(file);
+            return;
         }
-        else
+
+        _isExpanded = true;
+        ShowPreview(file);
+    }
+
+    private void HandleRowKeyDown(global::AwAUI.UI.KeyEvent e, AwImpactedFileItem file)
+    {
+        if (e.PhysicalKey is not (PhysicalKey.Enter or PhysicalKey.NumpadEnter or PhysicalKey.Space)
+            && e.Key is not ("Enter" or " "))
         {
-            OnOpenImpactedFilePath?.Invoke(file.Path);
+            return;
+        }
+
+        e.StopPropagation();
+        e.PreventDefault();
+        TogglePreview(file);
+    }
+
+    private void TogglePreview(AwImpactedFileItem file) => ShowPreview(ReferenceEquals(file, _previewFile) ? null : file);
+
+    private void ShowPreview(AwImpactedFileItem? file)
+    {
+        _previewFile = file;
+        Invalidate();
+        if (file is not null) Root?.RequestAfterLayout(RevealPreview);
+    }
+
+    private void RevealPreview()
+    {
+        if (_listRef.Current is not { } list || _previewFile is null) return;
+        foreach (var entry in list.ElementChildren)
+        {
+            if (entry.GetAttribute("data-selected") != "true") continue;
+
+            var view = list.GetBoundingRect();
+            var rect = entry.GetBoundingRect();
+            var offset = rect.Top < view.Top ? rect.Top - view.Top : Math.Max(0, rect.Bottom - view.Bottom);
+            var scroll = list.ScrollController;
+            scroll.JumpTo(0, Math.Clamp(scroll.OffsetY + offset, 0, Math.Max(0, scroll.MaxOffset.Y)));
+            break;
         }
     }
 
     private string ComputeSignature() =>
-        $"{State.ImpactedFiles.Count}:{State.ImpactedAdded}:{State.ImpactedRemoved}:{(State.ImpactedFiles.Count > 0 ? State.ImpactedFiles[0].Path : string.Empty)}";
+        $"{State.ImpactedFiles.Count}:{State.ImpactedAdded}:{State.ImpactedRemoved}:{State.ImpactedFiles.FirstOrDefault()?.Path}";
 
     internal static string FormatRelativePath(AwImpactedFileItem file) =>
         string.IsNullOrWhiteSpace(file.DirectoryPath)

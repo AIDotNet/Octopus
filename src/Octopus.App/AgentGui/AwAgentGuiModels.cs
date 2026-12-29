@@ -12,6 +12,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Common;
 using Octopus.Core.Settings;
+using Octopus.Git;
 using Octopus.Remote.Protocol;
 using StreamMark.AwAUI;
 
@@ -108,7 +109,15 @@ public sealed record AwImpactedFileItem(
 
     public bool HasDirectoryPath => !string.IsNullOrWhiteSpace(DirectoryPath);
 
-    public bool HasDiffContent => DiffOriginal is not null || DiffModified is not null;
+    internal GitFileDiff? Changes { get; init; }
+
+    // Patch-only ACP events carry an empty NewText. It does not mean that the file was deleted.
+    public bool HasDiffContent => Changes is { Kind: not GitFileDiffKind.Empty }
+        || !string.IsNullOrEmpty(DiffOriginal) || !string.IsNullOrEmpty(DiffModified);
+
+    internal GitFileDiff? GetChanges() => HasDiffContent
+        ? Changes ?? GitDiffParser.FromTexts(DiffOriginal ?? string.Empty, DiffModified ?? string.Empty)
+        : null;
 
     public string AddedText => Added > 0 ? $"+{Added}" : string.Empty;
 

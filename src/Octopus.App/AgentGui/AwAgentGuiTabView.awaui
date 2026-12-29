@@ -39,7 +39,7 @@
                                        OnOpenPlan="@OnOpenPlan"
                                        OnNewSession="@OnNewSession"
                                        OnDetachSession="@OnDetachSession"
-                                       OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                       OnOpenImpactedFileDiff="HandleReviewFile"
                                        OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
                                        OnContinueInTerminal="@OnContinueInTerminal" />
     }
@@ -286,7 +286,7 @@
         @if (!IsCompactCard)
         {
             <AwImpactedFilesTrayView State="@State"
-                                     OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                     OnOpenImpactedFileDiff="HandleReviewFile"
                                      OnOpenImpactedFilePath="@OnOpenImpactedFilePath" />
         }
 
@@ -375,6 +375,15 @@
                              OnEnhancePrompt="@OnEnhancePrompt"
                              OnPermissionChanged="@OnPermissionChanged" />
     </div>
+
+    @if (_reviewIndex >= 0)
+    {
+        <AwImpactedFilesReviewView State="@State"
+                                   InitialIndex="@_reviewIndex"
+                                   OnOpenFile="@OnOpenImpactedFilePath"
+                                   OnOpenWorkingChanges="@OnOpenWorkingChanges"
+                                   OnClose="CloseFileReview" />
+    }
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
 
@@ -610,7 +619,7 @@
 
     public Action? OnDetachSession { get; set; }
 
-    public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
+    public Action<string>? OnOpenWorkingChanges { get; set; }
 
     public Action<string>? OnOpenImpactedFilePath { get; set; }
 
@@ -716,6 +725,7 @@
 
     private AwAgentGuiTabState? _subscribedState;
     private AwAttachmentChip? _previewImageChip;
+    private int _reviewIndex = -1;
     private bool _lastRenderedEmpty = true;
     private bool _dirtyWhileHidden;
 
@@ -786,6 +796,8 @@
         && string.Equals(ProjectId, next.ProjectId, StringComparison.Ordinal)
         && ReferenceEquals(HeaderActions, next.HeaderActions)
         && ReferenceEquals(HeaderExtras, next.HeaderExtras)
+        && (OnOpenWorkingChanges is not null) == (next.OnOpenWorkingChanges is not null)
+        && (OnOpenImpactedFilePath is not null) == (next.OnOpenImpactedFilePath is not null)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -819,7 +831,7 @@
         OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;
         OnDetachSession = next.OnDetachSession;
-        OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
+        OnOpenWorkingChanges = next.OnOpenWorkingChanges;
         OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
         OnEditTurn = next.OnEditTurn;
         OnEditTurnSubmitted = next.OnEditTurnSubmitted;
@@ -885,6 +897,7 @@
         }
 
         UnsubscribeState();
+        _reviewIndex = -1;
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
@@ -947,6 +960,18 @@
             _dirtyWhileHidden = false;
             Invalidate();
         }
+    }
+
+    private void HandleReviewFile(AwImpactedFileItem file)
+    {
+        _reviewIndex = State.ImpactedFiles.IndexOf(file);
+        Invalidate();
+    }
+
+    private void CloseFileReview()
+    {
+        _reviewIndex = -1;
+        Invalidate();
     }
 
     private void HandleDockCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -1037,6 +1062,7 @@
     private void HandleQuickPromptSelected(string prompt)
     {
         State.Composer.InputText = prompt;
+        FocusComposer();
         OnQuickPromptSelected?.Invoke(prompt);
         Invalidate();
     }

@@ -1,0 +1,155 @@
+@using System.Collections.Specialized
+@using AwAUI.Platform
+@using Octopus.App.Localization
+
+@if (CurrentIndex >= 0 && CurrentIndex < State.ImpactedFiles.Count)
+{
+    var file = State.ImpactedFiles[CurrentIndex];
+    var total = State.ImpactedFiles.Count;
+    var path = AwImpactedFilesTrayView.FormatRelativePath(file);
+    var height = 74 + Math.Clamp(file.GetChanges()?.Lines.Count ?? 0, 5, 33) * 19;
+    <div class="aw-script-modal-scrim aw-impacted-review-scrim"
+         data-slot="impacted-files-review"
+         data-path="@file.Path"
+         tabindex="0"
+         @ref="_reviewRef"
+         @onclick="Close"
+         @onkeydown="HandleKeyDown">
+        <div class="aw-impacted-review-frame">
+            <div class="aw-script-modal aw-impacted-review" style="@($"height: {height}px;")" @onclick="@(e => e.StopPropagation())">
+                <div class="aw-impacted-review-header">
+                    <text class="aw-impacted-tray-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayReview)</text>
+                    @if (total > 1)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="impacted-review-previous"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayPrevious)"
+                              @onclick="@(_ => Move(-1))">
+                            <Icon Document="@ArcIcons.ChevronLeft" Size="13px" />
+                        </span>
+                        <text class="aw-impacted-review-count">@($"{CurrentIndex + 1} / {total}")</text>
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="impacted-review-next"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayNext)"
+                              @onclick="@(_ => Move(1))">
+                            <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                        </span>
+                    }
+                    <span style="flex: 1;"></span>
+                    @if (!file.HasDiffContent && OnOpenWorkingChanges is not null)
+                    {
+                        <span class="aw-header-icon-btn"
+                              data-slot="impacted-review-working-changes"
+                              @onclick="@(_ => OnOpenWorkingChanges?.Invoke(file.Path))">
+                            @AppLangResources.Get(AppLangResourceKind.ExplorerWorkingChanges)
+                        </span>
+                    }
+                    @if (OnOpenFile is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="impacted-review-open-file"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiOpenFile)"
+                              @onclick="@(_ => OnOpenFile?.Invoke(file.Path))">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                        </span>
+                    }
+                    <span class="aw-header-icon-btn icon-only"
+                          data-slot="impacted-review-close"
+                          title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                          @onclick="Close">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </span>
+                </div>
+                <div class="aw-impacted-review-file" title="@path">
+                    <div class="aw-impacted-path" data-slot="impacted-review-path">
+                        <text class="aw-impacted-tray-path">@file.FileName</text>
+                        @if (file.HasDirectoryPath)
+                        {
+                            <text class="aw-impacted-directory">@file.DirectoryPath</text>
+                        }
+                    </div>
+                    @if (file.Added > 0)
+                    {
+                        <text class="aw-impacted-tray-stat add">@file.AddedText</text>
+                    }
+                    @if (file.Removed > 0)
+                    {
+                        <text class="aw-impacted-tray-stat del">@file.RemovedText</text>
+                    }
+                </div>
+                <AwImpactedFilePreviewView @key="@file.Path" File="@file" Expanded="true" />
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public int InitialIndex { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    public Action<string>? OnOpenFile { get; set; }
+
+    public Action<string>? OnOpenWorkingChanges { get; set; }
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _reviewRef = new();
+    private int? _selection;
+
+    private int CurrentIndex => _selection ?? InitialIndex;
+
+    protected override void OnMount()
+    {
+        State.ImpactedFiles.CollectionChanged += HandleFilesChanged;
+        AppLangResources.LanguageChanged += HandleLanguageChanged;
+        Root?.RequestAfterLayout(() => _reviewRef.Current?.Focus());
+    }
+
+    protected override void OnUnmount()
+    {
+        State.ImpactedFiles.CollectionChanged -= HandleFilesChanged;
+        AppLangResources.LanguageChanged -= HandleLanguageChanged;
+    }
+
+    private void HandleFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => OnClose?.Invoke();
+
+    private void HandleLanguageChanged(object? sender, string language) => Invalidate();
+
+    private void Close(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        OnClose?.Invoke();
+    }
+
+    private void Move(int delta)
+    {
+        var count = State.ImpactedFiles.Count;
+        if (count < 2) return;
+        _selection = (CurrentIndex + delta + count) % count;
+        Invalidate();
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == PhysicalKey.Escape || e.Key == "Escape")
+        {
+            OnClose?.Invoke();
+        }
+        else if (e.PhysicalKey == PhysicalKey.ArrowLeft || e.Key == "ArrowLeft")
+        {
+            Move(-1);
+        }
+        else if (e.PhysicalKey == PhysicalKey.ArrowRight || e.Key == "ArrowRight")
+        {
+            Move(1);
+        }
+        else
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+}

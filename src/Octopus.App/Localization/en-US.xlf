@@ -3985,6 +3985,9 @@
     <unit id="AgentGuiImpactedTrayShowMore"><segment><source>Show {0} more files</source></segment></unit>
     <unit id="AgentGuiImpactedTrayShowMoreSingular"><segment><source>Show 1 more file</source></segment></unit>
     <unit id="AgentGuiImpactedTrayShowLess"><segment><source>Show fewer files</source></segment></unit>
-    <unit id="AgentGuiImpactedTrayOpenDiffTooltip"><segment><source>Open diff on the right</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayOpenDiffTooltip"><segment><source>Expand or collapse changes</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayUnavailable"><segment><source>No change details were recorded for this file.</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayPrevious"><segment><source>Previous file</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayNext"><segment><source>Next file</source></segment></unit>
   </file>
 </xliff>

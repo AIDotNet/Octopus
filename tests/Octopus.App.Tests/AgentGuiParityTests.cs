@@ -99,6 +99,80 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void Quick_prompts_wrap_in_narrow_panes_and_follow_the_current_collection()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentName = "Codex CLI" };
+        state.Composer.CapabilityBadges.Add("Files");
+        var selected = string.Empty;
+        var view = new AwAgentConversationEmptyView { State = state, OnQuickPromptSelected = prompt => selected = prompt };
+        using var mounted = session.MountNode(view, new Size(280, 460));
+        var root = mounted.Root.RootElement;
+        state.QuickPrompts.Insert(0, "Explain how this project builds and how I can run the full test suite locally");
+        session.PumpFrames();
+
+        var prompts = FindAllByAttr(root, "data-slot", "agent-quick-prompt-chip");
+        Assert.Equal(state.QuickPrompts.Count, prompts.Count);
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-empty-hint"));
+        Assert.True(prompts[0].GetBoundingRect().Height > prompts[1].GetBoundingRect().Height);
+        var previousBottom = 0f;
+        foreach (var prompt in prompts)
+        {
+            var bounds = prompt.GetBoundingRect();
+            Assert.InRange(bounds.Top, previousBottom, 460);
+            Assert.InRange(bounds.Bottom, bounds.Top + 1, 460);
+            Assert.InRange(bounds.Left, 0, 280);
+            Assert.InRange(bounds.Right, bounds.Left + 1, 280);
+            previousBottom = bounds.Bottom;
+        }
+
+        ClickElement(mounted, prompts[0]);
+        Assert.Equal(state.QuickPrompts[0], selected);
+        state.QuickPrompts.Clear();
+        session.PumpFrames();
+        Assert.Null(FindByAttr(root, "data-slot", "agent-empty-quick-prompts"));
+        Assert.Null(FindByAttr(root, "data-slot", "agent-empty-hint"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-empty-capabilities"));
+    }
+
+    [Fact]
+    public void Quick_prompt_keyboard_activation_focuses_the_draft_without_sending()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentName = "Codex CLI" };
+        var sends = 0;
+        using var mounted = session.MountNode(new AwAgentGuiTabView { State = state, OnSend = _ => sends++ }, new Size(920, 680));
+        var prompt = Assert.IsType<ButtonElement>(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-quick-prompt-chip"));
+        prompt.Focus();
+        mounted.Window.TypeKey(PhysicalKey.Enter, KeyModifiers.None);
+        session.PumpFrames();
+
+        Assert.Equal(state.QuickPrompts[0], state.Composer.InputText);
+        Assert.IsType<InputElement>(mounted.Root.FocusManager.FocusedElement);
+        Assert.Equal(0, sends);
+    }
+
+    [Fact]
+    public void Remote_empty_conversation_only_offers_suggestions_to_editors()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwRemoteAgentGuiTabState();
+        using var mounted = session.MountNode(new AwRemoteAgentGuiTabView { State = state }, new Size(920, 680));
+        var root = mounted.Root.RootElement;
+        var prompt = Assert.IsType<ButtonElement>(FindByAttr(root, "data-slot", "agent-quick-prompt-chip"));
+        ClickElement(mounted, prompt);
+        session.PumpFrames();
+        Assert.Equal(state.Session.QuickPrompts[0], state.Session.Composer.InputText);
+        Assert.IsType<InputElement>(mounted.Root.FocusManager.FocusedElement);
+
+        state.IsTeamReadOnlyViewer = true;
+        session.PumpFrames();
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-conversation-empty"));
+        Assert.Null(FindByAttr(root, "data-slot", "agent-empty-quick-prompts"));
+        Assert.Null(FindByAttr(root, "data-slot", "agent-empty-hint"));
+    }
+
+    [Fact]
     public void AgentGui_renders_header_empty_state_timeline_approval_docked_tray_and_composer()
     {
         using var session = AwTestApp.Fresh();

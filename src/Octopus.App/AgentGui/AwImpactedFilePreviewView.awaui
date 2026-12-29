@@ -1,0 +1,70 @@
+@using Octopus.App.Localization
+@using Octopus.Git
+@using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
+
+@if (File is { } file)
+{
+    var diff = file.GetChanges();
+    <div class="@(Expanded ? "aw-impacted-preview full" : "aw-impacted-preview")"
+         data-slot="impacted-file-preview"
+         data-path="@file.Path">
+        @if (diff is { Lines.Count: > 0 })
+        {
+            var lines = diff.Lines as System.Collections.IList ?? diff.Lines.ToArray();
+            var style = Expanded ? "flex: 1; width: 100%; min-height: 0;" : $"width: 100%; height: {Math.Min(8, lines.Count) * 19}px;";
+            <ItemsRepeater ItemsSource="@lines"
+                           ItemTemplate="@RenderLine"
+                           ItemHeight="@((double?)null)"
+                           EstimatedItemHeight="19"
+                           Overscan="6"
+                           RowGap="0"
+                           Style="@style" />
+            @if (diff.IsTruncated)
+            {
+                var note = AppLangResources.Format(AppLangResourceKind.DiffTruncated, lines.Count, diff.TotalLines);
+                <text class="aw-impacted-preview-note">@note</text>
+            }
+        }
+        else
+        {
+            <text class="aw-impacted-preview-note">@EmptyMessage(diff)</text>
+        }
+    </div>
+}
+
+@code {
+    public AwImpactedFileItem? File { get; set; }
+
+    public bool Expanded { get; set; }
+
+    private static string EmptyMessage(GitFileDiff? diff) => AppLangResources.Get(diff?.Kind switch
+    {
+        GitFileDiffKind.Binary => AppLangResourceKind.DiffBinary,
+        GitFileDiffKind.TooLarge => AppLangResourceKind.DiffTooLarge,
+        GitFileDiffKind.Empty => AppLangResourceKind.DiffEmpty,
+        _ => AppLangResourceKind.AgentGuiImpactedTrayUnavailable,
+    });
+
+    private static global::AwAUI.UI.Node RenderLine(object? item)
+    {
+        if (item is not GitDiffLine line) return new global::AwAUI.UI.Div();
+
+        var (lineClass, prefix) = line.Kind switch
+        {
+            GitDiffLineKind.Added => ("aw-diff-line add", "+"),
+            GitDiffLineKind.Removed => ("aw-diff-line remove", "-"),
+            GitDiffLineKind.Hunk or GitDiffLineKind.Note => ("aw-diff-line hunk", string.Empty),
+            _ => ("aw-diff-line", string.Empty),
+        };
+        return new global::AwAUI.UI.Div
+        {
+            Class = lineClass,
+            Children =
+            [
+                new global::AwAUI.UI.Text((line.NewNumber ?? line.OldNumber)?.ToString() ?? string.Empty) { Class = "aw-impacted-line-number" },
+                new global::AwAUI.UI.Text(prefix) { Class = "aw-diff-prefix" },
+                new global::AwAUI.UI.Text(line.Text) { Class = "aw-diff-text" },
+            ],
+        };
+    }
+}

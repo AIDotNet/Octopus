@@ -193,7 +193,8 @@
     <div class="aw-agent-body" data-slot="remote-agent-body">
         @if (State.Session.IsEmpty)
         {
-            <AwAgentConversationEmptyView State="@State.Session" OnQuickPromptSelected="HandleQuickPromptSelected" />
+            <AwAgentConversationEmptyView State="@State.Session"
+                                          OnQuickPromptSelected="@(State.IsTeamReadOnlyViewer ? null : HandleQuickPromptSelected)" />
         }
         else
         {
@@ -495,6 +496,7 @@
         }
 
         State.Session.Composer.InputText = prompt;
+        FocusComposer();
         OnQuickPromptSelected?.Invoke(prompt);
         Invalidate();
     }

@@ -377,15 +377,20 @@
 
             @if (!IsInset && OnContinueInTerminal is not null)
             {
+                var terminalTip = AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal);
                 <div class="aw-header-capsule" data-slot="agent-header-terminal-capsule">
-                    <span class="aw-header-icon-btn"
-                          style="padding: 0 7px;"
-                          data-slot="agent-header-terminal"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)"
-                          @onclick="@(_ => { ClosePopover(); OnContinueInTerminal?.Invoke(); })">
-                        <Icon Document="@ArcIcons.Terminal" Size="12px" />
-                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
-                    </span>
+                    <Tooltip @key="@("header-terminal-tip")"
+                             Content="@terminalTip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                             SideOffset="6f">
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-terminal"
+                              title="@terminalTip"
+                              aria-label="@terminalTip"
+                              @onclick="@(_ => { ClosePopover(); OnContinueInTerminal?.Invoke(); })">
+                            <Icon Document="@ArcIcons.Terminal" Size="12px" />
+                        </span>
+                    </Tooltip>
                 </div>
             }
         }
@@ -1418,17 +1423,13 @@
     private void HandleOpenImpactedFile(AwImpactedFileItem file)
     {
         ClosePopover();
-        if (file.HasDiffContent && OnOpenImpactedFileDiff is not null)
+        if (OnOpenImpactedFileDiff is not null)
         {
             OnOpenImpactedFileDiff(file);
         }
-        else if (OnOpenImpactedFilePath is not null)
-        {
-            OnOpenImpactedFilePath(file.Path);
-        }
         else
         {
-            OnOpenImpactedFileDiff?.Invoke(file);
+            OnOpenImpactedFilePath?.Invoke(file.Path);
         }
     }
 

@@ -165,22 +165,22 @@
 /* ==================== Header of the inset layout: title over details, frequent actions, overflow menu ==================== */
 .aw-agent-header.inset {
     height: auto;
-    min-height: 56px;
-    padding: 7px 14px 7px 18px;
-    gap: 14px;
+    min-height: 44px;
+    padding: 6px 12px 6px 16px;
+    gap: 12px;
 }
 
 .aw-inset-header-title {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
     flex: 1;
 }
 
 .aw-inset-header-name {
-    font-size: 17px;
-    line-height: 22px;
+    font-size: 14px;
+    line-height: 18px;
     font-weight: 600;
     color: var(--arc-foreground);
     white-space: nowrap;
@@ -192,14 +192,14 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     min-width: 0;
     overflow: hidden;
 }
 
 .aw-inset-header-detail {
-    font-size: 12.5px;
-    line-height: 17px;
+    font-size: 11.5px;
+    line-height: 15px;
     color: var(--arc-text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -226,9 +226,9 @@
     align-items: center;
     justify-content: center;
     position: relative;
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
     color: var(--arc-text-secondary);
     cursor: pointer;
     flex-shrink: 0;
@@ -242,42 +242,19 @@
 }
 
 .aw-inset-header-icon {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     flex-shrink: 0;
 }
 
 .aw-inset-header-warning {
     position: absolute;
-    top: 5px;
-    right: 5px;
+    top: 4px;
+    right: 4px;
     width: 6px;
     height: 6px;
     border-radius: 999px;
     background-color: var(--arc-warning);
-}
-
-.aw-inset-header-terminal {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 7px;
-    height: 30px;
-    margin-left: 6px;
-    padding: 0 11px;
-    border-radius: 8px;
-    border: 1px solid var(--arc-border);
-    color: var(--arc-foreground);
-    font-size: 12.5px;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color 120ms ease;
-}
-
-.aw-inset-header-terminal:hover {
-    background-color: var(--arc-surface-muted);
 }
 
 /* ==================== Header Capsule Popovers (Impacted Files / Usage / History / MCP) ==================== */
@@ -828,17 +805,41 @@
     animation-delay: 360ms;
 }
 
-/* ==================== Empty State (01-shell-project-files.dark.png) ==================== */
+/* ==================== Empty conversation ==================== */
 .aw-agent-empty {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
     flex: 1;
+    min-width: 0;
     min-height: 0;
-    padding: 44px 20px 20px 20px;
-    gap: 8px;
+    padding: 8px 16px;
     overflow-y: auto;
+}
+
+.aw-agent-empty-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 440px;
+    margin: auto 0;
+    gap: 8px;
+}
+
+.aw-agent-empty-title {
+    font-size: var(--arc-type-lg);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    text-align: center;
+}
+
+.aw-agent-empty-hint {
+    font-size: var(--arc-type-sm);
+    color: var(--arc-text-muted);
+    text-align: center;
+    line-height: 1.45;
 }
 
 .aw-agent-empty-caps {
@@ -861,40 +862,68 @@
     font-weight: 500;
 }
 
-.aw-agent-empty-chips {
+.aw-agent-empty-prompts {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 26em;
+    font-size: var(--arc-type-base);
+    margin-top: 10px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.aw-prompt-row {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-    max-width: 680px;
-    margin-top: 6px;
-}
-
-.aw-prompt-chip {
-    display: inline-flex;
-    flex-direction: row;
     align-items: center;
-    justify-content: center;
-    padding: 5px 12px;
-    border-radius: 6px;
-    background-color: var(--arc-surface-muted);
-    border: 1px solid var(--arc-border-subtle);
+    gap: 12px;
+    min-height: 42px;
+    padding: 10px 14px;
     color: var(--arc-text-secondary);
-    font-size: var(--arc-type-xs, 12px);
-    font-weight: 500;
+    background-color: transparent;
     cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
 }
 
-.aw-prompt-chip:hover {
-    background-color: var(--arc-surface);
-    border-color: var(--arc-border);
+.aw-prompt-row + .aw-prompt-row {
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-prompt-label {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-base);
+    color: var(--arc-foreground);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.aw-prompt-insert {
+    color: var(--arc-text-muted);
+}
+
+.aw-prompt-row:hover,
+.aw-prompt-row:focus-visible {
+    background-color: var(--arc-surface-muted);
     color: var(--arc-foreground);
 }
 
-.aw-prompt-chip:active {
-    transform: scale(0.97);
+.aw-prompt-row:hover .aw-prompt-insert,
+.aw-prompt-row:focus-visible .aw-prompt-insert {
+    color: var(--arc-foreground);
+}
+
+.aw-prompt-row:focus-visible {
+    outline: none;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 2px var(--arc-focus-ring);
+}
+
+.aw-prompt-row:active {
+    background-color: var(--arc-border-subtle);
 }
 
 /* ==================== Timeline & Scheme-C Work Cluster (02, 02b, 02c PNGs) ==================== */
@@ -2302,53 +2331,32 @@
     margin: 0 auto;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border);
-    border-radius: 10px;
+    border-radius: 9px;
     overflow: hidden;
     flex-shrink: 0;
-}
-
-.aw-impacted-tray-header {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    background-color: var(--arc-surface-muted);
 }
 
 .aw-impacted-tray-lead {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 10px;
+    align-self: stretch;
+    gap: 6px;
     flex: 1;
     min-width: 0;
+    overflow: hidden;
     cursor: pointer;
 }
 
 .aw-impacted-tray-icon {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border-subtle);
     color: var(--arc-text-secondary);
     flex-shrink: 0;
 }
 
-.aw-impacted-tray-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-}
-
 .aw-impacted-tray-title {
-    font-size: 12.5px;
+    min-width: 0;
+    font-size: var(--arc-type-xs);
     font-weight: 600;
     color: var(--arc-foreground);
     white-space: nowrap;
@@ -2360,25 +2368,43 @@
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    gap: 7px;
+    gap: 5px;
+    flex-shrink: 0;
 }
 
 .aw-impacted-tray-actions {
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     flex-shrink: 0;
+}
+
+.aw-impacted-tray-actions .arc-btn {
+    min-height: 22px;
+    height: 22px;
+    padding: 0 7px;
 }
 
 .aw-impacted-tray-body {
     display: flex;
     flex-direction: column;
-    padding: 4px 6px 6px 6px;
+    padding: 3px 4px;
     gap: 1px;
     border-top: 1px solid var(--arc-border-subtle);
     max-height: 220px;
     overflow-y: auto;
+}
+
+.aw-impacted-tray-body.previewing {
+    max-height: 278px;
+}
+
+.aw-impacted-tray-entry {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
 }
 
 .aw-impacted-tray-row {
@@ -2386,13 +2412,19 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 5px 8px;
-    border-radius: 7px;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 6px;
     cursor: pointer;
     transition: background-color 120ms ease;
 }
 
+.aw-impacted-tray-row .aw-step-chevron {
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-impacted-tray-row.selected,
 .aw-impacted-tray-row:hover {
     background-color: var(--arc-surface-muted);
 }
@@ -2401,12 +2433,34 @@
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex: 1;
     min-width: 0;
 }
 
+.aw-impacted-path {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+    overflow: hidden;
+}
+
+.aw-impacted-directory {
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+}
+
 .aw-impacted-tray-path {
+    flex-shrink: 0;
+    max-width: 100%;
     font-family: var(--arc-font-mono);
     font-size: 11.5px;
     color: var(--arc-text-secondary);
@@ -2416,6 +2470,7 @@
     min-width: 0;
 }
 
+.aw-impacted-tray-row.selected .aw-impacted-tray-path,
 .aw-impacted-tray-row:hover .aw-impacted-tray-path {
     color: var(--arc-foreground);
 }
@@ -2443,8 +2498,57 @@
     color: var(--arc-danger);
 }
 
-.aw-impacted-tray-stat.muted {
+.aw-impacted-preview {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 5px;
+    margin: 1px 5px 4px 5px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-impacted-preview.full {
+    flex: 1;
+    min-height: 0;
+    border: none;
+    margin: 0;
+    border-radius: 0;
+}
+
+.aw-impacted-preview .aw-diff-line {
+    min-height: 19px;
+    width: 100%;
+}
+
+.aw-impacted-preview .aw-diff-text {
+    color: var(--arc-foreground);
+}
+
+.aw-impacted-line-number {
+    width: 34px;
+    padding-right: 8px;
+    text-align: right;
+    user-select: none;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-family: var(--arc-font-mono);
     color: var(--arc-text-muted);
+}
+
+.aw-impacted-preview .hunk {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impacted-preview .hunk .aw-diff-text,
+.aw-impacted-preview-note {
+    color: var(--arc-text-muted);
+}
+
+.aw-impacted-preview-note {
+    padding: 6px 10px;
+    font-size: var(--arc-type-xs);
 }
 
 .aw-impacted-tray-more {
@@ -2452,7 +2556,7 @@
     flex-direction: row;
     align-items: center;
     gap: 5px;
-    padding: 5px 8px 3px 8px;
+    padding: 3px 6px;
     border-radius: 6px;
     color: var(--arc-text-secondary);
     cursor: pointer;
@@ -4830,6 +4934,49 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     border: 1px solid var(--arc-border);
     border-radius: 12px;
     overflow: hidden;
+}
+
+.aw-impacted-review-scrim {
+    padding: 12px;
+}
+
+/* Keep the navigation controls in place as the patch height changes. */
+.aw-impacted-review-frame {
+    display: flex;
+    flex-direction: column;
+    width: 880px;
+    max-width: 100%;
+    height: 82%;
+    max-height: 700px;
+}
+
+.aw-impacted-review {
+    width: 100%;
+    max-height: 100%;
+}
+
+.aw-impacted-review-header,
+.aw-impacted-review-file {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.aw-impacted-review-count {
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs);
+}
+
+.aw-impacted-review-file {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impacted-review-file .aw-impacted-tray-path {
+    color: var(--arc-foreground);
 }
 
 .aw-plan-preview-modal {
