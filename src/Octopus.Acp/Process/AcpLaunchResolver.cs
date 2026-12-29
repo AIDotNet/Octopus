@@ -607,14 +607,14 @@ public sealed class AcpLaunchResolver(
     /// </summary>
     private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
     {
-        if (OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(resolvedExecutable)) return null;
+        // dash treats "exec --" as a request to run a program named "--". Only wrap unambiguous command names.
+        if (OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(resolvedExecutable) || resolvedExecutable.StartsWith('-')) return null;
         var cacheDir = appPaths?.CacheDirectory;
         if (string.IsNullOrWhiteSpace(cacheDir)) return null;
         string? tempPath = null;
         try
         {
             var executable = _shell.Build(resolvedExecutable, prefixArgs, ShellKind.Posix);
-            var execPrefix = prefixArgs.Count == 0 ? "exec --" : "exec";
             var script =
                 "#!/bin/sh\n" +
                 "# Octopus: route rpi-acp's per-session RPC children into one shared Host area.\n" +
@@ -632,9 +632,9 @@ public sealed class AcpLaunchResolver(
                 "  prev=$a\n" +
                 "done\n" +
                 "if [ \"$is_rpc\" = 1 ] && [ \"$has_host\" = 0 ]; then\n" +
-                $"  {execPrefix} {executable} --host {HostArea} \"$@\"\n" +
+                $"  exec {executable} --host {HostArea} \"$@\"\n" +
                 "fi\n" +
-                $"{execPrefix} {executable} \"$@\"\n";
+                $"exec {executable} \"$@\"\n";
             var hash = Convert.ToHexStringLower(SHA256.HashData(Utf8NoBom.GetBytes(script)))[..16];
             var dir = Path.Combine(cacheDir, "acp-adapters", SanitizeWrapperSegment(agentId), "wrappers");
             UnixFile.EnsurePrivateDirectory(dir);

@@ -797,6 +797,7 @@ public sealed class ProviderGatewayTests : IDisposable
         for (var index = 0; index < launches.Length; index++)
         {
             using var lease = launches[index].Lease;
+            Assert.Equal(dirs[index % 2], dirs[index]);
             var text = await File.ReadAllTextAsync(Path.Combine(Assert.IsType<string>(dirs[index]), file), Ct);
             var model = index % 2 == 0 ? "test-model" : "other-model";
             Assert.Contains((id switch { "kimi" => "default_model = ", "codex" => "model = ", _ => "model: " }) + $"\"{model}\"", text);

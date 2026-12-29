@@ -23,11 +23,14 @@ public class AcpLaunchResolverTests
             });
     }
 
-    [Fact]
-    public async Task Host_mode_routes_rpc_children_through_one_host_area()
+    [Theory]
+    [InlineData("/bin/sh")]
+    [InlineData("/bin/dash")]
+    public async Task Host_mode_routes_rpc_children_through_one_host_area(string shell)
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
         if (OperatingSystem.IsWindows()) return;
+        Assert.SkipWhen(shell == "/bin/dash" && !File.Exists(shell), "dash is not installed.");
         var ct = TestContext.Current.CancellationToken;
         using var paths = new TempAppPaths();
         var binDir = Path.Combine(paths.DataDirectory, "bin with space");
@@ -58,10 +61,10 @@ public class AcpLaunchResolverTests
         // The ACP server itself still starts as usual; only its rpc children are re-routed.
         Assert.Equal("--acp", plan.Arguments.Single());
 
-        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(wrapper, ["--mode", "rpc"], ct));
-        Assert.Equal("--host|octopus|--mode=rpc|", await RunWrapperAsync(wrapper, ["--mode=rpc"], ct));
-        Assert.Equal("--host|custom|--mode|rpc|", await RunWrapperAsync(wrapper, ["--host", "custom", "--mode", "rpc"], ct));
-        Assert.Equal("--version|", await RunWrapperAsync(wrapper, ["--version"], ct));
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(shell, wrapper, ["--mode", "rpc"], ct));
+        Assert.Equal("--host|octopus|--mode=rpc|", await RunWrapperAsync(shell, wrapper, ["--mode=rpc"], ct));
+        Assert.Equal("--host|custom|--mode|rpc|", await RunWrapperAsync(shell, wrapper, ["--host", "custom", "--mode", "rpc"], ct));
+        Assert.Equal("--version|", await RunWrapperAsync(shell, wrapper, ["--version"], ct));
 
         // Command override with prefix arguments preserves prefix args in the generated wrapper.
         var envRunner = "/usr/bin/env";
@@ -70,12 +73,12 @@ public class AcpLaunchResolverTests
         var prefixPlan = await resolver.ResolveAsync(def, install, prefixSettings, "/tmp/repo", PermissionModes.Default, cancellationToken: ct);
         Assert.True(prefixPlan.Environment.TryGetValue("RPI_BIN", out var prefixWrapper));
         Assert.NotNull(prefixWrapper);
-        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(prefixWrapper, ["--mode", "rpc"], ct));
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(shell, prefixWrapper, ["--mode", "rpc"], ct));
     }
 
-    private static async Task<string> RunWrapperAsync(string wrapperPath, string[] args, CancellationToken ct)
+    private static async Task<string> RunWrapperAsync(string shell, string wrapperPath, string[] args, CancellationToken ct)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh")
+        var psi = new System.Diagnostics.ProcessStartInfo(shell)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
