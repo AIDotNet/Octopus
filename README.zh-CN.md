@@ -4,7 +4,7 @@
 
 # Octopus
 
-**开源跨平台 ADE（智能体开发环境）与原生 AI 编码工作台**
+**源码可用跨平台 ADE（智能体开发环境）与原生 AI 编码工作台**
 
 按项目组织终端、64 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、Bot 与 IM 渠道、文件、Git 工作树、多后端沙盒、SSH 隧道、云桌面与远程设备 —— 基于 .NET 11、**AwAUI** 与 NativeAOT 原生编译，全程端到端加密。
 
@@ -13,7 +13,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
 [![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
@@ -26,7 +26,7 @@
 
 ## 什么是 ADE（智能体开发环境）？
 
-传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款 ACP 图形审批 ⇄ 真终端双模式**、**多智能体协作与 Fleet 设备工作台**、**常驻 Bot 与 9 大 IM 渠道桥接**、**Git Worktree 与 6 种沙盒隔离后端**、**无头 CLI / 守护进程**，并支持通过 Android / iOS / 鸿蒙端到端加密随时远程接管与操控云桌面。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的源码可用跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款 ACP 图形审批 ⇄ 真终端双模式**、**多智能体协作与 Fleet 设备工作台**、**常驻 Bot 与 9 大 IM 渠道桥接**、**Git Worktree 与 6 种沙盒隔离后端**、**无头 CLI / 守护进程**，并支持通过 Android / iOS / 鸿蒙端到端加密随时远程接管与操控云桌面。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 
@@ -343,9 +343,9 @@ packaging/awaui/pack-ohos.sh --release --no-install --out-dir dist
 
 ---
 
-## 开源协议
+## 许可协议
 
-Octopus 基于 [MIT License](LICENSE) 开源。
+Octopus 基于 [MIT + No Capture License (MITNC-1.1)](LICENSE)（`LicenseRef-MITNC-1.1`，源码可用协议）发布。
 
 ---
 

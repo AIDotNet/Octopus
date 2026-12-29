@@ -4,7 +4,7 @@
 
 # Octopus
 
-**Open-Source Agentic Development Environment (ADE) & Native AI Coding Workbench**
+**Source-Available Agentic Development Environment (ADE) & Native AI Coding Workbench**
 
 Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), Bots, IM channels, files, Git worktrees, multi-backend sandboxes, SSH tunnels, cloud desktops, and remote devices — built natively with .NET 11, **AwAUI**, and NativeAOT, protected with end-to-end encryption.
 
@@ -13,7 +13,7 @@ Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
 [![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
@@ -26,7 +26,7 @@ Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 
 ## Why an ADE (Agentic Development Environment)?
 
-Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **ACP Visual GUI ⇄ PTY Terminal** switching (51 ACP-capable agents), **multi-agent collaboration & Fleet Workbench**, **persistent Bots & 9 IM channels**, **Git Worktree & 6-backend sandbox isolation**, **standalone CLI/daemon**, and **end-to-end encrypted mobile & cloud desktop control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is a source-available, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **ACP Visual GUI ⇄ PTY Terminal** switching (51 ACP-capable agents), **multi-agent collaboration & Fleet Workbench**, **persistent Bots & 9 IM channels**, **Git Worktree & 6-backend sandbox isolation**, **standalone CLI/daemon**, and **end-to-end encrypted mobile & cloud desktop control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 
@@ -345,7 +345,7 @@ Scan the QR code below to join the Octopus WeChat group:
 
 ## License
 
-Octopus is open-source software licensed under the [MIT License](LICENSE).
+Octopus is source-available software licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`).
 
 ---
 
