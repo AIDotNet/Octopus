@@ -17,6 +17,10 @@ public sealed partial class ProviderMaterializer
     {
         var isRpi = string.Equals(definition.Id, "rpi", StringComparison.OrdinalIgnoreCase);
         var usesDollarPrefixedApiKeyEnv = isRpi || string.Equals(definition.Id, "pi", StringComparison.OrdinalIgnoreCase);
+        // rpi's shared Host daemon keeps the environment of the first session that started it. Never hand it a
+        // credential through the environment in Host mode: the literal models.json apiKey below is re-read per
+        // session, so a rotated token takes effect without restarting the daemon.
+        var rpiHostMode = isRpi && definition.Acp?.UsesSharedHost == true;
         // The config-directory env var points directly to the leaf agent directory (contains models.json directly).
         var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
         EnsurePrivateDirectory(isolatedDir);
@@ -56,7 +60,7 @@ public sealed partial class ProviderMaterializer
             // rpi's shared Host daemon keeps the environment of the first session that started it, so a `$VAR`
             // reference would pin every later session to a revoked credential. In Host mode write the
             // current credential into the private models.json, which rpi re-reads for each new session.
-            ["apiKey"] = isRpi && definition.Acp?.UsesSharedHost == true && !string.IsNullOrEmpty(apiKey)
+            ["apiKey"] = rpiHostMode && !string.IsNullOrEmpty(apiKey)
                 ? apiKey
                 : usesDollarPrefixedApiKeyEnv ? $"${ProviderKeyEnvName}" : ProviderKeyEnvName,
             ["models"] = modelsArr,
@@ -97,14 +101,64 @@ public sealed partial class ProviderMaterializer
             // Overriding the agent home would otherwise hide the user's global rpi-acp and other installed extensions.
             env[RpiExtensionsDirEnv] = Path.Combine(_home, ".rpi", "agent", "extensions");
         }
-        if (!string.IsNullOrEmpty(apiKey))
+        if (!string.IsNullOrEmpty(apiKey) && !rpiHostMode)
         {
             env[ProviderKeyEnvName] = apiKey;
         }
+        if (rpiHostMode)
+        {
+            EnsureRpiHostConfig(isolatedDir);
+        }
 
         var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        if (rpiHostMode && !env.ContainsKey(ProviderKeyEnvName) && !unsets.Contains(ProviderKeyEnvName))
+        {
+            unsets.Add(ProviderKeyEnvName);
+        }
         var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
         return new ProviderMaterialization(env, unsets, prefix, isolatedDir);
+    }
+
+    // rpi's local Host area defaults to maxAgents 32 (its explicit `host serve --config` max_connections default 8
+    // does not apply here). Raise Octopus's area so concurrent sessions are not rejected with "Host area is full".
+    private const int RpiHostMaxAgents = 64;
+
+    private static void EnsureRpiHostConfig(string isolatedDir)
+    {
+        var path = Path.Combine(isolatedDir, "host.json");
+        JsonObject root;
+        try
+        {
+            root = File.Exists(path)
+                ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new JsonObject()
+                : new JsonObject();
+        }
+        catch (JsonException)
+        {
+            // Keep a malformed user file untouched rather than replacing it with defaults.
+            return;
+        }
+        if (root["areas"] is not JsonObject areas)
+        {
+            if (root.ContainsKey("areas")) return;
+            areas = new JsonObject();
+            root["areas"] = areas;
+        }
+        if (areas["octopus"] is not JsonObject area)
+        {
+            if (areas.ContainsKey("octopus")) return;
+            area = new JsonObject();
+            areas["octopus"] = area;
+        }
+        var current = area["maxAgents"] is JsonValue value && value.TryGetValue<int>(out var configured)
+            ? configured
+            : 0;
+        if (current >= RpiHostMaxAgents)
+        {
+            return;
+        }
+        area["maxAgents"] = RpiHostMaxAgents;
+        AtomicFile.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     internal static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)

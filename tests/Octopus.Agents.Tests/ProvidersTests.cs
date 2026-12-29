@@ -948,7 +948,18 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal(agentDir, result.IsolatedConfigDir);
         Assert.StartsWith(_tempDir, agentDir);
         Assert.Equal(Path.Combine(fakeHome, ".rpi", "agent", "extensions"), result.Environment[ProviderMaterializer.RpiExtensionsDirEnv]);
-        Assert.Equal("sk-rpi-secret", result.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        // Host mode (Unix only): the shared Host daemon keeps the first session's environment, so the credential
+        // must never be passed through it. The literal models.json apiKey below is re-read per session instead.
+        var hostMode = !OperatingSystem.IsWindows();
+        if (hostMode)
+        {
+            Assert.False(result.Environment.ContainsKey(ProviderMaterializer.ProviderKeyEnvName));
+            Assert.Contains(ProviderMaterializer.ProviderKeyEnvName, result.UnsetEnvironment);
+        }
+        else
+        {
+            Assert.Equal("sk-rpi-secret", result.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        }
         Assert.Equal("octopus/", result.ModelPrefix);
         Assert.Contains("OPENAI_API_KEY", result.UnsetEnvironment);
 
@@ -957,10 +968,21 @@ public sealed class ProvidersTests : IDisposable
         using var doc = JsonDocument.Parse(text);
         var oct = doc.RootElement.GetProperty("providers").GetProperty("octopus");
         Assert.Equal("openai-completions", oct.GetProperty("api").GetString());
-        // Host mode (Unix only): the credential is written to the private file because the shared Host daemon
-        // keeps the first session's environment for every later session. Windows keeps the env reference.
-        var expectedApiKey = OperatingSystem.IsWindows() ? "$OCTOPUS_PROVIDER_KEY" : "sk-rpi-secret";
+        var expectedApiKey = hostMode ? "sk-rpi-secret" : "$OCTOPUS_PROVIDER_KEY";
         Assert.Equal(expectedApiKey, oct.GetProperty("apiKey").GetString());
+
+        // The Octopus Host area raises rpi's default maxAgents (32) so concurrent sessions are not rejected.
+        var hostJsonPath = Path.Combine(agentDir!, "host.json");
+        if (hostMode)
+        {
+            Assert.True(File.Exists(hostJsonPath));
+            using var hostDoc = JsonDocument.Parse(File.ReadAllText(hostJsonPath));
+            Assert.Equal(64, hostDoc.RootElement.GetProperty("areas").GetProperty("octopus").GetProperty("maxAgents").GetInt32());
+        }
+        else
+        {
+            Assert.False(File.Exists(hostJsonPath));
+        }
         Assert.Equal("https://gw.example/v1", oct.GetProperty("baseUrl").GetString());
 
         var models = oct.GetProperty("models").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!, StringComparer.Ordinal);
@@ -975,6 +997,40 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal(
             ["off", "medium", "high", "xhigh", "max"],
             qwen.GetProperty("supportedThinkingLevels").EnumerateArray().Select(v => v.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public void Materialize_rpi_host_mode_preserves_host_config_and_keeps_higher_max_agents()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
+        var fakeHome = Path.Combine(_tempDir, "home");
+        Directory.CreateDirectory(fakeHome);
+        var materializer = new ProviderMaterializer(_paths, fakeHome);
+        var rpi = _catalog.Find("rpi")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "rpi-gw",
+            Name = "rpi gateway",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://gw.example/v1",
+            Models = [new ManagedModelSpec { Id = "m1", DisplayName = "M1", Enabled = true }],
+        };
+
+        var seeded = materializer.Materialize(rpi, provider, "sk-first");
+        var hostJsonPath = Path.Combine(seeded.IsolatedConfigDir!, "host.json");
+        // A user-edited host.json with another area and a higher limit must be preserved.
+        File.WriteAllText(hostJsonPath, "{\n  \"areas\": {\n    \"default\": { \"maxAgents\": 2 },\n    \"octopus\": { \"maxAgents\": 256 }\n  }\n}");
+
+        var result = materializer.Materialize(rpi, provider, "sk-second");
+
+        using var hostDoc = JsonDocument.Parse(File.ReadAllText(hostJsonPath));
+        var areas = hostDoc.RootElement.GetProperty("areas");
+        Assert.Equal(2, areas.GetProperty("default").GetProperty("maxAgents").GetInt32());
+        Assert.Equal(256, areas.GetProperty("octopus").GetProperty("maxAgents").GetInt32());
+        Assert.DoesNotContain(result.Environment.Keys, k => k == ProviderMaterializer.ProviderKeyEnvName);
+        // The credential rotates in the shared private models.json while remaining out of the daemon environment.
+        using var modelsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(result.IsolatedConfigDir!, "models.json")));
+        Assert.Equal("sk-second", modelsDoc.RootElement.GetProperty("providers").GetProperty("octopus").GetProperty("apiKey").GetString());
     }
 
     [Fact]
