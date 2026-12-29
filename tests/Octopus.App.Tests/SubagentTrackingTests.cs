@@ -116,6 +116,27 @@ public sealed class SubagentTrackingTests
         }
     }
 
+    [Theory]
+    [InlineData("Reviewed the Individual quota reached. message.", "end_turn", false)]
+    [InlineData("Review finished.\n⚠️ Individual quota reached. Resets in 4h5m24s.", "end_turn", true)]
+    [InlineData("Review started.", "error", true)]
+    [InlineData("Review started.", "cancelled", true)]
+    public void Autonomous_turn_only_interrupts_active_children_on_quota_or_abnormal_stop(string text, string reason, bool interrupted)
+    {
+        var (state, bridge) = Start("agy", "root");
+        using var _ = bridge;
+        bridge.EnqueueEvent(new AcpSessionStateEvent("running", null));
+        var now = DateTimeOffset.UtcNow;
+        state.ActivityTray.Subagents.Add(new AwSubagentActivityItem("done", "research", "agy", now) { State = SubagentState.Done, EndedAt = now });
+        state.ActivityTray.Subagents.Add(new AwSubagentActivityItem("audit", "research", "agy", now));
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("message", text, "reply"));
+        bridge.EnqueueEvent(new AcpSessionStateEvent("idle", reason));
+
+        Assert.True(state.ActivityTray.Subagents[0].IsDone);
+        Assert.Equal(interrupted, state.ActivityTray.Subagents[1].IsInterrupted);
+        Assert.Equal(!interrupted, state.ActivityTray.HasRunning);
+    }
+
     [Fact]
     public void Stop_settles_only_that_subagent_and_a_new_turn_clears_finished_ones()
     {

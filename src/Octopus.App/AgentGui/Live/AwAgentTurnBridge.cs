@@ -1528,7 +1528,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
-            _subagents.OnTurnEnded();
+            SettleAntigravitySubagentsOnUi(activeAssistant, result?.StopReason);
             _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             if (result?.Usage is { } usage)
@@ -3862,6 +3862,35 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
+    private void SettleAntigravitySubagentsOnUi(AwTimelineMessageItem? assistant, string? stopReason)
+    {
+        // Antigravity can send the quota warning as final assistant prose followed by a normal end_turn.
+        // A regular end_turn still allows asynchronous children to finish through their transcripts.
+        if (!_subagents.ReadsAntigravityTranscripts)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_turnErrorMessage)
+            || string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
+            || IsQuotaWarning(assistant))
+        {
+            _subagents.InterruptRunning();
+            return;
+        }
+
+        _subagents.OnTurnEnded();
+
+        static bool IsQuotaWarning(AwTimelineMessageItem? message)
+        {
+            var text = message?.Segments.LastOrDefault() is AwMarkdownSegment markdown ? markdown.Text : message?.MarkdownText;
+            var body = text.AsSpan().TrimEnd();
+            var lastLine = body[(body.LastIndexOf('\n') + 1)..].TrimStart().TrimStart("⚠️").TrimStart();
+            return lastLine.StartsWith("Individual quota reached.", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private void HandleSessionStateOnUi(AcpSessionStateEvent stateEvt)
     {
         if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
@@ -3897,7 +3926,13 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
+        var activeAssistant = _activeAssistantItem;
         CloseLingeringAssistantOnUi();
+        if (wasAutonomousTurnActive)
+        {
+            SettleAntigravitySubagentsOnUi(activeAssistant, stateEvt.StopReason);
+        }
+
         if (Telemetry?.CompleteTurn(usage: null) is { } idleSnapshot)
         {
             ApplyTelemetrySnapshotOnUi(idleSnapshot);

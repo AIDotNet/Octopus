@@ -16,6 +16,36 @@ namespace Octopus.App.Tests;
 public sealed class RestoredEntryPointsTests
 {
     [Fact]
+    public async Task Quota_warning_stops_the_open_subagent_inspector_and_sidebar()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var factory = new FakeTransportFactory();
+        using var host = await StartAsync(factory, ct);
+        var project = await host.AddGitProjectAsync("quota", ct);
+        var pane = host.Runtime.OpenAgentTab("agy", project);
+        Assert.NotNull(pane);
+        var controller = await ConnectAsync(host, pane.Id, ct);
+        var epoch = controller.Bridge.BeginUserTurn("Review");
+        factory.Last.Emit(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate { ChildSessionId = "audit", Title = "Auditor", State = "running" }));
+        _ = WaitForRow(host, pane.Id, static r => r.Subagents is [{ Status: AwSubagentStatus.Running }]);
+        Assert.True(host.Runtime.OpenSubagentInspector(pane.Id, "audit"));
+        var inspector = host.Runtime.ExplorerState.Subagent;
+        using var session = AwTestApp.Fresh();
+        using var panel = session.MountNode(new AwSubagentPanelView { State = inspector }, new Size(340, 520));
+        session.PumpFrames(2);
+        Assert.Equal("running", panel.FindByAttribute("data-slot", "subagent-panel-view")?.GetAttribute("data-state"));
+        Assert.NotNull(panel.FindByAttribute("data-action", "subagent-stop"));
+
+        factory.Last.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 4h5m24s.", "warning"));
+        controller.Bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+        _ = WaitForRow(host, pane.Id, static r => r.Subagents is [{ Status: AwSubagentStatus.Interrupted }]);
+        session.PumpFrames(3);
+        Assert.Equal("interrupted", panel.FindByAttribute("data-slot", "subagent-panel-view")?.GetAttribute("data-state"));
+        Assert.Null(panel.FindByAttribute("data-action", "subagent-stop"));
+        Assert.DoesNotContain(inspector.Messages, static m => m.IsStreaming);
+    }
+
+    [Fact]
     public async Task Sidebar_lists_live_subagents_and_a_click_selects_the_subagent_in_its_session()
     {
         var ct = TestContext.Current.CancellationToken;
