@@ -24,6 +24,34 @@ namespace Octopus.App.Tests;
 public sealed class LiveAcpSessionTests
 {
     [Fact]
+    public async Task Bot_connectors_are_resolved_at_session_start_and_replace_unauthenticated_entries()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var fake = new InMemoryFakeAgentTransport();
+        var factory = new DelegateTransportFactory(_ => fake);
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var endpoint = new AcpMcpServerConfig { Name = "google-gmail", Transport = "http", Url = "https://gmailmcp.googleapis.com/mcp/v1" };
+        var authenticated = new AcpMcpServerConfig
+        {
+            Name = endpoint.Name,
+            Transport = endpoint.Transport,
+            Url = endpoint.Url,
+            Headers = new() { ["Authorization"] = "Bearer test-access" },
+        };
+        await using var controller = new AwAcpSessionController(state, factory, new AgentCatalog(session.Paths))
+        {
+            AppDataDirectory = session.Paths.Root,
+            McpServerResolver = (_, _) => [endpoint],
+            BotConnectorsProvider = _ => Task.FromResult<IReadOnlyList<AcpMcpServerConfig>>([authenticated]),
+        };
+        await controller.StartAsync(cancellationToken: ct);
+        var server = Assert.Single(fake.LastStartRequest?.McpServers ?? [], s => s.Name == endpoint.Name);
+        Assert.Equal("Bearer test-access", server.Headers["Authorization"]);
+        Assert.Empty(endpoint.Headers);
+    }
+
+    [Fact]
     public async Task Task_memory_survives_compaction_repeated_switches_and_timeline_restore()
     {
         var ct = TestContext.Current.CancellationToken;

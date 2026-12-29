@@ -332,7 +332,7 @@ public sealed class BotSchedulerAutoCompactTests
 
         public List<BotGroupFileChange> ExtractLiveFileChanges(bool latestTurnOnly) => [];
         public (bool IsStreaming, string? CurrentToolTitle, int ToolCallCount) GetLiveTurnSummary(bool includeToolTitle) => (false, null, 0);
-        public IReadOnlyList<BotGroupTraceStep> GetGroupTraceSteps() => [];
+        public BotGroupTurnTrace? GetTurnTrace(string operationId) => null;
 
         public string AgentId => "claude";
         public string DisplayTitle => "PatrolBot";

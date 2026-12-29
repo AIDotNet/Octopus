@@ -238,9 +238,12 @@ public sealed record BotShareBundle(
     IReadOnlyList<string> SecurityFindings,
     int SoulLineCount,
     int SkillCount,
-    int ScheduleCount,
     int ConnectorCount,
-    bool HasMemory);
+    bool HasMemory)
+{
+    // Only these settings travel with the bot. Local schedule records also include copies of both built-ins.
+    public int ScheduleCount => (Payload.LookAroundEnabled ? 1 : 0) + (Payload.TidyUpMemoryEnabled ? 1 : 0);
+}
 
 /// <summary>Result of verifying channel credentials against a live channel plugin.</summary>
 public sealed record AwChannelVerifyResult(
@@ -313,7 +316,8 @@ public static class AwBotUiHelpers
 
     // Only offer the quick sign-in flow for the catalog endpoint. A custom URL needs its own review.
     public static bool CanSetUpConnector(BotDefinition bot, BotConnectorBinding connector) =>
-        !IsRemote(bot) && connector is { Enabled: true, HasSecret: false, AuthMode: "oauth" or "bearer" }
+        connector is { Enabled: true, HasSecret: false, AuthMode: "oauth" or "bearer" }
+        && (!IsRemote(bot) || connector.AuthMode == "bearer")
         && BotCatalog.FindConnectorApp(connector.AppId) is { } app
         && app.AuthMode == connector.AuthMode && !string.IsNullOrWhiteSpace(connector.Url)
         && string.Equals(connector.Url, BotCatalog.ResolveMcpUrl(app), StringComparison.Ordinal);

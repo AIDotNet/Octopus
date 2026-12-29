@@ -16,6 +16,271 @@ namespace Octopus.App.Tests;
 
 public sealed class BotGroupComposerTests
 {
+    [Fact]
+    public void History_and_session_navigation_stay_with_the_original_member_chat()
+    {
+        using var shell = new Workbench(WindowCaptionStyle.MacOS, height: 820, preset: null, width: 1280);
+        OpenGroup(shell);
+        var service = AwAppHost.Get<IBotGroupService>();
+        var group = Assert.IsType<BotGroupDefinition>(service.CurrentGroup);
+        var member = group.Members[0];
+        AwAppHost.Get<IBotGroupStore>().UpdateRoom(group.Id, room =>
+        {
+            for (var i = 0; i < 63; i++)
+            {
+                room.Messages.Add(new BotGroupMessage
+                {
+                    GroupId = group.Id,
+                    Sequence = room.NextSequence++,
+                    Text = $"Request {i}",
+                    Turns = i is 0 or 1 or 62
+                        ? [new BotGroupTurn
+                        {
+                            BotId = member.BotId,
+                            ChatId = i == 1 ? "former" : member.ChatId,
+                            BotName = "Testing",
+                            Reply = $"Response {i}",
+                            Status = BotGroupTurnStatus.Completed,
+                        }]
+                        : [],
+                });
+            }
+        });
+        shell.Click(Action(shell, "group-reconcile-turns"));
+        shell.WaitUntil(() => shell.Find("group-earlier") is not null, "Only the latest page is rendered.");
+        var scroll = shell.Need("bot-group-messages").ScrollController;
+        Assert.True(scroll.MaxOffset.Y > 0);
+        Assert.InRange(scroll.MaxOffset.Y - scroll.OffsetY, 0, 1);
+        Action(shell, "group-turn-inspect").Focus();
+        shell.Key(PhysicalKey.Enter);
+        Assert.Equal("Response 62", shell.Need("group-details-reply").TextContent);
+        shell.Click(shell.Need("group-session-navigation").Children[0]);
+        Assert.Equal("Response 0", shell.Need("group-details-reply").TextContent);
+        shell.Click(shell.Need("group-session-navigation").Children[^1]);
+        Assert.Equal("Response 62", shell.Need("group-details-reply").TextContent);
+        shell.Click(Action(shell, "group-details-close"));
+        scroll.JumpTo(0, 0);
+        shell.Pump(4);
+        shell.Click(shell.Need("group-earlier").Children[0]);
+        Assert.Null(shell.Find("group-earlier"));
+        Assert.Equal(3, shell.FindAll(null, "data-action", "group-turn-inspect").Count);
+        Assert.True(scroll.OffsetY < scroll.MaxOffset.Y);
+    }
+
+    [Fact]
+    public void Delegated_work_and_the_team_panel_open_the_same_record_without_starting_another_run()
+    {
+        var previous = AppLangResources.CurrentLanguage;
+        try
+        {
+            using var shell = new Workbench(WindowCaptionStyle.MacOS, height: 820, preset: null, width: 1280);
+            shell.Runtime.ThemeService.SetTheme("dark");
+            AppLangResources.SetLanguage("zh-CN");
+            OpenGroup(shell, chinese: true);
+            var service = Assert.IsType<BotGroupService>(AwAppHost.Get<IBotGroupService>());
+            var group = Assert.IsType<BotGroupDefinition>(service.CurrentGroup);
+            var deliveries = 0;
+            service.DeliverOverride = (_, _, _, _) =>
+            {
+                deliveries++;
+                return Task.FromResult(true);
+            };
+            var send = service.SendMessageAsync(group.Id, group.Revision, "@测试 请和设计助手确认首版范围，再帮我汇总。",
+                cancellationToken: TestContext.Current.CancellationToken);
+            shell.WaitUntil(() => send.IsCompletedSuccessfully, "The coordinator received the request.");
+            var lead = Assert.Single(Assert.Single(service.ReadRoom(group.Id).Messages).Turns);
+            var dispatch = service.HandleTurnSettledAsync(lead.ChatId, lead.OperationId,
+                "我请设计助手核对首版范围。\n/handoff @设计助手 评估首版需要交付的页面", false, null);
+            shell.WaitUntil(() => dispatch.IsCompletedSuccessfully, "One task was assigned.");
+            var work = Assert.Single(Assert.Single(service.ReadRoom(group.Id).Messages, m => m.IsExplicitAssignment).Turns);
+            const string result = "首版需要两个页面。\n建议先完成列表页和详情页，筛选功能可以后续再加。";
+            var reply = service.HandleTurnSettledAsync(work.ChatId, work.OperationId, result, false, null);
+            shell.WaitUntil(() => reply.IsCompletedSuccessfully, "A completed task requested a summary.");
+            var summary = Assert.Single(Assert.Single(service.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary).Turns);
+            var done = service.HandleTurnSettledAsync(summary.ChatId, summary.OperationId,
+                "首版先交付列表页和详情页，筛选功能放到下一版。", false, null);
+            shell.WaitUntil(() => done.IsCompletedSuccessfully && shell.Find("group-result-preview") is not null, "The room shows the result.");
+            Assert.Equal("首版需要两个页面。", shell.Need("group-result-preview").TextContent);
+            Assert.Single(shell.FindAll("group-handoff-source"));
+            Assert.Equal(3, shell.FindAll("group-turn-bubble").Count);
+            var details = shell.FindAll(null, "data-action", "group-turn-inspect").Single(e => e.GetAttribute("data-operation") == work.OperationId);
+            shell.Click(details);
+            shell.WaitUntil(() => shell.Find("group-turn-details") is not null, "The subtask opens its own details.");
+            Assert.Equal(result, shell.Need("group-details-reply").TextContent);
+            shell.Shot("group-handoff");
+            shell.Click(Action(shell, "group-details-close"));
+            var card = shell.FindAll("group-member-card").Single(c => c.GetAttribute("data-member-id") == work.BotId);
+            shell.Click(Descendants(card).Single(e => e.GetAttribute("data-action") == "group-inspect-member"));
+            Assert.Equal(work.OperationId, shell.Need("group-turn-details").GetAttribute("data-operation"));
+            shell.Click(Action(shell, "group-details-refresh"));
+            Assert.Equal(result, shell.Need("group-details-reply").TextContent);
+            Assert.Equal(3, deliveries);
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previous);
+        }
+    }
+
+    [Fact]
+    public void Accepted_commands_are_collapsed_but_markdown_examples_and_unassigned_requests_stay_visible()
+    {
+        var turn = new BotGroupTurn { BotId = "lead", HandedOff = ["worker"] };
+        BotDefinition[] members = [new() { Id = "worker", Name = "Worker" }, new() { Id = "qa", Name = "QA" }];
+        var reply = "Starting.\n> /handoff @Worker example\n/handoff @Worker task\n/handoff @QA check";
+        Assert.Equal("Starting.\n> /handoff @Worker example\n/handoff @QA check", AwBotGroupTimeline.DisplayReply(turn, reply, members));
+        turn.HandedOff.Add("qa");
+        const string assignment = "@Worker I0-B-002 please start coding.";
+        Assert.Equal(assignment, AwBotGroupTimeline.DisplayReply(turn, assignment + "\n/handoff @QA check", members));
+        Assert.Equal("Thanks @QA.", AwBotGroupTimeline.DisplayReply(turn, "Thanks @QA.\n/handoff @Worker work\n/handoff @QA check", members));
+    }
+
+    [Fact]
+    public void A_numbered_task_from_review_appears_in_the_same_room_and_addresses_the_coder_once()
+    {
+        var previous = AppLangResources.CurrentLanguage;
+        try
+        {
+            using var shell = new Workbench(WindowCaptionStyle.MacOS, height: 860, preset: null, width: 1350);
+            shell.Runtime.ThemeService.SetTheme("dark");
+            AppLangResources.SetLanguage("zh-CN");
+            var bridge = shell.Runtime.BotBridge;
+            Assert.NotNull(bridge);
+            var planner = bridge.CreateBot(Request("@Planner-GPT", "#7557EC"));
+            var coder = bridge.CreateBot(Request("@Coder-DS", "#E87729"));
+            var group = Assert.IsType<BotGroupDefinition>(bridge.CreateGroup(new CreateBotGroupRequest("Bot Group", [planner.Id, coder.Id])));
+            var service = Assert.IsType<BotGroupService>(bridge.GroupService);
+            service.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+            shell.Runtime.SidebarState.EnterBotMode();
+            shell.Pump(12);
+            shell.Click(shell.Need("group-avatar-cluster"));
+            var input = Editor(shell);
+            shell.Click(input);
+            shell.Type("@plan");
+            var option = Assert.Single(shell.FindAll(null, "data-action", "mention-member"));
+            Assert.DoesNotContain("@@", option.TextContent, StringComparison.Ordinal);
+            shell.Key(PhysicalKey.Enter);
+            Assert.Equal("@Planner-GPT ", input.Value);
+            shell.Type("请按顺序完成两项验证，每项完成后复核。");
+            shell.Click(Action(shell, "group-send"));
+            shell.WaitUntil(() => shell.Find("group-turn-bubble") is not null, "The planner received the request.");
+
+            void Complete(string botId, string reply)
+            {
+                var turn = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+                Assert.Equal(botId, turn.BotId);
+                var settle = service.HandleTurnSettledAsync(turn.ChatId, turn.OperationId, reply, false, null);
+                shell.WaitUntil(() => settle.IsCompletedSuccessfully, "The current task settled.");
+                shell.Pump(5);
+            }
+
+            Complete(planner.Id, "先检查前置条件。\n/handoff @Coder-DS I0-B-001 核对前置条件");
+            Complete(coder.Id, "I0-B-001 已完成，前置条件满足。");
+            Complete(planner.Id, "第一项已验收。\n@Coder-DS **I0-B-002 已正式下发，请立即开始编码。**\n\n任务：验证独立构建。");
+            Assert.Equal(4, shell.FindAll("group-turn-bubble").Count);
+            Assert.Equal(2, shell.FindAll("group-handoff-source").Count);
+            Assert.Equal("I0-B-002 验证独立构建。", shell.FindAll("group-task-title").Last().TextContent);
+            Assert.Equal("复核", shell.Need("group-review").TextContent);
+            Assert.Null(shell.Find("group-summary"));
+            Complete(coder.Id, "I0-B-002 已完成，独立构建通过。");
+            Complete(planner.Id, "已复核两项结果，前置条件和独立构建均已通过。");
+            Assert.Equal("协作汇总", shell.Need("group-summary").TextContent);
+            Assert.Single(shell.FindAll("group-review"));
+            Assert.Equal(5, shell.FindAll("group-turn-bubble").Count);
+            shell.Shot("group-next");
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previous);
+        }
+    }
+
+    [Fact]
+    public void Switching_topics_keeps_separate_drafts()
+    {
+        using var shell = new Workbench(WindowCaptionStyle.MacOS, height: 820, preset: null, width: 1280);
+        OpenGroup(shell);
+        var service = AwAppHost.Get<IBotGroupService>();
+        var group = Assert.IsType<BotGroupDefinition>(service.CurrentGroup);
+        shell.Click(Editor(shell));
+        shell.Type("main draft");
+        shell.Click(Action(shell, "group-new-thread"));
+        shell.WaitUntil(() => service.CurrentThreadId is not null && Editor(shell).Value.Length == 0, "New topic has an empty draft.");
+        var thread = service.CurrentThreadId;
+        shell.Click(Editor(shell));
+        shell.Type("side draft");
+        service.SelectGroup(group.Id);
+        shell.WaitUntil(() => Editor(shell).Value == "main draft", "The main room draft was restored.");
+        service.SelectGroup(group.Id, thread);
+        shell.WaitUntil(() => Editor(shell).Value == "side draft", "The topic draft was restored.");
+    }
+
+    [Theory]
+    [InlineData(1280, true)]
+    [InlineData(1040, false)]
+    [InlineData(840, false)]
+    public void Details_open_the_exact_turn_inside_the_room_without_losing_the_draft(int width, bool initiallyOpen)
+    {
+        using var shell = new Workbench(WindowCaptionStyle.MacOS, height: 820, preset: null, width: width);
+        OpenGroup(shell, chinese: true);
+        var service = AwAppHost.Get<IBotGroupService>();
+        var group = Assert.IsType<BotGroupDefinition>(service.CurrentGroup);
+        var remote = new BotGroupMemberReference { HostId = "cloud", BotId = "assistant" };
+        AwAppHost.Get<IBotGroupStore>().UpdateRoom(group.Id, room =>
+        {
+            room.Messages.Add(new BotGroupMessage
+            {
+                GroupId = group.Id,
+                Text = "@everyone Hello",
+                Sequence = room.NextSequence++,
+                Turns =
+                [
+                    new()
+                    {
+                        BotId = remote.MemberId, Source = remote, ChatId = "previous-chat", OperationId = "previous",
+                        BotName = "Octopus", Reply = "Welcome to the team!", Status = BotGroupTurnStatus.Completed,
+                        CompletedAt = DateTimeOffset.UtcNow,
+                    },
+                    new()
+                    {
+                        BotId = group.Members[0].BotId, ChatId = group.Members[0].ChatId, OperationId = "current",
+                        BotName = "Testing", Reply = "Ready to help.", Status = BotGroupTurnStatus.Completed,
+                        CompletedAt = DateTimeOffset.UtcNow,
+                    },
+                ],
+            });
+        });
+        if (shell.Runtime.LayoutState.ShowSecondarySidebar != initiallyOpen) shell.Click(Action(shell, "toggle-right-panel"));
+        shell.Click(Editor(shell));
+        shell.Type("unsent");
+        shell.Click(Action(shell, "group-reconcile-turns"));
+        shell.WaitUntil(() => shell.Find(null, "data-action", "group-turn-inspect") is not null, "Expected turn actions.");
+        var initialWidth = shell.Need("bot-group-messages").GetBoundingClientRect().Width;
+        shell.Shot($"group-timeline-{width}");
+        shell.Click(Action(shell, "group-turn-inspect"));
+        shell.WaitUntil(() => shell.Find("group-turn-details") is not null, "Expected the inspection panel.");
+        Assert.Equal("previous", shell.Need("group-turn-details").GetAttribute("data-operation"));
+        Assert.Equal("Welcome to the team!", shell.Need("group-details-reply").TextContent);
+        shell.Shot($"group-inspection-{width}");
+        if (width < 900)
+        {
+            Assert.Equal(initialWidth, shell.Need("bot-group-messages").GetBoundingClientRect().Width);
+            Assert.Null(shell.Find("octopus-right-splitter"));
+        }
+        else
+        {
+            shell.Click(shell.FindAll(null, "data-action", "group-turn-inspect")[1]);
+            Assert.Equal("current", shell.Need("group-turn-details").GetAttribute("data-operation"));
+            Assert.Equal("Ready to help.", shell.Need("group-details-reply").TextContent);
+        }
+        if (initiallyOpen) shell.Click(Action(shell, "group-details-close"));
+        else shell.Key(PhysicalKey.Escape);
+        shell.WaitUntil(() => shell.Find("group-turn-details") is null, "Closing details returns to the room.");
+        Assert.True(Editor(shell).IsFocused);
+        Assert.Equal("unsent", Editor(shell).Value);
+        Assert.Equal(group.Id, service.CurrentGroup?.Id);
+    }
+
     [Theory]
     [InlineData(WindowCaptionStyle.MacOS, "zh-CN", "dark")]
     [InlineData(WindowCaptionStyle.Windows, "en-US", "light")]
@@ -84,6 +349,8 @@ public sealed class BotGroupComposerTests
                     var directory = shell.Need("group-settings-directory");
                     var path = Assert.Single(Descendants(directory).OfType<InputElement>());
                     Assert.Equal(AppLangResources.Get(AppLangResourceKind.FolderBrowserEditPath), path.Placeholder);
+                    Assert.NotNull(shell.Find("group-settings-collaboration"));
+                    Assert.NotNull(shell.Find("group-settings-handoff"));
                     Assert.True(shell.Need("group-settings-reply").GetBoundingClientRect().Height > 55);
                 }
             }
@@ -359,6 +626,8 @@ public sealed class BotGroupComposerTests
     [InlineData("@Test, @de", 10, 10, "@Test, @Design ", 15)]
     [InlineData("@Test.", 6, 6, "@Test. @Design ", 15)]
     [InlineData("@ui-kit", 7, 7, "@Design ", 8)]
+    [InlineData("@@des", 5, 5, "@Design ", 8)]
+    [InlineData("＠des", 4, 4, "@Design ", 8)]
     [InlineData("Issue", 5, 5, "Issue @Design ", 14)]
     [InlineData("To @de today", 6, 6, "To @Design today", 11)]
     [InlineData("To Foo today", 3, 7, "To @Design today", 11)]
@@ -403,6 +672,10 @@ public sealed class BotGroupComposerTests
         Assert.NotNull(explicitBot.Highlights);
         Assert.Single(explicitBot.Highlights);
         Assert.Equal(AwBotUiHelpers.Format(AppLangResourceKind.BotGroupComposerRepliesMentions, "Design"), explicitBot.Hint);
+        bots[1].IsPaused = true;
+        var paused = AwBotUiHelpers.Format(AppLangResourceKind.BotGroupPausedMembers, "Test");
+        Assert.Equal(paused, AwBotGroupMentions.Preview("@Test please check", bots, mode).Hint);
+        Assert.Equal($"{explicitBot.Hint} · {paused}", AwBotGroupMentions.Preview("@everyone hello", bots, mode).Hint);
         bots[1].Name = "Design";
         var ambiguous = AwBotGroupMentions.Preview("@Design please check", bots, mode);
         Assert.Equal(AppLangResources.Get(AppLangResourceKind.BotGroupComposerErrorAmbiguous), ambiguous.Hint);

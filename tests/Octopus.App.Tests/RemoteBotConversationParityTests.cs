@@ -5,6 +5,7 @@ using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.AgentGui;
+using Octopus.App.Bots;
 using Octopus.App.Bots.Live;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Composition;
@@ -468,10 +469,28 @@ public sealed partial class RemoteBotConversationParityTests
         bridge.RemoteHostClientResolver = _ => fixture.Client;
         bridge.ApplyRemoteHostBots("host-1", [new BotMessage { Id = "bot-1", Name = "Remote helper" }], "Host");
 
-        bridge.UpdateBotSettings("bot-1", b => b.TidyUpMemoryEnabled = false);
+        var bot = bridge.Bots.Single(b => b.Id == "bot-1");
+        Assert.Empty(bot.Schedules);
+        using var mounted = fixture.Session.MountNode(new AwBotRightPanelView { Bridge = bridge, Bot = bot }, new Size(360, 800));
+        fixture.Session.PumpFrames(3);
+        var tasks = FindBySlot(mounted.Root.RootElement, "bot-schedules-section");
+        Assert.NotNull(tasks);
+        Assert.Null(FindBy(tasks, "data-action", "schedule-run-now"));
+        Assert.Null(FindBy(tasks, "data-action", "schedule-logs"));
+        Assert.NotNull(FindBy(tasks, "data-schedule-id", BotScheduleKinds.LookAround));
+        var memory = FindBy(tasks, "data-schedule-id", BotScheduleKinds.MemoryMaintenance);
+        Assert.NotNull(memory);
+        var toggle = FindBySlot(memory, "arc-switch");
+        Assert.NotNull(toggle);
+        Assert.Equal("checked", toggle.GetAttribute("data-state"));
+        ClickCenter(mounted, toggle);
 
         fixture.WaitUntil(() => !fixture.Host.BotUpdates.IsEmpty
             && bridge.Bots.Single(b => b.Id == "bot-1").TidyUpMemoryEnabled == hostRefuses);
+        fixture.Session.PumpFrames(3);
+        var current = FindBy(mounted.Root.RootElement, "data-schedule-id", BotScheduleKinds.MemoryMaintenance);
+        Assert.NotNull(current);
+        Assert.Equal(hostRefuses ? "checked" : "unchecked", FindBySlot(current, "arc-switch")?.GetAttribute("data-state"));
         var update = Assert.Single(fixture.Host.BotUpdates);
         Assert.False(update.TidyUpMemoryEnabled);
         Assert.Null(update.LookAroundEnabled);
@@ -524,11 +543,15 @@ public sealed partial class RemoteBotConversationParityTests
 
         public TabDriver Tab { get; private set; } = null!;
 
-        public static async Task<Fixture> CreateAsync(bool withRuntime = false, bool isOldHost = false, bool advertiseBots = true)
+        public static async Task<Fixture> CreateAsync(
+            bool withRuntime = false, bool isOldHost = false, bool advertiseBots = true, BotConnectorRuntime? connectors = null)
         {
             var fixture = new Fixture();
             fixture._env.ConfigureHost(extraOverrides: services =>
-                services.Replace(ServiceDescriptor.Singleton(fixture.Session.PlatformServices)));
+            {
+                services.Replace(ServiceDescriptor.Singleton(fixture.Session.PlatformServices));
+                if (connectors is not null) services.Replace(ServiceDescriptor.Singleton(connectors));
+            });
             _ = AwAppHost.Get<AwPlatformServices>();
             if (withRuntime)
             {

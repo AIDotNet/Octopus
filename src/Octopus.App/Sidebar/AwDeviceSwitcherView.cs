@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.UI;
+using Octopus.App.Account;
 using Octopus.App.Bots;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
@@ -298,11 +299,12 @@ public sealed class AwDeviceSwitcherView : Component
             && Uri.TryCreate(avatarPath, UriKind.Absolute, out var avatarUri)
             && avatarUri.Scheme is "http" or "https";
         Node avatarNode = isRemoteAvatar
-            ? new Avatar
+            ? new AwAccountAvatarView
             {
-                Name = displayName,
+                DisplayName = displayName,
                 Initials = initial,
-                Src = avatarPath,
+                AvatarUrl = avatarPath,
+                ShowPresence = false,
                 Size = ControlSize.Small,
             }
             : new Div

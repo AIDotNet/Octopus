@@ -143,6 +143,26 @@ public sealed class BotRightPanelParityTests
     }
 
     [Fact]
+    public void Connector_catalog_waits_for_host_confirmation_before_showing_added()
+    {
+        using var session = AwTestApp.Fresh();
+        var requests = new List<(string Id, bool Add)>();
+        var catalog = new AwConnectorCatalogView
+        {
+            TemplateId = "product",
+            ConnectedAppIds = [],
+            OnConnectorToggled = (id, add) => requests.Add((id, add)),
+        };
+        using var handle = session.MountNode(catalog, new Size(900, 720));
+        session.PumpFrames(2);
+        var row = FindByAttr(handle.Root.RootElement, "data-catalog-id", "linear");
+        Assert.NotNull(row);
+        ClickElement(handle, row.Children.Single().Children.Last());
+        Assert.Equal(("linear", true), Assert.Single(requests));
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.BotConnectorCatalogAdded), CollectAllText(row), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Connector_catalog_ranks_the_roles_apps_first_without_marking_them_connected()
     {
         using var session = AwTestApp.Fresh();

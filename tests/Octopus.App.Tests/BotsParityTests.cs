@@ -1,7 +1,9 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents;
+using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Calendar;
 using Octopus.App.Bots.Groups;
@@ -28,6 +30,88 @@ public sealed class BotsParityTests
         "Release Squad",
         "octopus_ops_bot",
     ];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RightPanel_DeletesOpenAndClosedChatsButKeepsHome(bool isOpen)
+    {
+        using var session = AwTestApp.Fresh();
+        var home = new BotChat { Id = "home", Kind = BotChatKind.Home };
+        var chat = new BotChat { Id = "chat", Kind = BotChatKind.Chat, IsOpen = isOpen };
+        var bot = new BotDefinition { Chats = [home, chat], HomeChatId = home.Id, ActiveChatId = chat.Id };
+        var panel = new AwBotRightPanelView { Bot = bot, MotionLevelOverride = static () => ArcMotionLevel.Off };
+        using var handle = session.MountNode(panel, new Size(340, 760));
+        panel.SelectTab("chats");
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        var row = FindByAttr(root, "data-chat-id", chat.Id);
+        Assert.NotNull(row);
+        Assert.Equal(isOpen, FindByAttr(row, "data-action", "close-chat") is not null);
+        var target = FindByAttr(row, "data-action", "delete-chat");
+        Assert.NotNull(target);
+        var rect = target.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, center,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        session.PumpFrames(3);
+        Assert.Same(home, Assert.Single(bot.Chats));
+        Assert.Equal(home.Id, bot.ActiveChatId);
+        Assert.Null(FindByAttr(root, "data-action", "delete-chat"));
+    }
+
+    [Fact]
+    public void BotSettings_ModelTracksComposerWhileDefaultRemainsIndependent()
+    {
+        using var session = AwTestApp.Fresh();
+        var composer = new AwComposerState { AgentId = "claude" };
+        composer.EnginePicker.Models.Add(new("a", "claude", "Alpha"));
+        composer.EnginePicker.Models.Add(new("b", "claude", "Provider alias"));
+        composer.SetSelectedModel("a", "Alpha", "claude");
+        var panel = new AwBotRightPanelView
+        {
+            Bot = new BotDefinition { Name = "Test", Model = "a" },
+            Composer = composer,
+            MotionLevelOverride = static () => ArcMotionLevel.Off,
+        };
+        using var handle = session.MountNode(panel, new Size(340, 760));
+        panel.OpenSettingsSubpage();
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        Assert.Contains("Alpha", CollectAllText(FindBySlot(root, "bot-setting-model")!), StringComparison.Ordinal);
+        composer.SetSelectedModel("b", "Beta", "claude");
+        session.PumpFrames(3);
+        Assert.Contains("Beta", CollectAllText(FindBySlot(root, "bot-setting-model")!), StringComparison.Ordinal);
+        Assert.Null(FindBySlot(root, "bot-model-option"));
+        ClickSlot("bot-setting-model");
+        Assert.Equal("a", panel.Bot.Model);
+        ClickSlot("bot-model-default");
+        Assert.Null(panel.Bot.Model);
+        ClickSlot("bot-model-pin");
+        Assert.Equal("a", panel.Bot.Model);
+        Assert.Equal("b", composer.SelectedModelId);
+        ClickSlot("bot-model-option");
+        Assert.Equal("a", composer.SelectedModelId);
+
+        void ClickSlot(string slot)
+        {
+            var target = FindBySlot(root, slot);
+            Assert.NotNull(target);
+            var rect = target.GetBoundingRect();
+            var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+            var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
+                PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+            var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, center,
+                PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(20));
+            handle.Window.SendPointer(in down);
+            handle.Window.SendPointer(in up);
+            session.PumpFrames(3);
+        }
+    }
 
     [Fact]
     public void Empty_bots_views_contain_zero_fake_demo_data_and_render_localized_empty_states()

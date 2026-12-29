@@ -1,3 +1,5 @@
+@using global::Octopus.App.AgentGui
+@using global::Octopus.App.Common.Icons
 @using global::System.Globalization
 @using global::AwA.Arc
 @using global::AwAUI.Platform
@@ -19,6 +21,11 @@
 
 @{
     var bot = EffectiveBot;
+    var activeComposer = IsSettingsOpen && bot is not null ? Composer : null;
+    if (!ReferenceEquals(activeComposer, _observedComposer))
+    {
+        ObserveComposer(activeComposer);
+    }
     var channels = EffectiveChannels;
     var selectedChatId = EffectiveSelectedChatId;
     var cloudTarget = EffectiveCloudTarget;
@@ -108,51 +115,113 @@
                         <div class="octo-col" style="gap: 6px;">
                             <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSectionAgent)</text>
                             <div class="octo-bot-group-box inset-seps">
-                                <div class="octo-bot-group-row" data-slot="bot-setting-agent">
-                                    <div class="octo-row-inline" style="gap: 8px;">
-                                        <Icon Document="@AwBotIcons.Bot" Size="14px" />
-                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
+                                @{
+                                    var agents = BuildAgentOptions(bot);
+                                    var providers = BuildProviderOptions(bot);
+                                    var agentLabel = agents.FirstOrDefault(o => o.Value == bot.AgentId)?.Label ?? bot.AgentId;
+                                    var backend = ResolveSelectedProviderValue(bot);
+                                    var providerLabel = providers.FirstOrDefault(o => o.Value == backend)?.Label;
+                                    var composer = MatchingComposer(bot);
+                                    var choices = composer is null ? null : ModelChoices(composer, bot);
+                                    var currentId = composer?.SelectedModelId;
+                                    var currentLabel = choices?.FirstOrDefault(o => o.Value == currentId)?.Label
+                                        ?? bot.Model ?? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent);
+                                    var expanded = ExpandedModelBotId == bot.Id;
+                                }
+                                <div class="octo-bot-group-row clickable" data-slot="bot-setting-model"
+                                     @onclick="@(() => ExpandedModelBotId = expanded ? string.Empty : bot.Id)">
+                                    <AgentIcon AgentId="@bot.AgentId" AgentName="@agentLabel" Size="24" />
+                                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 3px;">
+                                        <text class="truncate" style="font-weight: 600;" title="@currentLabel">@currentLabel</text>
+                                        <text class="truncate" style="font-size: 11px; color: var(--arc-text-secondary);">@(agentLabel + " · " + providerLabel)</text>
                                     </div>
-                                    <div style="min-width: 126px;">
-                                        <AwA.Arc.Select Value="@bot.AgentId"
-                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.AgentId = v))"
-                                                        Options="@BuildAgentOptions(bot)"
-                                                        Size="ControlSize.Small" />
-                                    </div>
+                                    <Icon Document="@(expanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="14px" />
                                 </div>
-                                <div class="octo-bot-group-sep" />
-                                <div class="octo-bot-group-row" data-slot="bot-setting-provider">
-                                    <div class="octo-row-inline" style="gap: 8px;">
-                                        <Icon Document="@ArcIcons.Server" Size="14px" />
-                                        <text style="color: var(--arc-text-secondary);">@(AwBotUiHelpers.IsZh ? "接口平台" : "Provider")</text>
-                                    </div>
-                                    <div style="min-width: 126px;">
-                                        <AwA.Arc.Select Value="@ResolveSelectedProviderValue(bot)"
-                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.BackendRef = string.IsNullOrWhiteSpace(v) ? null : v.Trim()))"
-                                                        Options="@BuildProviderOptions(bot)"
-                                                        Size="ControlSize.Small" />
-                                    </div>
-                                </div>
-                                <div class="octo-bot-group-sep" />
-                                <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-model">
-                                    <div class="octo-row-inline" style="gap: 8px;">
-                                        <Icon Document="@ArcIcons.Sparkles" Size="14px" />
-                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDefaultModel)</text>
-                                    </div>
-                                    <div class="octo-row-inline" style="gap: 5px;">
-                                        <div style="flex: 1; min-width: 0;">
-                                            <AwA.Arc.Input Value="@GetModelDraft(bot)"
-                                                           ValueChanged="@(v => ModelDraft = v)"
-                                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)"
-                                                           Size="ControlSize.Small" />
+                                @if (expanded)
+                                {
+                                    <div class="octo-bot-group-sep" />
+                                    <div class="octo-bot-group-row" data-slot="bot-setting-agent">
+                                        <div class="octo-row-inline" style="gap: 8px;">
+                                            <Icon Document="@AwBotIcons.Bot" Size="14px" />
+                                            <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
                                         </div>
-                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                                        Size="ControlSize.Small"
-                                                        OnClick="@(_ => ApplyModelSetting(bot))">
-                                            @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
-                                        </AwA.Arc.Button>
+                                        <div style="min-width: 126px;">
+                                            <AwA.Arc.Select Value="@bot.AgentId"
+                                                            ValueChanged="@(v => PersistBotSetting(bot, b => b.AgentId = v))"
+                                                            Options="@agents"
+                                                            Size="ControlSize.Small" />
+                                        </div>
                                     </div>
-                                </div>
+                                    <div class="octo-bot-group-sep" />
+                                    <div class="octo-bot-group-row" data-slot="bot-setting-provider">
+                                        <div class="octo-row-inline" style="gap: 8px;">
+                                            <Icon Document="@ArcIcons.Server" Size="14px" />
+                                            <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsProvider)</text>
+                                        </div>
+                                        <div style="min-width: 126px;">
+                                            <AwA.Arc.Select Value="@backend"
+                                                            ValueChanged="@(v => PersistBotSetting(bot, b => b.BackendRef = string.IsNullOrWhiteSpace(v) ? null : v.Trim()))"
+                                                            Options="@providers"
+                                                            Size="ControlSize.Small" />
+                                        </div>
+                                    </div>
+                                    <div class="octo-bot-group-sep" />
+                                    @if (composer is not null && choices is { Count: > 0 })
+                                    {
+                                        <div class="octo-col" style="gap: 4px; padding: 8px;">
+                                            <text class="octo-settings-row-desc" style="padding: 2px 6px;">@AwBotUiHelpers.L(AppLangResourceKind.BotModelPickerHint)</text>
+                                            <div class="octo-col" style="max-height: 210px; overflow-y: auto; gap: 2px;">
+                                                @foreach (var choice in choices)
+                                                {
+                                                    var selected = choice.Value == currentId;
+                                                    var pinned = choice.Value == bot.Model;
+                                                    var action = pinned ? AppLangResourceKind.BotSettingsModelFollowAgent : AppLangResourceKind.BotModelMakeDefault;
+                                                    <div @key="@choice.Value" class="octo-row-inline" data-slot="bot-model-option"
+                                                         style="@("gap: 4px; padding: 2px 4px; border-radius: 6px;" + (selected ? " background-color: var(--arc-surface-muted);" : ""))">
+                                                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 7px; padding: 5px 3px; cursor: pointer;"
+                                                             title="@choice.Value" @onclick="@(() => SelectChatModel(composer, choice.Value))">
+                                                            <ModelIconView IconKey="@ModelIcons.KeyFor(choice.Value)" Size="15" />
+                                                            <text class="truncate" style="flex: 1; min-width: 0; font-size: 12px;">@choice.Label</text>
+                                                            @if (selected)
+                                                            {
+                                                                <Icon Document="@ArcIcons.Check" Size="14px" />
+                                                            }
+                                                        </div>
+                                                        <div class="octo-bots-icon-btn" title="@AwBotUiHelpers.L(action)"
+                                                             data-slot="@(pinned ? "bot-model-default" : "bot-model-pin")"
+                                                             @onclick="@(() => ToggleDefaultModel(bot, choice.Value))">
+                                                            <span style="@(pinned ? "color: #e6a23c;" : "color: var(--arc-text-muted);")">
+                                                                <Icon Document="@ArcIcons.Star" Size="14px" />
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-custom-model">
+                                            <div class="octo-row-inline" style="gap: 8px;">
+                                                <Icon Document="@ArcIcons.Sparkles" Size="14px" />
+                                                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDefaultModel)</text>
+                                            </div>
+                                            <div class="octo-row-inline" style="gap: 5px;">
+                                                <div style="flex: 1; min-width: 0;">
+                                                    <AwA.Arc.Input Value="@GetModelDraft(bot)"
+                                                                   ValueChanged="@(v => ModelDraft = v)"
+                                                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)"
+                                                                   Size="ControlSize.Small" />
+                                                </div>
+                                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                                Size="ControlSize.Small"
+                                                                OnClick="@(_ => ApplyModelSetting(bot))">
+                                                    @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                                                </AwA.Arc.Button>
+                                            </div>
+                                        </div>
+                                    }
+                                }
                                 <div class="octo-bot-group-sep" />
                                 <div class="octo-bot-group-row" data-slot="bot-setting-permission">
                                     <div class="octo-row-inline" style="gap: 8px;">
@@ -674,15 +743,25 @@
                                 </div>
                             }
 
-                            @if (bot.Schedules.Count > 0)
-                            {
+                            <div class="octo-col" style="gap: 6px;" data-slot="bot-quick-info">
                                 <div class="octo-bot-group-box inset-seps">
                                     @foreach (var sch in bot.Schedules)
                                     {
                                         var capturedSch = sch;
                                         var logsExpanded = _expandedScheduleLogs.Contains(capturedSch.Id);
                                         <div @key="@capturedSch.Id" class="octo-col" data-slot="bot-schedule-row" data-schedule-id="@capturedSch.Id">
+                                            @if (capturedSch != bot.Schedules[0])
+                                            {
+                                                <div class="octo-bot-group-sep" />
+                                            }
                                             <div class="octo-bot-group-row" style="gap: 6px;">
+                                                @if (capturedSch.Kind is BotScheduleKinds.LookAround or BotScheduleKinds.MemoryMaintenance)
+                                                {
+                                                    var icon = capturedSch.Kind == BotScheduleKinds.LookAround ? ArcIcons.Eye : AwBotIcons.Moon;
+                                                    <span style="display: inline-flex; color: var(--arc-text-secondary);">
+                                                        <Icon Document="@icon" Size="15px" />
+                                                    </span>
+                                                }
                                                 <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
                                                     <text style="font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                                         @AwBotUiHelpers.ScheduleTitle(capturedSch)
@@ -782,43 +861,56 @@
                                             }
                                         </div>
                                     }
-                                </div>
-                            }
-                        </div>
 
-                        <!-- Built-in Automations Grouped Card (1:1 matching Avalonia BotRightPanelView) -->
-                        <div class="octo-col" style="gap: 6px;" data-slot="bot-quick-info">
-                            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotHomeAutomationsHeading)</text>
-                            <div class="octo-bot-group-box inset-seps">
-                                <div class="octo-bot-group-row">
-                                    <div class="octo-row-inline" style="gap: 9px; flex: 1;">
-                                        <span style="display: inline-flex; color: var(--arc-text-secondary);">
-                                            <Icon Document="@ArcIcons.Eye" Size="15px" />
-                                        </span>
-                                        <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsLookAround)</text>
-                                    </div>
-                                    <text style="font-size: 11.5px; color: var(--arc-text-muted);">
-                                        @AwBotUiHelpers.Format(AppLangResourceKind.BotStarterInterval, bot.LookAroundIntervalHours)
-                                    </text>
-                                    <AwA.Arc.Switch Checked="@bot.LookAroundEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.LookAroundEnabled = v))" />
+                                    <!-- Remote hosts and bots awaiting scheduler startup can expose just the settings. -->
+                                    @if (!bot.Schedules.Any(s => s.Kind == BotScheduleKinds.LookAround))
+                                    {
+                                        @if (bot.Schedules.Count > 0)
+                                        {
+                                            <div class="octo-bot-group-sep" />
+                                        }
+                                        <div class="octo-bot-group-row" data-slot="bot-schedule-row"
+                                             data-schedule-id="@BotScheduleKinds.LookAround">
+                                            <div class="octo-row-inline" style="gap: 9px; flex: 1;">
+                                                <span style="display: inline-flex; color: var(--arc-text-secondary);">
+                                                    <Icon Document="@ArcIcons.Eye" Size="15px" />
+                                                </span>
+                                                <text style="font-size: 12.5px;">
+                                                    @AwBotUiHelpers.L(AppLangResourceKind.BotSettingsLookAround)
+                                                </text>
+                                            </div>
+                                            <text style="font-size: 11.5px; color: var(--arc-text-muted);">
+                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotStarterInterval, bot.LookAroundIntervalHours)
+                                            </text>
+                                            <AwA.Arc.Switch Checked="@bot.LookAroundEnabled"
+                                                            CheckedChanged="@(v => PersistBotSetting(bot, b => b.LookAroundEnabled = v))" />
+                                        </div>
+                                    }
+                                    @if (!bot.Schedules.Any(s => s.Kind == BotScheduleKinds.MemoryMaintenance))
+                                    {
+                                        <div class="octo-bot-group-sep" />
+                                        <div class="octo-bot-group-row" data-slot="bot-schedule-row"
+                                             data-schedule-id="@BotScheduleKinds.MemoryMaintenance">
+                                            <div class="octo-row-inline" style="gap: 9px; flex: 1;">
+                                                <span style="display: inline-flex; color: var(--arc-text-secondary);">
+                                                    <Icon Document="@AwBotIcons.Moon" Size="15px" />
+                                                </span>
+                                                <text style="font-size: 12.5px;">
+                                                    @AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemoryMaintenance)
+                                                </text>
+                                            </div>
+                                            <text style="font-size: 11.5px; color: var(--arc-text-muted);">
+                                                @AwBotTaskTiming.FromCron(BotScheduler.MemoryMaintenanceCron).Describe()
+                                            </text>
+                                            <AwA.Arc.Switch Checked="@bot.TidyUpMemoryEnabled"
+                                                            CheckedChanged="@(v => PersistBotSetting(bot, b => b.TidyUpMemoryEnabled = v))" />
+                                        </div>
+                                    }
                                 </div>
-                                <div class="octo-bot-group-sep" />
-                                <div class="octo-bot-group-row">
-                                    <div class="octo-row-inline" style="gap: 9px; flex: 1;">
-                                        <span style="display: inline-flex; color: var(--arc-text-secondary);">
-                                            <Icon Document="@AwBotIcons.Moon" Size="15px" />
-                                        </span>
-                                        <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemoryMaintenance)</text>
-                                    </div>
-                                    <text style="font-size: 11.5px; color: var(--arc-text-muted);">
-                                        @AwBotTaskTiming.FromCron(BotScheduler.MemoryMaintenanceCron).Describe()
-                                    </text>
-                                    <AwA.Arc.Switch Checked="@bot.TidyUpMemoryEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.TidyUpMemoryEnabled = v))" />
-                                </div>
+                                <text style="font-size: 11.5px; color: var(--arc-text-muted); line-height: 1.45; padding: 2px 2px 0 2px;">
+                                    @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduledTasksHint, bot.Name)
+                                </text>
                             </div>
-                            <text style="font-size: 11.5px; color: var(--arc-text-muted); line-height: 1.45; padding: 2px 2px 0 2px;">
-                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduledTasksHint, bot.Name)
-                            </text>
                         </div>
                     </div>
                 }
@@ -1012,9 +1104,15 @@
                                             </div>
                                             <AwA.Arc.Switch Checked="@capturedConn.Enabled" CheckedChanged="@(v => ToggleConnector(bot, capturedConn, v))" />
                                         </div>
-                                        @if (Bridge is { } live && AwBotUiHelpers.CanSetUpConnector(bot, capturedConn))
+                                        @if (capturedConn.AppId == "google" && capturedConn.Enabled && Bridge is not null)
                                         {
-                                            <AwBotConnectorAccessView @key="@((bot.Id, capturedConn.Id))"
+                                            <AwGoogleWorkspaceAccessView @key="@((bot.HostDeviceKey, bot.Id, capturedConn.Id))"
+                                                                         Bot="@bot" Bridge="@Bridge" />
+                                        }
+                                        else if (Bridge is { } live && AwBotUiHelpers.CanSetUpConnector(bot, capturedConn))
+                                        {
+                                            <AwBotConnectorAccessView @key="@((bot.HostDeviceKey, bot.Id, capturedConn.Id))"
+                                                                      Bridge="@live" HostDeviceKey="@bot.HostDeviceKey"
                                                                       Service="@live.BotService" BotId="@bot.Id" Connector="@capturedConn" />
                                         }
                                     </div>
@@ -1105,11 +1203,24 @@
                                         }
                                     </div>
 
-                                    <div class="octo-bot-row-hover-action"
-                                         data-action="close-chat"
-                                         @onclick="@(e => { e.StopPropagation(); HandleCloseChat(bot.Id, capturedChat.Id); })">
-                                        <Icon Document="@ArcIcons.X" Size="12px" />
-                                    </div>
+                                    @if (capturedChat.IsOpen)
+                                    {
+                                        <div class="octo-bot-row-hover-action"
+                                             data-action="close-chat"
+                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotChatClose)"
+                                             @onclick="@(e => { e.StopPropagation(); HandleCloseChat(bot.Id, capturedChat.Id); })">
+                                            <Icon Document="@ArcIcons.X" Size="12px" />
+                                        </div>
+                                    }
+                                    @if (capturedChat.Kind != BotChatKind.Home)
+                                    {
+                                        <div class="octo-bot-row-hover-action"
+                                             data-action="delete-chat"
+                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotChatDelete)"
+                                             @onclick="@(e => { e.StopPropagation(); HandleDeleteChat(bot, capturedChat); })">
+                                            <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -1319,6 +1430,88 @@
     private BotWorkItem? _editingWorkItem;
     private string? _settingsDraftBotId;
 
+    public AwComposerState? Composer { get; set; }
+    private AwComposerState? _observedComposer;
+
+    private AwComposerState? MatchingComposer(BotDefinition bot)
+    {
+        return Composer is { ShowModelSelector: true } state
+            && string.Equals(state.AgentId, bot.AgentId, StringComparison.OrdinalIgnoreCase)
+            ? state : null;
+    }
+
+    private void OnComposerChanged(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwComposerState.SelectedModelId) or nameof(AwComposerState.SelectedModelLabel)
+            or nameof(AwComposerState.AgentId) or nameof(AwComposerState.ShowModelSelector))
+        {
+            OnProvidersChanged(sender, e);
+        }
+    }
+
+    private void ObserveComposer(AwComposerState? next)
+    {
+        if (_observedComposer is { } previous)
+        {
+            previous.PropertyChanged -= OnComposerChanged;
+            previous.EnginePicker.Models.CollectionChanged -= OnProvidersChanged;
+        }
+
+        _observedComposer = next;
+        if (next is not null)
+        {
+            next.PropertyChanged += OnComposerChanged;
+            next.EnginePicker.Models.CollectionChanged += OnProvidersChanged;
+        }
+    }
+
+    internal static List<SelectOption> ModelChoices(AwComposerState composer, BotDefinition? defaults = null)
+    {
+        var choices = new List<SelectOption>();
+        var seen = new HashSet<string>(StringComparer.Ordinal) { string.Empty };
+
+        foreach (var model in composer.EnginePicker.Models)
+        {
+            if (string.Equals(model.EngineId, composer.AgentId, StringComparison.OrdinalIgnoreCase) && seen.Add(model.Id))
+            {
+                // A live provider can report a different display name for the same model id.
+                var label = model.Id == composer.SelectedModelId && !string.IsNullOrWhiteSpace(composer.SelectedModelLabel)
+                    ? composer.SelectedModelLabel : model.Label;
+                choices.Add(new(model.Id, string.IsNullOrWhiteSpace(label) ? model.Id : label));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(composer.SelectedModelId) && seen.Add(composer.SelectedModelId))
+        {
+            choices.Add(new(composer.SelectedModelId, string.IsNullOrWhiteSpace(composer.SelectedModelLabel)
+                ? composer.SelectedModelId : composer.SelectedModelLabel));
+        }
+
+        if (defaults?.Model is { Length: > 0 } saved && seen.Add(saved))
+        {
+            choices.Add(new(saved, saved));
+        }
+
+        return choices;
+    }
+
+    internal static void SelectChatModel(AwComposerState composer, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var model = composer.EnginePicker.Models.FirstOrDefault(m => m.Id == id
+            && string.Equals(m.EngineId, composer.AgentId, StringComparison.OrdinalIgnoreCase));
+        composer.EnginePicker.SelectModel(id, composer.AgentId);
+        composer.SetSelectedModel(id, model?.Label ?? id, model?.ModelIconKey ?? ModelIcons.KeyFor(id) ?? string.Empty);
+    }
+
+    [State]
+    private string _expandedModelBotId = string.Empty;
+
+    private void ToggleDefaultModel(BotDefinition bot, string id)
+    {
+        PersistBotSetting(bot, b => b.Model = b.Model == id ? null : id, modelExplicit: true);
+    }
+
     public AwBotRuntimeBridge? Bridge { get; set; }
     public BotDefinition? Bot { get; set; }
     public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -1526,6 +1719,7 @@
 
     protected override void OnUnmount()
     {
+        ObserveComposer(null);
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedBridge is not null)
         {
@@ -2629,6 +2823,26 @@
             bot.ActiveChatId = chat.Id;
             Revision++;
         }
+    }
+
+    private void HandleDeleteChat(BotDefinition bot, BotChat chat)
+    {
+        if (chat.Kind == BotChatKind.Home) return;
+
+        if (Bridge is not null)
+        {
+            Bridge.DeleteChat(bot.Id, chat.Id);
+        }
+        else
+        {
+            bot.Chats.Remove(chat);
+            if (bot.ActiveChatId == chat.Id)
+            {
+                bot.ActiveChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id;
+            }
+        }
+
+        Revision++;
     }
 
     private void HandleCloseChat(string botId, string chatId)

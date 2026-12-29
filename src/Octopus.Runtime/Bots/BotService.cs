@@ -1415,7 +1415,7 @@ public sealed class BotService : IBotService
             Description = app.DescriptionZh,
             Url = resolvedUrl,
             Transport = app.Transport,
-            AuthMode = hasToken ? "bearer" : app.AuthMode,
+            AuthMode = hasToken ? GoogleWorkspaceOAuth.AuthMode(app.Id, bearerToken) : app.AuthMode,
             HasSecret = hasToken,
             VariableValue = string.IsNullOrWhiteSpace(variableValue) ? app.UrlVariable?.DefaultValue : variableValue.Trim(),
             Enabled = true,
@@ -1578,7 +1578,7 @@ public sealed class BotService : IBotService
             else if (!string.IsNullOrWhiteSpace(bearerToken))
             {
                 target.HasSecret = true;
-                target.AuthMode = "bearer";
+                target.AuthMode = GoogleWorkspaceOAuth.AuthMode(target.AppId, bearerToken);
             }
         });
 

@@ -49,11 +49,15 @@
                             <AwBotAvatarView BotId="@member.Id" Name="@member.Name" Slug="@member.Slug"
                                              Color="@member.Color" Icon="@member.Icon" Image="@member.Image"
                                              Size="16" CornerRadius="4" />
-                            <text class="octo-group-choice-label">@($"@{member.Name}")</text>
+                            <text class="octo-group-choice-label">@BotGroupMentionParser.FormatMention(member.Name)</text>
                         }
                     </div>
                 }
             </div>
+        }
+        @if (preview.Hint is not null)
+        {
+            <text class="octo-group-reply-hint" data-slot="group-reply-hint" title="@preview.Hint">@preview.Hint</text>
         }
         <div @key="@("group-card")" class="aw-composer-card octo-group-composer-card" data-slot="group-composer-card" @ref="_card">
             <AwThemeInputGlowOverlay @key="@("composer-glow")"
@@ -174,11 +178,7 @@
                         </AwA.Arc.Popover>
                     }
                 </div>
-                @if (preview.Hint is not null && _layout != ComposerLayout.Tight)
-                {
-                    <text class="octo-group-reply-hint" data-slot="group-reply-hint" title="@preview.Hint">@preview.Hint</text>
-                }
-                else if (_layout == ComposerLayout.Full)
+                @if (_layout == ComposerLayout.Full)
                 {
                     <text class="aw-composer-inline-hint" data-slot="group-composer-hint">@hint</text>
                 }
@@ -197,6 +197,7 @@
 </div>
 
 @code {
+    public AwGroupDraft? DraftState { get; set; }
     public AwBotGroupPanelActions? PanelActions { get; set; }
     public IReadOnlyList<BotDefinition> Members { get; set; } = [];
     public IReadOnlyList<DiscoveredCustomization> CustomAgents { get; set; } = [];
@@ -278,11 +279,13 @@
 
     protected override void OnMount()
     {
+        Draft = DraftState?.Text ?? "";
         AwAgentGuiStyles.EnsureRegistered();
         AwBotsStyles.EnsureRegistered();
         Root?.LayoutCompleted += FitToolbar;
         Root?.Input.PreviewPointerDown += DismissOutsideMentionPicker;
         PanelActions?.MentionRequested += ChooseMention;
+        PanelActions?.FocusRequested += RestoreFocus;
     }
 
     protected override void OnUnmount()
@@ -290,6 +293,7 @@
         Root?.LayoutCompleted -= FitToolbar;
         Root?.Input.PreviewPointerDown -= DismissOutsideMentionPicker;
         PanelActions?.MentionRequested -= ChooseMention;
+        PanelActions?.FocusRequested -= RestoreFocus;
     }
 
     private void DismissOutsideMentionPicker(global::AwAUI.UI.PointerEvent e)
@@ -348,6 +352,7 @@
     private void HandleInput(global::AwAUI.UI.InputEvent e)
     {
         Draft = e.Value ?? "";
+        DraftState?.Text = Draft;
         var caret = _editor.Current is InputElement input ? input.SelectionEnd : Draft.Length;
         UpdateQuery(caret);
     }
@@ -363,7 +368,7 @@
     {
         caret = Math.Clamp(caret, 0, Draft.Length);
         var start = AwBotGroupMentions.QueryStart(Draft, caret);
-        var query = start >= 0 ? Draft[(start + 1)..caret] : null;
+        var query = start >= 0 ? Draft.AsSpan(start + 1, caret - start - 1).TrimStart("@＠").ToString() : null;
         if (Menu == "mention" && _query != query) Invalidate();
         _query = query;
         _mentionIndex = 0;
@@ -401,7 +406,13 @@
         var (text, caret) = AwBotGroupMentions.Insert(Draft, input.SelectionStart, input.SelectionEnd, member?.Name ?? AwBotGroupMentions.Everyone);
         Menu = "";
         Draft = text;
+        DraftState?.Text = Draft;
         FocusAt(caret);
+    }
+
+    private void RestoreFocus()
+    {
+        if (_editor.Current is InputElement input) input.Focus();
     }
 
     private void FocusAt(int caret)
@@ -485,6 +496,7 @@
 
         void Complete()
         {
+            if (error is null && DraftState?.Text == draft) DraftState.Text = "";
             if (!IsMounted) return;
             IsSending = false;
             if (error is not null)

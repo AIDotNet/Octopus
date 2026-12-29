@@ -51,7 +51,7 @@
         else if (ActiveMode == "connectors")
         {
             <div style="padding: 18px 20px; flex: 1; min-height: 0; overflow-y: auto;">
-                <AwConnectorCatalogView TemplateId="@selectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
+                <AwConnectorCatalogView Bot="@selectedBot" Bridge="@Bridge" TemplateId="@selectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
                                         OnConnectorToggled="HandleConnectorToggled" />
             </div>
         }

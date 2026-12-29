@@ -172,6 +172,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             Revision = 1,
             ReplyMode = replyMode,
             MaxHops = Math.Clamp(request.MaxHops <= 0 ? BotGroupDefinition.DefaultMaxHops : request.MaxHops, 1, 30),
+            AutoHandoffOnMention = request.AutoHandoffOnMention ?? false,
             CollabMode = request.CollabMode ?? BotGroupCollabMode.OrchestratorLed,
             Members = members,
             IsExpanded = true,
@@ -219,6 +220,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             }
 
             var newName = string.IsNullOrWhiteSpace(request.Name) ? existing.Name : request.Name.Trim();
+            var joinedAfter = targetBotIds is null ? 0 : _store.ReadRoom(request.GroupId).NextSequence - 1;
 
             _store.Update(d =>
             {
@@ -229,11 +231,12 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
                 if (targetBotIds is not null)
                 {
-                    SyncRoomMembers(target.Id, null, newName, target.Members, target.FormerChatIds, targetBotIds, references);
+                    SyncRoomMembers(target.Id, null, newName, target.Members, target.FormerChatIds, targetBotIds, references, joinedAfter);
                     foreach (var thread in target.Threads)
                     {
                         var threadLabel = string.IsNullOrWhiteSpace(thread.Title) ? newName : $"{newName} · {thread.Title}";
-                        SyncRoomMembers(target.Id, thread.Id, threadLabel, thread.Members, thread.FormerChatIds, targetBotIds, references);
+                        SyncRoomMembers(target.Id, thread.Id, threadLabel, thread.Members, thread.FormerChatIds,
+                            targetBotIds, references, joinedAfter);
                     }
                 }
 
@@ -251,6 +254,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                     target.PermissionMode = BotGroupPermissionModes.Normalize(request.PermissionMode);
                 }
 
+                if (request.AutoHandoffOnMention is { } automatic) target.AutoHandoffOnMention = automatic;
                 if (request.CollabMode is { } collabMode)
                 {
                     target.CollabMode = collabMode;
@@ -546,7 +550,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             }
         }
         page.Reverse();
-        var approvals = GetPendingApprovals(groupId, normalizedThread);
+        var approvals = GetPendingApprovals(groupId, normalizedThread).Where(a => a.ThreadId == normalizedThread).ToList();
 
         return new BotGroupRoomPage(group, normalizedThread, page, approvals, hasEarlier);
     }
@@ -752,6 +756,58 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         await CancelStoppedTargetsAsync(cancelTargets, clearedApprovals).ConfigureAwait(false);
     }
 
+    public async Task StopTurnAsync(string groupId, string? threadId, string operationId, CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
+        var gate = GateFor(groupId);
+        StopCancelTarget target;
+        var approvals = new List<BotGroupPendingApproval>();
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var turn = _store.ReadRoom(groupId).Messages.Where(m => m.ThreadId == threadId).SelectMany(m => m.Turns)
+                .FirstOrDefault(t => t.OperationId == operationId);
+            if (turn is null || turn.Status is not (BotGroupTurnStatus.Running or BotGroupTurnStatus.Queued)) return;
+            var running = turn.Status == BotGroupTurnStatus.Running;
+            target = new StopCancelTarget(turn.BotId, turn.ChatId, $"bot-group:{groupId}:{threadId ?? "main"}", turn.Source, operationId);
+            // A single cancellation must not advance the member watermark or cancel sibling requests.
+            UpdateRoomTracked(groupId, room =>
+            {
+                var stopped = room.Messages.Where(m => m.ThreadId == threadId).SelectMany(m => m.Turns)
+                    .First(t => t.OperationId == operationId);
+                stopped.Status = BotGroupTurnStatus.Stopped;
+                stopped.CompletedAt = _time.GetUtcNow();
+                room.PendingDeliveries.RemoveAll(p => p.OperationId == operationId);
+            });
+            _activeOperations.TryRemove(operationId, out _);
+            _streamingPreviews.TryRemove(operationId, out _);
+            _lastActivityByOp.TryRemove(operationId, out _);
+            CancelOperationToken(operationId);
+            if (running)
+            {
+                foreach (var (id, pending) in _approvals)
+                {
+                    if (pending.GroupId == groupId && pending.ThreadId == threadId && pending.ChatId == turn.ChatId
+                        && pending.BotId == turn.BotId && _approvals.TryRemove(id, out var removed))
+                    {
+                        approvals.Add(removed);
+                    }
+                }
+                PromoteNextTurn(groupId, turn.ChatId);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, threadId));
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, threadId));
+        if (approvals.Count > 0) Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, groupId, threadId));
+        await CancelStoppedTargetsAsync([target], approvals).ConfigureAwait(false);
+    }
+
     public async Task StopAllRoomsAsync(string groupId, CancellationToken cancellationToken = default)
     {
         EnsureLoaded();
@@ -798,7 +854,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         try
         {
             var group = FindGroup(groupId);
-            if (group is null) return false;
+            if (group is null || group.CollabMode == BotGroupCollabMode.IndependentReview) return false;
             var room = _store.ReadRoom(groupId);
             var pausedMsg = room.Messages.FirstOrDefault(m =>
                 string.Equals(m.Id, pausedMessageId, StringComparison.Ordinal)
@@ -809,23 +865,28 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             var roomMembers = group.GetRoomMembers(threadId);
             var rootSeq = pausedMsg.EffectiveRootSequence;
             var rootReqId = pausedMsg.EffectiveRootRequestId;
-            var activeTargets = targetIds
-                .Where(id => IsMemberActiveForRoot(roomMembers, id, rootSeq))
-                .ToList();
-            if (activeTargets.Count == 0) return false;
-
             // Locate the source turn that paused so we can quote its reply.
-            var sourceTurn = room.Messages
-                .SelectMany(m => m.Turns)
-                .FirstOrDefault(t => string.Equals(t.OperationId, pausedMsg.PausedSourceOperationId, StringComparison.Ordinal));
+            var source = room.Messages.FirstOrDefault(m => m.ThreadId == threadId && m.EffectiveRootRequestId == rootReqId
+                && m.Turns.Any(t => t.OperationId == pausedMsg.PausedSourceOperationId));
+            var sourceTurn = source?.Turns.FirstOrDefault(t => t.OperationId == pausedMsg.PausedSourceOperationId);
 
             var roomHistory = room.Messages
                 .Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal))
                 .TakeLast(40)
                 .ToList();
 
-            var reserved = ReserveTurns(roomMembers, roomHistory, activeTargets, out var contexts);
-            var now = DateTimeOffset.UtcNow;
+            if (source is null || sourceTurn?.Reply is not { } reply
+                || !IsMemberActiveForRoot(roomMembers, sourceTurn.BotId, rootSeq, sourceTurn.ChatId))
+            {
+                return false;
+            }
+            var mentions = BotGroupMentionParser.ExtractReplyMentions(reply, ResolveNamedMembers(roomMembers), sourceTurn.BotId,
+                group.AutoHandoffOnMention && !source.IsCoordinatorSummary);
+            var assignments = EligibleHandoffs(room.Messages, roomMembers, pausedMsg, mentions.Where(m => targetIds.Contains(m.BotId)));
+            var activeTargets = assignments.Select(m => m.BotId).ToList();
+            if (activeTargets.Count == 0) return false;
+            var reserved = ReserveTurns(roomMembers, roomHistory, activeTargets, out var contexts, pausedMsg.WorkItemId);
+            var now = _time.GetUtcNow();
             var nextHop = Math.Max(1, pausedMsg.HopDepth - Math.Max(1, extraHops) + 1);
 
             UpdateRoomTracked(groupId, doc =>
@@ -837,6 +898,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 }
                 foreach (var turn in reserved)
                 {
+                    var assignment = assignments.First(m => m.BotId == turn.BotId);
                     var lineId = $"handoff-resume:{pausedMessageId}:{turn.BotId}";
                     if (doc.Messages.Any(m => m.Id == lineId)) continue;
                     var msg = new BotGroupMessage
@@ -846,17 +908,19 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                         ThreadId = threadId,
                         Sequence = doc.NextSequence++,
                         IsOwner = false,
-                        AuthorBotId = sourceTurn?.BotId ?? pausedMsg.AuthorBotId,
-                        AuthorBotName = sourceTurn?.BotName ?? pausedMsg.AuthorBotName,
-                        Text = $"{sourceTurn?.BotName ?? "Bot"} asked {turn.BotName} (continued)",
+                        AuthorBotId = sourceTurn.BotId,
+                        AuthorBotName = sourceTurn.BotName,
+                        Text = $"{sourceTurn.BotName} asked {turn.BotName} (continued)",
                         RootRequestId = rootReqId,
                         RootSequence = rootSeq,
                         HopDepth = nextHop,
-                        RequesterBotId = sourceTurn?.BotId ?? pausedMsg.RequesterBotId,
-                        RequesterBotName = sourceTurn?.BotName ?? pausedMsg.RequesterBotName,
+                        RequesterBotId = sourceTurn.BotId,
+                        RequesterBotName = sourceTurn.BotName,
                         IsMentionHandoff = true,
-                        HandoffSourceOperationId = sourceTurn?.OperationId ?? pausedMsg.PausedSourceOperationId,
-                        HandoffContent = BotGroupContextBuilder.ExtractHandoffContent(sourceTurn?.Reply),
+                        HandoffSourceOperationId = sourceTurn.OperationId,
+                        IsExplicitAssignment = assignment.TaskText is not null,
+                        WorkItemId = pausedMsg.WorkItemId,
+                        HandoffContent = assignment.TaskText ?? BotGroupContextBuilder.ExtractHandoffContent(reply, assignment.Start),
                         Turns = [turn],
                         CreatedAt = now,
                     };
@@ -921,6 +985,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             var turn = message?.Turns.FirstOrDefault(t => string.Equals(t.OperationId, operationId, StringComparison.Ordinal));
             if (message is null || turn is null) return false;
             if (turn.Status is not (BotGroupTurnStatus.Failed or BotGroupTurnStatus.Stopped)) return false;
+            // Repeated clicks on an old attempt must not fork the retry chain.
+            if (message.Turns.Any(t => t.RetryOfOperationId == operationId)) return false;
 
             threadId = message.ThreadId;
             var roomMembers = group.GetRoomMembers(threadId);
@@ -930,11 +996,10 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             var bot = member is null ? null : ResolveMemberBot(member);
             if (member is null || bot is null || bot.IsPaused) return false;
 
-            var priorHistory = room.Messages
-                .Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal) && m.Sequence < message.Sequence)
-                .TakeLast(40)
-                .ToList();
-            var contextJson = BotGroupContextBuilder.BuildIncrementalContextJson(priorHistory, member);
+            var priorHistory = room.Messages.Where(m => m.ThreadId == threadId && m.Sequence < message.Sequence);
+            var contextJson = message.IsCoordinatorSummary
+                ? ReviewRetryContext(priorHistory, message)
+                : BotGroupContextBuilder.BuildIncrementalContextJson(priorHistory.TakeLast(40).ToList(), member);
             var now = _time.GetUtcNow();
 
             if (member.StoppedThroughSequence >= message.EffectiveRootSequence)
@@ -1330,6 +1395,12 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     public bool HasWorkingGroups() => Groups.Any(g => IsGroupWorking(g.Id));
 
+    public bool IsTopicWorking(string groupId, string? threadId)
+    {
+        var digest = DigestOf(groupId);
+        return FindGroup(groupId)?.GetRoomMembers(threadId).Any(member => digest.IsBusy(threadId, member.BotId)) == true;
+    }
+
     public bool IsGroupWorking(string groupId)
     {
         foreach (var v in _activeOperations.Values)
@@ -1398,16 +1469,22 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         public IReadOnlyDictionary<(string ChatId, string Path), (int Added, int Removed)> ByChatPath { get; } = byChatPath;
     }
 
-    public void OpenMemberSessionInspector(string botId, string chatId)
+    public Task<BotGroupTurnTrace?> ReadTurnTraceAsync(string groupId, string? threadId, string operationId, CancellationToken cancellationToken)
     {
-        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var sourceBotId))
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureLoaded();
+        // Use the original turn, even if the member left and rejoined with a different chat.
+        var turn = _store.ReadRoom(groupId).Messages
+            .Where(m => m.ThreadId == threadId)
+            .SelectMany(m => m.Turns)
+            .FirstOrDefault(t => t.OperationId == operationId);
+        if (turn is null || string.IsNullOrWhiteSpace(turn.ChatId)) return Task.FromResult<BotGroupTurnTrace?>(null);
+        if (_remote is not null && BotGroupMemberIdentity.TryParse(turn.BotId, out var hostId, out var sourceBotId))
         {
-            _remote?.OpenInspector(hostId, sourceBotId, chatId);
+            return _remote.ReadTurnTraceAsync(hostId, sourceBotId, turn.ChatId, operationId, cancellationToken);
         }
-        else
-        {
-            _bots.OpenChat(botId, chatId);
-        }
+
+        return Task.FromResult(TryGetLiveMemberTab(turn.BotId, turn.ChatId)?.GetTurnTrace(operationId));
     }
 
     public BotGroupMemberLiveActivity? GetMemberLiveActivity(string groupId, string? threadId, string botId)
@@ -1467,34 +1544,20 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             hasPending);
     }
 
-    public IReadOnlyList<BotGroupTraceStep> GetMemberTraceSteps(string groupId, string? threadId, string botId)
+    public IReadOnlyList<BotGroupSessionEntry> ReadMemberSession(string groupId, string? threadId, string botId, string chatId)
     {
         EnsureLoaded();
-        var group = FindGroup(groupId);
-        if (group is null)
+        if (string.IsNullOrWhiteSpace(chatId)) return [];
+        var entries = new List<BotGroupSessionEntry>();
+        foreach (var message in _store.ReadRoom(groupId).Messages)
         {
-            return [];
-        }
-        var member = group.GetRoomMembers(threadId)
-            .FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal));
-        if (member is null)
-        {
-            return [];
-        }
-
-        try
-        {
-            if (TryGetLiveMemberTab(member.BotId, member.ChatId) is { } liveTarget)
+            if (message.ThreadId != threadId) continue;
+            foreach (var turn in message.Turns)
             {
-                return liveTarget.GetGroupTraceSteps();
+                if (turn.BotId == botId && turn.ChatId == chatId) entries.Add(new BotGroupSessionEntry(message, turn));
             }
         }
-        catch (Exception)
-        {
-            // Defensive: live timeline may mutate concurrently.
-        }
-
-        return [];
+        return entries;
     }
 
     public string? ResolveHandoffContent(string groupId, BotGroupMessage message)
@@ -1584,10 +1647,9 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         var mayHaveMentions = !cancelled
             && string.IsNullOrWhiteSpace(effectiveError)
             && !string.IsNullOrWhiteSpace(finalMarkdown)
-            && finalMarkdown.Contains('@');
+            && BotGroupMentionParser.HasMentionMarker(finalMarkdown);
         BotGroupMessage? updatedMessage = null;
         BotGroupTurn? updatedTurn = null;
-        (string MessageId, string OperationId)? nextQueuedForChat = null;
 
         var gate = GateFor(meta.GroupId);
         await gate.WaitAsync().ConfigureAwait(false);
@@ -1598,7 +1660,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             {
                 var msg = doc.Messages.FirstOrDefault(m => m.Id == meta.MessageId);
                 var turn = msg?.Turns.FirstOrDefault(t => t.OperationId == resolvedOpId);
-                if (msg is null || turn is null) return;
+                if (msg is null || turn is null || turn.Status is not (BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)) return;
 
                 if (cancelled)
                 {
@@ -1647,18 +1709,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 updatedTurn = turn;
             });
 
-            var nextOpId = FindOldestActiveOperationForChat(meta.ChatId, excludeRemote: false);
-            if (!string.IsNullOrWhiteSpace(nextOpId)
-                && _activeOperations.TryGetValue(nextOpId, out var nextMeta)
-                && string.Equals(nextMeta.GroupId, meta.GroupId, StringComparison.Ordinal))
-            {
-                nextQueuedForChat = (nextMeta.MessageId, nextOpId);
-            }
-
-            if (nextQueuedForChat is { } promote)
-            {
-                MarkTurnRunning(meta.GroupId, promote.MessageId, promote.OperationId);
-            }
+            PromoteNextTurn(meta.GroupId, meta.ChatId);
 
             if (updatedTurn is { Status: BotGroupTurnStatus.Completed, Reply.Length: > 0 })
             {
@@ -1690,6 +1741,12 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             && updatedTurn is { Status: BotGroupTurnStatus.Completed })
         {
             await HandOffMentionsAsync(meta.GroupId, updatedMessage.Id, updatedTurn.OperationId, finalMarkdown!).ConfigureAwait(false);
+        }
+
+        if (updatedMessage is { IsMentionHandoff: true, IsCoordinatorSummary: false }
+            && updatedTurn?.Status == BotGroupTurnStatus.Completed)
+        {
+            await TryReviewResultsAsync(meta.GroupId, updatedMessage).ConfigureAwait(false);
         }
     }
 
@@ -1759,7 +1816,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                     message,
                     original,
                     assignmentsBlock,
-                    group.CollabMode);
+                    group.CollabMode,
+                    group.AutoHandoffOnMention);
 
                 var hadExistingActiveForChat = _activeOperations.Values.Any(v =>
                     string.Equals(v.ChatId, turn.ChatId, StringComparison.Ordinal));
@@ -1803,7 +1861,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 ClearPending(groupId, operationId);
                 if (delivered)
                 {
-                    await CancelStoppedTargetsAsync([new StopCancelTarget(bot.Id, turn.ChatId, roomKey, member.Source)], []).ConfigureAwait(false);
+                    var target = new StopCancelTarget(bot.Id, turn.ChatId, roomKey, member.Source, operationId);
+                    await CancelSingleTargetAsync(target).ConfigureAwait(false);
                 }
                 return;
             }
@@ -1816,7 +1875,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
             if (member.Source is { HostId.Length: > 0 } remoteSource && turn.Status == BotGroupTurnStatus.Stopped && _remote is not null)
             {
-                await _remote.StopAsync(remoteSource.HostId, remoteSource.BotId, turn.ChatId, $"bot-group:{groupId}:{threadId ?? "main"}", CancellationToken.None).ConfigureAwait(false);
+                await _remote.StopAsync(remoteSource.HostId, remoteSource.BotId, turn.ChatId, roomKey, operationId, CancellationToken.None)
+                    .ConfigureAwait(false);
             }
             else if (!delivered)
             {
@@ -2306,6 +2366,27 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Path));
     }
 
+    private List<BotGroupReplyMention> EligibleHandoffs(
+        IReadOnlyList<BotGroupMessage> messages,
+        IReadOnlyList<BotGroupMember> members,
+        BotGroupMessage source,
+        IEnumerable<BotGroupReplyMention> mentions)
+    {
+        // Recheck under the group gate, including when a user resumes a paused chain. Another branch may
+        // have assigned the same task in the meantime, regardless of whether its turn is still running.
+        var participants = messages
+            .Where(m => m.ThreadId == source.ThreadId && m.EffectiveRootRequestId == source.EffectiveRootRequestId)
+            .SelectMany(m => m.Turns, (message, turn) => (message, turn))
+            .ToLookup(pair => pair.turn.BotId, StringComparer.Ordinal);
+        return mentions.Where(m => m.TaskText is null
+                ? !participants.Contains(m.BotId)
+                : !participants[m.BotId].Any(p => p.message.IsExplicitAssignment
+                    && BotGroupMentionParser.SameAssignment(p.message.HandoffContent, m.TaskText)))
+            .Where(m => IsMemberActiveForRoot(members, m.BotId, source.EffectiveRootSequence))
+            .Where(m => members.FirstOrDefault(member => member.BotId == m.BotId) is { } member && ResolveMemberBot(member) is { IsPaused: false })
+            .ToList();
+    }
+
     private async Task HandOffMentionsAsync(string groupId, string sourceMessageId, string sourceOperationId, string fullReply)
     {
         var toDeliver = new List<(string MessageId, string OperationId)>();
@@ -2328,17 +2409,18 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             var roomMembers = group.GetRoomMembers(threadId);
 
             // Speaker must still be an active member past Stop watermark.
-            if (!IsMemberActiveForRoot(roomMembers, sourceTurn.BotId, rootSeq, sourceTurn.ChatId))
+            if (group.CollabMode == BotGroupCollabMode.IndependentReview
+                || !IsMemberActiveForRoot(roomMembers, sourceTurn.BotId, rootSeq, sourceTurn.ChatId))
             {
                 MarkHandedOff(groupId, sourceMessageId, sourceOperationId, []);
                 return;
             }
 
             var namedMembers = ResolveNamedMembers(roomMembers);
-            var mentioned = BotGroupMentionParser.ExtractReplyMentions(fullReply, namedMembers, sourceTurn.BotId)
-                .Where(m => IsMemberActiveForRoot(roomMembers, m.BotId, rootSeq))
-                .Where(m => roomMembers.FirstOrDefault(member => member.BotId == m.BotId) is { } member && ResolveMemberBot(member) is { IsPaused: false })
-                .ToList();
+            // A review can issue the next task, but thanking or naming members must never start another round.
+            var mentions = BotGroupMentionParser.ExtractReplyMentions(fullReply, namedMembers, sourceTurn.BotId,
+                group.AutoHandoffOnMention && !sourceMessage.IsCoordinatorSummary);
+            var mentioned = EligibleHandoffs(room.Messages, roomMembers, sourceMessage, mentions);
 
             var targetIds = mentioned.Select(m => m.BotId).ToList();
             if (targetIds.Count == 0)
@@ -2347,6 +2429,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 return;
             }
 
+            var propagatedWorkItemId = sourceMessage.WorkItemId ?? sourceTurn.WorkItemId;
             var nextHop = sourceMessage.HopDepth + 1;
             if (nextHop > group.MaxHops)
             {
@@ -2376,6 +2459,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                         RequesterBotName = sourceTurn.BotName,
                         PausedByHopLimit = true,
                         PausedTargetBotIds = targetIds,
+                        WorkItemId = propagatedWorkItemId,
                         PausedSourceOperationId = sourceOperationId,
                         CreatedAt = now,
                     });
@@ -2388,7 +2472,6 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 .Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal))
                 .TakeLast(40)
                 .ToList();
-            var propagatedWorkItemId = sourceMessage.WorkItemId ?? sourceTurn.WorkItemId;
             var reserved = ReserveTurns(roomMembers, roomHistory, targetIds, out var contexts, propagatedWorkItemId);
 
             // Guarantee each woken member sees the naming excerpt around its @mention.
@@ -2410,12 +2493,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 {
                     var lineId = $"handoff:{sourceOperationId}:{wokenTurn.BotId}";
                     if (doc.Messages.Any(m => m.Id == lineId)) continue;
-                    var dupOp = DetectDuplicateActiveTurn(doc.Messages, threadId, wokenTurn.BotId, rootReqId, propagatedWorkItemId, wokenTurn.OperationId);
-                    if (!string.IsNullOrWhiteSpace(dupOp))
-                    {
-                        MarkDuplicateDispatch(wokenTurn, dupOp);
-                    }
-                    var mentionStart = mentioned.FirstOrDefault(m => m.BotId == wokenTurn.BotId)?.Start ?? 0;
+                    var assignment = mentioned.First(m => m.BotId == wokenTurn.BotId);
                     var msg = new BotGroupMessage
                     {
                         Id = lineId,
@@ -2433,7 +2511,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                         RequesterBotName = sourceTurn.BotName,
                         IsMentionHandoff = true,
                         HandoffSourceOperationId = sourceOperationId,
-                        HandoffContent = BotGroupContextBuilder.ExtractHandoffContent(fullReply, mentionStart),
+                        IsExplicitAssignment = assignment.TaskText is not null,
+                        HandoffContent = assignment.TaskText ?? BotGroupContextBuilder.ExtractHandoffContent(fullReply, assignment.Start),
                         WorkItemId = propagatedWorkItemId,
                         Turns = [wokenTurn],
                         CreatedAt = handoffNow,
@@ -2467,7 +2546,17 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
-    private readonly record struct StopCancelTarget(string BotId, string ChatId, string RoomKey, BotGroupMemberReference? Source = null);
+    private void PromoteNextTurn(string groupId, string chatId)
+    {
+        var next = FindOldestActiveOperationForChat(chatId, excludeRemote: false);
+        if (next is not null && _activeOperations.TryGetValue(next, out var meta) && meta.GroupId == groupId)
+        {
+            MarkTurnRunning(groupId, meta.MessageId, next);
+        }
+    }
+
+    private readonly record struct StopCancelTarget(
+        string BotId, string ChatId, string RoomKey, BotGroupMemberReference? Source = null, string? OperationId = null);
 
     private (List<StopCancelTarget> Targets, List<BotGroupPendingApproval> ClearedApprovals) StopRoomLocked(
         BotGroupDefinition group,
@@ -2609,7 +2698,10 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             if (target.Source is { HostId.Length: > 0 } source)
             {
                 if (_remote is not null)
-                    await _remote.StopAsync(source.HostId, source.BotId, target.ChatId, target.RoomKey, CancellationToken.None).ConfigureAwait(false);
+                {
+                    await _remote.StopAsync(source.HostId, source.BotId, target.ChatId, target.RoomKey, target.OperationId, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
                 return;
             }
             if (StopOverride is { } stopOver)
@@ -2618,7 +2710,14 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 return;
             }
             var bridge = TryGetLiveBridge(target.ChatId);
-            if (bridge is not null)
+            if (bridge is not null && target.OperationId is { } operationId)
+            {
+                // The bridge matches thread OR task, so passing the room key would cancel the entire queue.
+                var turn = new CollabTurnRef(TaskId: operationId);
+                bridge.CancelQueuedCollabPrompts(turn);
+                await bridge.CancelActiveTurnAsync(turn).ConfigureAwait(false);
+            }
+            else if (bridge is not null)
             {
                 bridge.CancelQueuedCollabPrompts(threadId: target.RoomKey);
                 await bridge.CancelActiveTurnAsync().ConfigureAwait(false);
@@ -2732,7 +2831,9 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     private void MarkDuplicateDispatch(BotGroupTurn turn, string existingOperationId)
     {
-        var note = $"Duplicate dispatch detected: @{turn.BotName} already has active turn {existingOperationId[..Math.Min(8, existingOperationId.Length)]} for the same request/work item.";
+        var name = BotGroupMentionParser.FormatMention(turn.BotName);
+        var op = existingOperationId[..Math.Min(8, existingOperationId.Length)];
+        var note = $"Duplicate dispatch detected: {name} already has active turn {op} for the same request/work item.";
         turn.DuplicateDispatchDetected = true;
         turn.DuplicateDispatchNote = note;
         Trace.TraceWarning($"[BotGroupService] {note}");
@@ -2746,7 +2847,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         List<BotGroupMember> members,
         List<string> formerChatIds,
         List<string> desiredBotIds,
-        IReadOnlyDictionary<string, BotGroupMemberReference> references)
+        IReadOnlyDictionary<string, BotGroupMemberReference> references,
+        long joinedAfter)
     {
         var desiredSet = desiredBotIds.ToHashSet(StringComparer.Ordinal);
         for (var i = members.Count - 1; i >= 0; i--)
@@ -2769,7 +2871,10 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 if (references.TryGetValue(botId, out var snapshot)) retained.Source = snapshot.Clone();
                 continue;
             }
-            members.Add(CreateMember(botId, references.GetValueOrDefault(botId), groupId, threadId, $"{roomLabel} (Group)"));
+            // A late handoff from before this membership must not reach a fresh chat after the bot rejoins.
+            var added = CreateMember(botId, references.GetValueOrDefault(botId), groupId, threadId, $"{roomLabel} (Group)");
+            added.StoppedThroughSequence = joinedAfter;
+            members.Add(added);
         }
     }
 

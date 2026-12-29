@@ -60,6 +60,8 @@ public sealed record ConnectorAppDefinition(
 /// <summary>Built-in Bot templates, avatar palette, and connector catalog.</summary>
 public static class BotCatalog
 {
+    public const string GoogleWorkspaceUrl = "https://gmailmcp.googleapis.com/mcp/v1";
+
     public static IReadOnlyList<string> AvatarPalette { get; } =
     [
         "#93c5fd",
@@ -268,7 +270,7 @@ public static class BotCatalog
 
         // Mail & Meetings (1)
         new("google", "Google Workspace", "mail", "读取邮件、日历安排与文档", "Work across Gmail, Calendar and Drive", "#4285f4", "G", "Mail",
-            McpUrl: null, Transport: "http", AuthMode: "oauth"),
+            McpUrl: GoogleWorkspaceUrl, Transport: "http", AuthMode: "oauth"),
 
         // Sales & Support (1)
         new("intercom", "Intercom", "support", "跟进客户对话并整理工单", "Follow customer conversations and triage tickets", "#286efa", "IC", "Headphones",

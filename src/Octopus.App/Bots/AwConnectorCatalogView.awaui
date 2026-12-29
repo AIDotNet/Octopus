@@ -1,3 +1,4 @@
+@using global::Octopus.App.Bots.Live
 @using global::Octopus.Core.Bots
 
 @{
@@ -5,7 +6,7 @@
     var filtered = GetFilteredApps(isZh);
 }
 
-<div class="octo-connector-catalog-shell" data-slot="connector-catalog-view" data-lang="@LangVersion" data-rev="@Revision">
+<div class="octo-connector-catalog-shell" data-slot="connector-catalog-view" data-lang="@LangVersion">
     <!-- Left Category Rail matching ConnectorCatalogView.axaml -->
     <div class="octo-connector-cat-rail">
         @foreach (var cat in BotCatalog.ConnectorCategories)
@@ -44,7 +45,7 @@
                 @foreach (var item in filtered)
                 {
                     var captured = item;
-                    var connected = _connectedIds.Contains(captured.Id);
+                    var connected = ConnectedAppIds?.Contains(captured.Id, StringComparer.OrdinalIgnoreCase) == true;
                     <div @key="@captured.Id" class="octo-bot-card-surface" data-catalog-id="@captured.Id" style="padding: 9px 11px;">
                         <div class="octo-row-between" style="gap: 10px;">
                             <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
@@ -64,12 +65,19 @@
                                     <text class="octo-settings-row-desc">@(isZh ? captured.DescriptionZh : captured.DescriptionEn)</text>
                                 </div>
                             </div>
-                            <AwA.Arc.Button Variant="@(connected ? ButtonVariant.Secondary : ButtonVariant.Primary)"
-                                            Size="ControlSize.Small"
-                                            OnClick="@(_ => ToggleConnect(captured.Id))">
-                                @(connected ? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorRemove) : AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogAdd))
-                            </AwA.Arc.Button>
+                            @if (captured.Id != "google" || connected || Bot is null || Bridge is null)
+                            {
+                                <AwA.Arc.Button Variant="@(connected ? ButtonVariant.Secondary : ButtonVariant.Primary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => OnConnectorToggled?.Invoke(captured.Id, !connected))">
+                                    @(connected ? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorRemove) : AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogAdd))
+                                </AwA.Arc.Button>
+                            }
                         </div>
+                        @if (captured.Id == "google" && !connected && Bot is { } target && Bridge is not null)
+                        {
+                            <AwGoogleWorkspaceAccessView @key="@((target.HostDeviceKey, target.Id))" Bot="@target" Bridge="@Bridge" />
+                        }
                     </div>
                 }
             }
@@ -78,6 +86,8 @@
 </div>
 
 @code {
+    public BotDefinition? Bot { get; set; }
+    public AwBotRuntimeBridge? Bridge { get; set; }
     public string? TemplateId { get; set; }
     public IReadOnlyCollection<string>? ConnectedAppIds { get; set; }
     public Action<string, bool>? OnConnectorToggled { get; set; }
@@ -91,24 +101,11 @@
     [State]
     private int _langVersion;
 
-    [State]
-    private int _revision;
-
-    private readonly HashSet<string> _connectedIds = new(StringComparer.OrdinalIgnoreCase);
-
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        _connectedIds.Clear();
-        if (ConnectedAppIds is not null)
-        {
-            foreach (var id in ConnectedAppIds)
-            {
-                _connectedIds.Add(id);
-            }
-        }
     }
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
@@ -130,20 +127,4 @@
                 || (isZh ? c.DescriptionZh : c.DescriptionEn).Contains(Query, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(c => IsSuggested(c.Id)),
     ];
-
-    private void ToggleConnect(string appId)
-    {
-        var nowConnected = !_connectedIds.Contains(appId);
-        if (nowConnected)
-        {
-            _connectedIds.Add(appId);
-        }
-        else
-        {
-            _connectedIds.Remove(appId);
-        }
-
-        Revision++;
-        OnConnectorToggled?.Invoke(appId, nowConnected);
-    }
 }

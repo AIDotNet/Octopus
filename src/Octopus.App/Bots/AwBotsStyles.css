@@ -1316,7 +1316,96 @@
     flex-wrap: nowrap;
 }
 
-.octo-group-reply-hint,
+.octo-group-reply-hint {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    padding: 4px 8px 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-group-approval-dock {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 8px 16px;
+}
+
+.octo-group-result {
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+
+.octo-group-message {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 880px;
+    min-width: 0;
+    align-self: center;
+    gap: 6px;
+}
+
+.octo-group-turn {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 6px;
+    padding: 9px 4px 14px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.octo-group-turn.delegated {
+    margin-left: 16px;
+    padding: 3px 10px;
+    border-left: 2px solid var(--arc-border);
+    border-bottom: none;
+}
+
+.octo-group-speaker {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-group-meta {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-group-details-action {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    min-height: 32px;
+    flex-shrink: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    color: var(--arc-text-secondary);
+    font-size: 12px;
+    background-color: var(--arc-surface);
+}
+
+.octo-group-details-action:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.octo-group-detail-text {
+    font-size: 12px;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
 .octo-group-composer-card .aw-composer-inline-hint {
     flex: 1;
     min-width: 0;

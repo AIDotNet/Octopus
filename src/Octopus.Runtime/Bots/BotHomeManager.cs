@@ -233,15 +233,14 @@ public sealed class BotHomeManager(
                     ? conn.DisplayName
                     : conn.AppId,
                 fallback: "connector");
-            var name = BotConnectorRuntime.EnsureUniqueName(baseName, usedNames);
             var transport = string.Equals(conn.Transport, "sse", StringComparison.OrdinalIgnoreCase)
                 ? "sse"
                 : "http";
-            doc.McpServers[name] = new BotMcpServerEntry
+            foreach (var endpoint in GoogleWorkspaceOAuth.Endpoints(conn, baseName, uri.AbsoluteUri))
             {
-                Type = transport,
-                Url = uri.AbsoluteUri,
-            };
+                var name = BotConnectorRuntime.EnsureUniqueName(endpoint.Name, usedNames);
+                doc.McpServers[name] = new BotMcpServerEntry { Type = transport, Url = endpoint.Url };
+            }
         }
 
         if (doc.McpServers.Count == 0)

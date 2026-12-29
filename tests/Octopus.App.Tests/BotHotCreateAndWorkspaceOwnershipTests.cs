@@ -25,6 +25,30 @@ namespace Octopus.App.Tests;
 public sealed class BotHotCreateAndWorkspaceOwnershipTests
 {
     [Fact]
+    public async Task Google_workspace_keeps_the_grant_out_of_bot_files_and_exposes_its_servers()
+    {
+        using var env = CreateEnv(useTemporarySecretStore: true);
+        using var bridge = new AwBotRuntimeBridge(env.Bots, env.BotStore, dispatcher: env.Session.PlatformServices.Dispatcher);
+        var bot = bridge.CreateBot(new NewBotRequest("Workspace", "claude", "#905afa", "blank", "Read files."));
+        var ct = TestContext.Current.CancellationToken;
+        var grant = new BotOAuthCredential("test-access", "test-refresh", TokenEndpoint: GoogleWorkspaceOAuth.TokenEndpoint,
+            ClientId: "desktop.apps.googleusercontent.com", ClientSecret: "test-client-secret");
+        var binding = await env.Bots.AddConnectorWithConfigAsync(bot.Id, "google", bearerToken: grant.Serialize(), ct: ct);
+        Assert.NotNull(binding);
+        Assert.True(binding.HasSecret);
+        Assert.Equal("oauth", binding.AuthMode);
+        var servers = await env.Bots.BuildAcpMcpServersAsync(bot.Id, ct);
+        Assert.Equal(4, servers.Count);
+        env.BotStore.Flush();
+        var files = File.ReadAllText(Path.Combine(env.Session.Paths.DataDirectory, "bots.json"))
+            + File.ReadAllText(env.Bots.Home.GetMcpConfigPath(bot));
+        Assert.Contains("google-calendar", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("test-access", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("test-refresh", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("test-client-secret", files, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Selected_connectors_wait_for_explicit_setup_and_keep_credentials_out_of_bot_files()
     {
         using var env = CreateEnv(useTemporarySecretStore: true);

@@ -1,0 +1,116 @@
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Settings
+@using global::Octopus.Core.Bots
+
+<div class="octo-col" style="gap: 6px; min-width: 0;" data-slot="google-workspace-access">
+    @if (Setup)
+    {
+        <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGoogleSetup)</text>
+        <AwA.Arc.Button @key="@("google-create")" Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenSetup())">
+            @AwBotUiHelpers.L(AppLangResourceKind.BotGoogleCreate)
+        </AwA.Arc.Button>
+        <AwA.Arc.Input Value="@ClientId" ValueChanged="@(v => ClientId = v)" Disabled="@Busy"
+                       Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGoogleClientId)" Size="ControlSize.Small" />
+        <AwA.Arc.PasswordField Value="@ClientSecret" ValueChanged="@(v => ClientSecret = v)" Disabled="@Busy"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGoogleSecret)" Size="ControlSize.Small" />
+    }
+    @if (Bot is { } bot && AwBotUiHelpers.IsRemote(bot))
+    {
+        <text class="octo-settings-row-desc">@AwBotUiHelpers.Format(AppLangResourceKind.BotGoogleHost, bot.Name)</text>
+    }
+    <AwA.Arc.Button @key="@("google-sign-in")" Variant="ButtonVariant.Primary" Size="ControlSize.Small"
+                    Disabled="@(Busy || (Setup && (string.IsNullOrWhiteSpace(ClientId) || string.IsNullOrWhiteSpace(ClientSecret))))"
+                    OnClick="@(_ => Start())">
+        @AwBotUiHelpers.L(Busy ? AppLangResourceKind.BotConnectorOAuthSigningIn : AppLangResourceKind.BotGoogleLogin)
+    </AwA.Arc.Button>
+    @if (Busy)
+    {
+        <AwA.Arc.Button @key="@("google-cancel")" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => _pending?.Cancel())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+    }
+    @if (Notice is { } key)
+    {
+        <text class="octo-settings-row-desc">@AwBotUiHelpers.L(key)</text>
+    }
+</div>
+
+@code {
+    public BotDefinition? Bot { get; set; }
+    public AwBotRuntimeBridge? Bridge { get; set; }
+
+    [State]
+    private string _clientId = "";
+
+    [State]
+    private string _clientSecret = "";
+
+    [State]
+    private bool _busy;
+
+    [State]
+    private bool _setup;
+
+    [State]
+    private AppLangResourceKind? _notice;
+
+    private CancellationTokenSource? _pending;
+
+    private static void OpenSetup()
+    {
+        const string url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(new Uri(url));
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _pending?.Cancel();
+        _pending?.Dispose();
+        _pending = null;
+        ClientSecret = "";
+    }
+
+    private void Start()
+    {
+        if (Busy || Bridge is not { } bridge || Bot is not { } bot) return;
+        Notice = null;
+        Busy = true;
+        _pending = new CancellationTokenSource();
+        var secret = ClientSecret;
+        ClientSecret = "";
+        _ = CompleteAsync(bridge, bot, ClientId, secret, _pending.Token);
+    }
+
+    private async Task CompleteAsync(AwBotRuntimeBridge bridge, BotDefinition bot, string id, string secret, CancellationToken ct)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        AppLangResourceKind status;
+        try
+        {
+            status = await bridge.ConnectGoogleAsync(bot, id, secret, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            status = AppLangResourceKind.BotConnectorOAuthCancelled;
+        }
+        catch (Exception)
+        {
+            // OAuth and host exceptions can include sensitive details.
+            status = AppLangResourceKind.BotConnectorSetupFailed;
+        }
+
+        dispatcher?.Post(() =>
+        {
+            if (_pending is null || _pending.Token != ct) return;
+            _pending.Dispose();
+            _pending = null;
+            Busy = false;
+            Setup = status is AppLangResourceKind.BotGoogleSetup or AppLangResourceKind.BotConnectorSetupFailed;
+            Notice = status == AppLangResourceKind.BotGoogleSetup ? null : status;
+        });
+    }
+}

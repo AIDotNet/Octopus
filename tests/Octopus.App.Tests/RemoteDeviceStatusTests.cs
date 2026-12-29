@@ -652,12 +652,18 @@ public sealed class RemoteDeviceStatusTests
                 IsAccountSignedIn = true,
                 AccountDisplayName = "token",
                 AccountEmail = "239573049@qq.com",
+                // Reject before network I/O so the fallback is deterministic.
+                AccountAvatarUrl = "https://example.test/" + new string('a', RelayAccountInfo.MaxAvatarUrlLength),
                 AccountRelayState = "online",
                 OnOpenWallet = () => walletOpened = true,
             };
 
             using var handle = session.MountNode(view, new Size(360, 480));
             var root = handle.Root.RootElement;
+
+            var avatar = FindByAttr(root, "data-slot", "account-avatar-view");
+            Assert.NotNull(avatar);
+            Assert.Equal("T", CollectText(avatar).Trim());
 
             var planPill = FindByAttr(root, "data-slot", "device-popover-plan-pill");
             Assert.NotNull(planPill);

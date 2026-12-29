@@ -8296,6 +8296,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             CandidateMcpServersProvider = () => ResolveCandidateSessionMcpServers(state.AgentId, workingDir, project),
             CollabMcpProvider = EnsureCollabMcpServerStarted,
             BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
+            BotConnectorsProvider = isBotProject && _botBridge is { } botBridge
+                ? ct => botBridge.BotService.BuildAcpMcpServersAsync(botId, ct)
+                : null,
             ExtraMcpServersProvider = isBotProject
                 ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
                 : null,

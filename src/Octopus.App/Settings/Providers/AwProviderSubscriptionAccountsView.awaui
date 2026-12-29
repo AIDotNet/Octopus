@@ -1,4 +1,3 @@
-@using global::System.Globalization
 @using global::Octopus.Agents.Providers
 @using global::Octopus.Agents.Providers.Subscription
 @using Octopus.App.Common
@@ -16,9 +15,10 @@
     var switchMode = ProviderSubscriptionSwitchModes.Normalize(Provider.Subscription?.SwitchMode);
     var effectiveVersion = EffectiveSubscriptions?.ResolveCodexClientVersion(Provider) ?? CodexSubscriptionProtocol.BaselineClientVersion;
     var filtered = FilterAccounts(accounts, now);
+    var refreshLabel = AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaRefresh);
 }
 
-<div class="octo-col" style="gap: 12px;" data-slot="provider-subscription-accounts" data-rev="@Revision">
+<div class="octo-col octo-sub-accounts" style="gap: 12px;" data-slot="provider-subscription-accounts" data-rev="@Revision">
 
     <!-- Pool Status + Switching Strategy Bar -->
     <div class="octo-sub-pool-bar" data-slot="sub-pool-bar">
@@ -79,22 +79,10 @@
                     <Icon Document="@ArcIcons.Key" Size="13px" />
                     <span>@AwSettingsText.Bi("设备码登录", "Device Code")</span>
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                Size="ControlSize.Small"
-                                Disabled="@IsBusy"
-                                Rest="@(new AttributeDictionary { ["data-action"] = "sub-import-local" })"
-                                OnClick="@(_ => ToggleLocalImportPanel())">
-                    <Icon Document="@ArcIcons.Download" Size="13px" />
-                    <span>@AwSettingsText.Bi("从本机 Codex 导入", "Import Local Codex")</span>
-                </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                Size="ControlSize.Small"
-                                Disabled="@IsBusy"
-                                Rest="@(new AttributeDictionary { ["data-action"] = "sub-batch-import" })"
-                                OnClick="@(_ => ToggleBatchImportPanel())">
-                    <Icon Document="@ArcIcons.Plus" Size="13px" />
-                    <span>@AwSettingsText.Bi("批量导入", "Batch Import")</span>
-                </AwA.Arc.Button>
+                <AwProviderSubscriptionImportDialog Local="true" ProviderId="@Provider.Id" Subscriptions="@EffectiveSubscriptions"
+                                                    Disabled="@IsBusy" OnToast="@OnToast" OnAccountsChanged="AccountsImported" />
+                <AwProviderSubscriptionImportDialog ProviderId="@Provider.Id" Subscriptions="@EffectiveSubscriptions"
+                                                    Disabled="@IsBusy" OnToast="@OnToast" OnAccountsChanged="AccountsImported" />
                 @if (totalCount > 0)
                 {
                     <AwA.Arc.Button Variant="ButtonVariant.Ghost"
@@ -209,148 +197,6 @@
         </div>
     }
 
-    <!-- Explicit Local Codex Accounts Import Panel -->
-    @if (IsLocalImportOpen)
-    {
-        <div class="octo-sub-panel" data-slot="sub-local-import-panel">
-            <div class="octo-row-between">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">
-                        @AwSettingsText.Bi("从本机 Codex 显式导入账号", "Import Local Codex Logins")
-                    </text>
-                    <text class="octo-settings-row-desc" style="font-size: 11.5px;">
-                        @AwSettingsText.Bi("自动扫描 ~/.codex 与 Octopus 已管理的 Codex 多目录登录态，勾选后显式导入到当前提供商账号池。", "Scans ~/.codex and Octopus-managed Codex account directories. Select logins to import into this provider's account pool.")
-                    </text>
-                </div>
-                <div class="octo-row-inline" style="gap: 6px;">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RefreshLocalCandidates())">
-                        <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsLocalImportOpen = false)">
-                        <Icon Document="@ArcIcons.X" Size="13px" />
-                    </AwA.Arc.Button>
-                </div>
-            </div>
-
-            @if (_localCandidates.Count == 0)
-            {
-                <text class="octo-settings-row-desc" style="padding: 6px 0;">
-                    @AwSettingsText.Bi("未在本机发现可用的 ChatGPT 订阅版 Codex 登录文件（~/.codex/auth.json）。请先在终端运行 codex login 或直接使用上方浏览器登录。", "No local ChatGPT Codex auth.json logins were found. Run 'codex login' or use Browser Login above.")
-                </text>
-            }
-            else
-            {
-                <div class="octo-col" style="gap: 6px;">
-                    @foreach (var cand in _localCandidates)
-                    {
-                        var capturedPath = cand.AuthFilePath;
-                        var isChecked = _selectedLocalPaths.Contains(capturedPath);
-                        <div @key="@capturedPath" class="octo-sub-local-row" @onclick="@(() => ToggleLocalPathSelection(capturedPath))">
-                            <AwA.Arc.Switch Checked="@isChecked" CheckedChanged="@(v => SetLocalPathSelection(capturedPath, v))" />
-                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                                <div class="octo-row-inline" style="gap: 6px;">
-                                    <text style="font-size: 12.5px; font-weight: 600;">@(cand.Email ?? cand.SourceLabel)</text>
-                                    @if (!string.IsNullOrWhiteSpace(cand.Plan))
-                                    {
-                                        <span class="octo-prov-proto-chip">@cand.Plan</span>
-                                    }
-                                    @if (!string.IsNullOrWhiteSpace(cand.AlreadyImportedAs))
-                                    {
-                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"已存在：{cand.AlreadyImportedAs}（导入将更新令牌）", $"Exists: {cand.AlreadyImportedAs} (updates tokens)")</AwA.Arc.Badge>
-                                    }
-                                    @if (cand.IsExpired)
-                                    {
-                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwSettingsText.Bi("访问令牌已过期（将自动刷新）", "Expired (will refresh)")</AwA.Arc.Badge>
-                                    }
-                                </div>
-                                <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                    @($"{cand.SourceLabel} · {cand.Directory}")
-                                </text>
-                            </div>
-                        </div>
-                    }
-                </div>
-
-                <div class="octo-row-between" style="padding-top: 4px;">
-                    <text class="octo-settings-row-desc" style="font-size: 11.5px;">
-                        @AwSettingsText.Bi($"已选 {_selectedLocalPaths.Count} / {_localCandidates.Count} 个本机账号", $"Selected {_selectedLocalPaths.Count} of {_localCandidates.Count} local accounts")
-                    </text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                    Size="ControlSize.Small"
-                                    IsLoading="@IsBusy"
-                                    Disabled="@(IsBusy || _selectedLocalPaths.Count == 0)"
-                                    Rest="@(new AttributeDictionary { ["data-action"] = "sub-confirm-local-import" })"
-                                    OnClick="@(_ => ImportSelectedLocalAccounts())">
-                        <span>@AwSettingsText.Bi("一键导入所选账号", "Import Selected")</span>
-                    </AwA.Arc.Button>
-                </div>
-            }
-        </div>
-    }
-
-    <!-- Batch Paste Import Panel -->
-    @if (IsBatchImportOpen)
-    {
-        <div class="octo-sub-panel" data-slot="sub-batch-import-panel">
-            <div class="octo-row-between">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">
-                        @AwSettingsText.Bi("粘贴或批量导入 Codex 凭据", "Paste or Batch Import Codex Credentials")
-                    </text>
-                    <text class="octo-settings-row-desc" style="font-size: 11.5px;">
-                        @AwSettingsText.Bi("支持粘贴单个或多个 ~/.codex/auth.json 内容，或每行一个 refresh_token（# 开头为注释）。", "Paste one or more ~/.codex/auth.json documents, or one refresh_token per line (# comments ignored).")
-                    </text>
-                </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsBatchImportOpen = false)">
-                    <Icon Document="@ArcIcons.X" Size="13px" />
-                </AwA.Arc.Button>
-            </div>
-            <AwA.Arc.Textarea Value="@BatchImportText"
-                              ValueChanged="@(v => BatchImportText = v)"
-                              Rows="5"
-                              Placeholder="@AwSettingsText.Bi("粘贴 auth.json 或每行一个 refresh_token…", "Paste auth.json or one refresh_token per line…")" />
-            <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
-                <div style="width: 240px;">
-                    <AwA.Arc.Input Value="@BatchImportProxy"
-                                   ValueChanged="@(v => BatchImportProxy = v)"
-                                   Placeholder="@AwSettingsText.Bi("可选：为导入账号设置代理（http://…）", "Optional per-account proxy (http://…)")"
-                                   Size="ControlSize.Small" />
-                </div>
-                <div class="octo-row-inline" style="gap: 6px;">
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                    Size="ControlSize.Small"
-                                    Disabled="@(IsBusy || string.IsNullOrWhiteSpace(BatchImportText))"
-                                    OnClick="@(_ => RunBatchImport(dryRun: true))">
-                        <span>@AwSettingsText.Bi("预览校验", "Dry Run")</span>
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                    Size="ControlSize.Small"
-                                    IsLoading="@IsBusy"
-                                    Disabled="@(IsBusy || string.IsNullOrWhiteSpace(BatchImportText))"
-                                    Rest="@(new AttributeDictionary { ["data-action"] = "sub-confirm-batch-import" })"
-                                    OnClick="@(_ => RunBatchImport(dryRun: false))">
-                        <span>@AwSettingsText.Bi("开始导入", "Import")</span>
-                    </AwA.Arc.Button>
-                </div>
-            </div>
-            @if (_lastBatchResult is { } batch)
-            {
-                <div class="octo-col" style="gap: 4px; padding-top: 4px; border-top: 1px solid var(--arc-border-subtle);">
-                    <text style="font-size: 11.5px; font-weight: 600;">
-                        @AwSettingsText.Bi($"结果：导入/就绪 {batch.ImportedCount} · 重复 {batch.DuplicateCount} · 失败 {batch.FailedCount}", $"Result: {batch.ImportedCount} imported/ready · {batch.DuplicateCount} duplicate · {batch.FailedCount} failed")
-                    </text>
-                    @foreach (var item in batch.Items.Take(12))
-                    {
-                        <div @key="@($"bi-{item.Index}")" class="octo-row-between" style="gap: 6px; font-size: 11px;">
-                            <text class="octo-settings-mono">@($"#{item.Index} {item.MaskedToken}")</text>
-                            <text class="octo-settings-row-desc">@($"{item.Status}{(string.IsNullOrWhiteSpace(item.Message) ? "" : $" · {item.Message}")}")</text>
-                        </div>
-                    }
-                </div>
-            }
-        </div>
-    }
-
     <!-- Account Cards List -->
     @if (totalCount == 0)
     {
@@ -371,7 +217,7 @@
     }
     else
     {
-        <div class="octo-col" style="gap: 8px;" data-slot="sub-accounts-list">
+        <div class="octo-sub-cards" data-slot="sub-accounts-list">
             @for (var i = 0; i < filtered.Count; i++)
             {
                 var acc = filtered[i];
@@ -380,156 +226,113 @@
                 var isCooling = acc.IsCooling(now);
                 var isRefreshingThis = string.Equals(BusyAccountId, capturedId, StringComparison.Ordinal);
                 var isEditingThis = string.Equals(EditingAccountId, capturedId, StringComparison.Ordinal);
-                var statusBadgeVariant = !acc.Enabled
-                    ? BadgeVariant.Secondary
-                    : acc.Status != SubscriptionAccountStatus.Active
-                        ? BadgeVariant.Danger
-                        : isCooling
-                            ? BadgeVariant.Warning
-                            : BadgeVariant.Success;
-                var statusText = !acc.Enabled
-                    ? AwSettingsText.Bi("已停用", "Disabled")
-                    : acc.Status == SubscriptionAccountStatus.Revoked
-                        ? AwSettingsText.Bi("授权失效", "Revoked")
-                        : acc.Status == SubscriptionAccountStatus.Expired
-                            ? AwSettingsText.Bi("已过期", "Expired")
-                            : isCooling
-                                ? AwSettingsText.Bi($"冷却中 · {FormatRemaining(acc.CooldownUntilUtc!.Value - now)}", $"Cooling · {FormatRemaining(acc.CooldownUntilUtc!.Value - now)}")
-                                : AwSettingsText.Bi("可用", "Active");
+                var status = AccountStatus(acc, now);
+                var cardClass = !acc.Enabled ? "octo-sub-card off" : acc.IsCurrent ? "octo-sub-card is-current" : "octo-sub-card";
+                var enableLabel = AwSettingsText.Format(AppLangResourceKind.ProvidersAccountEnable, acc.DisplayName);
 
-                <div @key="@capturedId"
-                     class="@(acc.Enabled ? "octo-sub-card" : "octo-sub-card off")"
-                     data-slot="sub-account-card"
-                     data-account-id="@capturedId">
-                    <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
-                        <div class="octo-row-inline" style="gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap;">
-                            <text style="font-size: 13px; font-weight: 600;">@acc.DisplayName</text>
-                            @if (acc.IsCurrent)
+                <AwA.Arc.Card @key="@capturedId" Class="@cardClass"
+                              Rest="@(new AttributeDictionary { ["data-slot"] = "sub-account-card", ["data-account-id"] = capturedId })">
+                    <div class="octo-row-between">
+                        <AwA.Arc.Avatar Name="@acc.DisplayName" Size="ControlSize.Medium" />
+                        <div class="octo-col octo-sub-identity">
+                            <text class="octo-sub-name" title="@acc.DisplayName">@acc.DisplayName</text>
+                            @if (!string.IsNullOrWhiteSpace(acc.Email) && !string.Equals(acc.Email, acc.DisplayName, StringComparison.OrdinalIgnoreCase))
                             {
-                                <AwA.Arc.Badge Variant="BadgeVariant.Default">@AwSettingsText.Bi("当前", "Current")</AwA.Arc.Badge>
+                                <text class="octo-settings-row-desc octo-sub-email" title="@acc.Email">@acc.Email</text>
                             }
-                            <AwA.Arc.Badge Variant="@statusBadgeVariant">@statusText</AwA.Arc.Badge>
-                            @if (!string.IsNullOrWhiteSpace(acc.Plan))
-                            {
-                                <span class="octo-prov-proto-chip">@acc.Plan</span>
-                            }
-                            @if (!string.IsNullOrWhiteSpace(acc.HttpProxy))
-                            {
-                                <span class="octo-prov-proto-chip" title="@acc.HttpProxy">@AwSettingsText.Bi("独立代理", "Proxy")</span>
-                            }
+                            <div class="octo-row-inline octo-sub-meta">
+                                @if (!string.IsNullOrWhiteSpace(acc.Plan))
+                                {
+                                    <AwA.Arc.Badge Class="octo-sub-plan">@acc.Plan.ToUpperInvariant()</AwA.Arc.Badge>
+                                }
+                                <AwA.Arc.Badge Class="octo-sub-status" Variant="@status.Variant" ShowDot="true">@status.Text</AwA.Arc.Badge>
+                                @if (!string.IsNullOrWhiteSpace(acc.HttpProxy))
+                                {
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountProxy)</text>
+                                }
+                            </div>
                         </div>
-                        <div class="octo-row-inline" style="gap: 4px;">
-                            @if (!acc.IsCurrent && acc.Status == SubscriptionAccountStatus.Active)
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ActivateAccount(capturedId))">
-                                    <span>@AwSettingsText.Bi("设为当前", "Use Now")</span>
-                                </AwA.Arc.Button>
-                            }
-                            @if (isCooling)
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearAccountCooldown(capturedId))">
-                                    <span>@AwSettingsText.Bi("解除冷却", "Clear Cooldown")</span>
-                                </AwA.Arc.Button>
-                            }
-                            <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("刷新额度", "Refresh Quota")">
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@isRefreshingThis" Disabled="@isRefreshingThis" OnClick="@(_ => RefreshAccountQuota(capturedId))">
-                                    <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
-                                </AwA.Arc.Button>
-                            </AwA.Arc.Tooltip>
-                            <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("上移优先级", "Move Up")">
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveAccount(capturedId, -1))">
-                                    <Icon Document="@ArcIcons.ChevronUp" Size="12px" />
-                                </AwA.Arc.Button>
-                            </AwA.Arc.Tooltip>
-                            <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("下移优先级", "Move Down")">
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx >= filtered.Count - 1)" OnClick="@(_ => MoveAccount(capturedId, 1))">
-                                    <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
-                                </AwA.Arc.Button>
-                            </AwA.Arc.Tooltip>
-                            <AwA.Arc.Switch Checked="@acc.Enabled" CheckedChanged="@(v => ToggleAccountEnabled(capturedId, v))" />
-                        </div>
+                        <AwA.Arc.Switch Checked="@acc.Enabled" CheckedChanged="@(v => ToggleAccountEnabled(capturedId, v))"
+                                        Rest="@(new AttributeDictionary { ["aria-label"] = enableLabel })" />
                     </div>
-
-                    @if (!string.IsNullOrWhiteSpace(acc.Email) && !string.Equals(acc.Email, acc.DisplayName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        <text class="octo-settings-row-desc" style="font-size: 11.5px;">@acc.Email</text>
-                    }
 
                     @if (!string.IsNullOrWhiteSpace(acc.LastError) && (isCooling || acc.Status != SubscriptionAccountStatus.Active))
                     {
-                        <text style="font-size: 11.5px; color: var(--arc-danger);">@acc.LastError</text>
+                        <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@acc.LastError</text>
                     }
 
-                    <!-- 5h & 7d Quota Bars -->
                     @if (acc.Quota is { } quota && (quota.Session is not null || quota.Weekly is not null))
                     {
                         <div class="octo-sub-quota-grid">
-                            @if (quota.Session is { } sessionWin)
+                            @foreach (var window in new[] { quota.Session, quota.Weekly })
                             {
-                                var pct = Math.Clamp(sessionWin.UsedPercent, 0, 100);
-                                var barClass = pct >= 95 ? "octo-sub-bar-fill danger" : pct >= 80 ? "octo-sub-bar-fill warn" : "octo-sub-bar-fill";
-                                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 150px;">
-                                    <div class="octo-row-between" style="font-size: 11px;">
-                                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("5 小时额度", "5h Session")</text>
-                                        <text style="font-weight: 600;">@($"{pct:0.#}%{(sessionWin.ResetsAtUtc is { } sr && sr > now ? $" · {FormatRemaining(sr - now)}" : "")}")</text>
+                                if (window is null) continue;
+                                var left = 100 - Math.Clamp(window.UsedPercent, 0, 100);
+                                var tone = left <= 5 ? ProgressTone.Danger : left <= 20 ? ProgressTone.Warning : ProgressTone.Success;
+                                var windowLabel = WindowLabel(window, window == quota.Weekly);
+                                <div @key="@(window == quota.Weekly ? "secondary" : "primary")"
+                                     class="octo-col octo-sub-window" data-tone="@tone.ToString()">
+                                    <div class="octo-row-inline octo-sub-window-row">
+                                        <text class="octo-sub-period">@windowLabel</text>
+                                        @if (window.ResetsAtUtc is { } reset && reset > now)
+                                        {
+                                            var time = FormatRemaining(reset - now);
+                                            <div class="octo-row-inline octo-sub-reset">
+                                                <Icon Document="@ArcIcons.Clock" Size="11px" />
+                                                <text>@AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaReset, time)</text>
+                                            </div>
+                                        }
+                                        <text class="octo-sub-left">@AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, left)</text>
                                     </div>
-                                    <div class="octo-sub-bar-track">
-                                        <div class="@barClass" style="@string.Create(CultureInfo.InvariantCulture, $"width: {pct:0.#}%;")" />
-                                    </div>
-                                </div>
-                            }
-                            @if (quota.Weekly is { } weeklyWin)
-                            {
-                                var pct = Math.Clamp(weeklyWin.UsedPercent, 0, 100);
-                                var barClass = pct >= 95 ? "octo-sub-bar-fill danger" : pct >= 80 ? "octo-sub-bar-fill warn" : "octo-sub-bar-fill";
-                                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 150px;">
-                                    <div class="octo-row-between" style="font-size: 11px;">
-                                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("7 天周额度", "7d Weekly")</text>
-                                        <text style="font-weight: 600;">@($"{pct:0.#}%{(weeklyWin.ResetsAtUtc is { } wr && wr > now ? $" · {FormatRemaining(wr - now)}" : "")}")</text>
-                                    </div>
-                                    <div class="octo-sub-bar-track">
-                                        <div class="@barClass" style="@string.Create(CultureInfo.InvariantCulture, $"width: {pct:0.#}%;")" />
-                                    </div>
+                                    <AwA.Arc.Progress Value="@left" Max="100" Tone="@tone" Size="ControlSize.Small"
+                                                      Rest="@(new AttributeDictionary { ["aria-label"] = windowLabel })" />
                                 </div>
                             }
                         </div>
                     }
-
-                    <!-- Footer actions: Reset Credits + Refresh Token + Relogin + Edit + Delete -->
-                    <div class="octo-row-between" style="gap: 6px; flex-wrap: wrap; padding-top: 2px;">
-                        <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
-                            @if (acc.ResetCredits is { AvailableCount: > 0 } rc)
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                                Size="ControlSize.Small"
-                                                Disabled="@isRefreshingThis"
-                                                OnClick="@(_ => RedeemResetCredit(capturedId, rc.Credits.FirstOrDefault(static c => string.Equals(c.Status, "available", StringComparison.OrdinalIgnoreCase))?.Id))">
-                                    <Icon Document="@ArcIcons.Zap" Size="12px" />
-                                    <span>@AwSettingsText.Bi($"使用重置卡（余 {rc.AvailableCount}）", $"Use Reset Credit ({rc.AvailableCount})")</span>
-                                </AwA.Arc.Button>
-                            }
-                            else
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                Size="ControlSize.Small"
-                                                Disabled="@isRefreshingThis"
-                                                OnClick="@(_ => CheckResetCredits(capturedId))">
-                                    <span>@AwSettingsText.Bi("查重置卡", "Reset Credits")</span>
-                                </AwA.Arc.Button>
-                            }
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@isRefreshingThis" OnClick="@(_ => RefreshAccountToken(capturedId))">
-                                <span>@AwSettingsText.Bi("刷新令牌", "Refresh Token")</span>
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsLoginActive" OnClick="@(_ => StartBrowserLogin(reloginAccountId: capturedId))">
-                                <span>@AwSettingsText.Bi("重新登录", "Re-login")</span>
-                            </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BeginEditAccount(acc))">
-                                <span>@AwSettingsText.Bi("别名/代理", "Edit")</span>
-                            </AwA.Arc.Button>
+                    else
+                    {
+                        <div class="octo-row-inline octo-sub-unknown" data-slot="sub-quota-empty">
+                            <Icon Document="@ArcIcons.Gauge" Size="16px" />
+                            <text>@AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaUnavailable)</text>
                         </div>
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DeleteAccount(capturedId))">
-                            <Icon Document="@ArcIcons.Trash2" Size="12px" />
-                        </AwA.Arc.Button>
+                    }
+
+                    <div class="octo-row-inline octo-sub-actions">
+                        @if (acc.IsCurrent)
+                        {
+                            <div class="octo-row-inline octo-sub-current" data-slot="sub-current">
+                                <Icon Document="@ArcIcons.CircleCheck" Size="14px" />
+                                <text>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountCurrent)</text>
+                            </div>
+                        }
+                        else if (acc.Status == SubscriptionAccountStatus.Active)
+                        {
+                            <AwA.Arc.Button Class="octo-sub-use" Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "sub-activate" })"
+                                            OnClick="@(_ => ActivateAccount(capturedId))">
+                                <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountUse)</span>
+                                <Icon Document="@ArcIcons.ArrowRight" Size="12px" />
+                            </AwA.Arc.Button>
+                        }
+                        @if (isCooling)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearAccountCooldown(capturedId))">
+                                <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountClearCooldown)</span>
+                            </AwA.Arc.Button>
+                        }
+                        <div class="octo-row-inline octo-sub-tools">
+                            <AwA.Arc.Tooltip Content="@refreshLabel">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["aria-label"] = refreshLabel })"
+                                                IsLoading="@isRefreshingThis" Disabled="@isRefreshingThis" OnClick="@(_ => RefreshAccountQuota(capturedId))">
+                                    <Icon Document="@ArcIcons.RefreshCw" Size="14px" />
+                                </AwA.Arc.Button>
+                            </AwA.Arc.Tooltip>
+                            <AwA.Arc.DropdownMenu Align="global::AwAUI.Controls.Primitives.PopperAlign.End"
+                                                  Trigger="@AccountMenuTrigger()"
+                                                  Items="@AccountMenu(acc, idx, filtered.Count, isRefreshingThis)" />
+                        </div>
                     </div>
 
                     @if (isEditingThis)
@@ -557,7 +360,7 @@
                             </div>
                         </div>
                     }
-                </div>
+                </AwA.Arc.Card>
             }
         </div>
     }
@@ -577,18 +380,6 @@
     private string _filterStatus = "all";
 
     [State]
-    private bool _isLocalImportOpen;
-
-    [State]
-    private bool _isBatchImportOpen;
-
-    [State]
-    private string _batchImportText = "";
-
-    [State]
-    private string _batchImportProxy = "";
-
-    [State]
     private bool _isBusy;
 
     [State]
@@ -606,12 +397,9 @@
     [State]
     private int _revision;
 
-    private readonly List<LocalCodexAccountCandidate> _localCandidates = [];
-    private readonly HashSet<string> _selectedLocalPaths = new(StringComparer.Ordinal);
     private SubscriptionBrowserLoginHandle? _browserLogin;
     private SubscriptionDeviceLoginHandle? _deviceLogin;
     private CancellationTokenSource? _devicePollCts;
-    private SubscriptionBatchImportResult? _lastBatchResult;
     private bool _mounted;
 
     private IProviderSubscriptionService? EffectiveSubscriptions => AwSettingsServices.Resolve(Subscriptions);
@@ -821,154 +609,10 @@
         Revision++;
     }
 
-    private void ToggleLocalImportPanel()
+    private void AccountsImported()
     {
-        IsLocalImportOpen = !IsLocalImportOpen;
-        if (IsLocalImportOpen)
-        {
-            IsBatchImportOpen = false;
-            RefreshLocalCandidates();
-        }
-    }
-
-    private void RefreshLocalCandidates()
-    {
-        _localCandidates.Clear();
-        _selectedLocalPaths.Clear();
-        if (EffectiveSubscriptions is not { } svc) return;
-        var found = svc.DiscoverLocalCodexAccounts(Provider.Id);
-        _localCandidates.AddRange(found);
-        foreach (var cand in found)
-        {
-            // Pre-select newly discovered local accounts; let the user opt in to overwriting already-imported ones.
-            if (string.IsNullOrWhiteSpace(cand.AlreadyImportedAs))
-            {
-                _selectedLocalPaths.Add(cand.AuthFilePath);
-            }
-        }
-
-        if (_selectedLocalPaths.Count == 0 && found.Count > 0)
-        {
-            _selectedLocalPaths.Add(found[0].AuthFilePath);
-        }
-
+        OnAccountsChanged?.Invoke();
         Revision++;
-    }
-
-    private void ToggleLocalPathSelection(string path)
-    {
-        if (!_selectedLocalPaths.Add(path))
-        {
-            _selectedLocalPaths.Remove(path);
-        }
-
-        Revision++;
-    }
-
-    private void SetLocalPathSelection(string path, bool selected)
-    {
-        if (selected) _selectedLocalPaths.Add(path);
-        else _selectedLocalPaths.Remove(path);
-        Revision++;
-    }
-
-    private void ImportSelectedLocalAccounts()
-    {
-        if (IsBusy || _selectedLocalPaths.Count == 0 || EffectiveSubscriptions is not { } svc) return;
-        IsBusy = true;
-        var paths = _selectedLocalPaths.ToList();
-        _ = RunLocalImportAsync(svc, paths);
-    }
-
-    private async Task RunLocalImportAsync(IProviderSubscriptionService svc, List<string> paths)
-    {
-        try
-        {
-            var result = await svc.ImportLocalCodexAccountsAsync(Provider.Id, paths).ConfigureAwait(false);
-            AwSettingsUiThread.Post(() =>
-            {
-                if (!_mounted) return;
-                IsBusy = false;
-                if (result.ImportedCount > 0)
-                {
-                    IsLocalImportOpen = false;
-                    OnToast?.Invoke(AwSettingsText.Bi(
-                        $"已导入/更新 {result.ImportedCount} 个本机 Codex 账号{(result.FailedCount > 0 ? $"（失败 {result.FailedCount}）" : "")}。",
-                        $"Imported/updated {result.ImportedCount} local Codex account(s){(result.FailedCount > 0 ? $" ({result.FailedCount} failed)" : "")}."));
-                    OnAccountsChanged?.Invoke();
-                }
-                else
-                {
-                    var firstErr = result.Items.FirstOrDefault(static i => !string.IsNullOrWhiteSpace(i.Message))?.Message;
-                    OnError?.Invoke(firstErr ?? AwSettingsText.Bi("未能导入所选本机账号。", "Failed to import selected local accounts."));
-                }
-
-                Revision++;
-            });
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException)
-        {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (!_mounted) return;
-                IsBusy = false;
-                OnError?.Invoke(ex.Message);
-                Revision++;
-            });
-        }
-    }
-
-    private void ToggleBatchImportPanel()
-    {
-        IsBatchImportOpen = !IsBatchImportOpen;
-        if (IsBatchImportOpen)
-        {
-            IsLocalImportOpen = false;
-            _lastBatchResult = null;
-        }
-    }
-
-    private void RunBatchImport(bool dryRun)
-    {
-        if (IsBusy || string.IsNullOrWhiteSpace(BatchImportText) || EffectiveSubscriptions is not { } svc) return;
-        IsBusy = true;
-        var text = BatchImportText;
-        var proxy = string.IsNullOrWhiteSpace(BatchImportProxy) ? null : BatchImportProxy.Trim();
-        _ = RunBatchImportAsync(svc, text, proxy, dryRun);
-    }
-
-    private async Task RunBatchImportAsync(IProviderSubscriptionService svc, string text, string? proxy, bool dryRun)
-    {
-        try
-        {
-            var result = await svc.ImportCredentialsAsync(Provider.Id, text, proxy, dryRun).ConfigureAwait(false);
-            AwSettingsUiThread.Post(() =>
-            {
-                if (!_mounted) return;
-                IsBusy = false;
-                _lastBatchResult = result;
-                if (!dryRun && result.ImportedCount > 0)
-                {
-                    BatchImportText = "";
-                    OnToast?.Invoke(AwSettingsText.Bi(
-                        $"批量导入完成：成功 {result.ImportedCount}，重复 {result.DuplicateCount}，失败 {result.FailedCount}。",
-                        $"Batch import finished: {result.ImportedCount} imported, {result.DuplicateCount} duplicate, {result.FailedCount} failed."));
-                    OnAccountsChanged?.Invoke();
-                }
-
-                Revision++;
-            });
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (!_mounted) return;
-                IsBusy = false;
-                OnError?.Invoke(ex.Message);
-                Revision++;
-            });
-        }
     }
 
     private void ExportAllAccounts()
@@ -1032,6 +676,56 @@
         EffectiveSubscriptions?.ClearCooldown(Provider.Id, accountId);
         OnAccountsChanged?.Invoke();
         Revision++;
+    }
+
+    private static AwA.Arc.Button AccountMenuTrigger() => new()
+    {
+        Variant = ButtonVariant.Ghost,
+        Size = ControlSize.Small,
+        Rest = new AttributeDictionary
+        {
+            ["aria-label"] = AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaMore),
+            ["data-action"] = "sub-account-more",
+        },
+        Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+    };
+
+    private IReadOnlyList<ArcMenuItem> AccountMenu(ProviderSubscriptionAccount account, int index, int count, bool busy)
+    {
+        var id = account.Id;
+        var items = new List<ArcMenuItem>
+        {
+            new("edit", AwSettingsText.Bi("别名/代理", "Edit"), Icon: ArcIcons.Pencil, OnClick: () => BeginEditAccount(account)),
+        };
+        if (count > 1)
+        {
+            items.Add(new("up", AwSettingsText.Bi("上移优先级", "Move Up"), Icon: ArcIcons.ChevronUp,
+                IsEnabled: index > 0, OnClick: () => MoveAccount(id, -1)));
+            items.Add(new("down", AwSettingsText.Bi("下移优先级", "Move Down"), Icon: ArcIcons.ChevronDown,
+                IsEnabled: index < count - 1, OnClick: () => MoveAccount(id, 1)));
+        }
+
+        items.Add(ArcMenuItem.Separator("quota"));
+        if (account.ResetCredits is { AvailableCount: > 0 } credits)
+        {
+            var credit = credits.Credits.FirstOrDefault(static c => string.Equals(c.Status, "available", StringComparison.OrdinalIgnoreCase));
+            var label = AwSettingsText.Bi($"使用重置卡（余 {credits.AvailableCount}）", $"Use Reset Credit ({credits.AvailableCount})");
+            items.Add(new("redeem", label, Icon: ArcIcons.Zap, IsEnabled: !busy, OnClick: () => RedeemResetCredit(id, credit?.Id)));
+        }
+        else
+        {
+            items.Add(new("credits", AwSettingsText.Bi("查重置卡", "Reset Credits"), Icon: ArcIcons.Zap,
+                IsEnabled: !busy, OnClick: () => CheckResetCredits(id)));
+        }
+
+        items.Add(new("refresh", AwSettingsText.Bi("刷新令牌", "Refresh Token"), Icon: ArcIcons.Key,
+            IsEnabled: !busy, OnClick: () => RefreshAccountToken(id)));
+        items.Add(new("login", AwSettingsText.Bi("重新登录", "Re-login"), Icon: ArcIcons.Globe,
+            IsEnabled: !IsLoginActive, OnClick: () => StartBrowserLogin(reloginAccountId: id)));
+        items.Add(ArcMenuItem.Separator("remove"));
+        items.Add(new("delete", AwSettingsText.Get(AppLangResourceKind.AccountRemove), Icon: ArcIcons.Trash2,
+            Danger: true, OnClick: () => DeleteAccount(id)));
+        return items;
     }
 
     private void MoveAccount(string accountId, int delta)
@@ -1272,12 +966,38 @@
         _ => "",
     };
 
+    private static (BadgeVariant Variant, string Text) AccountStatus(ProviderSubscriptionAccount account, DateTimeOffset now)
+    {
+        if (!account.Enabled) return (BadgeVariant.Default, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountDisabled));
+        return account.Status switch
+        {
+            SubscriptionAccountStatus.Revoked => (BadgeVariant.Danger, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountRevoked)),
+            SubscriptionAccountStatus.Expired => (BadgeVariant.Danger, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountExpired)),
+            _ when account.CooldownUntilUtc is { } until && until > now =>
+                (BadgeVariant.Warning, AwSettingsText.Format(AppLangResourceKind.ProvidersAccountCooling, FormatRemaining(until - now))),
+            _ => (BadgeVariant.Success, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountActive)),
+        };
+    }
+
+    private static string WindowLabel(ProviderQuotaWindow window, bool secondary)
+    {
+        if (window.WindowMinutes is not > 0)
+        {
+            return AwSettingsText.Get(secondary ? AppLangResourceKind.ProvidersQuotaSecondary : AppLangResourceKind.ProvidersQuotaPrimary);
+        }
+
+        var minutes = window.WindowMinutes.Value;
+        if (minutes % 1440 == 0) return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaDays, minutes / 1440);
+        if (minutes % 60 == 0) return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaHours, minutes / 60);
+        return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaMinutes, minutes);
+    }
+
     private static string FormatRemaining(TimeSpan span)
     {
-        if (span.TotalMinutes < 1) return "<1m";
-        if (span.TotalHours < 1) return $"{(int)span.TotalMinutes}m";
-        if (span.TotalDays < 1) return $"{(int)span.TotalHours}h {span.Minutes}m";
-        return $"{(int)span.TotalDays}d {span.Hours}h";
+        if (span.TotalMinutes < 1) return AwSettingsText.Get(AppLangResourceKind.ProvidersTimeUnderMinute);
+        if (span.TotalHours < 1) return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeMinutes, span.Minutes);
+        if (span.TotalDays < 1) return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeHours, span.Hours, span.Minutes);
+        return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeDays, span.Days, span.Hours);
     }
 
     private void CopyText(string text, string toast)

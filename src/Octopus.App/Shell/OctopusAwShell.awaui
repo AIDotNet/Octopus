@@ -400,7 +400,7 @@
                             else if (BotSubMode == "connectors")
                             {
                                 <div @key="@($"connectors-{EffectiveSelectedBotId}")" style="flex: 1; padding: 20px; overflow-y: auto;">
-                                    <AwConnectorCatalogView TemplateId="@SelectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds()"
+                                    <AwConnectorCatalogView Bot="@SelectedBot" Bridge="@Runtime?.BotBridge" TemplateId="@SelectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds()"
                                                             OnConnectorToggled="HandleBotConnectorToggled" />
                                 </div>
                             }
@@ -419,7 +419,7 @@
                                                     Members="@ResolveBotGroupMembers(activeGroup)"
                                                     ThreadId="@EffectiveSelectedBotGroupThreadId"
                                                     ExternalPanel="@_groupPanelActions"
-                                                    OnInspectBot="HandleSelectBot" />
+                                                    OnShowDetails="ShowGroupDetails" />
                             }
                         </div>
                     }
@@ -572,7 +572,7 @@
 
             @if (ShowRightPanelSlot)
             {
-                @if (ShowSecondarySidebar && !IsRightSliding)
+                @if (ShowSecondarySidebar && !IsRightSliding && !IsGroupPanelOverlay)
                 {
                     <div @key="@("workbench-right-splitter")"
                          class="@(ActiveResizeHandle == "right" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
@@ -691,7 +691,8 @@
                                                           Chrome="@ChromeController"
                                                           TopBarTrailing="@BuildRightPanelTopTrailing()"
                                                           OnMentionMember="@_groupPanelActions.Mention"
-                                                          OnInspectMember="@_groupPanelActions.Inspect"
+                                                          PanelActions="@_groupPanelActions"
+                                                          OnCloseDetails="CloseGroupDetails"
                                                           OnGroupDeleted="HandleDeleteBotGroup" />
                             </div>
                         }
@@ -699,6 +700,7 @@
                         {
                             <div class="octopus-right-content">
                                 <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
+                                                     Composer="@ActiveBotComposer"
                                                      Bot="@SelectedBot"
                                                      ActiveDevice="@EffectiveSidebarState.CurrentDevice"
                                                      Channels="@EffectiveBotChannels"
@@ -1983,11 +1985,21 @@
         }
     }
 
+    private bool IsGroupPanelOverlay => IsBotMode && BotSubMode == "group"
+        && (Root?.ViewportSize.Width ?? 1280.0) - (IsSidebarHidden ? 0.0 : OpenLeftWidth) < 640.0;
+
+    private double GroupPanelOverlayWidth => Math.Min(RightPanelWidth, Math.Max(220.0, (Root?.ViewportSize.Width ?? 1280.0) - 24.0));
+
     private string RightClipStyle
     {
         get
         {
             var width = IsRightSliding ? Math.Max(0.0, _currentRightSlideWidth) : RightPanelWidth;
+            if (IsGroupPanelOverlay)
+            {
+                return FormattableString.Invariant(
+                    $"position: absolute; top: 0; right: 0; z-index: 20; width: {Math.Min(width, GroupPanelOverlayWidth):0.##}px;");
+            }
             return FormattableString.Invariant($"width: {width:0.##}px;");
         }
     }
@@ -2278,7 +2290,7 @@
         : FormattableString.Invariant($"width: {OpenLeftWidth:0.##}px;");
 
     private string RightPanelHostStyle =>
-        FormattableString.Invariant($"width: {RightPanelWidth:0.##}px;");
+        FormattableString.Invariant($"width: {(IsGroupPanelOverlay ? GroupPanelOverlayWidth : RightPanelWidth):0.##}px;");
 
     private string ActiveBranchLabel =>
         Runtime?.ExplorerState.WorkspaceBranchBanner ?? string.Empty;
@@ -4729,6 +4741,14 @@
             return;
         }
 
+        if (IsBotMode && BotSubMode == "group" && ShowSecondarySidebar && _groupPanelActions.Selection is not null && IsEscapeKey(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CloseGroupDetails();
+            return;
+        }
+
         AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), overrides);
         if (!e.DefaultPrevented)
         {
@@ -5554,6 +5574,17 @@
             CloudBotTargetResolver.Resolve(SelectedBot, EffectiveSidebarState.CurrentDevice).HostDeviceId,
             StringComparison.Ordinal);
 
+    private void CloseGroupDetails()
+    {
+        _groupPanelActions.CloseDetails();
+        if (IsGroupPanelOverlay && ShowSecondarySidebar) ToggleRightPanel();
+    }
+
+    private void ShowGroupDetails()
+    {
+        if (!ShowSecondarySidebar) ToggleRightPanel();
+    }
+
     private void ToggleRightPanel()
     {
         if (IsRailOnlyPage) return;
@@ -5830,9 +5861,24 @@
             .ConfigureAwait(false);
     }
 
+    private AwRemoteBotConversationView? _remoteBotView;
+
+    private AwComposerState? ActiveBotComposer => SelectedBot is not { } bot ? null
+        : AwBotUiHelpers.IsRemote(bot)
+            ? _remoteBotView?.Bot?.Id == bot.Id ? _remoteBotView?.SessionState.Composer : null
+            : (EffectiveBotDock?.ActivePane?.Content as AwAgentGuiTabView)?.State.Composer;
+
+    private void TrackRemoteBotView(AwRemoteBotConversationView view, bool mounted)
+    {
+        if (!mounted && !ReferenceEquals(view, _remoteBotView)) return;
+        _remoteBotView = mounted ? view : null;
+        Invalidate();
+    }
+
     private AwRemoteBotConversationView BuildRemoteBotConversation(BotDefinition bot, string chatId, bool isDetached) => new()
     {
         Bot = bot,
+        OnMountChanged = isDetached ? null : TrackRemoteBotView,
         Client = ResolveRemoteBotClient(bot),
         RemoteHostId = ResolveRemoteBotHostId(bot),
         RemoteItemId = chatId,

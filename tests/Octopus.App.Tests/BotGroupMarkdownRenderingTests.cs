@@ -433,6 +433,8 @@ public sealed class BotGroupMarkdownRenderingTests
             Task.FromResult(messages[0]);
         public Task StopAsync(string groupId, string? threadId = null, string? botId = null, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+        public Task StopTurnAsync(string groupId, string? threadId, string operationId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
         public Task StopAllRoomsAsync(string groupId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<bool> ContinueHandoffAsync(string groupId, string pausedMessageId, int extraHops = 3, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
@@ -443,10 +445,13 @@ public sealed class BotGroupMarkdownRenderingTests
         public IReadOnlyList<BotGroupImpactedFile> GetImpactedFiles(string groupId, string? threadId = null) => [];
         public int TotalPendingApprovalCount() => 0;
         public bool HasWorkingGroups() => messages.Any(static m => m.Turns.Any(static t => t.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running));
+        public bool IsTopicWorking(string groupId, string? threadId) => IsGroupWorking(groupId);
         public bool IsGroupWorking(string groupId) => HasWorkingGroups();
-        public void OpenMemberSessionInspector(string botId, string chatId) { }
+        public Task<BotGroupTurnTrace?> ReadTurnTraceAsync(
+            string groupId, string? threadId, string operationId, CancellationToken cancellationToken) =>
+            Task.FromResult<BotGroupTurnTrace?>(null);
         public BotGroupMemberLiveActivity? GetMemberLiveActivity(string groupId, string? threadId, string botId) => null;
-        public IReadOnlyList<BotGroupTraceStep> GetMemberTraceSteps(string groupId, string? threadId, string botId) => [];
+        public IReadOnlyList<BotGroupSessionEntry> ReadMemberSession(string groupId, string? threadId, string botId, string chatId) => [];
         public string? ResolveHandoffContent(string groupId, BotGroupMessage message) => message.HandoffContent;
     }
 }

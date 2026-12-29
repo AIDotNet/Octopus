@@ -37,14 +37,33 @@ public sealed class RemoteBotGroupRuntime : IBotGroupRemoteRuntime, IDisposable
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(5);
     }
 
-    public event Action<string, string, string>? InspectorRequested;
+    public bool IsMemberChat(string hostId, string botId, string chatId) => _store.IsMemberChat(hostId, botId, chatId);
 
     public string? ResolveChatId(string hostId, string botId, string logicalChatId) => _store.Read(hostId, botId, logicalChatId)?.ActualChatId;
 
-    public void OpenInspector(string hostId, string botId, string chatId)
+    public async Task<BotGroupTurnTrace?> ReadTurnTraceAsync(
+        string hostId, string botId, string chatId, string operationId, CancellationToken cancellationToken)
     {
-        if (ResolveChatId(hostId, botId, chatId) is { } actual) InspectorRequested?.Invoke(hostId, botId, actual);
+        var state = _store.Read(hostId, botId, chatId);
+        if (state is null || !state.AttemptedOperations.Contains(operationId)) return null;
+        var peer = await _connect(hostId, cancellationToken).ConfigureAwait(false);
+        var snapshot = await peer.AttachAsync(state.ActualChatId, cancellationToken).ConfigureAwait(false);
+        if (snapshot.ItemId != state.ActualChatId) throw new InvalidDataException("Unexpected member session.");
+        // Entry ids are reused when the host restarts. Check the exact operation marker on the preceding prompt.
+        var marker = OperationMarker(operationId);
+        for (var i = snapshot.Entries.Count - 2; i >= 0; i--)
+        {
+            var prompt = snapshot.Entries[i];
+            if (prompt.Kind == AcpEntryKinds.User && prompt.Text?.EndsWith(marker, StringComparison.Ordinal) == true
+                && snapshot.Entries[i + 1] is { Kind: AcpEntryKinds.Assistant } response)
+            {
+                return BotGroupTurnTrace.FromEntry(response);
+            }
+        }
+        return null;
     }
+
+    private static string OperationMarker(string operationId) => $"\n[Octopus group operation: {operationId}]";
 
     public async Task<bool> DeliverAsync(BotGroupRemoteTurn turn, BotGroupRemoteCallbacks callbacks, CancellationToken cancellationToken = default)
     {
@@ -54,6 +73,7 @@ public sealed class RemoteBotGroupRuntime : IBotGroupRemoteRuntime, IDisposable
         {
             throw new ArgumentException("A remote group turn requires a prompt and an operation id.", nameof(turn));
         }
+        turn = turn with { Prompt = turn.Prompt.TrimEnd() + OperationMarker(turn.OperationId) };
         var key = (turn.HostId, turn.BotId, turn.ChatId);
         var queue = _queues.GetOrAdd(key, _ => new MemberQueue(turn.GroupId, turn.ThreadId));
         Run run;
@@ -161,12 +181,18 @@ public sealed class RemoteBotGroupRuntime : IBotGroupRemoteRuntime, IDisposable
         finally { run.Dispose(); }
     }
 
-    public Task StopAsync(string hostId, string botId, string chatId, string roomKey, CancellationToken cancellationToken = default)
+    public Task StopAsync(string hostId, string botId, string chatId, string roomKey, string? operationId = null,
+        CancellationToken cancellationToken = default)
     {
         if (_queues.TryGetValue((hostId, botId, chatId), out var queue))
         {
             Run[] affected;
-            lock (queue) affected = queue.Admitted.Values.Where(run => run.RoomKey == roomKey).ToArray();
+            lock (queue)
+            {
+                affected = queue.Admitted.Values
+                    .Where(run => run.RoomKey == roomKey && (operationId is null || run.OperationId == operationId))
+                    .ToArray();
+            }
             foreach (var run in affected) run.Stop();
         }
         // Do not await Settled here: the caller may hold the group lock needed by that callback.
