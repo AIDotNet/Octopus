@@ -10,6 +10,8 @@ internal static class SettingsNormalizer
         settings ??= new AppSettingsModel();
         settings.Appearance ??= new();
         settings.Sidebar ??= new();
+        settings.Layout ??= new();
+        settings.Layout.NavigationItems = NormalizeDistinctStringList(settings.Layout.NavigationItems);
         settings.RightPanel ??= new();
         settings.RightPanel.PluginPanelOrder = NormalizeDistinctStringList(settings.RightPanel.PluginPanelOrder);
         settings.Terminal ??= new();
@@ -113,6 +115,7 @@ internal static class SettingsNormalizer
             profile.Features ??= [];
         }
         settings.Sidebar.Width = Clamp(settings.Sidebar.Width, 200, 480);
+        settings.Sidebar.SplitWidth = Clamp(settings.Sidebar.SplitWidth, 200, 420);
         settings.Sidebar.ProjectStatusFilters = NormalizeProjectStatusFilters(settings.Sidebar.ProjectStatusFilters);
         settings.Terminal.FontSize = Clamp(settings.Terminal.FontSize, 8, 32);
         settings.Terminal.ScrollbackLines = (int)Clamp(settings.Terminal.ScrollbackLines, 100, 100_000);

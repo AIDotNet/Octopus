@@ -23,7 +23,7 @@ namespace Octopus.App.Tests;
 public sealed class InsetLayoutTests
 {
     [Fact]
-    public void The_default_layout_has_one_sidebar_and_a_content_card_instead_of_the_rail_and_the_panel()
+    public void The_inset_layout_has_one_sidebar_and_a_content_card_instead_of_the_rail_and_the_panel()
     {
         using var shell = new Workbench();
 
@@ -508,6 +508,23 @@ public sealed class InsetLayoutTests
     }
 
     [Fact]
+    public void The_conversation_header_keeps_a_compact_title_and_an_icon_only_terminal_action()
+    {
+        using var shell = new Workbench();
+
+        var header = shell.Need("agent-conversation-header").GetBoundingClientRect();
+        var terminal = shell.Need("agent-header-terminal");
+        var more = shell.Need("agent-header-more");
+        var expectedLabel = AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal);
+
+        Assert.InRange(header.Height, 40, 50);
+        Assert.Equal(string.Empty, terminal.TextContent);
+        Assert.Equal(expectedLabel, terminal.GetAttribute("title"));
+        Assert.Equal(expectedLabel, terminal.GetAttribute("aria-label"));
+        Assert.True(terminal.GetBoundingClientRect().Right <= more.GetBoundingClientRect().Left);
+    }
+
+    [Fact]
     public void Less_frequent_conversation_actions_are_in_the_overflow_menu()
     {
         using var shell = new Workbench();
@@ -689,7 +706,7 @@ public sealed class InsetLayoutTests
     }
 
     /// <summary>The shell over a started runtime with three projects, one of them in a group, and two sessions.</summary>
-    private sealed class Workbench : IDisposable
+    internal sealed class Workbench : IDisposable
     {
         private readonly IsolatedHostEnv _env = new();
         private readonly AwTestSession _session = AwTestApp.Fresh();
@@ -697,9 +714,9 @@ public sealed class InsetLayoutTests
         private readonly AwWindowChromeController? _chrome;
         private int _time = 10;
 
-        public Workbench(WindowCaptionStyle? captions = null, float height = 860)
+        public Workbench(WindowCaptionStyle? captions = null, float height = 860, string? preset = WorkbenchLayoutPresets.Inset, float width = 1360)
         {
-            Size = new Size(1360, height);
+            Size = new Size(width, height);
             _env.ConfigureHost(extraOverrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton(_session.PlatformServices));
@@ -710,6 +727,7 @@ public sealed class InsetLayoutTests
                 settings.Onboarding.Status = OnboardingStatus.Skipped;
             });
             Runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            if (preset is not null) Runtime.LayoutState.ApplyPreset(preset);
             Wait(Runtime.InitializeAsync(TestContext.Current.CancellationToken));
             Main = Add("Octopus");
             Second = Add("Website");
@@ -845,10 +863,22 @@ public sealed class InsetLayoutTests
             Assert.True(condition(), description);
         }
 
-        public void Drag(Element element, Point to)
+        public void Key(PhysicalKey key, KeyModifiers modifiers = KeyModifiers.None)
+        {
+            _mounted.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, key, modifiers, false, 0, TimeSpan.FromMilliseconds(_time)));
+            Pump(10);
+        }
+
+        public void Type(string query)
+        {
+            _mounted.Window.TypeText(query);
+            Pump(10);
+        }
+
+        public void Drag(Element element, Point to, bool cancel = false)
         {
             var box = element.GetBoundingClientRect();
-            var from = new Point(box.Left + 60, box.Top + (box.Height / 2));
+            var from = new Point(box.Left + Math.Min(60, box.Width / 2), box.Top + (box.Height / 2));
             Send(RawPointerEventType.Move, from, PointerButtons.None);
             Send(RawPointerEventType.Down, from, PointerButtons.Left);
             for (var i = 1; i <= 6; i++)
@@ -858,16 +888,19 @@ public sealed class InsetLayoutTests
             }
 
             Shot("drag");
+            if (cancel) Key(PhysicalKey.Escape);
             Send(RawPointerEventType.Up, to, PointerButtons.None);
             Pump(20);
         }
 
         /// <summary>Writes the window as raw RGBA when <c>OCTOPUS_INSET_SHOT</c> names a path prefix.</summary>
-        public void Shot(string name)
+        public void Shot(string name) => Capture(Root, name);
+
+        internal static void Capture(Element root, string name)
         {
             if (Environment.GetEnvironmentVariable("OCTOPUS_INSET_SHOT") is { Length: > 0 } path)
             {
-                using var bitmap = Root.CaptureSnapshot(2) ?? throw new InvalidOperationException("The window has nothing to capture.");
+                using var bitmap = root.CaptureSnapshot(2) ?? throw new InvalidOperationException("The window has nothing to capture.");
                 File.WriteAllBytes($"{path}{name}-{bitmap.Width}x{bitmap.Height}.rgba", bitmap.ToRgbaUnpremultiplied());
             }
         }

@@ -13,6 +13,7 @@
 
 <div class="@cardClass"
      data-slot="bot-work-item-dialog"
+     data-bot-id="@EffectiveBotId"
      data-mode="@(isEdit ? "edit" : "create")"
      data-lang="@LangVersion"
      data-rev="@Revision">

@@ -1351,6 +1351,14 @@
 }
 
 /* ==================== Calendar & Catalog (07f PNG) ==================== */
+.octopus-navigation-page .octo-bots-right-panel {
+    max-width: 34%;
+}
+
+.octopus-navigation-page .octo-calendar-grid {
+    overflow-x: auto;
+}
+
 .octo-calendar-grid {
     display: flex;
     flex-direction: column;

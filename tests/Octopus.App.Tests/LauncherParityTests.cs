@@ -10,9 +10,9 @@ using Octopus.App.Preview;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
-using Octopus.Core.Projects;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 using Xunit;
 
@@ -306,6 +306,42 @@ public sealed class LauncherParityTests
         Assert.Equal(string.Empty, menu.CurrentExpandedAgentId);
         Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel"));
         Assert.Equal([true, false], events);
+    }
+
+    [Theory]
+    [InlineData(300, 13)]
+    [InlineData(300, 18)]
+    [InlineData(470, 24)]
+    public void EmptyProjectView_keeps_all_actions_inside_a_narrow_pane(int width, int fontSize)
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetFontSize(fontSize);
+        var terminalOpened = false;
+        var fileOpened = false;
+        var view = new AwEmptyProjectView
+        {
+            OnNewTerminal = () => terminalOpened = true,
+            OnOpenFile = () => fileOpened = true,
+            OnStarOnGitHub = static () => { },
+        };
+
+        using var handle = session.MountNode(view, new Size(width, 480));
+        var root = handle.Root.RootElement;
+        var previousBottom = 0f;
+        foreach (var action in new[] { "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
+        {
+            var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
+            var bounds = button.GetBoundingRect();
+            Assert.InRange(bounds.Left, 0, width);
+            Assert.InRange(bounds.Right, bounds.Left + 1, width);
+            Assert.InRange(bounds.Top, previousBottom, 480);
+            Assert.InRange(bounds.Bottom, bounds.Top + 1, 480);
+            previousBottom = bounds.Bottom;
+            ClickElement(handle, button);
+        }
+
+        Assert.True(terminalOpened);
+        Assert.True(fileOpened);
     }
 
     [Fact]

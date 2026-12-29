@@ -12,9 +12,7 @@ using ArcButton = AwA.Arc.Button;
 namespace Octopus.App.Sidebar;
 
 /// <summary>
-/// The single sidebar of the inset layout. It holds what the icon rail and the session panel hold in the classic layout:
-/// search, the pages (device workbench, bots, plugin marketplace), every project of the device as a foldable row with its
-/// sessions below it, project groups as cards of which one is open, and the current device with the settings button at the bottom.
+/// Shared project tree for the inset layouts. Single-sidebar mode also includes feature and device controls.
 /// </summary>
 public sealed class AwInsetSidebarView : Component
 {
@@ -43,6 +41,16 @@ public sealed class AwInsetSidebarView : Component
     /// <summary>Lets the title row move the window. Not set in the card that peeks in from the window edge.</summary>
     public AwWindowChromeController? Chrome { get; set; }
 
+    /// <summary>Width beside the feature rail, or null when the sidebar also hosts the feature buttons.</summary>
+    public double? SplitPanelWidth { get; set; }
+
+    private bool HasNavigationRail => SplitPanelWidth.HasValue;
+
+    // The parent sizes the panel. Rebuild the tree only when a resize changes the header layout.
+    private bool UseCompactHeader => SplitPanelWidth is < 268;
+
+    public Action? OnUseSplitLayout { get; set; }
+
     public Action<AwTeamCloudMachine>? OnActivateTeamMachine { get; set; }
 
     /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
@@ -59,10 +67,24 @@ public sealed class AwInsetSidebarView : Component
         AwSidebarStyles.EnsureRegistered();
         State?.Changed += OnStateChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (HasNavigationRail && State is { ProjectListPosition: { } position } state
+            && position.Device == state.ActiveDeviceId && position.Project == state.CurrentProject?.Id
+            && position.Query == state.FilterQuery && position.Offset > 0)
+        {
+            Root?.RequestAfterLayout(() =>
+            {
+                if (IsMounted) _scroll.JumpTo(0, position.Offset);
+            });
+        }
     }
 
     protected override void OnUnmount()
     {
+        if (HasNavigationRail && State is { } state)
+        {
+            state.ProjectListPosition = (state.ActiveDeviceId, state.CurrentProject?.Id, state.FilterQuery, _scroll.OffsetY);
+        }
+
         State?.Changed -= OnStateChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         _animatingGroupCollapses.Clear();
@@ -84,25 +106,25 @@ public sealed class AwInsetSidebarView : Component
             return new Fragment([]);
         }
 
+        var children = new NodeList { BuildTitleRow(state), BuildSearch(state) };
+        if (!HasNavigationRail) children.Add(BuildPages(state));
+        children.Add(new AwTeamSpaceBarView { State = state, OnActivateMachine = OnActivateTeamMachine });
+        children.Add(BuildProjectsHeader(state));
+        children.Add(BuildProjectList(state));
+        if (!HasNavigationRail) children.Add(BuildFooter(state));
+
         var root = new Div
         {
             Ref = _rootRef,
-            Class = "octopus-inset-sidebar" + (_drag.IsDragging ? " dragging" : string.Empty) + (state.IsFleetActive ? " on-page" : string.Empty),
+            Class = "octopus-inset-sidebar" + (HasNavigationRail ? " split" : string.Empty)
+                + (UseCompactHeader ? " narrow" : string.Empty)
+                + (_drag.IsDragging ? " dragging" : string.Empty) + (state.IsFleetActive ? " on-page" : string.Empty),
             TabIndex = -1,
             OnPointerMove = _drag.Move,
             OnPointerUp = _drag.Release,
             OnPointerCancel = _drag.Cancel,
             OnKeyDown = _drag.KeyDown,
-            Children =
-            [
-                BuildTitleRow(state),
-                BuildSearch(state),
-                BuildPages(state),
-                new AwTeamSpaceBarView { State = state, OnActivateMachine = OnActivateTeamMachine },
-                BuildProjectsHeader(state),
-                BuildProjectList(state),
-                BuildFooter(state),
-            ],
+            Children = children,
         };
         root.Attributes["data-slot"] = "octopus-inset-sidebar";
         if (_drag.DraggingProjectId is { } dragged)
@@ -196,28 +218,38 @@ public sealed class AwInsetSidebarView : Component
             Chrome = Chrome,
             Class = "octopus-inset-title-row",
             DataSlot = "inset-title-row",
-            Children = [new Text("Octopus") { Class = "octopus-inset-title" }, buttons],
+            Children =
+            [
+                new Text(HasNavigationRail ? AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects) : "Octopus")
+                {
+                    Class = "octopus-inset-title",
+                },
+                buttons,
+            ],
         };
     }
 
-    private static Div BuildSearch(AwSidebarState state)
+    private Div BuildSearch(AwSidebarState state)
     {
+        var label = AppLangResources.Get(AppLangResourceKind.InsetSidebarSearch);
         var wrap = new Div
         {
             Class = "octopus-inset-search",
+            Attributes = { ["role"] = "search", ["aria-label"] = label },
             Children =
             [
                 new SearchField
                 {
                     Value = state.FilterQuery,
                     ValueChanged = state.SetFilterQuery,
-                    Placeholder = AppLangResources.Get(AppLangResourceKind.InsetSidebarSearch),
+                    Placeholder = UseCompactHeader ? AppLangResources.Get(AppLangResourceKind.NavigationCompactSearch) : label,
                     Size = ControlSize.Medium,
                     Class = "octopus-inset-search-field",
                 },
             ],
         };
         wrap.Attributes["data-slot"] = "inset-search";
+        if (UseCompactHeader) wrap.Attributes["title"] = label;
         return wrap;
     }
 
@@ -290,7 +322,7 @@ public sealed class AwInsetSidebarView : Component
         return row;
     }
 
-    private static Div BuildProjectsHeader(AwSidebarState state)
+    private Div BuildProjectsHeader(AwSidebarState state)
     {
         var all = 0;
         var working = 0;
@@ -311,16 +343,13 @@ public sealed class AwInsetSidebarView : Component
             Children =
             [
                 new Text(AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects)) { Class = "octopus-inset-section-label" },
-                new Div
+                new AwSessionFilterBar
                 {
-                    Class = "octopus-panel-status-filter octopus-inset-filter",
-                    Attributes = { ["data-slot"] = "inset-status-filter" },
-                    Children =
-                    [
-                        AwProjectPanelView.BuildFilterPill(state, SessionStatusFilter.All, AppLangResources.Get(AppLangResourceKind.SidebarFilterAll), all, showWarningDot: false),
-                        AwProjectPanelView.BuildFilterPill(state, SessionStatusFilter.Working, AppLangResources.Get(AppLangResourceKind.SidebarFilterWorking), working, hasWaiting),
-                        AwProjectPanelView.BuildFilterPill(state, SessionStatusFilter.Completed, AppLangResources.Get(AppLangResourceKind.SidebarFilterCompleted), completed, showWarningDot: false),
-                    ],
+                    State = state,
+                    Counts = new AwSessionCounts(all, working, completed, hasWaiting),
+                    Inset = true,
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
                 },
             ],
         };
@@ -922,7 +951,7 @@ public sealed class AwInsetSidebarView : Component
         return empty;
     }
 
-    private static Div BuildFooter(AwSidebarState state)
+    private Div BuildFooter(AwSidebarState state)
     {
         var children = new NodeList();
         if (state.CurrentDevice is { } device)
@@ -934,7 +963,17 @@ public sealed class AwInsetSidebarView : Component
             children.Add(new Div { Style = "flex:1;" });
         }
 
-        children.Add(BuildIconButton("inset-settings", ArcIcons.Settings, AppLangResourceKind.Settings, state.RequestSettings));
+        var settings = BuildIconButton("inset-settings", ArcIcons.Settings, AppLangResourceKind.Settings, state.RequestSettings);
+        children.Add(OnUseSplitLayout is { } useSplit
+            ? new AwLazyMenu
+            {
+                Child = settings,
+                BuildItems = () =>
+                [
+                    new("split", AppLangResources.Get(AppLangResourceKind.NavigationSplit), Icon: ArcIcons.PanelLeft, OnClick: useSplit),
+                ],
+            }
+            : settings);
         return new Div { Class = "octopus-inset-footer", Children = children };
     }
 
@@ -1051,6 +1090,9 @@ public sealed class AwInsetSidebarView : Component
         other is AwInsetSidebarView o
         && ReferenceEquals(o.State, State)
         && ReferenceEquals(o.Chrome, Chrome)
+        && o.HasNavigationRail == HasNavigationRail
+        && o.UseCompactHeader == UseCompactHeader
+        && Equals(o.OnUseSplitLayout, OnUseSplitLayout)
         && Equals(o.OnActivateTeamMachine, OnActivateTeamMachine)
         && ReferenceEquals(o.ClockOverride, ClockOverride)
         && ReferenceEquals(o.MotionLevelOverride, MotionLevelOverride);
@@ -1071,6 +1113,8 @@ public sealed class AwInsetSidebarView : Component
         }
 
         Chrome = o.Chrome;
+        SplitPanelWidth = o.SplitPanelWidth;
+        OnUseSplitLayout = o.OnUseSplitLayout;
         OnActivateTeamMachine = o.OnActivateTeamMachine;
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;

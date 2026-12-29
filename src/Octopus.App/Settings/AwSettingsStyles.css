@@ -716,9 +716,22 @@
     background-color: var(--arc-surface-raised, var(--arc-surface));
 }
 
+.octo-layout-preset-card:focus-visible,
 .octo-layout-preset-card.selected {
     border-color: var(--arc-foreground);
     background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+.octo-layout-preview {
+    width: 56px;
+    height: 35px;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
+.octo-layout-preset-card.selected .octo-layout-preview {
+    color: var(--arc-accent-strong);
 }
 
 .octo-layout-check-box {

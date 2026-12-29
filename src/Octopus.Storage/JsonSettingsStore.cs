@@ -192,7 +192,17 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
     }
 
     // A new file starts on the current layout default, so it must not be moved again after the user picks another one.
-    private static AppSettingsModel CreateDefaultModel() => new() { Layout = { InsetLayoutMigrated = true } };
+    private static AppSettingsModel CreateDefaultModel() => new()
+    {
+        // Keep the model's deserialization defaults for existing files that predate layout settings.
+        Layout =
+        {
+            InsetLayoutMigrated = true,
+            Preset = WorkbenchLayoutPresets.Split,
+            SidebarMode = SidebarLayoutModes.Split,
+            ShowActivityBar = true,
+        },
+    };
 
     private (AppSettingsModel Model, HashSet<string> ActiveSecretKeys) ReadAndMigrate()
     {

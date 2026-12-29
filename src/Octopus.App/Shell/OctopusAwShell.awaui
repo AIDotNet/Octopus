@@ -117,7 +117,7 @@
     else
     {
         <div @key="@("workbench")"
-             class="octopus-workbench"
+             class="@(ShowNavigationRail ? "octopus-workbench layout-split" : "octopus-workbench")"
              data-slot="octopus-workbench"
              style="position: relative;"
              @onpointermove="HandleWorkbenchPointerMove"
@@ -136,12 +136,15 @@
                             @* The window buttons get a row of their own; without them the sidebar's title row is the drag area. *@
                             @if (LeftTrafficLightInset > 0 || ShowMacCustomCaptions)
                             {
-                                <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-inset-lead" DataSlot="octopus-sidebar-lead">
-                                    @if (LeftTrafficLightInset > 0)
+                                @* Keep the rail at the same height when the tab strip extends under the native buttons. *@
+                                <AwWindowDragStrip Chrome="@ChromeController"
+                                                   Class="@InsetLeadClass"
+                                                   DataSlot="octopus-sidebar-lead">
+                                    @if (!NavigationOnly && LeftTrafficLightInset > 0)
                                     {
                                         <div data-slot="octopus-traffic-inset" data-window-region="client" style="@TrafficInsetStyle"></div>
                                     }
-                                    else
+                                    else if (!NavigationOnly)
                                     {
                                         <AwWindowCaptionHost Chrome="@ChromeController" />
                                     }
@@ -206,7 +209,16 @@
                         }
 
                         <div class="octopus-sidebar-body">
-                            @if (ShowActivityBar)
+                            @if (ShowNavigationRail)
+                            {
+                                <AwNavigationRailView State="@EffectiveSidebarState"
+                                                      Layout="@EffectiveLayoutState"
+                                                      Views="@Runtime?.PluginHost?.Views.Views"
+                                                      OnNavigate="NavigateFromRail"
+                                                      ActivePageId="@Runtime?.NavigationPage?.Id"
+                                                      OnRegisterDismiss="@(dismiss => _dismissNavigation = dismiss)" />
+                            }
+                            else if (ShowActivityBar)
                             {
                                 <AwProjectRailView State="@EffectiveSidebarState" />
                             }
@@ -214,11 +226,15 @@
                             @if (ShowPrimarySidebar)
                             {
                                 <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar">
-                                    @if (IsInsetLayout && (IsPluginMarketplaceMode || IsBotMode))
+                                    @if (IsInsetLayout && !ShowNavigationRail && (IsPluginMarketplaceMode || IsBotMode))
                                     {
                                         @BuildInsetBackRow()
                                     }
-                                    @if (IsPluginMarketplaceMode)
+                                    @if (ShowNavigationRail && IsFleetMode && Runtime?.FleetState is { } deviceList)
+                                    {
+                                        <AwFleetSidebarView State="@deviceList" Chrome="@ChromeController" />
+                                    }
+                                    else if (IsPluginMarketplaceMode)
                                     {
                                         <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
                                                                         OnClose="ClosePluginMarketplace" />
@@ -266,6 +282,8 @@
                                         {
                                             <AwInsetSidebarView State="@EffectiveSidebarState"
                                                                 Chrome="@ChromeController"
+                                                                SplitPanelWidth="@(ShowNavigationRail ? LeftPanelWidth : (double?)null)"
+                                                                OnUseSplitLayout="@(() => EffectiveLayoutState.ApplyPreset(WorkbenchLayoutPresets.Split))"
                                                                 OnActivateTeamMachine="HandleActivateTeamMachine" />
                                         }
                                         else if (IsCodexSidebarMode)
@@ -304,7 +322,41 @@
                  class="octopus-workspace-island octopus-chrome-island"
                  data-slot="octopus-workspace-island">
                 <div style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                    @if (IsFleetMode && Runtime?.FleetState is { } fleetState)
+                    @if (Runtime?.NavigationPage is { } page)
+                    {
+                        <div @key="@page.Id" class="octopus-navigation-page" data-slot="navigation-page" data-page-id="@page.Id">
+                            <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-dock-strip" DataSlot="octopus-topbar">
+                                @BuildInsetTopLeading()
+                                <text class="octopus-navigation-title">@(page.View?.DisplayTitle ?? AppLangResources.Get(AppLangResourceKind.BotCalendarTitle))</text>
+                                <div class="octopus-dock-drag-spacer"></div>
+                                <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                                    @if (page.Surface is { } activeSurface)
+                                    {
+                                        @BuildPageAction("navigation-refresh", AppLangResourceKind.ExplorerRefresh, ArcIcons.RefreshCw, () => _ = activeSurface.RefreshAsync())
+                                    }
+                                    @if (ShowWindowsCustomCaptions)
+                                    {
+                                        <AwWindowCaptionHost Chrome="@ChromeController" />
+                                    }
+                                </div>
+                            </AwWindowDragStrip>
+                            @if (page.Id == NavigationOrder.Calendar)
+                            {
+                                <AwBotCalendarView Bridge="@Runtime?.BotBridge"
+                                                   Bots="@EffectiveBots"
+                                                   OnCreateForBot="HandleCalendarCreate" />
+                            }
+                            else if (page.View is { } pageView)
+                            {
+                                <div class="octopus-navigation-page">
+                                    <AwPluginPanelHost PanelId="@pageView.Id" Title="@pageView.DisplayTitle"
+                                                       ShowHeader="false" Surface="@page.Surface" ErrorMessage="@page.Error"
+                                                       IsLoading="@(page.Surface is null && page.Error is null)" />
+                                </div>
+                            }
+                        </div>
+                    }
+                    else if (IsFleetMode && Runtime?.FleetState is { } fleetState)
                     {
                         <AwFleetWorkbenchView State="@fleetState"
                                               Chrome="@ChromeController"
@@ -317,7 +369,7 @@
                     {
                         <AwPluginMarketplaceWorkspaceView State="@EffectiveMarketplaceState"
                                                           Chrome="@ChromeController"
-                                                          ShowCollapsedSidebarTools="@IsSidebarHidden"
+                                                          ShowCollapsedSidebarTools="@(IsSidebarHidden || NavigationOnly)"
                                                           TopLeadingContent="@BuildWorkspaceTopLeading()"
                                                           TopTrailingContent="@BuildWorkspaceTopTrailing()"
                                                           OnClose="ClosePluginMarketplace" />
@@ -803,7 +855,8 @@
                                           AccountRelayState="@EffectiveAccountRelayState"
                                           OnSignIn="HandleDevicePopoverSignIn"
                                           OnSignOut="HandleAccountSignOut"
-                                          OnOpenAccountSettings="HandleOpenAccountDevices"
+                                          OnOpenAccountSettings="HandleOpenAccountSettings"
+                                          OnOpenWallet="HandleOpenWallet"
                                           OnManageRemoteHosts="HandleManageRemoteHosts"
                                           OnManageSshHosts="HandleManageSshHosts"
                                           OnCustomizeDevice="HandleCustomizeDevice" />
@@ -1002,7 +1055,7 @@
                             break;
                         case "work-item":
                             <AwBotWorkItemDialogView Bridge="@Runtime?.BotBridge"
-                                                     BotId="@EffectiveSelectedBotId"
+                                                     BotId="@(IsNavigationPage ? _calendarBotId : EffectiveSelectedBotId)"
                                                      OnSaved="HandleBotWorkItemCreated"
                                                      OnClose="@(() => ActiveBotModal = "")" />
                             break;
@@ -1407,11 +1460,16 @@
     [State]
     private string _activeBotModal = "";
 
+    private string? _calendarBotId;
+
     [State]
     private bool _botChannelWizardIsRemote;
 
     [State]
     private double _sidebarPanelWidth = 248.0;
+
+    [State]
+    private double _splitPanelWidth = 268.0;
 
     [State]
     private double _rightPanelWidth = 280.0;
@@ -1462,6 +1520,8 @@
     private bool _activePluginPopoverFromStatusBar;
     private AwPluginDialogRecord? _activePluginDialog;
     private Func<bool>? _settingsEscapeHandler;
+    private Func<bool>? _dismissNavigation;
+    private bool _hadNavigationRail;
     private AwPluginRuntimeHost? _subscribedPluginHost;
     private int _pluginPopoverVersion;
 
@@ -1708,7 +1768,7 @@
     // macOS draws its window buttons at the top left corner. With no sidebar there the card has to reach the edges, or its
     // border would run through them.
     private bool IsMainCardFlush =>
-        IsInsetLayout && IsSidebarHidden && (LeftTrafficLightInset > 0 || ShowMacCustomCaptions);
+        IsInsetLayout && (IsSidebarHidden || NavigationOnly) && (LeftTrafficLightInset > 0 || ShowMacCustomCaptions);
 
     /// <summary>How far the workspace starts below the window's top edge; popovers under the top bar add it.</summary>
     private double MainCardInset => IsInsetLayout && !IsMainCardFlush ? InsetCardGap : 0.0;
@@ -1720,17 +1780,29 @@
     private string MainCardClass => !IsInsetLayout
         ? "octopus-main-card"
         : IsMainCardFlush
-            ? "octopus-main-card inset flush"
+            ? (NavigationOnly ? "octopus-main-card inset flush rail-only" : "octopus-main-card inset flush")
             : IsSidebarHidden ? "octopus-main-card inset alone" : "octopus-main-card inset";
 
     private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
 
+    private bool ShowNavigationRail => EffectiveLayoutState.ShowNavigationRail;
+
+    private bool NavigationOnly => ShowNavigationRail && !ShowPrimarySidebar;
+
+    private string InsetLeadClass => NavigationOnly ? "octopus-dock-strip rail-caption"
+        : ShowNavigationRail ? "octopus-sidebar-lead" : "octopus-inset-lead";
+
+    private bool IsNavigationPage => Runtime?.NavigationPage is not null;
+
+    private double LeftPanelWidth => ShowNavigationRail ? SplitPanelWidth : SidebarPanelWidth;
+
     // The workbench uses the whole window; only the rail stays, to go back to a project. Without a rail the sidebar has to.
-    private bool ShowPrimarySidebar => (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar;
+    private bool ShowPrimarySidebar => !IsNavigationPage && (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar
+        && !(ShowNavigationRail && IsSidebarCollapsed);
 
-    private bool IsSidebarHidden => IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar);
+    private bool IsSidebarHidden => !ShowNavigationRail && (IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar));
 
-    private bool ShowSecondarySidebar => !IsPluginMarketplaceMode && !IsFleetMode && EffectiveLayoutState.ShowSecondarySidebar;
+    private bool ShowSecondarySidebar => !IsNavigationPage && !IsPluginMarketplaceMode && !IsFleetMode && EffectiveLayoutState.ShowSecondarySidebar;
 
     private bool ShowStatusBar => EffectiveLayoutState.ShowStatusBar;
 
@@ -1805,6 +1877,11 @@
         get
         {
             var left = LeftTrafficLightInset > 0 ? LeftTrafficLightInset : 12.0;
+            if (ShowNavigationRail)
+            {
+                return FormattableString.Invariant($"position: absolute; bottom: {(ShowStatusBar ? 34 : 10)}px; left: {AwNavigationRailView.Width + 4}px; z-index: 48;");
+            }
+
             if (IsInsetLayout)
             {
                 var insetLeft = (ShowActivityBar ? (EffectiveThemeService?.Metrics.ProjectRailWidth ?? 46.0) : 0.0) + 10.0;
@@ -1832,8 +1909,8 @@
     {
         get
         {
-            var railWidth = ShowActivityBar ? (EffectiveThemeService?.Metrics.ProjectRailWidth ?? 46.0) : 0.0;
-            return ShowPrimarySidebar ? railWidth + SidebarPanelWidth : railWidth;
+            var railWidth = ShowNavigationRail ? AwNavigationRailView.Width : ShowActivityBar ? (EffectiveThemeService?.Metrics.ProjectRailWidth ?? 46.0) : 0.0;
+            return ShowPrimarySidebar ? railWidth + LeftPanelWidth : railWidth;
         }
     }
 
@@ -2191,7 +2268,7 @@
 
     private void HandleSplitActiveWorkspaceRight()
     {
-        if (IsFleetMode) return;
+        if (IsFleetMode || IsNavigationPage) return;
 
         if (IsBotMode)
         {
@@ -2677,13 +2754,14 @@
     private Div BuildInsetTopLeading()
     {
         var items = new NodeList();
-        var isSidebarShown = !IsSidebarHidden || IsLeftSliding;
+        var isSidebarShown = (!IsSidebarHidden || IsLeftSliding) && !NavigationOnly;
         if (!isSidebarShown && LeftTrafficLightInset > 0)
         {
+            var reserved = Math.Max(0, LeftTrafficLightInset - (NavigationOnly ? AwNavigationRailView.Width : 0));
             items.Add(new AwWindowDragStrip
             {
                 Chrome = ChromeController,
-                Style = TrafficInsetStyle,
+                Style = FormattableString.Invariant($"width: {reserved:0.##}px; height: 100%; flex-shrink: 0;"),
                 DataSlot = "octopus-traffic-inset",
             });
         }
@@ -2692,12 +2770,56 @@
             items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
         }
 
-        items.Add(isSidebarShown ? BuildCollapseSidebarButton() : BuildExpandSidebarButton());
+        if (IsNavigationPage)
+        {
+            items.Add(BuildPageAction("navigation-back", AppLangResourceKind.BackToProjects, ArcIcons.ArrowLeft, ShowProjectWorkspace));
+        }
+        else
+        {
+            items.Add(isSidebarShown ? BuildCollapseSidebarButton() : BuildExpandSidebarButton());
+        }
+        if (ShowNavigationRail && !IsNavigationPage && !IsFleetMode && EffectiveSidebarState.CurrentDevice is { Kind: not AwDeviceKind.Local } remote)
+        {
+            items.Add(new Div
+            {
+                Class = "octopus-nav-remote",
+                Attributes = { ["data-action"] = "toggle-device-switcher", ["title"] = remote.Name, ["aria-label"] = remote.Name },
+                OnClick = _ => EffectiveSidebarState.ToggleDeviceSwitcher(),
+                Children =
+                [
+                    new Div { Class = ActiveDeviceDotClass, Style = ActiveDeviceDotStyle },
+                    new Text(remote.Name) { Class = "octopus-sidebar-device-name" },
+                ],
+            });
+        }
+
         return new Div
         {
             Class = "octopus-inset-top-leading",
             Attributes = { ["data-window-region"] = "client", ["data-slot"] = "inset-top-leading" },
             Children = items,
+        };
+    }
+
+    private static Div BuildPageAction(string action, AppLangResourceKind label, SvgDocument icon, Action onClick)
+    {
+        var title = AppLangResources.Get(label);
+        return new Div
+        {
+            Attributes = { ["data-window-region"] = "client" },
+            OnPointerDown = e => e.StopPropagation(),
+            Children =
+            [
+                new AwA.Arc.Button
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    Class = "octopus-dock-action-btn",
+                    Rest = new AttributeDictionary { ["data-action"] = action, ["aria-label"] = title, ["title"] = title },
+                    OnClick = _ => onClick(),
+                    Children = [new Icon { Document = icon, Size = "15px" }],
+                },
+            ],
         };
     }
 
@@ -3326,7 +3448,7 @@
 
         e.StopPropagation();
         _resizeStartX = e.Position.X;
-        _resizeStartWidth = SidebarPanelWidth;
+        _resizeStartWidth = LeftPanelWidth;
         ActiveResizeHandle = "left";
     }
 
@@ -3353,7 +3475,14 @@
         var delta = e.Position.X - _resizeStartX;
         if (ActiveResizeHandle == "left")
         {
-            SidebarPanelWidth = Math.Clamp(_resizeStartWidth + delta, 196.0, 420.0);
+            if (ShowNavigationRail)
+            {
+                SplitPanelWidth = Math.Clamp(_resizeStartWidth + delta, 200.0, 420.0);
+            }
+            else
+            {
+                SidebarPanelWidth = Math.Clamp(_resizeStartWidth + delta, 196.0, 420.0);
+            }
         }
         else if (ActiveResizeHandle == "right")
         {
@@ -3388,6 +3517,12 @@
             SidebarPanelWidth = Math.Clamp(savedSidebar, 196.0, 420.0);
         }
 
+        var savedSplit = settings.Current.Sidebar.SplitWidth;
+        if (double.IsFinite(savedSplit) && savedSplit > 0)
+        {
+            SplitPanelWidth = Math.Clamp(savedSplit, 200.0, 420.0);
+        }
+
         var savedRight = settings.Current.RightPanel.Width;
         if (double.IsFinite(savedRight) && savedRight > 0)
         {
@@ -3408,8 +3543,15 @@
 
         if (string.Equals(handle, "left", StringComparison.Ordinal))
         {
-            var width = Math.Round(SidebarPanelWidth, 1);
-            settings.UpdateQuiet(s => s.Sidebar.Width = width);
+            var width = Math.Round(LeftPanelWidth, 1);
+            if (ShowNavigationRail)
+            {
+                settings.UpdateQuiet(s => s.Sidebar.SplitWidth = width);
+            }
+            else
+            {
+                settings.UpdateQuiet(s => s.Sidebar.Width = width);
+            }
         }
         else if (string.Equals(handle, "right", StringComparison.Ordinal))
         {
@@ -3533,6 +3675,7 @@
 
         var sidebar = EffectiveSidebarState;
         var layout = EffectiveLayoutState;
+        _hadNavigationRail = layout.ShowNavigationRail;
 
         _collapsedAdapter = ObservableStateAdapter.For(
             sidebar,
@@ -3988,6 +4131,17 @@
 
     private void OnLayoutStateChanged(object? sender, EventArgs e)
     {
+        if (_hadNavigationRail != ShowNavigationRail)
+        {
+            _hadNavigationRail = ShowNavigationRail;
+            if (!ShowNavigationRail) Runtime?.CloseNavigationPage();
+            // Enter the chosen layout with its project list visible, even when the previous list was collapsed.
+            if (EffectiveLayoutState.ShowPrimarySidebar && IsSidebarCollapsed)
+            {
+                EffectiveSidebarState.ToggleSidebarCollapsed();
+            }
+        }
+
         // The inset layout has its own colors and row heights. Unchanged settings return at once.
         EffectiveThemeService?.ApplyCurrent();
         OnShellChildStateChanged(sender, e);
@@ -4351,6 +4505,8 @@
             return true;
         }
 
+        if (_dismissNavigation?.Invoke() == true) return true;
+
         var snapshot = new AwShellOverlaySnapshot(
             HasActiveBotModal: !string.IsNullOrEmpty(ActiveBotModal),
             IsSignInOverlayOpen: IsAccountSignInOpen,
@@ -4455,6 +4611,13 @@
 
         if (command == AwShellShortcutCommand.Escape)
         {
+            if (_dismissNavigation?.Invoke() == true)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
             if (_activePluginDialog is not null)
             {
                 e.PreventDefault();
@@ -4642,7 +4805,7 @@
 
     private void CycleActiveTab(int delta)
     {
-        if (IsFleetMode) return;
+        if (IsFleetMode || IsNavigationPage) return;
 
         var changed = false;
         if (IsBotMode)
@@ -4674,7 +4837,7 @@
 
     private void SelectActiveTab(int oneBasedIndex)
     {
-        if (IsFleetMode) return;
+        if (IsFleetMode || IsNavigationPage) return;
 
         var changed = false;
         if (IsBotMode)
@@ -4716,6 +4879,7 @@
     private void TriggerNewBotShortcut()
     {
         CloseFleet();
+        Runtime?.CloseNavigationPage();
         if (IsPluginMarketplaceMode)
         {
             ClosePluginMarketplace();
@@ -4766,6 +4930,12 @@
     private void CloseActiveTab()
     {
         // The tabs are hidden behind the page; the page itself is what the user sees and means.
+        if (IsNavigationPage)
+        {
+            Runtime?.CloseNavigationPage();
+            return;
+        }
+
         if (IsFleetMode)
         {
             CloseFleet();
@@ -4938,7 +5108,62 @@
         SyncBotModeAutoOpen();
     }
 
-    private void ToggleSidebar() => EffectiveSidebarState.ToggleSidebarCollapsed();
+    private void NavigateFromRail(string id)
+    {
+        if (NavigationOrder.IsRequired(id))
+        {
+            if (!IsNavigationPage && NavigationOrder.CurrentPage(EffectiveSidebarState) == id)
+            {
+                ToggleSidebar();
+                return;
+            }
+
+            if (!IsNavigationPage || id != NavigationOrder.Projects) ExpandSidebar();
+        }
+
+        switch (id)
+        {
+            case NavigationOrder.Projects:
+                ShowProjectWorkspace();
+                break;
+            case NavigationOrder.Fleet:
+                EffectiveSidebarState.RequestFleet();
+                break;
+            case NavigationOrder.Bots:
+                EffectiveSidebarState.EnterBotMode();
+                break;
+            case NavigationOrder.Marketplace:
+                EffectiveSidebarState.RequestPluginMarketplace();
+                break;
+            case NavigationOrder.SwitchToSingle:
+                ExpandSidebar();
+                EffectiveLayoutState.ApplyPreset(WorkbenchLayoutPresets.Inset);
+                break;
+            default:
+                Runtime?.OpenNavigationPage(id);
+                break;
+        }
+    }
+
+    private void ShowProjectWorkspace()
+    {
+        Runtime?.CloseNavigationPage();
+        if (EffectiveSidebarState.IsFleetActive) EffectiveSidebarState.RequestFleet();
+        if (IsPluginMarketplaceMode) ClosePluginMarketplace();
+        EffectiveSidebarState.ExitBotMode();
+    }
+
+    private void ToggleSidebar()
+    {
+        if (IsNavigationPage) return;
+        if (NavigationOnly)
+        {
+            ExpandSidebar();
+            return;
+        }
+
+        EffectiveSidebarState.ToggleSidebarCollapsed();
+    }
 
     private void ExpandSidebar()
     {
@@ -4946,7 +5171,7 @@
         {
             EffectiveSidebarState.ToggleSidebarCollapsed();
         }
-        else if (!EffectiveLayoutState.ShowPrimarySidebar && !EffectiveLayoutState.ShowActivityBar)
+        if (!EffectiveLayoutState.ShowPrimarySidebar && (!ShowActivityBar || ShowNavigationRail))
         {
             EffectiveLayoutState.TogglePrimarySidebar();
         }
@@ -5197,6 +5422,20 @@
         OpenSettings("account-devices");
     }
 
+    private void HandleOpenAccountSettings()
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        LocalAccountMenuOpen = false;
+        OpenSettings("account-devices");
+    }
+
+    private void HandleOpenWallet()
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        LocalAccountMenuOpen = false;
+        OpenSettings("wallet");
+    }
+
     private void HandleDevicePopoverSignIn()
     {
         EffectiveSidebarState.CloseDeviceSwitcher();
@@ -5255,6 +5494,7 @@
 
     private void ToggleRightPanel()
     {
+        if (IsNavigationPage) return;
         EffectiveLayoutState.ToggleSecondarySidebar();
         if (EffectiveLayoutState.ShowSecondarySidebar)
         {
@@ -6153,6 +6393,42 @@
 
     private void HandleOpenWorkItemModal() => ActiveBotModal = "work-item";
 
+    private void HandleCalendarCreate(string scope)
+    {
+        var bots = EffectiveBots;
+        if (bots.Count == 0)
+        {
+            HandleOpenNewBotModal();
+            return;
+        }
+
+        if (bots.Count == 1 || bots.Any(b => b.Id == scope))
+        {
+            _calendarBotId = bots.Count == 1 ? bots[0].Id : scope;
+            HandleOpenWorkItemModal();
+            return;
+        }
+
+        _ = ChooseCalendarBotAsync(bots, CancellationToken.None);
+    }
+
+    private async Task ChooseCalendarBotAsync(IReadOnlyList<BotDefinition> bots, CancellationToken cancellationToken)
+    {
+        var id = await EffectiveDialogs.AskChoiceAsync(
+            AppLangResources.Get(AppLangResourceKind.BotCalendarNewSchedule),
+            AppLangResources.Get(AppLangResourceKind.BotRightEmptyTitle),
+            bots.Select(static b => new AwChoiceOption(b.Id, b.Name, b.AgentId)).ToList(),
+            cancellationToken).ConfigureAwait(false);
+        if (id is null) return;
+
+        DispatchUi(() =>
+        {
+            if (_isUnmounted || Runtime?.NavigationPage?.Id != NavigationOrder.Calendar || !EffectiveBots.Any(b => b.Id == id)) return;
+            _calendarBotId = id;
+            HandleOpenWorkItemModal();
+        });
+    }
+
     private void HandleOpenChannelModal()
     {
         BotChannelWizardIsRemote = SelectedBot is { HostDeviceKey: not "local" };
@@ -6594,6 +6870,12 @@
         hc.Add(IsInsetLayout);
         hc.Add(IsInsetLayout && IsQuickJumpCompact);
         hc.Add(IsSidebarHidden);
+        hc.Add(NavigationOnly);
+        hc.Add(ShowNavigationRail);
+        if (ShowNavigationRail)
+        {
+            hc.Add(EffectiveSidebarState.CurrentDevice);
+        }
         hc.Add(IsLeftSliding);
         hc.Add(LeftTrafficLightInset);
         hc.Add(ShowMacCustomCaptions);
@@ -6684,6 +6966,7 @@
 
     private void HandleBotCreated(BotDefinition bot)
     {
+        var fromCalendar = Runtime?.NavigationPage?.Id == NavigationOrder.Calendar;
         var template = !string.IsNullOrWhiteSpace(bot.TemplateId)
             ? BotCatalog.Templates.FirstOrDefault(t => string.Equals(t.Id, bot.TemplateId, StringComparison.OrdinalIgnoreCase))
             : null;
@@ -6711,6 +6994,7 @@
                 WorkingDirectory: bot.WorkingDirectory,
                 Group: bot.Group,
                 BackendRef: bot.BackendRef,
+                Activate: !fromCalendar,
                 LookAroundEnabled: bot.LookAroundEnabled,
                 TidyUpMemoryEnabled: bot.TidyUpMemoryEnabled,
                 Icon: effectiveIcon));
@@ -6738,9 +7022,11 @@
             LocalBots.Add(bot);
         }
 
+        ActiveBotModal = "";
+        if (fromCalendar) return;
+
         SelectedBotId = persisted.Id;
         BotSubMode = "bot";
-        ActiveBotModal = "";
         if (ResolveBotDock(persisted.Id) is { } botDock)
         {
             _autoOpenedBotIds.Add(persisted.Id);

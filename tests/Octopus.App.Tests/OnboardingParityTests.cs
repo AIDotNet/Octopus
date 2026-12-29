@@ -99,16 +99,33 @@ public sealed class OnboardingParityTests
         using var handle = session.MountNode(view, new Size(1280, 820));
         var root = handle.Root.RootElement;
 
-        // Stage 1: Workbench Layout (DotGrid backdrop + Classic/Codex wireframe cards + Stepper)
+        // Stage 1: The project tree has a choice of navigation, alongside the Classic and Codex cards.
         view.GoToStep(AwOnboardingView.StepLayout);
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-layout-stage"));
         Assert.Single(FindAllByClassContains(root, "octo-onb-dotgrid-layer"));
         Assert.NotNull(FindBySlot(root, "onboarding-aurora-wizard"));
         Assert.NotNull(FindBySlot(root, "onboarding-stepper"));
+        var split = FindBySlot(root, "onboarding-layout-split");
+        Assert.NotNull(split);
         Assert.NotNull(FindBySlot(root, "onboarding-layout-classic"));
         Assert.NotNull(FindBySlot(root, "onboarding-layout-codex"));
         Assert.NotNull(FindBySlot(root, "onboarding-footer"));
+
+        session.PumpFrames(20);
+        handle.Click(split);
+        session.PumpFrames(2);
+        Assert.Equal(WorkbenchLayoutPresets.Split, view.CurrentLayoutPreset);
+        Assert.Equal(SidebarLayoutModes.Split, session.Settings.Current.Layout.SidebarMode);
+        Assert.True(layoutState.ShowNavigationRail);
+
+        var single = FindBySlot(root, "onboarding-layout-inset");
+        Assert.NotNull(single);
+        handle.Click(single);
+        session.PumpFrames(2);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, view.CurrentLayoutPreset);
+        Assert.False(session.Settings.Current.Layout.ShowActivityBar);
+        Assert.False(layoutState.ShowNavigationRail);
 
         view.SelectLayout(WorkbenchLayoutPresets.Codex);
         session.PumpFrames(2);

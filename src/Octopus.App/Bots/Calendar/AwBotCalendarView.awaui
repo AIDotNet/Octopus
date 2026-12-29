@@ -10,18 +10,19 @@
     var effectiveBots = EffectiveBots;
     var snapshot = BuildSnapshot(effectiveBots);
     var routines = GetRoutines(effectiveBots);
+    var needsBot = OnCreateForBot is not null && effectiveBots.Count == 0;
 }
 
 <div class="octo-bots-workspace" data-slot="bot-calendar-view" data-view="@SelectedView" data-lang="@LangVersion" data-rev="@Revision">
     <div class="octo-bots-center">
-        <!-- Minimal Single-Row Arc Chrome (1:1 BotCalendarView.axaml) -->
-        <div class="octo-bots-topbar">
+        <div class="octo-bots-topbar" data-slot="calendar-toolbar"
+             style="height: auto; min-height: var(--octopus-top-row-height, 40px); flex-wrap: wrap; gap: 6px; padding: 3px 14px;">
             <AwA.Arc.SegmentedControl Value="@SelectedView"
                                       ValueChanged="OnViewChanged"
                                       Options="@ViewOptions"
                                       Size="ControlSize.Small" />
 
-            <div class="octo-row-inline" style="gap: 6px;">
+            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
                 <AwA.Arc.Select Value="@ScopeBotId"
                                 ValueChanged="@(v => ScopeBotId = v)"
                                 Options="@BuildScopeOptions(effectiveBots)"
@@ -31,10 +32,11 @@
                     <span>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarExportIcs)</span>
                 </AwA.Arc.Button>
                 <div class="octo-bot-primary-btn"
+                     data-slot="calendar-create"
                      style="height: 30px; padding: 0 13px;"
-                     @onclick="@(_ => OnCreateScheduleRequested?.Invoke())">
+                     @onclick="@(_ => RequestSchedule())">
                     <Icon Document="@ArcIcons.Plus" Size="13px" />
-                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)</text>
+                    <text>@AwBotUiHelpers.L(needsBot ? AppLangResourceKind.BotNewButton : AppLangResourceKind.BotCalendarNewSchedule)</text>
                 </div>
             </div>
         </div>
@@ -72,7 +74,7 @@
                             @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyTitle)
                         </text>
                         <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px; line-height: 1.5;">
-                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyDescription)
+                            @AwBotUiHelpers.L(needsBot ? AppLangResourceKind.NavigationCalendarNoBots : AppLangResourceKind.BotCalendarEmptyDescription)
                         </text>
                     </div>
                 }
@@ -234,6 +236,8 @@
 
     public Action? OnCreateScheduleRequested { get; set; }
 
+    public Action<string>? OnCreateForBot { get; set; }
+
     public string? LastExportedIcs { get; private set; }
 
     [State]
@@ -306,6 +310,12 @@
     }
 
     public void SwitchView(string viewKey) => OnViewChanged(viewKey);
+
+    private void RequestSchedule()
+    {
+        if (OnCreateForBot is { } create) create(ScopeBotId);
+        else OnCreateScheduleRequested?.Invoke();
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 

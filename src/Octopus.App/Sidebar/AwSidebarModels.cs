@@ -1,8 +1,8 @@
 using AwA.Arc;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common.Icons;
-using Octopus.Core.Bots;
 using Octopus.App.Localization;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 
@@ -339,6 +339,9 @@ public sealed partial class AwSidebarState : ObservableObject
     private readonly List<AwTeamCloudMachine> _teamMachines = [];
     private int _deferNotificationDepth;
     private bool _deferredNotificationPending;
+
+    // The panel unmounts when another feature takes its place. Restore only within the same project and search.
+    internal (string Device, string? Project, string Query, double Offset)? ProjectListPosition { get; set; }
 
     [ObservableProperty]
     private bool _isSidebarCollapsed;

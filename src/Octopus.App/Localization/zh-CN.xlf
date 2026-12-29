@@ -1158,7 +1158,7 @@
     <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source><target state="translated">继续执行</target></segment></unit>
     <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source><target state="translated">上一轮执行因客户端重启而中断，请从刚才中断的地方继续完成。</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
-    <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
+    <unit id="AgentGuiEmptyHint"><segment><source>Choose a suggestion to edit before sending.</source><target state="translated">选一条建议，发送前可以修改。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>
     <unit id="AgentGuiPlanTitle"><segment><source>Plan</source><target state="translated">执行计划</target></segment></unit>
     <unit id="AgentGuiPermissionTitle"><segment><source>Approval required</source><target state="translated">需要你的确认</target></segment></unit>
@@ -1312,9 +1312,9 @@
     <unit id="AgentGuiStopping"><segment><source>Stopping…</source><target state="translated">停止中…</target></segment></unit>
     <unit id="AgentGuiQueueAttachmentCount"><segment><source>{0} attachment(s)</source><target state="translated">{0} 个附件</target></segment></unit>
     <unit id="AgentGuiComposerHint"><segment><source>Enter send · ⇧Enter newline · ↑↓ history</source><target state="translated">Enter 发送 · ⇧Enter 换行 · ↑↓ 历史</target></segment></unit>
-    <unit id="AgentGuiQuickPromptOverview"><segment><source>Summarize this repository</source><target state="translated">概览当前仓库结构</target></segment></unit>
-    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent git changes</source><target state="translated">检查最近 Git 改动</target></segment></unit>
-    <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并排查失败</target></segment></unit>
+    <unit id="AgentGuiQuickPromptOverview"><segment><source>Summarize this repository</source><target state="translated">梳理仓库结构</target></segment></unit>
+    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent Git changes</source><target state="translated">检查最近的 Git 改动</target></segment></unit>
+    <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并定位失败原因</target></segment></unit>
     <unit id="AgentGuiOpenDiff"><segment><source>View diff tab</source><target state="translated">在 Diff 标签查看</target></segment></unit>
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source><target state="translated">编辑重发</target></segment></unit>
     <unit id="AgentGuiEditingMessage"><segment><source>Editing message — sending replaces it and later turns</source><target state="translated">正在编辑消息 — 发送后将替换原消息及后续回复</target></segment></unit>
@@ -2281,7 +2281,7 @@
     <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source><target state="translated">命令面板</target></segment></unit>
     <unit id="OnboardingStepLayout"><segment><source>Layout</source><target state="translated">布局</target></segment></unit>
     <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source><target state="translated">选择你喜欢的工作台布局</target></segment></unit>
-    <unit id="OnboardingLayoutBody"><segment><source>The single sidebar is selected by default. The classic icon rail and the Codex tree are also available, and you can change it anytime in the layout menu.</source><target state="translated">默认使用单栏布局，也可以选择带图标轨的经典布局或 Codex 树形布局。随时可在布局菜单中切换。</target></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>Choose how to navigate your projects. You can switch layouts anytime in Settings → Appearance.</source><target state="translated">选择适合你的项目导航方式。随时可在「设置 → 外观」中切换布局。</target></segment></unit>
     <unit id="OnboardingLayoutClassicName"><segment><source>Classic Layout</source><target state="translated">经典布局</target></segment></unit>
     <unit id="OnboardingLayoutClassicBadge"><segment><source>Icon Rail</source><target state="translated">图标轨</target></segment></unit>
     <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source><target state="translated">左侧保留 54px 项目图标轨（设备切换、Bots、多项目快速切换）+ 独立会话列表栏，多项目高频切换更高效。</target></segment></unit>
@@ -3825,8 +3825,33 @@
     <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source><target state="translated">上一条提问</target></segment></unit>
     <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
     <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="AppearanceLayoutPresetSplit"><segment><source>Split navigation</source><target state="translated">分栏导航</target></segment></unit>
+    <unit id="AppearanceLayoutPresetSplitDesc"><segment><source>Keep projects and sessions together with a customizable icon rail on the left.</source><target state="translated">在项目和会话左侧显示图标栏，可固定常用功能并拖动排序。</target></segment></unit>
+    <unit id="NavigationActivityBar"><segment><source>Activity Bar</source><target state="translated">左侧图标栏 (Activity Bar)</target></segment></unit>
+    <unit id="NavigationProjects"><segment><source>Projects and sessions</source><target state="translated">项目与会话</target></segment></unit>
+    <unit id="NavigationMore"><segment><source>More features</source><target state="translated">更多功能</target></segment></unit>
+    <unit id="NavigationSearch"><segment><source>Search pages…</source><target state="translated">搜索页面…</target></segment></unit>
+    <unit id="NavigationCompactSearch"><segment><source>Search sidebar…</source><target state="translated">搜索项目和会话…</target></segment></unit>
+    <unit id="NavigationPin"><segment><source>Pin to navigation</source><target state="translated">固定到导航栏</target></segment></unit>
+    <unit id="NavigationUnpin"><segment><source>Unpin from navigation</source><target state="translated">取消固定</target></segment></unit>
+    <unit id="NavigationReset"><segment><source>Reset navigation</source><target state="translated">恢复默认导航</target></segment></unit>
+    <unit id="NavigationSingle"><segment><source>Switch to single sidebar</source><target state="translated">切回单栏</target></segment></unit>
+    <unit id="NavigationSplit"><segment><source>Switch to split navigation</source><target state="translated">切换到分栏导航</target></segment></unit>
+    <unit id="NavigationNoMatches"><segment><source>No matching pages</source><target state="translated">没有匹配的页面</target></segment></unit>
+    <unit id="NavigationDevices"><segment><source>Devices</source><target state="translated">设备列表</target></segment></unit>
+    <unit id="NavigationFilterDevices"><segment><source>Find a device…</source><target state="translated">搜索设备…</target></segment></unit>
+    <unit id="NavigationDropUnpin"><segment><source>Drop to unpin</source><target state="translated">松开取消固定</target></segment></unit>
+    <unit id="NavigationResetConfirm"><segment><source>Reset pins and order?</source><target state="translated">恢复默认固定项和顺序？</target></segment></unit>
+    <unit id="NavigationPickerHint"><segment><source>Pin pages or drag to reorder</source><target state="translated">点图钉固定，拖动图标排序</target></segment></unit>
+    <unit id="NavigationCalendarNoBots"><segment><source>Create a Bot to schedule and track its tasks here.</source><target state="translated">新建一个 Bot，就可以在这里为它安排任务、跟踪进度。</target></segment></unit>
     <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source><target state="translated">单栏</target></segment></unit>
-    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Projects and sessions in one sidebar, the workspace as an inset card</source><target state="translated">项目和会话合并为一栏，工作区是内嵌的圆角卡片</target></segment></unit>
+    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Show Devices, Bots and Plugins above the project list.</source><target state="translated">把设备工作台、Bots 和插件市场放在项目列表上方。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetClassic"><segment><source>Classic dual sidebar</source><target state="translated">经典双栏</target></segment></unit>
+    <unit id="AppearanceLayoutPresetClassicDesc"><segment><source>Switch projects in the icon rail and see sessions for one project at a time.</source><target state="translated">通过左侧图标切换项目，旁边只列出当前项目的会话。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetCodex"><segment><source>Codex tree</source><target state="translated">Codex 单栏树</target></segment></unit>
+    <unit id="AppearanceLayoutPresetCodexDesc"><segment><source>Expand projects and chats in a single tree with floating menus.</source><target state="translated">用可折叠的项目树查看对话，通过浮层菜单操作。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetFocus"><segment><source>Focus mode</source><target state="translated">专注模式</target></segment></unit>
+    <unit id="AppearanceLayoutPresetFocusDesc"><segment><source>Hide both sidebars to give the workspace more room.</source><target state="translated">隐藏图标栏和两侧边栏，给主工作区留出更多空间。</target></segment></unit>
     <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source><target state="translated">项目分组</target></segment></unit>
     <unit id="OnboardingLayoutInsetName"><segment><source>Single Sidebar</source><target state="translated">单栏布局</target></segment></unit>
     <unit id="OnboardingLayoutInsetDesc"><segment><source>Projects are collapsible groups with their sessions inside, and the workspace is a rounded card next to them.</source><target state="translated">项目按分组折叠，会话直接列在项目下面，右侧工作区是一张圆角卡片。</target></segment></unit>
@@ -3994,5 +4019,7 @@
     <unit id="AgentGuiImpactedTrayUnavailable"><segment><source>No change details were recorded for this file.</source><target state="translated">未记录这个文件的具体改动。</target></segment></unit>
     <unit id="AgentGuiImpactedTrayPrevious"><segment><source>Previous file</source><target state="translated">上一个文件</target></segment></unit>
     <unit id="AgentGuiImpactedTrayNext"><segment><source>Next file</source><target state="translated">下一个文件</target></segment></unit>
+    <unit id="DevicePopoverWallet"><segment><source>Wallet</source><target state="translated">钱包</target></segment></unit>
+    <unit id="DevicePopoverWalletView"><segment><source>View billing</source><target state="translated">查看账单</target></segment></unit>
   </file>
 </xliff>

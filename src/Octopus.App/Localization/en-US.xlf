@@ -1157,7 +1157,7 @@
     <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source></segment></unit>
     <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source></segment></unit>
-    <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source></segment></unit>
+    <unit id="AgentGuiEmptyHint"><segment><source>Choose a suggestion to edit before sending.</source></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source></segment></unit>
     <unit id="AgentGuiPlanTitle"><segment><source>Plan</source></segment></unit>
     <unit id="AgentGuiPermissionTitle"><segment><source>Approval required</source></segment></unit>
@@ -1312,7 +1312,7 @@
     <unit id="AgentGuiQueueAttachmentCount"><segment><source>{0} attachment(s)</source></segment></unit>
     <unit id="AgentGuiComposerHint"><segment><source>Enter send · ⇧Enter newline · ↑↓ history</source></segment></unit>
     <unit id="AgentGuiQuickPromptOverview"><segment><source>Summarize this repository</source></segment></unit>
-    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent git changes</source></segment></unit>
+    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent Git changes</source></segment></unit>
     <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source></segment></unit>
     <unit id="AgentGuiOpenDiff"><segment><source>View diff tab</source></segment></unit>
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source></segment></unit>
@@ -2280,7 +2280,7 @@
     <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source></segment></unit>
     <unit id="OnboardingStepLayout"><segment><source>Layout</source></segment></unit>
     <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source></segment></unit>
-    <unit id="OnboardingLayoutBody"><segment><source>The single sidebar is selected by default. The classic icon rail and the Codex tree are also available, and you can change it anytime in the layout menu.</source></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>Choose how to navigate your projects. You can switch layouts anytime in Settings → Appearance.</source></segment></unit>
     <unit id="OnboardingLayoutClassicName"><segment><source>Classic Layout</source></segment></unit>
     <unit id="OnboardingLayoutClassicBadge"><segment><source>Icon Rail</source></segment></unit>
     <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source></segment></unit>
@@ -3822,8 +3822,33 @@
     <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source></segment></unit>
     <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source></segment></unit>
     <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source></segment></unit>
+    <unit id="AppearanceLayoutPresetSplit"><segment><source>Split navigation</source></segment></unit>
+    <unit id="AppearanceLayoutPresetSplitDesc"><segment><source>Keep projects and sessions together with a customizable icon rail on the left.</source></segment></unit>
+    <unit id="NavigationActivityBar"><segment><source>Activity Bar</source></segment></unit>
+    <unit id="NavigationProjects"><segment><source>Projects and sessions</source></segment></unit>
+    <unit id="NavigationMore"><segment><source>More features</source></segment></unit>
+    <unit id="NavigationSearch"><segment><source>Search pages…</source></segment></unit>
+    <unit id="NavigationCompactSearch"><segment><source>Search sidebar…</source></segment></unit>
+    <unit id="NavigationPin"><segment><source>Pin to navigation</source></segment></unit>
+    <unit id="NavigationUnpin"><segment><source>Unpin from navigation</source></segment></unit>
+    <unit id="NavigationReset"><segment><source>Reset navigation</source></segment></unit>
+    <unit id="NavigationSingle"><segment><source>Switch to single sidebar</source></segment></unit>
+    <unit id="NavigationSplit"><segment><source>Switch to split navigation</source></segment></unit>
+    <unit id="NavigationNoMatches"><segment><source>No matching pages</source></segment></unit>
+    <unit id="NavigationDevices"><segment><source>Devices</source></segment></unit>
+    <unit id="NavigationFilterDevices"><segment><source>Find a device…</source></segment></unit>
+    <unit id="NavigationDropUnpin"><segment><source>Drop to unpin</source></segment></unit>
+    <unit id="NavigationResetConfirm"><segment><source>Reset pins and order?</source></segment></unit>
+    <unit id="NavigationPickerHint"><segment><source>Pin pages or drag to reorder</source></segment></unit>
+    <unit id="NavigationCalendarNoBots"><segment><source>Create a Bot to schedule and track its tasks here.</source></segment></unit>
     <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source></segment></unit>
-    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Projects and sessions in one sidebar, the workspace as an inset card</source></segment></unit>
+    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Show Devices, Bots and Plugins above the project list.</source></segment></unit>
+    <unit id="AppearanceLayoutPresetClassic"><segment><source>Classic dual sidebar</source></segment></unit>
+    <unit id="AppearanceLayoutPresetClassicDesc"><segment><source>Switch projects in the icon rail and see sessions for one project at a time.</source></segment></unit>
+    <unit id="AppearanceLayoutPresetCodex"><segment><source>Codex tree</source></segment></unit>
+    <unit id="AppearanceLayoutPresetCodexDesc"><segment><source>Expand projects and chats in a single tree with floating menus.</source></segment></unit>
+    <unit id="AppearanceLayoutPresetFocus"><segment><source>Focus mode</source></segment></unit>
+    <unit id="AppearanceLayoutPresetFocusDesc"><segment><source>Hide both sidebars to give the workspace more room.</source></segment></unit>
     <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source></segment></unit>
     <unit id="OnboardingLayoutInsetName"><segment><source>Single Sidebar</source></segment></unit>
     <unit id="OnboardingLayoutInsetDesc"><segment><source>Projects are collapsible groups with their sessions inside, and the workspace is a rounded card next to them.</source></segment></unit>
@@ -3989,5 +4014,7 @@
     <unit id="AgentGuiImpactedTrayUnavailable"><segment><source>No change details were recorded for this file.</source></segment></unit>
     <unit id="AgentGuiImpactedTrayPrevious"><segment><source>Previous file</source></segment></unit>
     <unit id="AgentGuiImpactedTrayNext"><segment><source>Next file</source></segment></unit>
+    <unit id="DevicePopoverWallet"><segment><source>Wallet</source></segment></unit>
+    <unit id="DevicePopoverWalletView"><segment><source>View billing</source></segment></unit>
   </file>
 </xliff>
