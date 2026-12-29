@@ -16,36 +16,38 @@
 
     <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteWarning)" />
 
-    <!-- Local host & LAN access matching 08-13-settings-remote.dark.png -->
-    <AwSettingsGroup>
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceNameHint)">
-            <div style="width: 220px;">
-                <AwA.Arc.Input Value="@DeviceName" ValueChanged="OnDeviceNameChanged" Placeholder="@Environment.MachineName" Size="ControlSize.Small" />
-            </div>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLan)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLanHint)">
-            <AwA.Arc.Switch Checked="@LanEnabled" CheckedChanged="OnLanEnabledChanged" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePort)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortHint)">
-            <div style="width: 110px;">
-                <AwA.Arc.Input Value="@LanPort" ValueChanged="OnLanPortChanged" Placeholder="47600" Size="ControlSize.Small" />
-            </div>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddresses)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddressesHint)">
-            <text class="octo-settings-mono">@ListeningAddressesText</text>
-        </AwSettingsRow>
-        @if (!string.IsNullOrWhiteSpace(LocalDeviceId))
-        {
-            <AwSettingsRow Header="@AwSettingsText.Bi("设备标识与 E2E 指纹", "Device ID & E2E Fingerprint")"
-                           Description="@LocalDeviceId">
-                <text class="octo-settings-mono">@FormatFingerprint(LocalFingerprintHex)</text>
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer)</text>
+        <AwSettingsGroup Card="true">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceNameHint)">
+                <div data-slot="remote-device-name" style="width: 260px;">
+                    <AwA.Arc.Input Value="@DeviceName" ValueChanged="OnDeviceNameChanged" Placeholder="@Environment.MachineName" Size="ControlSize.Small" />
+                </div>
             </AwSettingsRow>
-        }
-    </AwSettingsGroup>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLan)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLanHint)">
+                <AwA.Arc.Switch Checked="@LanEnabled" CheckedChanged="OnLanEnabledChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePort)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortHint)">
+                <div style="width: 110px;">
+                    <AwA.Arc.Input Value="@LanPort" ValueChanged="OnLanPortChanged" Placeholder="47600" Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddresses)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddressesHint)">
+                <text class="octo-settings-mono">@ListeningAddressesText</text>
+            </AwSettingsRow>
+            @if (!string.IsNullOrWhiteSpace(LocalDeviceId))
+            {
+                <AwSettingsRow Header="@AwSettingsText.Bi("设备标识与 E2E 指纹", "Device ID & E2E Fingerprint")"
+                               Description="@LocalDeviceId">
+                    <text class="octo-settings-mono">@FormatFingerprint(LocalFingerprintHex)</text>
+                </AwSettingsRow>
+            }
+        </AwSettingsGroup>
+    </div>
 
     @if (!string.IsNullOrWhiteSpace(ErrorBanner))
     {
@@ -65,11 +67,11 @@
             <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelay)</text>
             <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHint)" />
         </div>
-        <AwSettingsGroup>
+        <AwSettingsGroup Card="true">
             <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrl)"
                            Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrlHint)">
-                <div class="octo-row-inline">
-                    <div style="width: 240px;">
+                <div class="octo-row-inline" data-slot="remote-relay-url" style="width: 260px;">
+                    <div style="flex: 1; min-width: 0;">
                         <AwA.Arc.Input Value="@RelayUrl" ValueChanged="OnRelayUrlChanged" Placeholder="https://octoterm.si" Size="ControlSize.Small" />
                     </div>
                     <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnApplyRelayUrl">
@@ -82,10 +84,10 @@
             {
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)"
                                Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKeyHint)">
-                    <div style="width: 260px;">
+                    <div data-slot="remote-access-key" style="width: 260px;">
                         <AwA.Arc.PasswordField Value="@RelayAccessKey"
                                                ValueChanged="@(v => RelayAccessKey = v)"
-                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyLabel)"
                                                Size="ControlSize.Small" />
                     </div>
                 </AwSettingsRow>

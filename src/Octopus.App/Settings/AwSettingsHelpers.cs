@@ -217,7 +217,7 @@ public static class AwSettingsSearchCatalog
         new("shortcuts", "键盘快捷键与发送键位", "Keyboard Shortcuts & Send Key", "查看导航、标签页、终端与代码编辑器快捷键，自定义发送消息快捷键", "View navigation, tab, terminal, and editor keybindings and composer send shortcut", "shortcuts keybindings hotkey keyboard send enter cmd ctrl 快捷键 热键 键盘"),
 
         // 16. Wallet
-        new("wallet", "CoWork 钱包余额与快捷充值", "CoWork Wallet & Direct Recharge", "查看现金/赠送/冻结余额、切换计费团队、选择币种与金额充值并轮询订单", "View balance breakdown, switch billing team, pick currency/amount, and poll orders", "wallet balance recharge topup stripe currency team order 钱包 余额 充值 币种 订单"),
+        new("wallet", "Octopus 订阅与钱包", "Octopus Subscription & Wallet", "查看现金/赠送/冻结余额、切换计费团队、选择币种与金额充值并轮询订单", "View balance breakdown, switch billing team, pick currency/amount, and poll orders", "octopus subscription wallet balance recharge topup stripe currency team order 订阅 钱包 余额 充值 币种 订单"),
 
         // 17. Experiments
         new("experiments", "实验性编辑器、差异对比与行内补全", "Experimental Code Editor, Diff & Inline AI", "开启 Monaco 代码编辑器、Git 差异视图、LSP 语言服务与行内 AI 补全", "Toggle Code Editor, Diff Editor, LSP integration, and inline AI completion", "experiments code editor diff inline completion autocomplete debounce 实验 编辑器 差异 补全"),

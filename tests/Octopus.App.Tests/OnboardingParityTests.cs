@@ -151,10 +151,13 @@ public sealed class OnboardingParityTests
         Assert.NotNull(FindBySlot(root, "onboarding-agent-stage"));
         Assert.Single(FindAllByClassContains(root, "octo-onb-scan-bar"));
 
-        // Stage 4: Model Backend (Native / NextCoWork / BYOK)
+        // Stage 4: Model Backend (Octopus / Native / BYOK)
         view.GoToStep(AwOnboardingView.StepBackend);
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-backend-stage"));
+        var octopusCard = Assert.Single(FindAllByClassContains(root, "octo-onb-cowork-card"));
+        Assert.Contains("selected", octopusCard.Classes);
+        Assert.Single(FindAllByClassContains(root, "octo-onb-cowork-body"));
 
         // Stage 5: Launch & CelebrateButton
         view.GoToStep(AwOnboardingView.StepLaunch);

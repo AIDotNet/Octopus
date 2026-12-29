@@ -163,15 +163,16 @@
     background-color: var(--arc-warning);
 }
 
+.octo-settings-device-popover {
+    padding: 8px;
+}
+
 .octo-settings-device-picker {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px;
-    border-radius: 12px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border-subtle);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+    max-height: 360px;
+    overflow-y: auto;
 }
 
 .octo-settings-search-hit {

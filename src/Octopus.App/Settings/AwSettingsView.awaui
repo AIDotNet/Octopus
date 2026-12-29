@@ -50,62 +50,64 @@
             </AwA.Arc.Button>
 
             <!-- Target Device Switcher Card -->
-            <div class="octo-settings-device-card" data-slot="settings-device-trigger" @onclick="@(() => IsDevicePickerOpen = !IsDevicePickerOpen)">
-                <div class="octo-settings-device-avatar-wrap">
-                    <div class="@CurrentDevice.AvatarClass">
-                        <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
-                    </div>
-                    <div class="octo-settings-device-status-ring">
-                        <div class="@CurrentDevice.StatusDotClass" />
-                    </div>
-                </div>
-                <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
-                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
-                </div>
-                <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
-            </div>
-
-            @if (IsDevicePickerOpen)
-            {
-                <div class="octo-settings-device-picker" data-slot="settings-device-picker">
-                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
-                    @foreach (var dev in EffectiveDevices)
-                    {
-                        var captured = dev;
-                        var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
-                        <div @key="@captured.Key"
-                             class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
-                             style="padding: 6px 8px;"
-                             @onclick="@(() => SelectDevice(captured.Key))">
-                            <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
-                                <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+            <AwA.Arc.Popover Open="@IsDevicePickerOpen" OpenChanged="@(open => IsDevicePickerOpen = open)">
+                <PopoverTrigger AsChild="true">
+                    <div class="octo-settings-device-card" data-slot="settings-device-trigger">
+                        <div class="octo-settings-device-avatar-wrap">
+                            <div class="@CurrentDevice.AvatarClass">
+                                <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
                             </div>
-                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
-                                <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
-                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                            <div class="octo-settings-device-status-ring">
+                                <div class="@CurrentDevice.StatusDotClass" />
                             </div>
-                            @if (isCurrent)
-                            {
-                                <Icon Document="@ArcIcons.Check" Size="13px" />
-                            }
-                            else
-                            {
-                                <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
-                            }
                         </div>
-                    }
-                    <div class="octo-settings-divider" style="margin: 2px 0;" />
-                    <text class="octo-settings-row-desc" style="padding: 0 6px;">
-                        @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
-                    </text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                    Size="ControlSize.Small"
-                                    OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
-                        @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
-                    </AwA.Arc.Button>
-                </div>
-            }
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                            <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
+                            <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
+                        </div>
+                        <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
+                    </div>
+                </PopoverTrigger>
+                <PopoverContent Align="global::AwAUI.Controls.Primitives.PopperAlign.Start" Class="@("octo-settings-device-popover")">
+                    <div class="octo-settings-device-picker" data-slot="settings-device-picker">
+                        <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
+                        @foreach (var dev in EffectiveDevices)
+                        {
+                            var captured = dev;
+                            var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
+                            <div @key="@captured.Key"
+                                 class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                                 style="padding: 6px 8px;"
+                                 @onclick="@(() => SelectDevice(captured.Key))">
+                                <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
+                                    <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+                                </div>
+                                <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
+                                    <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
+                                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                                </div>
+                                @if (isCurrent)
+                                {
+                                    <Icon Document="@ArcIcons.Check" Size="13px" />
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
+                                }
+                            </div>
+                        }
+                        <div class="octo-settings-divider" style="margin: 2px 0;" />
+                        <text class="octo-settings-row-desc" style="padding: 0 6px;">
+                            @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
+                        </text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
+                            @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
+                        </AwA.Arc.Button>
+                    </div>
+                </PopoverContent>
+            </AwA.Arc.Popover>
 
             <AwA.Arc.SearchField Value="@SearchQuery"
                                  ValueChanged="@(v => SearchQuery = v)"
@@ -116,7 +118,7 @@
         <div class="octo-settings-nav-scroll" data-slot="settings-nav-list" @ref="_navScrollRef">
             @if (!string.IsNullOrWhiteSpace(SearchQuery))
             {
-                var matches = AwSettingsSearchCatalog.Search(SearchQuery, _allNavItems);
+                var matches = AwSettingsSearchCatalog.Search(SearchQuery, VisibleNavItems);
                 @if (matches.Count == 0)
                 {
                     <div class="octo-col" style="padding: 20px 8px; align-items: center; text-align: center;">
@@ -327,7 +329,7 @@
                             <AwShortcutsPageView Settings="@EffectiveSettings" />
                             break;
                         case "wallet":
-                            <AwWalletPageView Settings="@EffectiveSettings" />
+                            <AwWalletPageView Settings="@EffectiveSettings" RelayAccess="@EffectiveRelayAccess" />
                             break;
                         case "experiments":
                             <AwExperimentsPageView Settings="@EffectiveSettings" />
@@ -579,6 +581,14 @@
     private bool _mounted;
     private int _lastHandledProviderImportVersion;
     private ProviderImportPayload? _pendingProviderPayload;
+    [State]
+    private bool _isSignedIn;
+
+    private RelayAccess? _subscribedRelay;
+
+    private IReadOnlyList<AwSettingsNavItem> VisibleNavItems =>
+        IsSignedIn ? _allNavItems : [.. _allNavItems.Where(item => item.Key != "wallet")];
+
     private readonly IReadOnlyList<AwSettingsNavItem> _allNavItems;
 
     public AwSettingsView()
@@ -844,6 +854,7 @@
     protected override void OnMount()
     {
         _mounted = true;
+        AttachRelay();
         AwSettingsStyles.EnsureRegistered();
         AwShellStyles.EnsureRegistered();
         if (!string.IsNullOrWhiteSpace(InitialSection))
@@ -947,6 +958,7 @@
             RemoteHostBridge = next.RemoteHostBridge;
             RemoteClientRuntime = next.RemoteClientRuntime;
             RelayAccess = next.RelayAccess;
+            if (_mounted) AttachRelay();
             CloudAutoStartService = next.CloudAutoStartService;
             UsageBudgetGuard = next.UsageBudgetGuard;
             ProjectRoot = next.ProjectRoot;
@@ -983,6 +995,8 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        _subscribedRelay?.Changed -= OnRelayChanged;
+        _subscribedRelay = null;
         OnRegisterEscapeHandler?.Invoke(null);
         _innerEscapeHandler = null;
         UnsubscribeScrollLayout();
@@ -998,6 +1012,30 @@
             _subscribedClient.StateChanged -= OnRemoteClientStateChanged;
             _subscribedClient.Hosts.Changed -= OnRemoteClientHostsChanged;
             _subscribedClient = null;
+        }
+    }
+
+    private void AttachRelay()
+    {
+        var relay = EffectiveRelayAccess;
+        if (ReferenceEquals(_subscribedRelay, relay)) return;
+
+        _subscribedRelay?.Changed -= OnRelayChanged;
+        _subscribedRelay = relay;
+        _subscribedRelay?.Changed += OnRelayChanged;
+        UpdateAccountState();
+    }
+
+    private void OnRelayChanged() => AwSettingsUiThread.Post(UpdateAccountState);
+
+    private void UpdateAccountState()
+    {
+        if (!_mounted) return;
+
+        IsSignedIn = _subscribedRelay?.Account is not null;
+        if (!IsSignedIn && SelectedKey == "wallet")
+        {
+            SelectSection("account-devices");
         }
     }
 
@@ -1020,6 +1058,7 @@
     {
         var resolved = key switch
         {
+            "wallet" when !IsSignedIn => "account-devices",
             "workspaces" => "workspace-cleanup",
             "workbench-layout" => "appearance",
             "skills-locations" => "skills",
@@ -1332,7 +1371,7 @@
             new(AwSettingsText.Bi("环境与运维", "Environment"), true, [.. _allNavItems.Where(i => envKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("系统与宿主", "System & Host"), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("此客户端界面", "This Client"), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
-            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. VisibleNavItems.Where(i => acctKeys.Contains(i.Key))]),
         ];
     }
 }

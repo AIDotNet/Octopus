@@ -739,7 +739,7 @@
             }
             else if (IsBackendStep)
             {
-                <!-- ======================== STAGE 4: MODEL CONNECTION (Built-in + NextCoWork + Custom BYOK) ======================== -->
+                <!-- ======================== STAGE 4: MODEL CONNECTION (Built-in + Octopus + Custom BYOK) ======================== -->
                 <div class="octo-onb-step-wrap" data-slot="onboarding-backend-stage">
                     <div class="octo-onb-step-heading">
                         <text class="octo-onb-step-title">@BackendHeadingText</text>
@@ -747,27 +747,7 @@
                     </div>
 
                     <div class="octo-onboarding-card">
-                        <!-- Option 1: Built-in Sign-In -->
-                        <div class="@(BackendChoice == "native" ? "octo-onb-choice selected" : "octo-onb-choice")"
-                             data-slot="onboarding-backend-native"
-                             @onclick="@(() => SelectBackendChoice("native"))">
-                            <div class="octo-onb-choice-icon" style="color: var(--arc-success);">
-                                <Icon Document="@ArcIcons.CircleCheck" Size="17px" />
-                            </div>
-                            <div class="octo-onb-choice-info">
-                                <div class="octo-row-inline" style="gap: 8px;">
-                                    <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn)</text>
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnBadge)</AwA.Arc.Badge>
-                                </div>
-                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnHint)</text>
-                            </div>
-                            @if (BackendChoice == "native")
-                            {
-                                <Icon Document="@ArcIcons.Check" Size="16px" />
-                            }
-                        </div>
-
-                        <!-- Option 2: Featured NextCoWork Provider -->
+                        <!-- Octopus subscription -->
                         <div class="@(BackendChoice == "cowork" ? "octo-onb-cowork-card selected" : "octo-onb-cowork-card")"
                              data-slot="onboarding-backend-cowork">
                             <div class="octo-onb-cowork-head" @onclick="@(() => SelectBackendChoice("cowork"))">
@@ -819,6 +799,26 @@
                                         </div>
                                     }
                                 </div>
+                            }
+                        </div>
+
+                        <!-- Built-in Sign-In -->
+                        <div class="@(BackendChoice == "native" ? "octo-onb-choice selected" : "octo-onb-choice")"
+                             data-slot="onboarding-backend-native"
+                             @onclick="@(() => SelectBackendChoice("native"))">
+                            <div class="octo-onb-choice-icon" style="color: var(--arc-success);">
+                                <Icon Document="@ArcIcons.CircleCheck" Size="17px" />
+                            </div>
+                            <div class="octo-onb-choice-info">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn)</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnBadge)</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnHint)</text>
+                            </div>
+                            @if (BackendChoice == "native")
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="16px" />
                             }
                         </div>
 
@@ -1166,7 +1166,7 @@
     private string _selectedAgentId = "claude";
 
     [State]
-    private string _backendChoice = "native";
+    private string _backendChoice = "cowork";
 
     [State]
     private string _selectedBackendRef = string.Empty;
@@ -1421,7 +1421,7 @@
         {
             if (BackendChoice == "cowork")
             {
-                return "NextCoWork";
+                return AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkTitle);
             }
 
             if (BackendChoice != "provider")
