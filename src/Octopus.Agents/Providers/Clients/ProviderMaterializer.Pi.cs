@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.Agents.Providers.Takeover.Editing;
 using Octopus.Core.Agents;
 using Octopus.Storage;
 
@@ -82,6 +83,16 @@ public sealed partial class ProviderMaterializer
         AtomicFile.WriteAllText(
             Path.Combine(isolatedDir, "models.json"),
             root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        if (string.Equals(definition.Id, "omp", StringComparison.OrdinalIgnoreCase))
+        {
+            // omp reads only models.yml once it exists: it migrates a missing models.yml from models.json
+            // on first launch, then keeps using that snapshot (including its baseUrl) until the file changes.
+            // Leaving only models.json pins omp to the gateway port it saw on its first launch.
+            var modelsYamlPath = Path.Combine(isolatedDir, "models.yml");
+            var modelsYaml = File.Exists(modelsYamlPath) ? File.ReadAllText(modelsYamlPath) : "";
+            var updated = new YamlEditor(modelsYaml).SetRaw("providers." + OpenCodeProviderId, providerObj.ToJsonString()).Text;
+            AtomicFile.WriteAllText(modelsYamlPath, updated);
+        }
 
         var configDirEnv = "PI_CODING_AGENT_DIR";
         if (!string.IsNullOrWhiteSpace(cap.IsolateConfigDirEnv))

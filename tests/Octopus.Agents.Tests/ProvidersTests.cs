@@ -1,5 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Providers.Takeover.Editing;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
@@ -906,6 +908,58 @@ public sealed class ProvidersTests : IDisposable
         Assert.Contains("api_format = \"openai-chat\"", vtText);
         Assert.Contains("api_key_env = \"OCTOPUS_PROVIDER_KEY\"", vtText);
         Assert.DoesNotContain(secret, vtText);
+    }
+
+    [Fact]
+    public void Materialize_omp_updates_the_models_yml_omp_actually_reads_and_keeps_other_providers()
+    {
+        var omp = _catalog.Find("omp")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "omp-gw",
+            Name = "omp gateway",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "http://127.0.0.1:58406/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4.1-flash-1214", DisplayName = "deepseek-v4.1-flash-1214", Enabled = true },
+            ],
+        };
+
+        var first = _materializer.Materialize(omp, provider, "sk-omp-secret");
+        var dir = first.Environment["PI_CODING_AGENT_DIR"];
+        var yamlPath = Path.Combine(dir, "models.yml");
+        Assert.True(File.Exists(yamlPath));
+        Assert.Equal("http://127.0.0.1:58406/v1", YamlString(File.ReadAllText(yamlPath), "providers.octopus.baseUrl"));
+        Assert.Contains("OCTOPUS_PROVIDER_KEY", File.ReadAllText(yamlPath), StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-omp-secret", File.ReadAllText(yamlPath), StringComparison.Ordinal);
+
+        // A stale models.yml pinned to a dead gateway port must be rewritten, not shadowed by models.json.
+        File.WriteAllText(yamlPath, """
+            # user comment
+            providers:
+              keepme:
+                baseUrl: https://keep.example/v1
+              octopus:
+                baseUrl: http://127.0.0.1:60486/v1
+                apiKey: OLD_KEY
+                models:
+                  - id: stale
+                    name: stale
+            """);
+        provider.BaseUrl = "http://127.0.0.1:59999/v1";
+        _materializer.Materialize(omp, provider, "sk-omp-secret");
+        var updated = File.ReadAllText(yamlPath);
+        Assert.Equal("http://127.0.0.1:59999/v1", YamlString(updated, "providers.octopus.baseUrl"));
+        Assert.Equal("https://keep.example/v1", YamlString(updated, "providers.keepme.baseUrl"));
+        Assert.Contains("# user comment", updated, StringComparison.Ordinal);
+        Assert.DoesNotContain("60486", updated, StringComparison.Ordinal);
+    }
+
+    private static string? YamlString(string yaml, string path)
+    {
+        var json = new YamlEditor(yaml).GetJsonText(path);
+        return json is null ? null : JsonNode.Parse(json)?.GetValue<string>();
     }
 
     [Fact]
