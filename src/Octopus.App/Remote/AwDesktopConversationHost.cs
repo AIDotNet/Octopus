@@ -936,6 +936,15 @@ public sealed class AwDesktopConversationHost(
 
                     break;
 
+                case AwNoticeSegment notice:
+                    blocks.Add(new AcpBlockMessage
+                    {
+                        Id = notice.Id,
+                        Kind = AcpBlockKinds.Notice,
+                        Text = Head(notice.Text, AcpLimits.TextChars),
+                    });
+                    break;
+
                 case AwMarkdownSegment md:
                     var segText = controller.Bridge.GetLiveSegmentMarkdownOnUi(msg, md);
                     if (!string.IsNullOrEmpty(segText))

@@ -3441,6 +3441,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                     else
                     {
                         _turnProducedVisibleOutput = true;
+                        if (!noticeEvt.IsReplay && _activeAssistantItem is { IsStreaming: true, UsesSegments: true } current)
+                        {
+                            SealActiveMarkdownSegmentOnUi(current);
+                            current.AppendNotice(text);
+                            break;
+                        }
                     }
 
                     _state.Messages.Add(new AwTimelineMessageItem
@@ -6033,7 +6039,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         var removed = removeIfEmpty
             && string.IsNullOrWhiteSpace(item.MarkdownText)
             && string.IsNullOrWhiteSpace(item.ThinkingText)
-            && item.ToolCalls.Count == 0;
+            && item.ToolCalls.Count == 0
+            && !item.Segments.Any(static segment => segment is AwNoticeSegment);
 
         if (removed)
         {
@@ -7089,7 +7096,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         && string.IsNullOrWhiteSpace(item.CompactionNotice)
         && string.IsNullOrWhiteSpace(item.SessionNotice)
         && item.ToolCalls.Count == 0
-        && item.Attachments.Count == 0;
+        && item.Attachments.Count == 0
+        && !item.Segments.Any(static segment => segment is AwNoticeSegment);
 
     internal static bool IsBuiltInSessionMcp(string? name) =>
         !string.IsNullOrWhiteSpace(name)

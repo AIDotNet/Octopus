@@ -30,19 +30,26 @@ public sealed class BotConversationBarTests
             var identity = shell.Need("bot-top-identity");
             Assert.Equal(bot.Id, identity.GetAttribute("data-bot-id"));
             var bar = shell.Need("octopus-topbar").GetBoundingClientRect();
-            var center = identity.GetBoundingClientRect();
+            var center = Button(shell, "avatar").GetBoundingClientRect();
             Assert.InRange(Math.Abs(center.Left + center.Right - bar.Left - bar.Right), 0, 2);
-            Assert.True(Button(shell, "avatar").GetBoundingClientRect().Right <= shell.Need("bot-top-name").GetBoundingClientRect().Left);
-            Assert.Equal(bot.Name, shell.Need("bot-top-name").TextContent);
-            Assert.Equal(pane.Title, shell.Need("bot-top-chat-title").TextContent);
+            Assert.Equal(40, center.Width);
+            Assert.Equal(center.Width, identity.GetBoundingClientRect().Width);
+            Assert.Empty(identity.TextContent);
+            Assert.Null(shell.Find("bot-top-name"));
+            Assert.Null(shell.Find("bot-top-chat-title"));
+            Assert.Null(shell.Find(null, "data-action", "bot-top-title"));
+            Assert.Contains(bot.Name, Button(shell, "avatar").GetAttribute("aria-label"), StringComparison.Ordinal);
+            Assert.NotNull(shell.Find("bot-top-status"));
             Assert.Equal(0, shell.Need("agent-conversation-header").GetBoundingClientRect().Height);
             Assert.Single(shell.FindAll("octopus-topbar"), IsVisible);
 
             var open = shell.Runtime.LayoutState.ShowSecondarySidebar;
-            shell.Click(Button(shell, "tools"));
+            shell.Click(Button(shell, "menu"));
+            shell.Click(Option(shell, "tools"));
             Assert.InRange(shell.Need("agent-conversation-header").GetBoundingClientRect().Height, 34, 38);
-            Assert.Equal(AwBotUiHelpers.FormatBotStatusSubtitle(bot), shell.Need("bot-top-chat-title").TextContent);
-            shell.Click(Button(shell, "tools"));
+            Assert.Empty(shell.Need("bot-top-identity").TextContent);
+            shell.Click(Button(shell, "menu"));
+            shell.Click(Option(shell, "tools"));
             Assert.False(IsVisible(shell.Need("agent-conversation-header")));
             Assert.Same(pane, dock.ActivePane);
 
@@ -63,7 +70,7 @@ public sealed class BotConversationBarTests
     }
 
     [Fact]
-    public void Title_menu_dismisses_without_switching_panels_and_its_actions_follow_the_selected_bot()
+    public void More_menu_dismisses_without_switching_panels_and_its_actions_follow_the_selected_bot()
     {
         using var shell = new Workbench(WindowCaptionStyle.MacOS, preset: null);
         var first = ShowBot(shell);
@@ -73,7 +80,7 @@ public sealed class BotConversationBarTests
         shell.Pump();
         var original = shell.Runtime.GetBotDock(first.Id).ActivePane;
         var right = shell.Runtime.LayoutState.ShowSecondarySidebar;
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
         Assert.NotNull(shell.Find("bot-top-menu"));
         Assert.NotNull(Option(shell, "folder"));
         Assert.NotNull(Option(shell, "soul"));
@@ -81,23 +88,23 @@ public sealed class BotConversationBarTests
         shell.Key(PhysicalKey.Escape);
         Assert.Null(shell.Find("bot-top-menu"));
 
-        shell.Click(Button(shell, "title"));
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
+        shell.Click(Button(shell, "menu"));
         Assert.Null(shell.Find("bot-top-menu"));
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
         shell.Click(Option(shell, second.Id));
         Assert.Null(shell.Find("bot-top-menu"));
         Assert.Equal(second.Id, shell.Need("bot-top-identity").GetAttribute("data-bot-id"));
-        Assert.Equal(second.Name, shell.Need("bot-top-name").TextContent);
-        shell.Click(Button(shell, "title"));
+        Assert.Contains(second.Name, Button(shell, "avatar").GetAttribute("aria-label"), StringComparison.Ordinal);
+        shell.Click(Button(shell, "menu"));
         shell.Click(Option(shell, "pause"));
         Assert.True(bridge.Bots.Single(b => b.Id == second.Id).IsPaused);
         Assert.False(bridge.Bots.Single(b => b.Id == first.Id).IsPaused);
         Assert.Equal("paused", shell.Need("bot-top-status").GetAttribute("data-status"));
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
         shell.Click(Option(shell, first.Id));
         Assert.Same(original, shell.Runtime.GetBotDock(first.Id).ActivePane);
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
         shell.Click(Option(shell, "calendar"));
         Assert.NotNull(shell.Find("bot-calendar-view"));
         Assert.Null(shell.Find("bot-top-menu"));
@@ -149,7 +156,7 @@ public sealed class BotConversationBarTests
             shell.Runtime.LayoutState.ApplyPreset(preset);
             shell.Pump(20);
             Assert.True(IsVisible(Button(shell, "avatar")));
-            shell.Click(Button(shell, "title"));
+            shell.Click(Button(shell, "menu"));
             Assert.Single(shell.FindAll("bot-top-menu"));
             shell.Key(PhysicalKey.Escape);
             Assert.Same(home, dock.ActivePane);
@@ -184,17 +191,21 @@ public sealed class BotConversationBarTests
         bridge.OpenChatExplicitly(bot.Id, "home");
         shell.Runtime.SidebarState.EnterBotMode();
         shell.Pump(15);
-        Assert.Equal("Home", shell.Need("bot-top-chat-title").TextContent);
+        Assert.Empty(shell.Need("bot-top-identity").TextContent);
         Assert.Equal("remote", shell.Need("bot-top-status").GetAttribute("data-status"));
-        shell.Click(Button(shell, "title"));
+        shell.Click(Button(shell, "menu"));
         Assert.NotNull(shell.Find("bot-top-menu"));
         Assert.Null(shell.Find(null, "data-bot-option", "folder"));
         Assert.Null(shell.Find(null, "data-bot-option", "soul"));
         shell.Key(PhysicalKey.Escape);
         shell.Click(Button(shell, "switch"));
+        Assert.Contains("selected", Option(shell, "home").ClassName, StringComparison.Ordinal);
         shell.Click(Option(shell, "reviews"));
         Assert.Equal("reviews", bridge.SelectedChatId);
-        Assert.Equal("Reviews", shell.Need("bot-top-chat-title").TextContent);
+        Assert.Empty(shell.Need("bot-top-identity").TextContent);
+        shell.Click(Button(shell, "switch"));
+        Assert.Contains("selected", Option(shell, "reviews").ClassName, StringComparison.Ordinal);
+        shell.Key(PhysicalKey.Escape);
         shell.Click(Button(shell, "new"));
         Assert.NotNull(shell.Find("remote-bot-conversation"));
         Assert.Empty(shell.Runtime.GetBotDock(bot.Id).Panes);
@@ -211,16 +222,20 @@ public sealed class BotConversationBarTests
         ShowBot(shell, "Workspace review and quality assurance · 01234567890123456789");
         if (shell.Runtime.LayoutState.ShowSecondarySidebar != showDetails) shell.Click(Button(shell, "avatar"));
         var bar = shell.Need("octopus-topbar").GetBoundingClientRect();
-        var button = Button(shell, "title");
-        var title = button.GetBoundingClientRect();
-        Assert.True(title.Left >= shell.Need(null, "data-action", "toggle-sidebar").GetBoundingClientRect().Right);
-        Assert.InRange(title.Right, title.Left + 1, bar.Right);
+        var button = Button(shell, "menu");
+        var menu = button.GetBoundingClientRect();
+        var avatar = Button(shell, "avatar").GetBoundingClientRect();
+        Assert.True(avatar.Left >= shell.Need(null, "data-action", "toggle-sidebar").GetBoundingClientRect().Right);
+        Assert.True(avatar.Right <= menu.Left);
+        Assert.InRange(menu.Right, menu.Left + 1, bar.Right);
         if (shell.Find("octopus-win-captions") is { } captionsHost && !showDetails)
         {
-            Assert.True(title.Right <= captionsHost.GetBoundingClientRect().Left);
+            Assert.True(menu.Right <= captionsHost.GetBoundingClientRect().Left);
         }
         shell.Click(button);
         var popup = shell.Need("bot-top-menu").GetBoundingClientRect();
+        Assert.InRange(popup.Left, 0, shell.Size.Width);
+        Assert.InRange(popup.Right, popup.Left + 1, shell.Size.Width);
         Assert.InRange(popup.Top, 0, shell.Size.Height);
         Assert.InRange(popup.Bottom, popup.Top + 1, shell.Size.Height);
         if (shell.Find(null, "data-action", "bot-top-new") is null)

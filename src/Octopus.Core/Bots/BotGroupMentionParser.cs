@@ -205,11 +205,20 @@ public static partial class BotGroupMentionParser
     public static BotGroupAudienceResult ResolveDraftAudience(
         string draft,
         BotGroupReplyMode replyMode,
-        IReadOnlyList<BotGroupNamedMember> members)
+        IReadOnlyList<BotGroupNamedMember> members) => ResolveDraftAudience(draft, replyMode, members, out _);
+
+    // The editor highlights the same spans used for routing, excluding quoted text, code and file references.
+    public static BotGroupAudienceResult ResolveDraftAudience(
+        string draft,
+        BotGroupReplyMode replyMode,
+        IReadOnlyList<BotGroupNamedMember> members,
+        out IReadOnlyList<BotGroupMention> mentions)
     {
-        var masked = BlankMatches(BlankMatches(draft ?? "", FileReferenceRegex()), UnaddressedProseRegex());
+        var masked = draft?.Contains('@') == true
+            ? BlankMatches(BlankMatches(draft, FileReferenceRegex()), UnaddressedProseRegex())
+            : draft ?? "";
         var everyone = members.Select(m => m.Id).ToList();
-        var mentions = FindMentions(masked, members, everyone, isReplyContext: false)
+        mentions = FindMentions(masked, members, everyone, isReplyContext: false)
             .Where(m => !(m.Match == BotGroupMentionMatch.None && m.End == masked.Length))
             .ToList();
 

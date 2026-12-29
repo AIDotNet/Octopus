@@ -195,8 +195,7 @@
 
 .octo-bot-bar-controls,
 .octo-bot-bar-pair,
-.octo-bot-bar-identity,
-.octo-bot-bar-name-row {
+.octo-bot-bar-identity {
     display: inline-flex;
     flex-direction: row;
     align-items: center;
@@ -211,11 +210,9 @@
 
 .octo-bot-bar-identity {
     flex-shrink: 0;
-    gap: 2px;
 }
 
 .octo-bot-bar-avatar,
-.octo-bot-bar-title,
 .octo-bot-bar-icon,
 .octo-bot-bar-item {
     display: flex;
@@ -269,39 +266,30 @@
     color: var(--arc-foreground);
 }
 
-.octo-bot-bar-title {
-    flex-direction: column;
-    align-items: flex-start;
-    height: 42px;
-    gap: 1px;
-    padding: 2px 7px;
-    max-width: 190px;
-}
-
-.octo-bot-bar-copy {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-    min-width: 0;
-}
-
 .octo-bot-bar.narrow {
     gap: 3px;
     padding: 0 6px;
 }
 
-.octo-bot-bar.narrow .octo-bot-bar-wing {
+.octo-bot-bar.tight,
+.octo-bot-bar.tight .octo-bot-bar-controls {
+    gap: 0;
+    padding: 0;
+}
+
+.octo-bot-bar.tight .octo-bot-bar-wing {
     flex: 1 0 auto;
 }
 
-.octo-bot-bar.narrow .octo-bot-bar-name { max-width: 86px; }
-.octo-bot-bar.narrow .octo-bot-bar-subtitle { max-width: 102px; }
-.octo-bot-bar.avatar-only .octo-bot-bar-title { padding: 0; width: 34px; }
-.octo-bot-bar.avatar-only { gap: 0; padding: 0 3px; }
+.octo-bot-bar.tight .octo-bot-bar-avatar {
+    width: 28px;
+    height: 28px;
+}
 
-.octo-bot-bar-name,
-.octo-bot-bar-subtitle,
+.octo-bot-bar.tight .octo-bot-bar-icon {
+    width: 24px;
+}
+
 .octo-bot-bar-section,
 .octo-bot-bar-item-label {
     color: var(--arc-foreground);
@@ -309,20 +297,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-}
-
-.octo-bot-bar-name {
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 18px;
-    max-width: 154px;
-}
-
-.octo-bot-bar-subtitle {
-    color: var(--arc-text-muted);
-    font-size: 11.5px;
-    line-height: 15px;
-    max-width: 172px;
 }
 
 .octo-bot-bar-pair {
@@ -348,8 +322,6 @@
 
 .octo-bot-bar-icon:hover,
 .octo-bot-bar-icon.open,
-.octo-bot-bar-title:hover,
-.octo-bot-bar-title.open,
 .octo-bot-bar-item:hover,
 .octo-bot-bar-item:focus-visible {
     color: var(--arc-foreground);
@@ -419,7 +391,7 @@
     display: none;
 }
 
-/* The conversation title already appears in the bar or tab strip. Keep the details row for expanded tools. */
+/* Keep the expanded tools row compact below the avatar. */
 .octo-bot-tools .aw-agent-header.inset {
     padding: 3px 12px;
     min-height: 36px;

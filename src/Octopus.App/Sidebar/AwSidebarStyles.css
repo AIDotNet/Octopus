@@ -2357,8 +2357,7 @@
     flex-shrink: 0;
 }
 
-.octopus-inset-count,
-.octopus-nav-device-status {
+.octopus-inset-count {
     font-size: var(--arc-type-xs, 11px);
     font-weight: 400;
     color: var(--arc-text-muted);
@@ -2768,13 +2767,6 @@
 
 .octopus-nav-button.dragged {
     opacity: 0.36;
-}
-
-.octopus-nav-device-status {
-    max-width: 42%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
 }
 
 .octopus-nav-ghost {

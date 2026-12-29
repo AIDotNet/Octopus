@@ -2718,7 +2718,10 @@ public sealed partial class ShellWorkspaceTests
         Assert.Null(FindByAttr(root, "data-slot", "new-bot-dialog"));
         var identity = FindByAttr(root, "data-slot", "bot-top-identity");
         Assert.NotNull(identity);
-        Assert.Contains("42", CollectText(identity), StringComparison.Ordinal);
+        Assert.Empty(CollectText(identity).Trim());
+        var avatarButton = FindByAttr(identity, "data-action", "bot-top-avatar");
+        Assert.NotNull(avatarButton);
+        Assert.Contains("42", avatarButton.GetAttribute("aria-label"), StringComparison.Ordinal);
         var avatar = FindByAttr(identity, "data-slot", "bot-avatar-bloub");
         Assert.NotNull(avatar);
         var wasOpen = shell.LayoutState.ShowSecondarySidebar;

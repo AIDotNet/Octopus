@@ -624,6 +624,16 @@
                             }
                         </div>
                     }
+                    else if (segment is AwNoticeSegment notice)
+                    {
+                        <div @key="@notice.Id" class="aw-system-divider-wrap">
+                            <div class="aw-system-divider-rule"></div>
+                            <div class="aw-agent-switch-pill" data-slot="timeline-system-message">
+                                <text>@notice.Text</text>
+                            </div>
+                            <div class="aw-system-divider-rule"></div>
+                        </div>
+                    }
                     else if (segment is AwMarkdownSegment markdown && markdown.HasContent)
                     {
                         var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;

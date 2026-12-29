@@ -231,11 +231,7 @@
                                         {
                                             @BuildInsetBackRow()
                                         }
-                                        @if (ShowNavigationRail && IsFleetMode && Runtime?.FleetState is { } deviceList)
-                                        {
-                                            <AwFleetSidebarView State="@deviceList" Chrome="@ChromeController" />
-                                        }
-                                        else if (IsPluginMarketplaceMode)
+                                        @if (IsPluginMarketplaceMode)
                                         {
                                             <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
                                                                             OnClose="ClosePluginMarketplace" />
@@ -422,7 +418,7 @@
                                                     Group="@activeGroup"
                                                     Members="@ResolveBotGroupMembers(activeGroup)"
                                                     ThreadId="@EffectiveSelectedBotGroupThreadId"
-                                                    OnGroupDeleted="HandleDeleteBotGroup"
+                                                    ExternalPanel="@_groupPanelActions"
                                                     OnInspectBot="HandleSelectBot" />
                             }
                         </div>
@@ -684,7 +680,22 @@
                                                      OnLoadMoreCommits="@(repo => _ = explorerRuntime.LoadMoreGitCommitsAsync(repo))" />
                             </div>
                         }
-                        else if (IsBotMode && BotSubMode != "group")
+                        else if (IsBotMode && BotSubMode == "group")
+                        {
+                            <div class="octopus-right-content">
+                                <AwBotGroupRightPanelView @key="@EffectiveSelectedBotGroupId"
+                                                          Bridge="@Runtime?.BotBridge"
+                                                          Group="@ActiveBotGroup"
+                                                          Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])"
+                                                          ThreadId="@EffectiveSelectedBotGroupThreadId"
+                                                          Chrome="@ChromeController"
+                                                          TopBarTrailing="@BuildRightPanelTopTrailing()"
+                                                          OnMentionMember="@_groupPanelActions.Mention"
+                                                          OnInspectMember="@_groupPanelActions.Inspect"
+                                                          OnGroupDeleted="HandleDeleteBotGroup" />
+                            </div>
+                        }
+                        else if (IsBotMode)
                         {
                             <div class="octopus-right-content">
                                 <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
@@ -717,7 +728,9 @@
                         else
                         {
                             <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-right-toprow" DataSlot="octopus-right-topbar">
-                                <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; flex: 1;">@RightPanelHeaderTitle</text>
+                                <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600; color: var(--arc-foreground); flex: 1;">
+                                    @AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles)
+                                </text>
                                 <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
                                     <div class="octopus-titlebar-icon-btn"
                                          data-action="close-right-panel"
@@ -734,22 +747,10 @@
                             </AwWindowDragStrip>
 
                             <div class="octopus-right-content">
-                                @if (IsBotMode && BotSubMode == "group")
-                                {
-                                    <AwBotGroupRightPanelView Bridge="@Runtime?.BotBridge"
-                                                              Group="@ActiveBotGroup"
-                                                              Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])"
-                                                              ThreadId="@EffectiveSelectedBotGroupThreadId"
-                                                              OnInspectMember="@(member => HandleSelectBot(member.Id))"
-                                                              OnGroupDeleted="HandleDeleteBotGroup" />
-                                }
-                                else
-                                {
-                                    <div style="display: flex; flex-direction: column; padding: 14px 12px; gap: 6px;">
-                                        <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles)</text>
-                                        <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ExplorerNoProject)</text>
-                                    </div>
-                                }
+                                <div style="display: flex; flex-direction: column; padding: 14px 12px; gap: 6px;">
+                                    <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles)</text>
+                                    <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ExplorerNoProject)</text>
+                                </div>
                             </div>
                         }
 
@@ -1530,6 +1531,7 @@
     private readonly Dictionary<string, List<AwBotAuthorizedRoot>> _botAuthorizedRoots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwBotDockController> _localBotDocksByBotId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _autoOpenedBotIds = new(StringComparer.Ordinal);
+    private readonly AwBotGroupPanelActions _groupPanelActions = new();
     private bool _wasBotMode;
     private readonly Dictionary<string, AwPluginLiveSurface> _pluginPanelSurfaces = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwPluginWebviewSession> _pluginPanelWebviews = new(StringComparer.Ordinal);
@@ -1834,10 +1836,12 @@
 
     private bool IsNavigationPage => Runtime?.NavigationPage is not null;
 
+    private bool IsRailOnlyPage => IsNavigationPage || (ShowNavigationRail && IsFleetMode);
+
     private double LeftPanelWidth => ShowNavigationRail ? SplitPanelWidth : SidebarPanelWidth;
 
-    // The workbench uses the whole window; only the rail stays, to go back to a project. Without a rail the sidebar has to.
-    private bool ShowPrimarySidebar => !IsNavigationPage && (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar
+    // The single-column layout needs its project list for navigation. Both rail layouts can give that space to the fleet.
+    private bool ShowPrimarySidebar => !IsRailOnlyPage && (IsInsetLayout || !IsFleetMode) && EffectiveLayoutState.ShowPrimarySidebar
         && !(ShowNavigationRail && IsSidebarCollapsed);
 
     private bool IsSidebarHidden => !ShowNavigationRail && (IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar));
@@ -2266,29 +2270,6 @@
             }
 
             return string.Empty;
-        }
-    }
-
-    private string RightPanelHeaderTitle
-    {
-        get
-        {
-            if (!IsBotMode)
-            {
-                return AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles);
-            }
-
-            if (BotSubMode == "group" && ActiveBotGroup is { } grp)
-            {
-                return grp.Name;
-            }
-
-            if (BotSubMode == "calendar")
-            {
-                return AppLangResources.Get(AppLangResourceKind.BotCalendarViewTimeline);
-            }
-
-            return SelectedBot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotRightTabHome);
         }
     }
 
@@ -2835,11 +2816,11 @@
         {
             items.Add(BuildPageAction("navigation-back", AppLangResourceKind.BackToProjects, ArcIcons.ArrowLeft, ShowProjectWorkspace));
         }
-        else
+        else if (!IsRailOnlyPage)
         {
             items.Add(isSidebarShown ? BuildCollapseSidebarButton() : BuildExpandSidebarButton());
         }
-        if (ShowNavigationRail && !IsNavigationPage && !IsFleetMode && EffectiveSidebarState.CurrentDevice is { Kind: not AwDeviceKind.Local } remote)
+        if (ShowNavigationRail && !IsRailOnlyPage && EffectiveSidebarState.CurrentDevice is { Kind: not AwDeviceKind.Local } remote)
         {
             items.Add(new Div
             {
@@ -5191,15 +5172,15 @@
 
     private void NavigateFromRail(string id)
     {
-        if (NavigationOrder.IsRequired(id))
+        if (NavigationOrder.IsRequired(id) && id != NavigationOrder.Fleet)
         {
-            if (!IsNavigationPage && NavigationOrder.CurrentPage(EffectiveSidebarState) == id)
+            if (!IsRailOnlyPage && NavigationOrder.CurrentPage(EffectiveSidebarState) == id)
             {
                 ToggleSidebar();
                 return;
             }
 
-            if (!IsNavigationPage || id != NavigationOrder.Projects) ExpandSidebar();
+            if (!IsRailOnlyPage || id != NavigationOrder.Projects) ExpandSidebar();
         }
 
         switch (id)
@@ -5236,7 +5217,7 @@
 
     private void ToggleSidebar()
     {
-        if (IsNavigationPage) return;
+        if (IsRailOnlyPage) return;
         if (NavigationOnly)
         {
             ExpandSidebar();
@@ -5575,7 +5556,7 @@
 
     private void ToggleRightPanel()
     {
-        if (IsNavigationPage) return;
+        if (IsRailOnlyPage) return;
         EffectiveLayoutState.ToggleSecondarySidebar();
         if (EffectiveLayoutState.ShowSecondarySidebar)
         {
@@ -7118,6 +7099,8 @@
         SelectedBotGroupThreadId = string.Empty;
         BotSubMode = "group";
         ActiveBotModal = "";
+        // Expose the new team's members once, then respect the workspace toggle when revisiting rooms.
+        EffectiveLayoutState.SetShowSecondarySidebar(true);
         BumpRender();
     }
 

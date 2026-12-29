@@ -109,9 +109,10 @@ public sealed class SplitNavigationTests
         shell.Click(Button(shell, "projects"));
         shell.Click(Button(shell, "fleet"));
         Assert.True(shell.Runtime.IsFleetMode);
-        Assert.NotNull(shell.Find("navigation-fleet-sidebar"));
-        Assert.NotNull(shell.Find("fleet-workbench"));
-        shell.Click(shell.Need(null, "data-nav-device", "local"));
+        Assert.Null(shell.Find("octopus-primary-sidebar"));
+        var device = shell.Need("fleet-card", "data-device", "local");
+        shell.Click(device.Children.First(static e => e.GetAttribute("class") == "fl-card-head"));
+        Assert.NotNull(shell.Find("fleet-device-tab"));
         Assert.Equal("local", shell.Runtime.FleetState?.AnchorKey);
         shell.Click(Button(shell, "bots"));
         Assert.True(sidebar.IsBotMode);
@@ -127,6 +128,64 @@ public sealed class SplitNavigationTests
         Assert.Equal("flaky", sidebar.FilterQuery);
         Assert.Same(dock, shell.Runtime.ActiveProjectDock);
         Assert.Same(pane, shell.Runtime.ActiveProjectDock?.ActivePane);
+        Assert.True(shell.Runtime.ActiveProjectDock?.IsProjectVisible);
+    }
+
+    [Theory]
+    [InlineData(WindowCaptionStyle.MacOS, false)]
+    [InlineData(WindowCaptionStyle.MacOS, true)]
+    [InlineData(WindowCaptionStyle.Windows, false)]
+    public void Fleet_uses_the_space_next_to_the_rail_without_changing_the_project_sidebar(WindowCaptionStyle captions, bool collapsed)
+    {
+        using var shell = new Workbench(captions, preset: null);
+        if (collapsed) shell.Click(Button(shell, "projects"));
+        var card = shell.Need("octopus-main-card").GetBoundingClientRect();
+        var rail = shell.Need("navigation-rail").GetBoundingClientRect();
+        var avatar = shell.Need("navigation-device").GetBoundingClientRect();
+        var inspector = shell.Runtime.LayoutState.ShowSecondarySidebar;
+        var mod = Shortcuts.UseMacConventions ? KeyModifiers.Meta : KeyModifiers.Control;
+
+        shell.Click(Button(shell, "fleet"));
+        Assert.Equal("page", Button(shell, "fleet").GetAttribute("aria-current"));
+        Assert.Null(shell.Find("navigation-fleet-sidebar"));
+        Assert.Null(shell.Find("octopus-primary-sidebar"));
+        Assert.Null(shell.Find("octopus-left-splitter"));
+        Assert.Null(shell.Find(null, "data-action", "toggle-sidebar"));
+        Assert.Equal(rail, shell.Need("navigation-rail").GetBoundingClientRect());
+        Assert.Equal(avatar, shell.Need("navigation-device").GetBoundingClientRect());
+        Assert.Equal(rail.Right, shell.Need("octopus-main-card").GetBoundingClientRect().Left, 1);
+        var page = shell.Need("fleet-workbench").GetBoundingClientRect();
+        Assert.InRange(page.Left - rail.Right, 0, 1);
+        Assert.InRange(shell.Size.Width - page.Right, 0, 9);
+        if (captions == WindowCaptionStyle.MacOS)
+        {
+            var inset = shell.Need("octopus-traffic-inset").GetBoundingClientRect();
+            Assert.True(inset.Right >= AwWindowChromeController.MacTrafficLightMinimumInset);
+            Assert.Equal(rail.Right, page.Left, 1);
+            if (!collapsed)
+            {
+                shell.Runtime.ThemeService.SetTheme("dark");
+                shell.Pump(30);
+                shell.Shot("split-fleet");
+            }
+        }
+
+        shell.Click(shell.Need("navigation-device"));
+        Assert.NotNull(shell.Find("device-switcher"));
+        shell.Key(PhysicalKey.Escape);
+        shell.Key(PhysicalKey.KeyB, mod);
+        shell.Key(PhysicalKey.KeyB, mod | KeyModifiers.Shift);
+        Assert.True(shell.Runtime.IsFleetMode);
+        Assert.Null(shell.Find("octopus-primary-sidebar"));
+        Assert.Equal(collapsed, shell.Runtime.SidebarState.IsSidebarCollapsed);
+        Assert.Equal(inspector, shell.Runtime.LayoutState.ShowSecondarySidebar);
+
+        shell.Click(shell.Need(null, "data-action", "fleet-close"));
+        Assert.False(shell.Runtime.IsFleetMode);
+        Assert.Equal(card, shell.Need("octopus-main-card").GetBoundingClientRect());
+        shell.Click(Button(shell, "fleet"));
+        shell.Click(Button(shell, "projects"));
+        Assert.Equal(card, shell.Need("octopus-main-card").GetBoundingClientRect());
         Assert.True(shell.Runtime.ActiveProjectDock?.IsProjectVisible);
     }
 

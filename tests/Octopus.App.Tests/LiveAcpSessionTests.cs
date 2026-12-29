@@ -1060,6 +1060,34 @@ public sealed class LiveAcpSessionTests
     }
 
     [Fact]
+    public async Task Session_notices_keep_their_position_between_streamed_segments()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex", WorkingDirectory = session.Paths.Root };
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice { Severity = "warning", Title = "Connecting" }));
+            transport.Emit(new AcpTextDeltaEvent("message", "Before", "m"));
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice { Severity = "warning", Title = "Transport fallback" }));
+            transport.Emit(new AcpTextDeltaEvent("message", "After", "m"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.Collection(state.Messages[1].Segments,
+            s => Assert.Equal("Connecting", Assert.IsType<AwNoticeSegment>(s).Text),
+            s => Assert.Equal("Before", Assert.IsType<AwMarkdownSegment>(s).Text),
+            s => Assert.Equal("Transport fallback", Assert.IsType<AwNoticeSegment>(s).Text),
+            s => Assert.Equal("After", Assert.IsType<AwMarkdownSegment>(s).Text));
+    }
+
+    [Fact]
     public async Task Retrying_error_notice_updates_status_without_permanent_error_banner()
     {
         var ct = TestContext.Current.CancellationToken;

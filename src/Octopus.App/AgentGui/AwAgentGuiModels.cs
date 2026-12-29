@@ -1859,6 +1859,24 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         BumpSegments();
     }
 
+    internal void AppendNotice(string text)
+    {
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+        var notice = new AwNoticeSegment { Id = NextSegmentId("notice"), Text = text };
+        // Keep the preparing ticker after any notices that precede the first output.
+        if (_activeCluster is { StepCount: 0 } preparing && ReferenceEquals(Segments[^1], preparing))
+        {
+            Segments.Insert(Segments.Count - 1, notice);
+        }
+        else
+        {
+            Segments.Add(notice);
+        }
+
+        BumpSegments();
+    }
+
     /// <summary>Appends a reasoning delta: continues the trailing thought step or opens a new one in the tail cluster.</summary>
     public AwWorkStep? AppendThought(string delta, bool? isActive = null)
     {
@@ -1960,11 +1978,10 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
                 return (null, false);
             }
 
-            if (_activeCluster is { StepCount: 0 } empty && Segments.Count == 1 && ReferenceEquals(Segments[0], empty))
+            if (_activeCluster is { StepCount: 0 } empty && Segments.Count > 0 && ReferenceEquals(Segments[^1], empty))
             {
-                // A lone "Preparing…" cluster at the start of a pure-text reply is dropped cleanly.
                 empty.Seal();
-                Segments.RemoveAt(0);
+                Segments.RemoveAt(Segments.Count - 1);
                 _activeCluster = null;
             }
             else if (_activeCluster is { } previous && !previous.HasAnyRunningTool())
