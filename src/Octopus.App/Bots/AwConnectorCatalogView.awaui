@@ -45,7 +45,7 @@
                 {
                     var captured = item;
                     var connected = _connectedIds.Contains(captured.Id);
-                    <div @key="@captured.Id" class="octo-bot-card-surface" style="padding: 9px 11px;">
+                    <div @key="@captured.Id" class="octo-bot-card-surface" data-catalog-id="@captured.Id" style="padding: 9px 11px;">
                         <div class="octo-row-between" style="gap: 10px;">
                             <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
                                 <ConnectorIconView AppId="@captured.Id" Size="30" CornerRadius="7" IconPadding="5" FallbackText="@captured.BadgeText" />
@@ -55,6 +55,10 @@
                                         @if (connected)
                                         {
                                             <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogAdded)</AwA.Arc.Badge>
+                                        }
+                                        else if (IsSuggested(captured.Id))
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.BotStarterSuggested)</AwA.Arc.Badge>
                                         }
                                     </div>
                                     <text class="octo-settings-row-desc">@(isZh ? captured.DescriptionZh : captured.DescriptionEn)</text>
@@ -74,6 +78,7 @@
 </div>
 
 @code {
+    public string? TemplateId { get; set; }
     public IReadOnlyCollection<string>? ConnectedAppIds { get; set; }
     public Action<string, bool>? OnConnectorToggled { get; set; }
 
@@ -110,6 +115,9 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
+    private bool IsSuggested(string id) =>
+        BotCatalog.FindTemplate(TemplateId).Automation?.ConnectorIds.Contains(id, StringComparer.OrdinalIgnoreCase) == true;
+
     private IReadOnlyList<ConnectorAppDefinition> GetFilteredApps(bool isZh) =>
     [
         .. BotCatalog.ConnectorApps.Where(c =>
@@ -119,7 +127,8 @@
             && (string.IsNullOrWhiteSpace(Query)
                 || c.Name.Contains(Query, StringComparison.OrdinalIgnoreCase)
                 || (c.NameZh?.Contains(Query, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (isZh ? c.DescriptionZh : c.DescriptionEn).Contains(Query, StringComparison.OrdinalIgnoreCase))),
+                || (isZh ? c.DescriptionZh : c.DescriptionEn).Contains(Query, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(c => IsSuggested(c.Id)),
     ];
 
     private void ToggleConnect(string appId)

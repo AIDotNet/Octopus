@@ -5,6 +5,7 @@ using AwAUI.UI;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
+using Octopus.Core.Projects;
 using ArcButton = AwA.Arc.Button;
 
 namespace Octopus.App.Workspace;
@@ -147,10 +148,13 @@ public sealed class AwWorkspaceView : Component
         _switchMotion = null;
     }
 
+    // BotDock forwards the backing project controller's events with their original sender.
+    private bool IsActiveDockEvent(object? sender) =>
+        sender is AwProjectDockController source && ReferenceEquals(source.Workspace, ActiveWorkspace);
+
     private void OnDockChanged(object? sender, EventArgs e)
     {
-        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
-            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        if (!IsActiveDockEvent(sender))
         {
             return;
         }
@@ -167,8 +171,7 @@ public sealed class AwWorkspaceView : Component
 
     private void OnPaneRevealRequested(object? sender, DockPane pane)
     {
-        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
-            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        if (!IsActiveDockEvent(sender))
         {
             return;
         }
@@ -186,8 +189,7 @@ public sealed class AwWorkspaceView : Component
 
     private void OnDockVisibilityChanged(object? sender, bool visible)
     {
-        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
-            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        if (!IsActiveDockEvent(sender))
         {
             return;
         }
@@ -328,9 +330,12 @@ public sealed class AwWorkspaceView : Component
             Children = motionChildren,
         };
 
+        // A single chat already has its title in the Bot bar. Files and multi-tab workspaces keep their tab strip.
+        var singleChat = IsBotMode && BotDock is { PaneCount: 1, ActivePane: { } pane } dock
+            && dock.BackingProject.Items.Any(item => item.Id == pane.Id && item.Kind == ProjectItemKind.Agent);
         var root = new Div
         {
-            Class = "octopus-workspace-host",
+            Class = singleChat ? "octopus-workspace-host single-bot-chat" : "octopus-workspace-host",
             Children = [motionHost],
         };
         root.Attributes["data-slot"] = "octopus-workspace";

@@ -714,7 +714,12 @@ public sealed class InsetLayoutTests
         private readonly AwWindowChromeController? _chrome;
         private int _time = 10;
 
-        public Workbench(WindowCaptionStyle? captions = null, float height = 860, string? preset = WorkbenchLayoutPresets.Inset, float width = 1360)
+        public Workbench(
+            WindowCaptionStyle? captions = null,
+            float height = 860,
+            string? preset = WorkbenchLayoutPresets.Inset,
+            float width = 1360,
+            UIClock? leftSlideClock = null)
         {
             Size = new Size(width, height);
             _env.ConfigureHost(extraOverrides: services =>
@@ -736,7 +741,7 @@ public sealed class InsetLayoutTests
             Wait(Runtime.SelectProjectAsync(Main.Id, TestContext.Current.CancellationToken));
             Assert.NotNull(Runtime.OpenAgentTab("claude", title: "Rewrite the layout"));
             Assert.NotNull(Runtime.OpenAgentTab("codex", title: "Fix the flaky test"));
-            var shell = new OctopusAwShell { Runtime = Runtime, ThemeService = Runtime.ThemeService };
+            var shell = new OctopusAwShell { Runtime = Runtime, ThemeService = Runtime.ThemeService, LeftSlideClockOverride = leftSlideClock };
             if (captions is { } style)
             {
                 _chrome = new AwWindowChromeController(captionStyleOverride: style);

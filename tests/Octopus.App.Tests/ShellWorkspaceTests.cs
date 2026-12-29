@@ -10,6 +10,7 @@ using Octopus.App.AgentGui;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
 using Octopus.App.Dialogs;
+using Octopus.App.Localization;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Windows;
@@ -2638,6 +2639,115 @@ public sealed partial class ShellWorkspaceTests
             Assert.NotNull(FindByAttr(root, "data-slot", "bot-workspace-empty-first"));
             Assert.Null(FindByAttr(root, "data-slot", "bot-workspace-empty-chat"));
         }
+    }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en-US")]
+    public void Bot_template_opens_a_preview_and_only_creates_a_bot_after_confirmation(string language)
+    {
+        var previous = AppLangResources.CurrentLanguage;
+        try
+        {
+            AppLangResources.SetLanguage(language);
+            VerifyBotTemplatePreview();
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previous);
+        }
+    }
+
+    private static void VerifyBotTemplatePreview()
+    {
+        using var session = AwTestApp.Fresh();
+        var shell = new OctopusAwShell { ThemeService = session.ThemeService };
+        shell.SidebarState.EnterBotMode();
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        ArcThemeManager.ApplyToRoot(mounted.Root, ArcThemeManager.Current with { MotionLevel = ArcMotionLevel.Off });
+        session.PumpFrames(3);
+        var root = mounted.Root.RootElement;
+        var card = FindByAttr(root, "data-template-id", "pr");
+        Assert.NotNull(card);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.BotTemplatePrHint), CollectText(card), StringComparison.Ordinal);
+        ClickCenter(mounted.Window, card);
+        session.PumpFrames(4);
+
+        var dialog = FindByAttr(root, "data-slot", "new-bot-dialog");
+        Assert.NotNull(dialog);
+        Assert.Equal("pr", dialog.GetAttribute("data-template-id"));
+        Assert.Null(FindByAttr(root, "data-slot", "bot-top-identity"));
+        Assert.NotNull(FindByAttr(dialog, "data-slot", "bot-template-preview"));
+        CaptureBotView(root, "preview");
+
+        var name = FindByAttr(dialog, "data-field", "bot-name");
+        Assert.NotNull(name);
+        ClickCenter(mounted.Window, name);
+        mounted.Window.TypeText("42");
+        session.PumpFrames(2);
+        SelectTemplate(AppLangResourceKind.BotTemplateBlank, "blank");
+        SelectTemplate(AppLangResourceKind.BotTemplateCi, "ci");
+        SelectTemplate(AppLangResourceKind.BotTemplateDaily, "daily");
+        SelectTemplate(AppLangResourceKind.BotTemplateProduct, "product");
+        var linear = FindByAttr(dialog, "data-app-id", "linear");
+        Assert.NotNull(linear);
+        ClickCenter(mounted.Window, linear);
+        session.PumpFrames(2);
+        Assert.Equal("true", linear.GetAttribute("data-selected"));
+        var toggle = FindByAttr(dialog, "data-action", "starter-schedule");
+        Assert.NotNull(toggle);
+        ClickCenter(mounted.Window, toggle);
+        session.PumpFrames(4);
+        Assert.NotNull(FindByAttr(dialog, "data-slot", "starter-next-run"));
+        CaptureBotView(root, "product");
+        SelectTemplate(AppLangResourceKind.BotTemplateArchitecture, "architecture");
+        Assert.Null(FindByAttr(dialog, "data-slot", "starter-summary"));
+        SelectTemplate(AppLangResourceKind.BotTemplateQa, "qa");
+        SelectTemplate(AppLangResourceKind.BotTemplateResearch, "research");
+        SelectTemplate(AppLangResourceKind.BotTemplateProduct, "product");
+        Assert.Equal("true", FindByAttr(dialog, "data-app-id", "linear")?.GetAttribute("data-selected"));
+        Assert.NotNull(FindByAttr(dialog, "data-slot", "starter-next-run"));
+        SelectTemplate(AppLangResourceKind.BotTemplatePr, "pr");
+        Assert.Null(FindByAttr(dialog, "data-slot", "starter-summary"));
+
+        var create = FindLabel(dialog, AppLangResources.Get(AppLangResourceKind.BotDialogCreate));
+        Assert.NotNull(create);
+        ClickCenter(mounted.Window, create);
+        session.PumpFrames(5);
+        CaptureBotView(root, "created");
+        Assert.Null(FindByAttr(root, "data-slot", "new-bot-dialog"));
+        var identity = FindByAttr(root, "data-slot", "bot-top-identity");
+        Assert.NotNull(identity);
+        Assert.Contains("42", CollectText(identity), StringComparison.Ordinal);
+        var avatar = FindByAttr(identity, "data-slot", "bot-avatar-bloub");
+        Assert.NotNull(avatar);
+        var wasOpen = shell.LayoutState.ShowSecondarySidebar;
+        ClickCenter(mounted.Window, avatar);
+        session.PumpFrames(3);
+        Assert.NotEqual(wasOpen, shell.LayoutState.ShowSecondarySidebar);
+
+        void SelectTemplate(AppLangResourceKind key, string id)
+        {
+            var option = FindLabel(dialog, AppLangResources.Get(key));
+            Assert.NotNull(option);
+            ClickCenter(mounted.Window, option);
+            session.PumpFrames(3);
+            Assert.Equal(id, dialog.GetAttribute("data-template-id"));
+        }
+
+        static Element? FindLabel(Element node, string label) =>
+            string.Equals(node.TextContent?.Trim(), label, StringComparison.Ordinal)
+                ? node
+                : node.Children.Select(child => FindLabel(child, label)).FirstOrDefault(static item => item is not null);
+    }
+
+    private static void CaptureBotView(Element root, string name)
+    {
+        if (Environment.GetEnvironmentVariable("OCTOPUS_BLOUB_SHOT_DIR") is not { Length: > 0 } dir) return;
+        Directory.CreateDirectory(dir);
+        using var image = root.CaptureSnapshot(1) ?? throw new InvalidOperationException();
+        var path = Path.Combine(dir, $"{AppLangResources.CurrentLanguage}-{name}-{image.Width}x{image.Height}.rgba");
+        File.WriteAllBytes(path, image.ToRgbaUnpremultiplied());
     }
 
     [Fact]

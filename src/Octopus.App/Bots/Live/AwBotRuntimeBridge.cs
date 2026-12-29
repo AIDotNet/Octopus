@@ -500,6 +500,25 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
     }
 
+    public void SetBotExpanded(string botId, bool expanded)
+    {
+        ThrowIfDisposed();
+        if (_bots.Bots.Any(b => string.Equals(b.Id, botId, StringComparison.Ordinal)))
+        {
+            _bots.SetBotExpanded(botId, expanded);
+            return;
+        }
+
+        // Expansion is local to this client. MapRemoteBot carries it forward on the next host refresh.
+        lock (_gate)
+        {
+            if (FindRemoteBotLocked(botId) is not { } remote || remote.IsExpanded == expanded) return;
+            remote.IsExpanded = expanded;
+        }
+
+        DispatchSync();
+    }
+
     public void RenameBot(string botId, string name)
     {
         ThrowIfDisposed();

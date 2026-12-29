@@ -223,82 +223,84 @@
                                 <AwProjectRailView State="@EffectiveSidebarState" />
                             }
 
-                            @if (ShowPrimarySidebar)
+                            @if (ShowPrimarySidebar || IsSplitSliding)
                             {
-                                <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar">
-                                    @if (IsInsetLayout && !ShowNavigationRail && (IsPluginMarketplaceMode || IsBotMode))
-                                    {
-                                        @BuildInsetBackRow()
-                                    }
-                                    @if (ShowNavigationRail && IsFleetMode && Runtime?.FleetState is { } deviceList)
-                                    {
-                                        <AwFleetSidebarView State="@deviceList" Chrome="@ChromeController" />
-                                    }
-                                    else if (IsPluginMarketplaceMode)
-                                    {
-                                        <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
-                                                                        OnClose="ClosePluginMarketplace" />
-                                    }
-                                    else if (IsBotMode)
-                                    {
-                                        <AwBotPanelView Bridge="@Runtime?.BotBridge"
-                                                        Bots="@EffectiveBots"
-                                                        Groups="@EffectiveBotGroups"
-                                                        ActiveMode="@BotSubMode"
-                                                        SelectedBotId="@EffectiveSelectedBotId"
-                                                        SelectedGroupId="@EffectiveSelectedBotGroupId"
-                                                        SelectedGroupThreadId="@EffectiveSelectedBotGroupThreadId"
-                                                        OnSelectBot="HandleSelectBot"
-                                                        OnSelectGroup="HandleSelectBotGroup"
-                                                        OnSelectGroupThread="HandleSelectBotGroupThread"
-                                                        OnSelectChat="HandleSelectBotChat"
-                                                        OnNewChat="HandleNewBotChat"
-                                                        OnCloseChat="HandleCloseBotChat"
-                                                        OnClearChat="HandleClearBotChat"
-                                                        OnOpenCalendar="HandleOpenBotCalendar"
-                                                        OnOpenConnectors="HandleOpenBotConnectors"
-                                                        OnOpenAuthorizedRoots="HandleOpenBotRoots"
-                                                        OnNewBotRequested="HandleOpenNewBotModal"
-                                                        OnNewGroupRequested="HandleOpenNewBotGroupModal"
-                                                        OnNewCategoryRequested="OpenBotCategoryModal"
-                                                        OnImportBotRequested="HandleOpenImportBotModal"
-                                                        OnBackToProjects="HandleBackToProjects"
-                                                        OnSelectTemplate="HandleSelectBotTemplate"
-                                                        OnRenameBot="HandleRenameBot"
-                                                        OnToggleBotPaused="HandleToggleBotPaused"
-                                                        OnShareBotRequested="HandleShareBotRequested"
-                                                        OnEditBotSoul="HandleEditBotSoul"
-                                                        OnRevealBotHome="HandleRevealBotHome"
-                                                        OnDeleteBot="HandleDeleteBot"
-                                                        OnDeleteGroup="HandleDeleteBotGroup" />
-                                    }
-                                    else
-                                    {
-                                        @if (!IsInsetLayout)
+                                <div class="@(NavigationOnly ? "octopus-primary-viewport closing" : "octopus-primary-viewport")">
+                                    <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar" style="@PrimaryPanelStyle">
+                                        @if (IsInsetLayout && !ShowNavigationRail && (IsPluginMarketplaceMode || IsBotMode))
                                         {
-                                            <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
+                                            @BuildInsetBackRow()
                                         }
-                                        @if (IsInsetLayout)
+                                        @if (ShowNavigationRail && IsFleetMode && Runtime?.FleetState is { } deviceList)
                                         {
-                                            <AwInsetSidebarView State="@EffectiveSidebarState"
-                                                                Chrome="@ChromeController"
-                                                                SplitPanelWidth="@(ShowNavigationRail ? LeftPanelWidth : (double?)null)"
-                                                                OnUseSplitLayout="@(() => EffectiveLayoutState.ApplyPreset(WorkbenchLayoutPresets.Split))"
-                                                                OnActivateTeamMachine="HandleActivateTeamMachine" />
+                                            <AwFleetSidebarView State="@deviceList" Chrome="@ChromeController" />
                                         }
-                                        else if (IsCodexSidebarMode)
+                                        else if (IsPluginMarketplaceMode)
                                         {
-                                            <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
+                                            <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
+                                                                            OnClose="ClosePluginMarketplace" />
+                                        }
+                                        else if (IsBotMode)
+                                        {
+                                            <AwBotPanelView Bridge="@Runtime?.BotBridge"
+                                                            Bots="@EffectiveBots"
+                                                            Groups="@EffectiveBotGroups"
+                                                            ActiveMode="@BotSubMode"
+                                                            SelectedBotId="@EffectiveSelectedBotId"
+                                                            SelectedGroupId="@EffectiveSelectedBotGroupId"
+                                                            SelectedGroupThreadId="@EffectiveSelectedBotGroupThreadId"
+                                                            OnSelectBot="HandleSelectBot"
+                                                            OnSelectGroup="HandleSelectBotGroup"
+                                                            OnSelectGroupThread="HandleSelectBotGroupThread"
+                                                            OnSelectChat="HandleSelectBotChat"
+                                                            OnNewChat="HandleNewBotChat"
+                                                            OnCloseChat="HandleCloseBotChat"
+                                                            OnClearChat="HandleClearBotChat"
+                                                            OnOpenCalendar="HandleOpenBotCalendar"
+                                                            OnOpenConnectors="HandleOpenBotConnectors"
+                                                            OnOpenAuthorizedRoots="HandleOpenBotRoots"
+                                                            OnNewBotRequested="HandleOpenNewBotModal"
+                                                            OnNewGroupRequested="HandleOpenNewBotGroupModal"
+                                                            OnNewCategoryRequested="OpenBotCategoryModal"
+                                                            OnImportBotRequested="HandleOpenImportBotModal"
+                                                            OnBackToProjects="HandleBackToProjects"
+                                                            OnSelectTemplate="HandleSelectBotTemplate"
+                                                            OnRenameBot="HandleRenameBot"
+                                                            OnToggleBotPaused="HandleToggleBotPaused"
+                                                            OnShareBotRequested="HandleShareBotRequested"
+                                                            OnEditBotSoul="HandleEditBotSoul"
+                                                            OnRevealBotHome="HandleRevealBotHome"
+                                                            OnDeleteBot="HandleDeleteBot"
+                                                            OnDeleteGroup="HandleDeleteBotGroup" />
                                         }
                                         else
                                         {
-                                            <AwProjectPanelView State="@EffectiveSidebarState" />
+                                            @if (!IsInsetLayout)
+                                            {
+                                                <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
+                                            }
+                                            @if (IsInsetLayout)
+                                            {
+                                                <AwInsetSidebarView State="@EffectiveSidebarState"
+                                                                    Chrome="@ChromeController"
+                                                                    SplitPanelWidth="@(ShowNavigationRail ? LeftPanelWidth : (double?)null)"
+                                                                    OnUseSplitLayout="@(() => EffectiveLayoutState.ApplyPreset(WorkbenchLayoutPresets.Split))"
+                                                                    OnActivateTeamMachine="HandleActivateTeamMachine" />
+                                            }
+                                            else if (IsCodexSidebarMode)
+                                            {
+                                                <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
+                                            }
+                                            else
+                                            {
+                                                <AwProjectPanelView State="@EffectiveSidebarState" />
+                                            }
+                                            @if (Runtime?.PluginHost is { } sidebarPluginHost)
+                                            {
+                                                <AwPluginSidebarSectionsView PluginHost="@sidebarPluginHost" />
+                                            }
                                         }
-                                        @if (Runtime?.PluginHost is { } sidebarPluginHost)
-                                        {
-                                            <AwPluginSidebarSectionsView PluginHost="@sidebarPluginHost" />
-                                        }
-                                    }
+                                    </div>
                                 </div>
                             }
                         </div>
@@ -317,7 +319,7 @@
             }
 
             @* In the inset layout the workspace and the right panel share one bordered card; otherwise this row adds nothing. *@
-            <div @key="@("workbench-main-card")" class="@MainCardClass" data-slot="octopus-main-card">
+            <div @key="@("workbench-main-card")" class="@MainCardClass" style="@MainCardSlideStyle" data-slot="octopus-main-card">
             <div @key="@("workbench-workspace-island")"
                  class="octopus-workspace-island octopus-chrome-island"
                  data-slot="octopus-workspace-island">
@@ -402,7 +404,7 @@
                             else if (BotSubMode == "connectors")
                             {
                                 <div @key="@($"connectors-{EffectiveSelectedBotId}")" style="flex: 1; padding: 20px; overflow-y: auto;">
-                                    <AwConnectorCatalogView ConnectedAppIds="@GetSelectedBotConnectorAppIds()"
+                                    <AwConnectorCatalogView TemplateId="@SelectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds()"
                                                             OnConnectorToggled="HandleBotConnectorToggled" />
                                 </div>
                             }
@@ -427,24 +429,39 @@
                     }
                     else if (IsBotMode)
                     {
+                        var activeBot = SelectedBot;
+                        var remote = AwBotUiHelpers.IsRemote(activeBot);
+                        var chatDock = remote ? null : ResolveEffectiveBotDockForRender();
                         <div data-slot="bots-workspace-view"
                              data-mode="@BotSubMode"
+                             class="@(activeBot is null ? "" : BotToolsExpanded ? "octo-bot-tools" : "octo-bot-focus")"
                              style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                            @if (SelectedBot is { } remoteBot && AwBotUiHelpers.IsRemote(remoteBot))
+                            @if (activeBot is { } current)
                             {
-                                <div class="octopus-dock-strip" data-slot="octopus-topbar">
-                                    @if (BuildWorkspaceTopLeading() is { } remoteBotLeading)
-                                    {
-                                        @remoteBotLeading
-                                    }
-                                    <div class="octopus-dock-drag-spacer"
-                                         data-slot="octopus-titlebar-drag"
-                                         data-window-region="caption"
-                                         @onpointerdown="@(e => { if (e.Button == PointerButtons.Left) BeginWindowDragMove(); })"></div>
-                                    <div class="octopus-dock-strip-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
-                                        @BuildWorkspaceTopTrailing()
-                                    </div>
-                                </div>
+                                <AwBotConversationBar @key="@((object?)chatDock ?? current.Id)"
+                                                      Chrome="@ChromeController"
+                                                      Leading="@BuildWorkspaceTopLeading(showTitle: false)"
+                                                      Extras="@BuildBotBarExtras()"
+                                                      Trailing="@BuildWorkspaceTopTrailing(botBar: true)"
+                                                      Bot="@current"
+                                                      Bots="@EffectiveBots"
+                                                      Dock="@chatDock"
+                                                      RemoteChatId="@(remote ? ResolveRemoteBotItemId(current) : null)"
+                                                      ToolsExpanded="@BotToolsExpanded"
+                                                      OnToggleTools="@(() => BotToolsExpanded = !BotToolsExpanded)"
+                                                      OnToggleDetails="ToggleRightPanel"
+                                                      OnSelectBot="HandleSelectBot"
+                                                      OnSelectChat="@(id => HandleSelectBotChat(current.Id, id))"
+                                                      OnNewChat="@(() => HandleNewBotChat(current.Id))"
+                                                      OnCalendar="HandleOpenBotCalendar"
+                                                      OnConnectors="HandleOpenBotConnectors"
+                                                      OnEditSoul="@(() => HandleEditBotSoul(current.Id))"
+                                                      OnRevealHome="@(() => HandleRevealBotHome(current.Id))"
+                                                      OnShare="@(() => HandleShareBotRequested(current.Id))"
+                                                      OnTogglePause="@(() => HandleToggleBotPaused(current.Id, !current.IsPaused))" />
+                            }
+                            @if (activeBot is { } remoteBot && remote)
+                            {
                                 @if (DetachedWindows.IsDetached(ResolveRemoteBotItemId(remoteBot)))
                                 {
                                     var detachedChatId = ResolveRemoteBotItemId(remoteBot);
@@ -465,14 +482,14 @@
                             {
                                 <AwWorkspaceView @key="@($"bot-workspace-{EffectiveSelectedBotId}")"
                                                  ProjectDock="@EffectiveProjectDock"
-                                                 BotDock="@ResolveEffectiveBotDockForRender()"
+                                                 BotDock="@chatDock"
                                                  IsBotMode="true"
                                                  HasBots="@(EffectiveBots.Count > 0)"
                                                  SelectedBotName="@SelectedBot?.Name"
                                                  HasProject="@HasCurrentProject"
-                                                 ShowTopStrip="true"
-                                                 TopLeading="@BuildWorkspaceTopLeading()"
-                                                 TopTrailing="@BuildWorkspaceTopTrailing()"
+                                                 ShowTopStrip="@(activeBot is null)"
+                                                 TopLeading="@(activeBot is null ? BuildWorkspaceTopLeading() : null)"
+                                                 TopTrailing="@(activeBot is null ? BuildWorkspaceTopTrailing() : null)"
                                                  TopBarChromeKey="@ComputeWorkspaceChromeKey()"
                                                  OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                                  OnDragStart="BeginWindowDragMove"
@@ -1048,7 +1065,7 @@
                     @switch (ActiveBotModal)
                     {
                         case "new-bot":
-                            <AwNewBotDialogView OnCreated="HandleBotCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwNewBotDialogView InitialTemplateId="@_newBotTemplateId" OnCreated="HandleBotCreated" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "new-group":
                             <AwBotGroupDialogView AvailableBots="@GroupCandidates" OnCreated="HandleBotGroupCreated" OnClose="@(() => ActiveBotModal = "")" />
@@ -1449,6 +1466,9 @@
     private string _botSubMode = "bot";
 
     [State]
+    private bool _botToolsExpanded;
+
+    [State]
     private string _selectedBotId = "";
 
     [State]
@@ -1485,10 +1505,12 @@
     private DockGroup? _launcherTargetGroup;
     private string? _launcherTargetWorkspaceId;
 
+    internal global::AwAUI.UI.UIClock? LeftSlideClockOverride { get; init; }
+
     private AwPanelSlide? _leftSlide;
     private AwPanelSlide? _rightSlide;
     private AwPanelSlide? _peekSlide;
-    private bool _lastLeftHidden;
+    private bool _lastLeftCollapsed;
     private bool _lastRightOpen;
     private double _currentLeftSlideWidth;
     private double _currentRightSlideWidth;
@@ -1767,11 +1789,30 @@
 
     // macOS draws its window buttons at the top left corner. With no sidebar there the card has to reach the edges, or its
     // border would run through them.
-    private bool IsMainCardFlush =>
-        IsInsetLayout && (IsSidebarHidden || NavigationOnly) && (LeftTrafficLightInset > 0 || ShowMacCustomCaptions);
+    private bool HasMacCaption => LeftTrafficLightInset > 0 || ShowMacCustomCaptions;
+
+    private bool UseRailCaption => IsSplitSliding && LeftTrafficLightInset > 0
+        ? VisibleLeftWidth <= LeftTrafficLightInset
+        : NavigationOnly;
+
+    private bool IsMainCardFlush => IsInsetLayout && (IsSidebarHidden || UseRailCaption) && HasMacCaption;
 
     /// <summary>How far the workspace starts below the window's top edge; popovers under the top bar add it.</summary>
-    private double MainCardInset => IsInsetLayout && !IsMainCardFlush ? InsetCardGap : 0.0;
+    private double MainCardInset => IsSplitSliding && HasMacCaption
+        ? InsetCardGap * SplitProgress
+        : IsInsetLayout && !IsMainCardFlush ? InsetCardGap : 0.0;
+
+    private string MainCardSlideStyle
+    {
+        get
+        {
+            if (!IsSplitSliding || !HasMacCaption) return "";
+            var gap = MainCardInset;
+            var progress = SplitProgress;
+            return FormattableString.Invariant(
+                $"margin:{gap:0.##}px {gap:0.##}px {gap:0.##}px 0;border-radius:{12 * progress:0.##}px;border-width:{progress:0.##}px;");
+        }
+    }
 
     private string ShellRootClass => IsInsetLayout
         ? "octopus-shell octopus-shell-root layout-inset"
@@ -1780,7 +1821,7 @@
     private string MainCardClass => !IsInsetLayout
         ? "octopus-main-card"
         : IsMainCardFlush
-            ? (NavigationOnly ? "octopus-main-card inset flush rail-only" : "octopus-main-card inset flush")
+            ? (UseRailCaption ? "octopus-main-card inset flush rail-only" : "octopus-main-card inset flush")
             : IsSidebarHidden ? "octopus-main-card inset alone" : "octopus-main-card inset";
 
     private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
@@ -1789,8 +1830,7 @@
 
     private bool NavigationOnly => ShowNavigationRail && !ShowPrimarySidebar;
 
-    private string InsetLeadClass => NavigationOnly ? "octopus-dock-strip rail-caption"
-        : ShowNavigationRail ? "octopus-sidebar-lead" : "octopus-inset-lead";
+    private string InsetLeadClass => ShowNavigationRail ? "octopus-sidebar-lead" : "octopus-inset-lead";
 
     private bool IsNavigationPage => Runtime?.NavigationPage is not null;
 
@@ -1897,6 +1937,19 @@
 
     private bool IsLeftSliding => _leftSlide?.IsSliding ?? false;
 
+    private bool IsSplitSliding => ShowNavigationRail && IsLeftSliding;
+
+    private double VisibleLeftWidth => IsLeftSliding
+        ? Math.Max(ShowNavigationRail ? AwNavigationRailView.Width : 0, _currentLeftSlideWidth)
+        : IsSidebarHidden ? 0 : OpenLeftWidth;
+
+    private double SplitProgress => Math.Clamp((VisibleLeftWidth - AwNavigationRailView.Width) / LeftPanelWidth, 0.0, 1.0);
+
+    // The viewport crops the full-width panel from the left so its labels never reflow during a slide.
+    private string PrimaryPanelStyle => ShowNavigationRail
+        ? FormattableString.Invariant($"flex:0 0 auto;width:{LeftPanelWidth:0.##}px;")
+        : "";
+
     private bool IsRightSliding => _rightSlide?.IsSliding ?? false;
 
     private bool ShowLeftSidebarSlot => !IsSidebarHidden || IsLeftSliding;
@@ -1918,8 +1971,11 @@
     {
         get
         {
-            var width = IsLeftSliding ? Math.Max(0.0, _currentLeftSlideWidth) : OpenLeftWidth;
-            return FormattableString.Invariant($"width: {width:0.##}px;");
+            if (!IsSplitSliding) return FormattableString.Invariant($"width:{VisibleLeftWidth:0.##}px;");
+
+            // The real splitter is unmounted during the slide. Reserve its share to avoid a jump on the last frame.
+            var gap = (EffectiveThemeService?.Metrics.SplitterWidth ?? 3.0) * SplitProgress;
+            return FormattableString.Invariant($"width:{VisibleLeftWidth:0.##}px;margin-right:{gap:0.##}px;");
         }
     }
 
@@ -2236,8 +2292,9 @@
         }
     }
 
-    private string SidebarIslandStyle =>
-        FormattableString.Invariant($"width: {OpenLeftWidth:0.##}px;");
+    private string SidebarIslandStyle => ShowNavigationRail
+        ? "width:100%;"
+        : FormattableString.Invariant($"width: {OpenLeftWidth:0.##}px;");
 
     private string RightPanelHostStyle =>
         FormattableString.Invariant($"width: {RightPanelWidth:0.##}px;");
@@ -2750,14 +2807,18 @@
         };
     }
 
+    private double RemainingTrafficInset => ShowNavigationRail
+        ? Math.Max(0, LeftTrafficLightInset - VisibleLeftWidth)
+        : IsSidebarHidden && !IsLeftSliding ? LeftTrafficLightInset : 0;
+
     /// <summary>The card's top bar starts with the sidebar button; the window buttons come before it while the sidebar is hidden.</summary>
     private Div BuildInsetTopLeading()
     {
         var items = new NodeList();
         var isSidebarShown = (!IsSidebarHidden || IsLeftSliding) && !NavigationOnly;
-        if (!isSidebarShown && LeftTrafficLightInset > 0)
+        if (RemainingTrafficInset > 0)
         {
-            var reserved = Math.Max(0, LeftTrafficLightInset - (NavigationOnly ? AwNavigationRailView.Width : 0));
+            var reserved = RemainingTrafficInset;
             items.Add(new AwWindowDragStrip
             {
                 Chrome = ChromeController,
@@ -2879,11 +2940,11 @@
         };
     }
 
-    private Div BuildQuickJumpButton()
+    private Div BuildQuickJumpButton(bool iconOnly = false)
     {
         var label = AppLangResources.Get(AppLangResourceKind.QuickJumpButton);
         var children = new NodeList { new Icon { Document = ArcIcons.Search, Size = "13px" } };
-        if (!IsQuickJumpCompact)
+        if (!iconOnly && !IsQuickJumpCompact)
         {
             children.Add(new Text(label));
             children.Add(new Div
@@ -2895,7 +2956,7 @@
 
         return new Div
         {
-            Class = IsQuickJumpCompact ? "octopus-dock-action-btn" : "octopus-quick-jump-btn",
+            Class = iconOnly || IsQuickJumpCompact ? "octopus-dock-action-btn" : "octopus-quick-jump-btn",
             Attributes =
             {
                 ["data-action"] = "open-quick-jump",
@@ -2924,7 +2985,15 @@
         }
     }
 
-    private Node? BuildWorkspaceTopLeading()
+    private Node BuildBotBarExtras()
+    {
+        var items = new NodeList();
+        if (IsInsetLayout) items.Add(BuildQuickJumpButton(iconOnly: true));
+        AppendPluginIndicators(items);
+        return new Div { Class = "octopus-titlebar-actions", Children = items };
+    }
+
+    private Node? BuildWorkspaceTopLeading(bool showTitle = true)
     {
         if (IsInsetLayout)
         {
@@ -2954,10 +3023,13 @@
         var capsuleChildren = new NodeList
         {
             BuildExpandSidebarButton(),
-            new Text(ActiveSessionTitle) { Class = "octopus-collapsed-title" },
         };
+        if (showTitle)
+        {
+            capsuleChildren.Add(new Text(ActiveSessionTitle) { Class = "octopus-collapsed-title" });
+        }
 
-        var subtitle = ActiveSessionSubtitle;
+        var subtitle = showTitle ? ActiveSessionSubtitle : null;
         if (!string.IsNullOrWhiteSpace(subtitle))
         {
             capsuleChildren.Add(new Text("·") { Class = "octopus-collapsed-sep" });
@@ -3016,10 +3088,8 @@
         };
     }
 
-    private Node BuildWorkspaceTopTrailing()
+    private void AppendPluginIndicators(NodeList items)
     {
-        var items = new NodeList();
-
         // Plugin top-row indicators (e.g. agent usage circular progress ring + "8%")
         NodeList? indChildren = null;
         var indicators = PluginIndicators;
@@ -3041,10 +3111,15 @@
                 Children = indChildren,
             });
         }
+    }
 
-        if (IsInsetLayout)
+    private Node BuildWorkspaceTopTrailing(bool botBar = false)
+    {
+        var items = new NodeList();
+        if (!botBar)
         {
-            items.Add(BuildQuickJumpButton());
+            AppendPluginIndicators(items);
+            if (IsInsetLayout) items.Add(BuildQuickJumpButton());
         }
 
         // RunConfigs Play button (when a local project is active)
@@ -3219,15 +3294,15 @@
     {
         if (_leftSlide is not null)
         {
-            var leftHidden = IsSidebarHidden;
-            var targetLeft = leftHidden ? 0.0 : OpenLeftWidth;
-            if (leftHidden != _lastLeftHidden)
+            var collapsed = IsSidebarHidden || NavigationOnly;
+            var targetLeft = IsSidebarHidden ? 0.0 : OpenLeftWidth;
+            if (collapsed != _lastLeftCollapsed)
             {
-                _lastLeftHidden = leftHidden;
+                _lastLeftCollapsed = collapsed;
                 EndPeekImmediate();
                 _leftSlide.Slide(targetLeft);
             }
-            else if (!leftHidden && !_leftSlide.IsSliding && Math.Abs(_currentLeftSlideWidth - targetLeft) > 0.5)
+            else if (Math.Abs(_leftSlide.Target - targetLeft) > 0.5)
             {
                 _leftSlide.Jump(targetLeft);
             }
@@ -3500,6 +3575,7 @@
         {
             var finishedHandle = ActiveResizeHandle;
             ActiveResizeHandle = "";
+            if (finishedHandle == "left" && ShowNavigationRail) SyncSlideTargets();
             PersistSplitterWidth(finishedHandle);
         }
     }
@@ -3706,13 +3782,17 @@
         layout.Changed += OnLayoutStateChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
 
-        _lastLeftHidden = IsSidebarHidden;
+        _lastLeftCollapsed = IsSidebarHidden || NavigationOnly;
         _lastRightOpen = ShowSecondarySidebar;
-        _currentLeftSlideWidth = _lastLeftHidden ? 0.0 : OpenLeftWidth;
+        _currentLeftSlideWidth = IsSidebarHidden ? 0.0 : OpenLeftWidth;
         _currentRightSlideWidth = _lastRightOpen ? RightPanelWidth : 0.0;
         SyncBotModeAutoOpen();
 
-        _leftSlide = new AwPanelSlide(() => Root?.Clock, ResolveSlideMotionLevel, initial: _currentLeftSlideWidth, spring: ArcSpring.Smooth);
+        _leftSlide = new AwPanelSlide(
+            () => LeftSlideClockOverride ?? Root?.Clock,
+            () => LeftSlideClockOverride is null ? ResolveSlideMotionLevel() : ArcThemeManager.MotionLevel,
+            initial: _currentLeftSlideWidth,
+            spring: ArcSpring.Smooth);
         _leftSlide.Frame += w =>
         {
             _currentLeftSlideWidth = w;
@@ -5033,6 +5113,7 @@
             return;
         }
 
+        _newBotTemplateId = null;
         ActiveBotModal = modalKey ?? string.Empty;
     }
 
@@ -5655,7 +5736,8 @@
         }
 
         if (!string.Equals(BotSubMode, "bot", StringComparison.Ordinal)
-            || SelectedBot is not { } bot)
+            || SelectedBot is not { } bot
+            || AwBotUiHelpers.IsRemote(bot))
         {
             return;
         }
@@ -6032,7 +6114,7 @@
         BotSubMode = "bot";
         Runtime?.BotBridge?.SelectBot(botId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-        if (bot is not null && ResolveBotDock(bot.Id) is { } botDock)
+        if (bot is not null && !AwBotUiHelpers.IsRemote(bot) && ResolveBotDock(bot.Id) is { } botDock)
         {
             _autoOpenedBotIds.Add(bot.Id);
             if (botDock.PaneCount == 0)
@@ -6075,6 +6157,12 @@
         BotSubMode = "bot";
         Runtime?.BotBridge?.OpenChatExplicitly(botId, chatId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        if (AwBotUiHelpers.IsRemote(bot))
+        {
+            BumpRender();
+            return;
+        }
+
         var chat = bot?.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
         var title = !string.IsNullOrWhiteSpace(chat?.DisplayTitle)
             ? chat.DisplayTitle
@@ -6098,6 +6186,13 @@
         BotSubMode = "bot";
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         var created = Runtime?.BotBridge?.CreateChat(botId, bot?.AgentId, activate: true);
+        // Remote creation is asynchronous. Only the host can assign a chat id and start its session.
+        if (AwBotUiHelpers.IsRemote(bot))
+        {
+            BumpRender();
+            return;
+        }
+
         var chatId = created?.Id ?? ("bot-chat-" + Guid.NewGuid().ToString("N")[..8]);
         var title = !string.IsNullOrWhiteSpace(created?.DisplayTitle)
             ? created.DisplayTitle
@@ -6387,7 +6482,13 @@
         BotSubMode = "roots";
     }
 
-    private void HandleOpenNewBotModal() => ActiveBotModal = "new-bot";
+    private string? _newBotTemplateId;
+
+    private void HandleOpenNewBotModal()
+    {
+        _newBotTemplateId = null;
+        ActiveBotModal = "new-bot";
+    }
 
     private void HandleOpenNewBotGroupModal() => ActiveBotModal = "new-group";
 
@@ -6490,17 +6591,8 @@
 
     private void HandleSelectBotTemplate(BotTemplateDefinition template)
     {
-        var bot = new BotDefinition
-        {
-            Name = template.DefaultName,
-            Slug = template.Id,
-            Color = template.Color,
-            Icon = template.IconName,
-            Soul = template.DefaultSoulZh,
-            AgentId = "claude",
-            TemplateId = template.Id,
-        };
-        HandleBotCreated(bot);
+        _newBotTemplateId = template.Id;
+        ActiveBotModal = "new-bot";
     }
 
     private void HandleBotAvatarColorChanged(string hex)
@@ -6875,6 +6967,7 @@
         if (ShowNavigationRail)
         {
             hc.Add(EffectiveSidebarState.CurrentDevice);
+            hc.Add(Math.Round(RemainingTrafficInset));
         }
         hc.Add(IsLeftSliding);
         hc.Add(LeftTrafficLightInset);
@@ -6890,6 +6983,16 @@
 
         hc.Add(ShowSecondarySidebar);
         hc.Add(IsBotMode);
+        if (IsBotMode && BotSubMode == "bot" && SelectedBot is { } bot)
+        {
+            hc.Add(bot.Id);
+            hc.Add(bot.Name);
+            hc.Add(bot.Slug);
+            hc.Add(bot.Color);
+            hc.Add(bot.Icon);
+            hc.Add(bot.Image);
+            hc.Add(AwBotUiHelpers.GetBotStatusKind(bot));
+        }
         hc.Add(IsPluginMarketplaceMode);
         hc.Add(IsFleetMode);
         hc.Add(HasCurrentProject);
@@ -6964,63 +7067,13 @@
         _pluginPanelLoading.Clear();
     }
 
-    private void HandleBotCreated(BotDefinition bot)
+    private void HandleBotCreated(NewBotRequest request)
     {
         var fromCalendar = Runtime?.NavigationPage?.Id == NavigationOrder.Calendar;
-        var template = !string.IsNullOrWhiteSpace(bot.TemplateId)
-            ? BotCatalog.Templates.FirstOrDefault(t => string.Equals(t.Id, bot.TemplateId, StringComparison.OrdinalIgnoreCase))
-            : null;
-        var effectiveSoul = !string.IsNullOrWhiteSpace(bot.Soul)
-            ? bot.Soul.Trim()
-            : template is not null
-                ? (AwBotUiHelpers.IsZh ? template.DefaultSoulZh : template.DefaultSoulEn)
-                : null;
-        var effectiveIcon = !string.IsNullOrWhiteSpace(bot.Icon)
-            ? bot.Icon.Trim()
-            : template?.IconName;
-
-        var persisted = bot;
-        if (Runtime?.BotBridge is { } bridge)
-        {
-            persisted = bridge.CreateBot(new Octopus.App.Bots.NewBotRequest(
-                bot.Name,
-                bot.AgentId,
-                bot.Color,
-                bot.TemplateId,
-                Soul: effectiveSoul,
-                HostDeviceKey: bot.HostDeviceKey,
-                Image: bot.Image,
-                Model: bot.Model,
-                WorkingDirectory: bot.WorkingDirectory,
-                Group: bot.Group,
-                BackendRef: bot.BackendRef,
-                Activate: !fromCalendar,
-                LookAroundEnabled: bot.LookAroundEnabled,
-                TidyUpMemoryEnabled: bot.TidyUpMemoryEnabled,
-                Icon: effectiveIcon));
-
-            if (!string.IsNullOrWhiteSpace(effectiveIcon)
-                && !string.Equals(persisted.Icon, effectiveIcon, StringComparison.Ordinal))
-            {
-                bridge.BotService.SetBotAppearance(persisted.Id, persisted.Color, effectiveIcon, persisted.Image);
-                bridge.BotStore.Flush();
-                bridge.PassiveSync();
-            }
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(bot.Soul) && !string.IsNullOrWhiteSpace(effectiveSoul))
-            {
-                bot.Soul = effectiveSoul;
-            }
-
-            if (string.IsNullOrWhiteSpace(bot.Icon) && !string.IsNullOrWhiteSpace(effectiveIcon))
-            {
-                bot.Icon = effectiveIcon;
-            }
-
-            LocalBots.Add(bot);
-        }
+        var persisted = Runtime?.BotBridge is { } bridge
+            ? bridge.CreateBot(request with { Activate = !fromCalendar })
+            : AwBotTemplateDraft.CreatePreview(request, TimeProvider.System);
+        if (Runtime?.BotBridge is null) LocalBots.Add(persisted);
 
         ActiveBotModal = "";
         if (fromCalendar) return;

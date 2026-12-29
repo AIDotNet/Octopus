@@ -22,6 +22,159 @@ public sealed class BotRightPanelParityTests
     ];
 
     [Fact]
+    public void Creating_a_role_submits_only_the_selected_connector_and_recurring_task()
+    {
+        using var session = AwTestApp.Fresh();
+        NewBotRequest? request = null;
+        using var handle = session.MountNode(new AwNewBotDialogView
+        {
+            InitialTemplateId = "product",
+            OnCreated = created => request = created,
+        }, new Size(900, 900));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        var connector = FindByAttr(root, "data-app-id", "linear");
+        Assert.NotNull(connector);
+        ClickElement(handle, connector);
+        var toggle = FindByAttr(root, "data-action", "starter-schedule");
+        Assert.NotNull(toggle);
+        ClickElement(handle, toggle);
+        Assert.NotNull(FindByAttr(root, "data-slot", "starter-next-run"));
+        ClickLabel(handle, root, AppLangResourceKind.BotDialogCreate);
+
+        Assert.NotNull(request);
+        Assert.Equal("product", request.TemplateId);
+        Assert.Equal("read_only", request.PermissionMode);
+        Assert.False(request.LookAroundEnabled);
+        Assert.False(request.TidyUpMemoryEnabled);
+        Assert.NotNull(request.Starter);
+        Assert.Equal("linear", Assert.Single(request.Starter.ConnectorIds));
+        Assert.NotNull(request.Starter.Task);
+        Assert.Equal("0 10 * * 1", request.Starter.Task.Cron);
+        Assert.False(string.IsNullOrWhiteSpace(request.Starter.Task.Prompt));
+    }
+
+    [Fact]
+    public void Only_pending_local_catalog_connections_offer_sign_in()
+    {
+        var draft = AwBotTemplateDraft.Create(BotCatalog.FindTemplate("research"), isZh: true).ToggleConnector("context7");
+        Assert.False(draft.NeedsConnectorSignIn);
+        draft = draft.ToggleConnector("notion");
+        Assert.True(draft.NeedsConnectorSignIn);
+        var bot = new BotDefinition { TemplateId = "research" };
+        var starter = draft.BuildStarter();
+        Assert.NotNull(starter);
+        starter.ApplyToNewBot(bot, TimeProvider.System);
+        Assert.False(AwBotUiHelpers.CanSetUpConnector(bot, bot.Connectors.Single(c => c.AppId == "context7")));
+        var notion = bot.Connectors.Single(c => c.AppId == "notion");
+        Assert.True(AwBotUiHelpers.CanSetUpConnector(bot, notion));
+        bot.HostDeviceKey = "remote:host";
+        Assert.False(AwBotUiHelpers.CanSetUpConnector(bot, notion));
+        bot.HostDeviceKey = "local";
+        notion.Enabled = false;
+        Assert.False(AwBotUiHelpers.CanSetUpConnector(bot, notion));
+        notion.Enabled = true;
+        notion.Url = "https://example.invalid/mcp";
+        Assert.False(AwBotUiHelpers.CanSetUpConnector(bot, notion));
+    }
+
+    [Fact]
+    public void Existing_role_can_preview_a_suggested_task_before_saving_it_once()
+    {
+        using var session = AwTestApp.Fresh();
+        var bot = CreateSampleBot(0, 0);
+        bot.TemplateId = "research";
+        var task = BotCatalog.FindTemplate(bot.TemplateId).Automation;
+        Assert.NotNull(task);
+        using var handle = session.MountNode(new AwBotRightPanelView { Bot = bot }, new Size(360, 1280));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        var card = FindByAttr(root, "data-slot", "bot-schedule-suggestion");
+        Assert.NotNull(card);
+        ClickLabel(handle, card, AppLangResourceKind.BotStarterPreviewTask);
+        Assert.Empty(bot.Schedules);
+        var editor = FindByAttr(root, "data-slot", "bot-schedule-editor");
+        Assert.NotNull(editor);
+        Assert.NotNull(FindByAttr(editor, "data-field", "starter-time"));
+        Assert.NotNull(FindByAttr(editor, "data-slot", "starter-next-run"));
+        ClickLabel(handle, editor, AppLangResourceKind.CommonConfirm);
+        var saved = Assert.Single(bot.Schedules);
+        Assert.Equal(task.Cron, saved.Cron);
+        Assert.Equal(AwBotUiHelpers.IsZh ? task.PromptZh : task.PromptEn, saved.Prompt);
+        Assert.Null(FindByAttr(root, "data-slot", "bot-schedule-suggestion"));
+        Assert.Null(FindByAttr(root, "data-slot", "bot-schedule-editor"));
+    }
+
+    [Fact]
+    public void Editing_a_paused_task_preserves_its_custom_expression_and_does_not_restart_it()
+    {
+        using var session = AwTestApp.Fresh();
+        var bot = CreateSampleBot(0, 0);
+        const string cron = "*/15 8-17 * * 1,3";
+        bot.Schedules.Add(new BotSchedule { Title = "Check", Cron = cron, Prompt = "Review changes", Enabled = false });
+        using var handle = session.MountNode(new AwBotRightPanelView { Bot = bot }, new Size(360, 1280));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        var edit = FindByAttr(root, "data-action", "schedule-edit");
+        Assert.NotNull(edit);
+        ClickElement(handle, edit);
+        var editor = FindByAttr(root, "data-slot", "bot-schedule-editor");
+        Assert.NotNull(editor);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.BotStarterCron), CollectAllText(editor), StringComparison.Ordinal);
+        Assert.Null(FindByAttr(editor, "data-field", "starter-time"));
+        ClickLabel(handle, editor, AppLangResourceKind.CommonConfirm);
+        Assert.Null(FindByAttr(root, "data-slot", "bot-schedule-editor"));
+        var saved = Assert.Single(bot.Schedules);
+        Assert.False(saved.Enabled);
+        Assert.Null(saved.NextRunAt);
+        Assert.Equal(cron, saved.Cron);
+    }
+
+    [Fact]
+    public void Switching_to_cron_uses_the_current_time_then_remembers_custom_edits()
+    {
+        var initial = AwBotTaskTiming.FromCron("0 10 * * 1") with { LocalTime = "14:30" };
+        var advanced = initial.SelectFrequency(AwBotTaskTiming.Custom);
+        Assert.Equal("30 14 * * 1", advanced.Cron);
+        var edited = advanced with { CustomCron = "*/15 8-17 * * 1,3" };
+        var daily = edited.SelectFrequency("*");
+        Assert.Equal("30 14 * * *", daily.Cron);
+        Assert.Equal(edited.Cron, daily.SelectFrequency(AwBotTaskTiming.Custom).Cron);
+    }
+
+    [Fact]
+    public void Connector_catalog_ranks_the_roles_apps_first_without_marking_them_connected()
+    {
+        using var session = AwTestApp.Fresh();
+        using var handle = session.MountNode(new AwConnectorCatalogView { TemplateId = "product" }, new Size(900, 720));
+        session.PumpFrames(2);
+        var root = handle.Root.RootElement;
+        var ids = CollectAttrValues(root, "data-catalog-id");
+        Assert.Equal(["linear", "notion", "jira"], ids.Take(3));
+        var linear = FindByAttr(root, "data-catalog-id", "linear");
+        Assert.NotNull(linear);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.BotStarterSuggested), CollectAllText(linear), StringComparison.Ordinal);
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.BotConnectorCatalogAdded), CollectAllText(linear), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0 9 * * 1-5", "1-5", "09:00")]
+    [InlineData("30 16 * * 4", "4", "16:30")]
+    [InlineData("15 0 * * *", "*", "00:15")]
+    [InlineData("0 * * * *", "hourly", "09:00")]
+    [InlineData("*/15 8-17 * * 1,3", "custom", "09:00")]
+    public void Task_timing_preserves_cron_and_supports_local_time_edits(string cron, string frequency, string localTime)
+    {
+        var timing = AwBotTaskTiming.FromCron(cron);
+        Assert.Equal(frequency, timing.Frequency);
+        Assert.Equal(localTime, timing.LocalTime);
+        Assert.Equal(cron, timing.Cron);
+        if (frequency is "custom" or "hourly") return;
+        Assert.Equal($"45 13 * * {frequency}", (timing with { LocalTime = "13:45" }).Cron);
+        Assert.Empty((timing with { LocalTime = "26:03" }).Cron);
+    }
+
+    [Fact]
     public void AwBotRightPanelView_renders_5_tab_ExplorerTabStrip_warning_NeedsCount_badge_and_TopBarTrailing()
     {
         using var session = AwTestApp.Fresh();
@@ -645,6 +798,16 @@ public sealed class BotRightPanelParityTests
                 Walk(child, list);
             }
         }
+    }
+
+    private static void ClickLabel(AwMountedNodeHandle handle, Element container, AppLangResourceKind key)
+    {
+        var label = AppLangResources.Get(key);
+        Element? Find(Element node) => node.TextContent?.Trim() == label
+            ? node : node.Children.Select(Find).FirstOrDefault(static item => item is not null);
+        var target = Find(container);
+        Assert.NotNull(target);
+        ClickElement(handle, target);
     }
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)

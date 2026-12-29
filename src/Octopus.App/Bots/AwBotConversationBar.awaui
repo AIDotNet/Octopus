@@ -1,0 +1,313 @@
+@using global::AwAUI.Svg
+@using global::Octopus.Core.Bots
+@using Octopus.App.Common
+@using Octopus.App.Localization
+@using Octopus.App.Shell
+@using Octopus.App.Workspace
+
+@if (Bot is { } bot)
+{
+    var name = bot.Name;
+    var compact = _layout is BarLayout.Compact or BarLayout.Avatar;
+    var avatarOnly = _layout == BarLayout.Avatar;
+    var status = AwBotUiHelpers.GetBotStatusKind(bot);
+    var statusLabel = AwBotUiHelpers.FormatBotStatusSubtitle(bot);
+    var subtitle = CurrentTitle(bot, statusLabel);
+    var toolsLabel = L(ToolsExpanded ? AppLangResourceKind.BotBarFewerTools : AppLangResourceKind.BotBarMoreTools);
+    var switchLabel = L(AppLangResourceKind.BotBarSwitchChat);
+    var menuLabel = L(AppLangResourceKind.BotBarMenu);
+    var detailsLabel = L(AppLangResourceKind.BotBarDetails);
+    <AwWindowDragStrip Chrome="@Chrome" Class="@BarClass" DataSlot="octopus-topbar">
+        <div class="octo-bot-bar-wing start" @ref="_start">
+            <div class="octo-bot-bar-controls" data-window-region="client" @onpointerdown="StopDrag" @ondoubletap="@(e => e.StopPropagation())">
+                <div class="octo-bot-bar-controls" @ref="_leading">@Leading</div>
+                @if (_layout == BarLayout.Full)
+                {
+                    @Extras
+                }
+            </div>
+        </div>
+        <div class="octo-bot-bar-identity" data-slot="bot-top-identity" data-bot-id="@bot.Id"
+             data-window-region="client" @onpointerdown="StopDrag" @ondoubletap="@(e => e.StopPropagation())">
+            @if (!avatarOnly)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        Class="@("octo-bot-bar-avatar")"
+                        data-action="bot-top-avatar" title="@detailsLabel" aria-label="@detailsLabel"
+                        OnClick="@(_ => OnToggleDetails?.Invoke())">
+                    @Avatar(bot, 34)
+                    <div class="@("octo-bot-bar-status " + status)" data-slot="bot-top-status" data-status="@status" aria-label="@statusLabel">
+                        @if (status == "running")
+                        {
+                            <AwArcSpinner Size="10f" />
+                        }
+                    </div>
+                </AwA.Arc.Button>
+            }
+            <AwA.Arc.Popover Open="@(Menu == "bot")" OpenChanged="@(value => ChangeMenu("bot", value))">
+                <PopoverTrigger AsChild="true">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                            Class="@(Menu == "bot" ? "octo-bot-bar-title open" : "octo-bot-bar-title")"
+                            data-action="bot-top-title" title="@name" aria-label="@($"{name} · {menuLabel}")">
+                        @if (avatarOnly)
+                        {
+                            @Avatar(bot, 29)
+                        }
+                        else
+                        {
+                            <div class="octo-bot-bar-copy">
+                                <div class="octo-bot-bar-name-row">
+                                    <text class="octo-bot-bar-name" data-slot="bot-top-name">@name</text>
+                                    <div class="@(Menu == "bot" ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron")">
+                                        <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
+                                    </div>
+                                </div>
+                                <text class="octo-bot-bar-subtitle" data-slot="bot-top-chat-title" title="@subtitle">@subtitle</text>
+                            </div>
+                        }
+                    </AwA.Arc.Button>
+                </PopoverTrigger>
+                <PopoverContent Class="@("octo-bot-bar-popup")" SideOffset="8f" AlignOffset="@(avatarOnly ? 0f : -21f)">
+                    @if (Menu == "bot")
+                    {
+                        <div class="octo-bot-bar-list" data-slot="bot-top-menu">
+                            <text class="octo-bot-bar-section">@(avatarOnly ? $"{name} · {statusLabel}" : statusLabel)</text>
+                            @if (compact)
+                            {
+                                @MenuItem("new", ArcIcons.SquarePen, L(AppLangResourceKind.BotMenuNewChat), OnNewChat)
+                                @MenuItem("tools", ArcIcons.SlidersHorizontal, toolsLabel, OnToggleTools)
+                            }
+                            @MenuItem("details", ArcIcons.PanelRight, detailsLabel, OnToggleDetails)
+                            @MenuItem("calendar", AwBotIcons.CalendarClock, L(AppLangResourceKind.BotCalendarTitle), OnCalendar)
+                            @MenuItem("connectors", AwBotIcons.Plug, L(AppLangResourceKind.BotRightTabConnectors), OnConnectors)
+                            @if (!AwBotUiHelpers.IsRemote(bot))
+                            {
+                                @MenuItem("soul", ArcIcons.FileText, L(AppLangResourceKind.BotMenuEditSoul), OnEditSoul)
+                                @MenuItem("folder", ArcIcons.FolderOpen, L(AppLangResourceKind.BotMenuRevealFolder), OnRevealHome)
+                            }
+                            @MenuItem("share", ArcIcons.Share2, L(AppLangResourceKind.BotSettingsShare), OnShare)
+                            @MenuItem("pause", bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause,
+                                      L(bot.IsPaused ? AppLangResourceKind.BotMenuResumeBot : AppLangResourceKind.BotMenuPauseBot), OnTogglePause)
+                            @if (compact)
+                            {
+                                <div class="octo-bot-bar-divider"></div>
+                                <text class="octo-bot-bar-section">@switchLabel</text>
+                                @ChatRows(bot)
+                            }
+                            @if (Bots.Count > 1)
+                            {
+                                <div class="octo-bot-bar-divider"></div>
+                                <text class="octo-bot-bar-section">@L(AppLangResourceKind.BotBarSwitchBot)</text>
+                                @foreach (var other in Bots)
+                                {
+                                    @Choice(other.Id, other.Name, Avatar(other, 21), other.Id == bot.Id, OnSelectBot)
+                                }
+                            }
+                        </div>
+                    }
+                </PopoverContent>
+            </AwA.Arc.Popover>
+        </div>
+        <div class="octo-bot-bar-wing end">
+            <div class="octo-bot-bar-controls" data-window-region="client" @onpointerdown="StopDrag" @ondoubletap="@(e => e.StopPropagation())">
+                @if (!compact)
+                {
+                    <div class="octo-bot-bar-pair">
+                        <AwA.Arc.Popover Open="@(Menu == "chats")" OpenChanged="@(value => ChangeMenu("chats", value))">
+                            <PopoverTrigger AsChild="true">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                        Class="@(Menu == "chats" ? "octo-bot-bar-icon open" : "octo-bot-bar-icon")"
+                                        data-action="bot-top-switch" title="@switchLabel" aria-label="@switchLabel">
+                                    <Icon Document="@ArcIcons.MessageSquare" Size="15px" />
+                                </AwA.Arc.Button>
+                            </PopoverTrigger>
+                            <PopoverContent Class="@("octo-bot-bar-popup")" SideOffset="10f"
+                                            Align="global::AwAUI.Controls.Primitives.PopperAlign.End">
+                                @if (Menu == "chats")
+                                {
+                                    <div class="octo-bot-bar-list" data-slot="bot-top-chats">
+                                        <text class="octo-bot-bar-section">@switchLabel</text>
+                                        @ChatRows(bot)
+                                        <div class="octo-bot-bar-divider"></div>
+                                        @MenuItem("new", ArcIcons.SquarePen, L(AppLangResourceKind.BotMenuNewChat), OnNewChat)
+                                    </div>
+                                }
+                            </PopoverContent>
+                        </AwA.Arc.Popover>
+                        <div class="octo-bot-bar-pair-divider"></div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                Class="@("octo-bot-bar-icon")"
+                                data-action="bot-top-new" title="@L(AppLangResourceKind.BotMenuNewChat)"
+                                aria-label="@L(AppLangResourceKind.BotMenuNewChat)" OnClick="@(_ => OnNewChat?.Invoke())">
+                            <Icon Document="@ArcIcons.SquarePen" Size="15px" />
+                        </AwA.Arc.Button>
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                            Class="@(ToolsExpanded ? "octo-bot-bar-icon open" : "octo-bot-bar-icon")"
+                            data-action="bot-top-tools" aria-expanded="@(ToolsExpanded ? "true" : "false")"
+                            title="@toolsLabel" aria-label="@toolsLabel" OnClick="@(_ => OnToggleTools?.Invoke())">
+                        <Icon Document="@ArcIcons.Ellipsis" Size="16px" />
+                    </AwA.Arc.Button>
+                }
+                <div class="octo-bot-bar-controls" @ref="_trailing">@Trailing</div>
+            </div>
+        </div>
+    </AwWindowDragStrip>
+}
+
+@code {
+    public AwWindowChromeController? Chrome { get; set; }
+    public Node? Leading { get; set; }
+    public Node? Extras { get; set; }
+    public Node? Trailing { get; set; }
+    public BotDefinition? Bot { get; set; }
+    public IReadOnlyList<BotDefinition> Bots { get; set; } = [];
+    public AwBotDockController? Dock { get; set; }
+    public string? RemoteChatId { get; set; }
+    public bool ToolsExpanded { get; set; }
+    public Action? OnToggleTools { get; set; }
+    public Action? OnToggleDetails { get; set; }
+    public Action? OnCalendar { get; set; }
+    public Action? OnConnectors { get; set; }
+    public Action? OnEditSoul { get; set; }
+    public Action? OnRevealHome { get; set; }
+    public Action? OnShare { get; set; }
+    public Action? OnTogglePause { get; set; }
+    public Action<string>? OnSelectBot { get; set; }
+    public Action<string>? OnSelectChat { get; set; }
+    public Action? OnNewChat { get; set; }
+
+    [State]
+    private string _menu = "";
+
+    private enum BarLayout { Full, Condensed, Compact, Avatar }
+
+    private readonly Ref<Element> _start = new();
+    private readonly Ref<Element> _leading = new();
+    private readonly Ref<Element> _trailing = new();
+    private BarLayout _layout;
+
+    private string BarClass => _layout switch
+    {
+        BarLayout.Full => "octo-bot-bar",
+        BarLayout.Avatar => "octo-bot-bar narrow avatar-only",
+        _ => "octo-bot-bar narrow",
+    };
+
+    private string? CurrentChatId => Dock?.ActivePane?.Id ?? RemoteChatId;
+
+    private static string L(AppLangResourceKind key) => AppLangResources.Get(key);
+
+    private static void StopDrag(global::AwAUI.UI.PointerEvent e) => e.StopPropagation();
+
+    // The bar is keyed to the dock. Keyboard shortcuts and tab activation can change the title without a shell render.
+    protected override void OnMount()
+    {
+        Root?.LayoutCompleted += FitControls;
+        if (Dock is not null) Dock.Changed += OnDockChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        Root?.LayoutCompleted -= FitControls;
+        if (Dock is not null) Dock.Changed -= OnDockChanged;
+    }
+
+    private void FitControls(UIRoot root)
+    {
+        if (_start.Current?.Parent is not Element bar) return;
+
+        // Reserve the actual sidebar and platform caption controls before fitting optional actions.
+        var left = _leading.Current?.BoundingRect.Width ?? 0;
+        var right = _trailing.Current?.BoundingRect.Width ?? 0;
+        var width = bar.BoundingRect.Width;
+        var next = width >= 264 + 2 * Math.Max(left + 88, right + 112)
+            ? BarLayout.Full
+            : (width - left - right) switch
+            {
+                >= 314 => BarLayout.Condensed,
+                >= 178 => BarLayout.Compact,
+                _ => BarLayout.Avatar,
+            };
+        if (_layout == next) return;
+        _layout = next;
+        if (Menu == "chats" && next is BarLayout.Compact or BarLayout.Avatar) Menu = "";
+        Invalidate();
+    }
+
+    private void OnDockChanged(object? sender, EventArgs args) => Invalidate();
+
+    private string CurrentTitle(BotDefinition bot, string statusLabel)
+    {
+        if (Dock is { PaneCount: > 1 } || (ToolsExpanded && Dock is { PaneCount: 1 })) return statusLabel;
+        var title = Dock?.ActivePane?.Title ?? bot.Chats.FirstOrDefault(c => c.Id == CurrentChatId)?.DisplayTitle;
+        return !string.IsNullOrWhiteSpace(title) && title != bot.Name ? title : statusLabel;
+    }
+
+    private Node ChatRows(BotDefinition bot)
+    {
+        var chats = bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember && c.IsOpen && c.Status != BotChatStatus.Closed)
+            .OrderByDescending(c => c.Kind == BotChatKind.Home || c.Id == bot.HomeChatId);
+        return new Fragment([.. chats.Select(c => Choice(c.Id, c.DisplayTitle, ChatIcon(c), c.Id == CurrentChatId, OnSelectChat))]);
+    }
+
+    private void ChangeMenu(string menu, bool open)
+    {
+        if (open || Menu == menu) Menu = open ? menu : "";
+    }
+
+    private static AwBotAvatarView Avatar(BotDefinition bot, float size) => new()
+    {
+        BotId = bot.Id,
+        Name = bot.Name,
+        Slug = bot.Slug,
+        Color = bot.Color,
+        Icon = bot.Icon,
+        Image = bot.Image,
+        Status = AwBotUiHelpers.GetBotStatusKind(bot),
+        Animate = size > 24,
+        Size = size,
+        CornerRadius = size / 2,
+    };
+
+    private static Icon ChatIcon(BotChat chat) => new()
+    {
+        Document = chat.Kind == BotChatKind.Home ? AwBotIcons.Home : ArcIcons.MessageSquare,
+        Size = "15px",
+    };
+
+    private Node Choice(string id, string name, Node icon, bool selected, Action<string>? select) =>
+        Row(id, name, icon, selected, () => select?.Invoke(id));
+
+    private Node MenuItem(string id, SvgDocument icon, string label, Action? action) =>
+        Row(id, label, new Icon { Document = icon, Size = "15px" }, false, action);
+
+    private Node Row(string id, string label, Node icon, bool selected, Action? action)
+    {
+        var children = new NodeList
+        {
+            new Div { Class = "octo-bot-bar-item-icon", Children = [icon] },
+            new Text(label) { Class = "octo-bot-bar-item-label" },
+        };
+        if (selected) children.Add(new Icon { Document = ArcIcons.Check, Size = "14px" });
+
+        return new global::AwAUI.UI.Button
+        {
+            Key = id,
+            Class = selected ? "octo-bot-bar-item selected" : "octo-bot-bar-item",
+            Attributes =
+            {
+                ["data-bot-option"] = id,
+                ["aria-label"] = label,
+                ["title"] = label,
+            },
+            Children = children,
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                Menu = "";
+                action?.Invoke();
+            },
+        };
+    }
+}

@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AwAUI;
+using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Agents;
@@ -7,6 +9,7 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Live;
 using Octopus.App.Collab;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
@@ -21,6 +24,154 @@ namespace Octopus.App.Tests;
 
 public sealed class BotHotCreateAndWorkspaceOwnershipTests
 {
+    [Fact]
+    public void Selected_connectors_wait_for_explicit_setup_and_keep_credentials_out_of_bot_files()
+    {
+        using var env = CreateEnv(useTemporarySecretStore: true);
+        using var bridge = new AwBotRuntimeBridge(env.Bots, env.BotStore, dispatcher: env.Session.PlatformServices.Dispatcher);
+        var created = bridge.CreateBot(new NewBotRequest("Review", "claude", "#905afa", "pr", "Review changes.",
+            Starter: new BotStarterSetup(["github", "gitlab"], null)));
+        var panel = new AwBotRightPanelView { Bridge = bridge, MotionLevelOverride = static () => AwA.Arc.ArcMotionLevel.Off };
+        using var handle = env.Session.MountNode(panel, new Size(380, 900));
+        panel.SelectTab("connectors");
+        env.Session.PumpFrames(4);
+        var root = handle.Root.RootElement;
+        Assert.All(created.Connectors, binding => Assert.False(binding.HasSecret));
+        Assert.NotNull(FindLabel(root, AppLangResources.Get(AppLangResourceKind.BotConnectorOAuthSignIn)));
+        handle.ClickAttribute("data-field", "connector-token");
+        const string sample = "sample-connector-test-input";
+        handle.Window.TypeText(sample);
+        env.Session.PumpFrames(2);
+        Assert.All(created.Connectors, binding => Assert.False(binding.HasSecret));
+        var github = handle.FindByAttribute("data-app-id", "github");
+        Assert.NotNull(github);
+        var save = FindLabel(github, AppLangResources.Get(AppLangResourceKind.Save), button: true);
+        Assert.NotNull(save);
+        Assert.False(save.IsDisabled);
+        handle.Click(save);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (handle.FindByAttribute("data-field", "connector-token") is not null && DateTime.UtcNow < deadline)
+        {
+            env.Session.PumpFrames(1);
+            Thread.Sleep(5);
+        }
+
+        Assert.Null(FindLabel(root, AppLangResources.Get(AppLangResourceKind.BotConnectorSetupFailed)));
+        var saved = Assert.Single(env.Bots.Bots);
+        Assert.True(saved.Connectors.Single(c => c.AppId == "github").HasSecret);
+        Assert.False(saved.Connectors.Single(c => c.AppId == "gitlab").HasSecret);
+        Assert.Null(handle.FindByAttribute("data-field", "connector-token"));
+        Assert.NotNull(FindLabel(root, AppLangResources.Get(AppLangResourceKind.BotConnectorAuthTokenSet)));
+        env.BotStore.Flush();
+        Assert.DoesNotContain(sample, File.ReadAllText(Path.Combine(env.Session.Paths.DataDirectory, "bots.json")), StringComparison.Ordinal);
+        Assert.DoesNotContain(sample, File.ReadAllText(env.Bots.Home.GetMcpConfigPath(saved)), StringComparison.Ordinal);
+
+        static Element? FindLabel(Element node, string label, bool button = false) =>
+            (!button || node.GetAttribute("data-slot") == "arc-button") && node.TextContent.Trim() == label
+                ? node
+                : node.Children.Select(child => FindLabel(child, label, button)).FirstOrDefault(static item => item is not null);
+    }
+
+    [Fact]
+    public void Built_in_automations_follow_the_selected_interval_independently_of_the_template_task()
+    {
+        using var env = CreateEnv();
+        var created = env.Bots.CreateBot(new NewBotRequest("Review", "claude", "#905afa", "pr", "Review changes.",
+            LookAroundEnabled: true, TidyUpMemoryEnabled: false, LookAroundIntervalHours: 8));
+        var bot = Assert.Single(env.Bots.Bots);
+        Assert.Equal(created.Id, bot.Id);
+        Assert.Equal(8, bot.LookAroundIntervalHours);
+        var watch = Assert.Single(bot.Schedules, s => s.Kind == BotScheduleKinds.LookAround);
+        var memory = Assert.Single(bot.Schedules, s => s.Kind == BotScheduleKinds.MemoryMaintenance);
+        Assert.True(watch.Enabled);
+        Assert.Equal("0 */8 * * *", watch.Cron);
+        Assert.NotNull(watch.NextRunAt);
+        Assert.False(memory.Enabled);
+        Assert.Null(memory.NextRunAt);
+        Assert.DoesNotContain(bot.Schedules, s => !s.IsBuiltIn);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.BotSettingsLookAround), AwBotUiHelpers.ScheduleTitle(watch));
+        Assert.Equal(AwBotUiHelpers.Format(AppLangResourceKind.BotStarterInterval, 8),
+            AwBotTaskTiming.DescribeSchedule(watch, bot.LookAroundIntervalHours));
+    }
+
+    [Fact]
+    public void Starter_setup_persists_only_selected_connectors_and_one_custom_task_with_the_new_bot()
+    {
+        using var env = CreateEnv();
+        var template = BotCatalog.FindTemplate("product");
+        var draft = AwBotTemplateDraft.Create(template, isZh: false);
+        Assert.Null(draft.BuildStarter());
+        Assert.Equal("read_only", draft.Permission);
+        Assert.False(draft.LookAround);
+        Assert.False(draft.MaintainMemory);
+        var selected = draft.ToggleConnector("linear").ToggleConnector("jira").ToggleConnector("jira") with { Scheduled = true };
+        var request = new NewBotRequest(selected.Name, "claude", selected.Color, template.Id, selected.Soul,
+            Icon: selected.Icon, PermissionMode: selected.Permission, Starter: selected.BuildStarter(),
+            LookAroundEnabled: selected.LookAround, TidyUpMemoryEnabled: selected.MaintainMemory);
+        var created = env.Bots.CreateBot(request);
+        env.BotStore.Flush();
+
+        using var reloaded = new JsonBotStore(env.Session.Paths);
+        var bot = Assert.Single(reloaded.Current.Bots);
+        Assert.Equal(created.Id, bot.Id);
+        Assert.Equal(selected.Soul, bot.Soul);
+        Assert.Equal(selected.Icon, bot.Icon);
+        Assert.Equal(selected.Permission, bot.PermissionMode);
+        Assert.Contains(selected.Soul, File.ReadAllText(env.Bots.Home.GetSoulPath(bot)), StringComparison.Ordinal);
+        var connector = Assert.Single(bot.Connectors);
+        Assert.Equal("linear", connector.AppId);
+        Assert.False(connector.HasSecret);
+        Assert.True(connector.Enabled);
+        Assert.Contains("linear", File.ReadAllText(env.Bots.Home.GetMcpConfigPath(bot)), StringComparison.Ordinal);
+        var task = Assert.Single(bot.Schedules, item => !item.IsBuiltIn);
+        Assert.Equal(selected.Cron, task.Cron);
+        Assert.Equal(selected.Prompt, task.Prompt);
+        Assert.Equal(selected.TaskTitle, task.Title);
+        Assert.Equal("user", task.CreatedBy);
+        Assert.Null(task.DeliverToChannel);
+        Assert.True(task.Enabled);
+        Assert.True(task.NextRunAt > task.CreatedAt);
+        Assert.All(bot.Schedules.Where(s => s.IsBuiltIn), s => Assert.False(s.Enabled));
+        Assert.Equal(bot.HomeChatId, BotScheduler.ResolveTargetChatId(bot, task));
+        Assert.Null(AwBotTemplateDraft.SuggestTask(bot));
+    }
+
+    [Fact]
+    public void Invalid_starter_configuration_does_not_create_a_partial_bot()
+    {
+        using var env = CreateEnv();
+        var request = new NewBotRequest("Reviewer", "claude", "#905afa", "pr", "Review changes.");
+        var starter = new BotStarterSetup(["github"], new BotStarterTask("Review", "0 9 31 2 *", "Check pending reviews"));
+        Assert.Throws<ArgumentException>(() => env.Bots.CreateBot(request with { Starter = starter }));
+        Assert.Throws<ArgumentException>(() => env.Bots.CreateBot(request with { Starter = new BotStarterSetup(["notion"], null) }));
+        Assert.Empty(env.Bots.Bots);
+        var bot = env.Bots.CreateBot(request);
+        Assert.Empty(bot.Connectors);
+        Assert.DoesNotContain(bot.Schedules, s => !s.IsBuiltIn);
+        Assert.NotNull(AwBotTemplateDraft.SuggestTask(bot));
+    }
+
+    [Fact]
+    public void Draft_validates_recurring_time_and_prompt_only_when_enabled()
+    {
+        var clock = new StarterClock();
+        var draft = AwBotTemplateDraft.Create(BotCatalog.FindTemplate("daily"), isZh: true) with { Scheduled = true };
+        Assert.Equal(new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.FromHours(8)), draft.NextRun(clock));
+        Assert.Null(draft.ValidationError(clock));
+        Assert.NotNull((draft with { Prompt = " " }).ValidationError(clock));
+        Assert.NotNull((draft with { Timing = AwBotTaskTiming.FromCron("0 9 31 2 *") }).ValidationError(clock));
+        Assert.NotNull((draft with { Timing = AwBotTaskTiming.FromCron("bad") }).ValidationError(clock));
+        var disabled = draft with { Timing = AwBotTaskTiming.FromCron("bad"), Prompt = "", Scheduled = false };
+        Assert.Null(disabled.ValidationError(clock));
+        Assert.Null(disabled.BuildStarter());
+    }
+
+    private sealed class StarterClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 25, 2, 0, 0, TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone { get; } = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+    }
+
     [Fact]
     public async Task BotCreate_hot_loads_immediately_scaffolds_home_registers_schedules_and_is_addressable()
     {
@@ -456,7 +607,7 @@ public sealed class BotHotCreateAndWorkspaceOwnershipTests
         }
     }
 
-    private static TestEnv CreateEnv(IReadOnlyList<string>? installedAgents = null)
+    private static TestEnv CreateEnv(IReadOnlyList<string>? installedAgents = null, bool useTemporarySecretStore = false)
     {
         var session = AwTestApp.Fresh();
         Directory.CreateDirectory(session.Paths.DataDirectory);
@@ -467,7 +618,8 @@ public sealed class BotHotCreateAndWorkspaceOwnershipTests
         var pathComparer = new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
         var botStore = new JsonBotStore(session.Paths);
         var home = new BotHomeManager(new BotRootOptions(session.Paths.Home));
-        var bots = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home);
+        var connectors = useTemporarySecretStore ? new BotConnectorRuntime(new FileSecretStore(session.Paths)) : null;
+        var bots = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home, connectorRuntime: connectors);
         var scheduler = new BotScheduler(bots, static () => null);
         var sessionHost = new FakeRuntimeSessionHost();
         var mcp = new BotScheduleMcpServer(

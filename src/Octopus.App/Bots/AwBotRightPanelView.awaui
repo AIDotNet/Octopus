@@ -273,11 +273,11 @@
                                 </div>
                                 <div class="octo-bot-group-sep" />
                                 <div class="octo-bot-group-row">
-                                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.Format(AppLangResourceKind.BotSettingsEveryHours, bot.LookAroundIntervalHours)</text>
-                                    <div style="min-width: 96px;">
+                                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.SchedulesFieldKind)</text>
+                                    <div style="min-width: 124px;">
                                         <AwA.Arc.Select Value="@bot.LookAroundIntervalHours.ToString(CultureInfo.InvariantCulture)"
                                                         ValueChanged="@(v => { if (int.TryParse(v, out var hrs)) PersistBotSetting(bot, b => b.LookAroundIntervalHours = hrs); })"
-                                                        Options="@LookAroundIntervalOptions"
+                                                        Options="@AwBotTaskTiming.LookAroundOptions()"
                                                         Size="ControlSize.Small" />
                                     </div>
                                 </div>
@@ -607,49 +607,54 @@
                                 </div>
                             </div>
 
+                            @if (!IsScheduleEditorOpen && AwBotTemplateDraft.SuggestTask(bot) is { } suggestion)
+                            {
+                                <div class="octo-bot-card" data-slot="bot-schedule-suggestion">
+                                    <div class="octo-row-between">
+                                        <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? suggestion.TitleZh : suggestion.TitleEn)</text>
+                                        <text class="octo-settings-row-desc">@AwBotTaskTiming.FromCron(suggestion.Cron).Describe()</text>
+                                    </div>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                                    OnClick="@(_ => BeginSuggestedSchedule(suggestion))">
+                                        @AwBotUiHelpers.L(AppLangResourceKind.BotStarterPreviewTask)
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
                             @if (IsScheduleEditorOpen)
                             {
                                 <div class="octo-bot-card" style="gap: 7px;" data-slot="bot-schedule-editor">
                                     <text style="font-size: 12px; font-weight: 600;">
                                         @(string.IsNullOrEmpty(EditingScheduleId)
                                             ? AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)
-                                            : (AwBotUiHelpers.IsZh ? "编辑定时任务" : "Edit Schedule"))
+                                            : AwBotUiHelpers.L(AppLangResourceKind.SchedulesFormEditTitle))
                                     </text>
                                     <AwA.Arc.Input Value="@ScheduleTitleDraft"
                                                    ValueChanged="@(v => ScheduleTitleDraft = v)"
-                                                   Placeholder="@(AwBotUiHelpers.IsZh ? "任务名称（可选）" : "Title (optional)")"
+                                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotStarterTaskTitle)"
                                                    Size="ControlSize.Small" />
                                     <AwA.Arc.Textarea Value="@SchedulePromptDraft"
                                                       ValueChanged="@(v => SchedulePromptDraft = v)"
                                                       Rows="2"
-                                                      Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogFollowUpPromptPlaceholder)" />
+                                                      Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.SchedulesFieldPromptPlaceholder)" />
                                     <AwA.Arc.SegmentedControl Value="@ScheduleModeDraft"
-                                                              ValueChanged="@(v => ScheduleModeDraft = v)"
+                                                              ValueChanged="@(v => { ScheduleModeDraft = v; ScheduleEditorError = ""; })"
                                                               Options="@ScheduleModeOptions"
                                                               Size="ControlSize.Small" />
                                     @if (ScheduleModeDraft == "cron")
                                     {
-                                        <AwA.Arc.Input Value="@ScheduleCronDraft"
-                                                       ValueChanged="@(v => ScheduleCronDraft = v)"
-                                                       Placeholder="0 9 * * 1-5"
-                                                       Size="ControlSize.Small" />
-                                        <div class="octo-row-inline" style="gap: 4px; flex-wrap: wrap;">
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * *")">
-                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleDaily, "09:00")
-                                            </AwA.Arc.Button>
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * 1-5")">
-                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleWeekdays, "09:00")
-                                            </AwA.Arc.Button>
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 * * * *")">
-                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleHourly, "00")
-                                            </AwA.Arc.Button>
-                                        </div>
+                                        <AwBotTaskTimingView Timing="@ScheduleTiming" TimingChanged="OnScheduleTimingChanged" />
+                                        @if (string.IsNullOrEmpty(EditingScheduleId) && ScheduleTiming.NextRun(Clock) is { } next)
+                                        {
+                                            <text class="octo-settings-row-desc" data-slot="starter-next-run">
+                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleNext, next.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture))
+                                            </text>
+                                        }
                                     }
                                     else
                                     {
                                         <AwA.Arc.Input Value="@ScheduleRunAtDraft"
                                                        ValueChanged="@(v => ScheduleRunAtDraft = v)"
-                                                       Placeholder="2026-12-20 09:00"
+                                                       Placeholder="yyyy-MM-dd HH:mm"
                                                        Size="ControlSize.Small" />
                                     }
                                     @if (!string.IsNullOrWhiteSpace(ScheduleEditorError))
@@ -680,15 +685,11 @@
                                             <div class="octo-bot-group-row" style="gap: 6px;">
                                                 <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
                                                     <text style="font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                                        @(string.IsNullOrWhiteSpace(capturedSch.Title) ? capturedSch.Prompt : capturedSch.Title)
+                                                        @AwBotUiHelpers.ScheduleTitle(capturedSch)
                                                     </text>
                                                     <div class="octo-row-inline" style="gap: 5px; flex-wrap: wrap;">
                                                         <text class="octo-settings-mono">
-                                                            @(string.IsNullOrWhiteSpace(capturedSch.Cron)
-                                                                ? (capturedSch.RunAt is { } runAt
-                                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleOnce, runAt.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture))
-                                                                    : (AwBotUiHelpers.IsZh ? "单次" : "One-time"))
-                                                                : capturedSch.Cron)
+                                                            @AwBotTaskTiming.DescribeSchedule(capturedSch, bot.LookAroundIntervalHours)
                                                         </text>
                                                         @if (capturedSch.NextRunAt is { } nextRun)
                                                         {
@@ -711,7 +712,7 @@
                                                          @onclick="@(() => ToggleScheduleLogs(capturedSch.Id))">
                                                         <Icon Document="@ArcIcons.Clock" Size="11px" />
                                                     </div>
-                                                    @if (!capturedSch.IsBuiltIn)
+                                                    @if (!capturedSch.IsBuiltIn && !AwBotUiHelpers.IsRemote(bot))
                                                     {
                                                         <div class="octo-bots-icon-btn"
                                                              data-action="schedule-edit"
@@ -797,7 +798,7 @@
                                         <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsLookAround)</text>
                                     </div>
                                     <text style="font-size: 11.5px; color: var(--arc-text-muted);">
-                                        @AwBotUiHelpers.Format(AppLangResourceKind.BotSettingsEveryHours, bot.LookAroundIntervalHours)
+                                        @AwBotUiHelpers.Format(AppLangResourceKind.BotStarterInterval, bot.LookAroundIntervalHours)
                                     </text>
                                     <AwA.Arc.Switch Checked="@bot.LookAroundEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.LookAroundEnabled = v))" />
                                 </div>
@@ -810,7 +811,7 @@
                                         <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemoryMaintenance)</text>
                                     </div>
                                     <text style="font-size: 11.5px; color: var(--arc-text-muted);">
-                                        @AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNightly)
+                                        @AwBotTaskTiming.FromCron(BotScheduler.MemoryMaintenanceCron).Describe()
                                     </text>
                                     <AwA.Arc.Switch Checked="@bot.TidyUpMemoryEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.TidyUpMemoryEnabled = v))" />
                                 </div>
@@ -1005,12 +1006,17 @@
                                                 <div class="octo-col" style="gap: 1px; min-width: 0;">
                                                     <text style="font-size: 12.5px; font-weight: 600;">@capturedConn.DisplayName</text>
                                                     <text style="font-size: 10.5px; color: var(--arc-text-muted);">
-                                                        @(capturedConn.Enabled ? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorConnected) : AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOff))
+                                                        @AwBotUiHelpers.ConnectorStatus(capturedConn)
                                                     </text>
                                                 </div>
                                             </div>
                                             <AwA.Arc.Switch Checked="@capturedConn.Enabled" CheckedChanged="@(v => ToggleConnector(bot, capturedConn, v))" />
                                         </div>
+                                        @if (Bridge is { } live && AwBotUiHelpers.CanSetUpConnector(bot, capturedConn))
+                                        {
+                                            <AwBotConnectorAccessView @key="@((bot.Id, capturedConn.Id))"
+                                                                      Service="@live.BotService" BotId="@bot.Id" Connector="@capturedConn" />
+                                        }
                                     </div>
                                 }
                             </div>
@@ -1315,6 +1321,7 @@
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public BotDefinition? Bot { get; set; }
+    public TimeProvider Clock { get; set; } = TimeProvider.System;
     public IReadOnlyList<AwBotChannelEntry>? Channels { get; set; }
     public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
     public string? SelectedChatId { get; set; }
@@ -1384,7 +1391,9 @@
     private string _newAuthorizedRootDraft = "";
 
     [State]
-    private bool _isScheduleEditorOpen;
+    private string _scheduleEditorBotId = "";
+
+    private bool IsScheduleEditorOpen => ScheduleEditorBotId.Length > 0 && ScheduleEditorBotId == EffectiveBot?.Id;
 
     [State]
     private string _editingScheduleId = "";
@@ -1399,7 +1408,7 @@
     private string _scheduleModeDraft = "cron";
 
     [State]
-    private string _scheduleCronDraft = "0 9 * * *";
+    private AwBotTaskTiming _scheduleTiming = AwBotTaskTiming.FromCron("0 9 * * *");
 
     [State]
     private string _scheduleRunAtDraft = "";
@@ -1474,20 +1483,10 @@
         new("auto", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAuto)),
     ];
 
-    private static IReadOnlyList<SelectOption> LookAroundIntervalOptions =>
-    [
-        new("1", "1h"),
-        new("2", "2h"),
-        new("4", "4h"),
-        new("8", "8h"),
-        new("12", "12h"),
-        new("24", "24h"),
-    ];
-
     private IReadOnlyList<SegmentedOption> ScheduleModeOptions =>
     [
-        new("cron", AwBotUiHelpers.IsZh ? "周期 (Cron)" : "Recurring (Cron)"),
-        new("once", AwBotUiHelpers.IsZh ? "单次" : "One-time"),
+        new("cron", AwBotUiHelpers.L(AppLangResourceKind.BotStarterRecurring)),
+        new("once", AwBotUiHelpers.L(AppLangResourceKind.SchedulesKindOnce)),
     ];
 
     private MotionHandle SwitchMotion => __GetMotionHandle(0, 1);
@@ -2280,16 +2279,30 @@
         Revision++;
     }
 
+    private void OnScheduleTimingChanged(AwBotTaskTiming value)
+    {
+        ScheduleTiming = value;
+        ScheduleEditorError = value.ValidationError(Clock) ?? "";
+    }
+
     private void BeginCreateSchedule()
     {
         EditingScheduleId = "";
         ScheduleTitleDraft = "";
         SchedulePromptDraft = "";
         ScheduleModeDraft = "cron";
-        ScheduleCronDraft = "0 9 * * *";
-        ScheduleRunAtDraft = DateTimeOffset.Now.AddHours(1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        ScheduleTiming = AwBotTaskTiming.FromCron("0 9 * * *");
+        ScheduleRunAtDraft = Clock.GetLocalNow().AddHours(1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         ScheduleEditorError = "";
-        IsScheduleEditorOpen = true;
+        ScheduleEditorBotId = EffectiveBot?.Id ?? "";
+    }
+
+    private void BeginSuggestedSchedule(BotTemplateAutomation suggestion)
+    {
+        BeginCreateSchedule();
+        ScheduleTitleDraft = AwBotUiHelpers.IsZh ? suggestion.TitleZh : suggestion.TitleEn;
+        SchedulePromptDraft = AwBotUiHelpers.IsZh ? suggestion.PromptZh : suggestion.PromptEn;
+        ScheduleTiming = AwBotTaskTiming.FromCron(suggestion.Cron);
     }
 
     private void BeginEditSchedule(BotSchedule schedule)
@@ -2298,26 +2311,27 @@
         ScheduleTitleDraft = schedule.Title ?? string.Empty;
         SchedulePromptDraft = schedule.Prompt;
         ScheduleModeDraft = schedule.IsRecurring ? "cron" : "once";
-        ScheduleCronDraft = schedule.Cron ?? "0 9 * * *";
+        ScheduleTiming = AwBotTaskTiming.FromCron(schedule.Cron ?? "0 9 * * *");
         ScheduleRunAtDraft = schedule.RunAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
         ScheduleEditorError = "";
-        IsScheduleEditorOpen = true;
+        ScheduleEditorBotId = EffectiveBot?.Id ?? "";
     }
 
     private void CancelScheduleEditor()
     {
-        IsScheduleEditorOpen = false;
+        ScheduleEditorBotId = "";
         EditingScheduleId = "";
         ScheduleEditorError = "";
     }
 
     private void SaveSchedule(BotDefinition bot)
     {
+        if (bot.Id != ScheduleEditorBotId || AwBotUiHelpers.IsRemote(bot)) return;
         ScheduleEditorError = "";
         var prompt = SchedulePromptDraft.Trim();
         if (prompt.Length == 0)
         {
-            ScheduleEditorError = AwBotUiHelpers.IsZh ? "请输入定时任务指令。" : "Prompt is required.";
+            ScheduleEditorError = AwBotUiHelpers.L(AppLangResourceKind.BotStarterMissingPrompt);
             return;
         }
 
@@ -2325,12 +2339,10 @@
         DateTimeOffset? runAt = null;
         if (ScheduleModeDraft == "cron")
         {
-            cron = ScheduleCronDraft.Trim();
-            if (!CronExpression.TryParse(cron, out _))
+            cron = ScheduleTiming.Cron;
+            if (ScheduleTiming.ValidationError(Clock) is { } error)
             {
-                ScheduleEditorError = AwBotUiHelpers.IsZh
-                    ? "请输入有效的 5 段 Cron 表达式（例如 0 9 * * 1-5）。"
-                    : "Enter a valid 5-field cron expression (e.g. 0 9 * * 1-5).";
+                ScheduleEditorError = error;
                 return;
             }
         }
@@ -2338,9 +2350,7 @@
         {
             if (!DateTimeOffset.TryParse(ScheduleRunAtDraft.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out var parsed))
             {
-                ScheduleEditorError = AwBotUiHelpers.IsZh
-                    ? "请输入有效的执行时间（例如 2026-12-20 09:00）。"
-                    : "Enter a valid run date/time (e.g. 2026-12-20 09:00).";
+                ScheduleEditorError = AwBotUiHelpers.L(AppLangResourceKind.SchedulesErrRunAtInvalid);
                 return;
             }
 
@@ -2359,7 +2369,14 @@
                 }
                 else
                 {
-                    Bridge.UpdateSchedule(bot.Id, EditingScheduleId, title, prompt, cron, runAt, enabled: true);
+                    var current = bot.Schedules.FirstOrDefault(s => s.Id == EditingScheduleId);
+                    if (current is null)
+                    {
+                        ScheduleEditorError = AwBotUiHelpers.L(AppLangResourceKind.SchedulesErrNotFound);
+                        return;
+                    }
+
+                    Bridge.UpdateSchedule(bot.Id, EditingScheduleId, title, prompt, cron, runAt, current.Enabled);
                 }
             }
             else if (string.IsNullOrEmpty(EditingScheduleId))
@@ -2374,7 +2391,7 @@
                     CreatedBy = "user",
                     Enabled = true,
                 };
-                created.NextRunAt = BotScheduler.ComputeNext(created, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+                created.NextRunAt = BotScheduler.ComputeNext(created, Clock.GetUtcNow(), Clock.LocalTimeZone);
                 bot.Schedules.Add(created);
             }
             else if (bot.Schedules.FirstOrDefault(s => string.Equals(s.Id, EditingScheduleId, StringComparison.Ordinal)) is { } existing)
@@ -2383,7 +2400,7 @@
                 existing.Prompt = prompt;
                 existing.Cron = cron;
                 existing.RunAt = runAt;
-                existing.NextRunAt = BotScheduler.ComputeNext(existing, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+                existing.NextRunAt = existing.Enabled ? BotScheduler.ComputeNext(existing, Clock.GetUtcNow(), Clock.LocalTimeZone) : null;
             }
 
             CancelScheduleEditor();

@@ -109,7 +109,7 @@
         @if (hasAnyContent)
         {
             <AwA.Arc.SearchField Value="@SearchQuery"
-                                 ValueChanged="@(v => SearchQuery = v)"
+                                 ValueChanged="SetSearchQuery"
                                  Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSearchPlaceholder)"
                                  Size="ControlSize.Small" />
         }
@@ -233,7 +233,7 @@
                                 @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultName : capturedTpl.EnglishName)
                             </text>
                             <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultSoulZh : capturedTpl.DefaultSoulEn)
+                                @AwBotUiHelpers.TemplateHint(capturedTpl.Id)
                             </text>
                         </div>
                     </div>
@@ -415,14 +415,17 @@
                             var capturedBot = bot;
                             var botSelected = activeMode == "bot" && string.Equals(selectedBotId, capturedBot.Id, StringComparison.Ordinal);
                             var botExpanded = IsBotExpanded(capturedBot);
+                            var botRenaming = RenamingKind == "bot" && RenamingId == capturedBot.Id;
                             var statusKind = AwBotUiHelpers.GetBotStatusKind(capturedBot);
                             var chatRows = botExpanded ? BuildChatRows(capturedBot, delegationIndex) : [];
                             var isRemote = AwBotUiHelpers.IsRemote(capturedBot);
 
                             <div @key="@capturedBot.Id" class="octo-bot-node" data-bot-id="@capturedBot.Id">
                                 <ContextMenu Items="@BuildBotContextMenu(capturedBot)">
-                                    <div class="@(botSelected ? "octo-bot-row selected" : "octo-bot-row")">
-                                        @if (string.Equals(RenamingKind, "bot", StringComparison.Ordinal) && string.Equals(RenamingId, capturedBot.Id, StringComparison.Ordinal))
+                                    <div class="@(botSelected ? "octo-bot-row selected" : "octo-bot-row")"
+                                         aria-expanded="@(botExpanded ? "true" : "false")"
+                                         @onclick="@(() => { if (!botRenaming) HandleBotClick(capturedBot); })">
+                                        @if (botRenaming)
                                         {
                                             <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;" data-slot="bot-inline-rename">
                                                 <div style="flex: 1; min-width: 0;">
@@ -440,9 +443,7 @@
                                         }
                                         else
                                         {
-                                            <div class="octo-row-inline"
-                                                 style="flex: 1; min-width: 0; gap: 7px;"
-                                                 @onclick="@(() => HandleBotClick(capturedBot))">
+                                            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 7px;">
                                                 <!-- 22x22 Bloub / custom avatar + 8px bottom-right status dot -->
                                                 <div class="octo-bot-avatar-wrap">
                                                     <AwBotAvatarView BotId="@capturedBot.Id"
@@ -488,7 +489,7 @@
                                             <div class="octo-bot-row-action"
                                                  data-action="new-bot-chat"
                                                  title="@AwBotUiHelpers.L(AppLangResourceKind.BotNewChat)"
-                                                 @onclick="@(() => HandleNewChat(capturedBot.Id))">
+                                                 @onclick="@(e => { e.StopPropagation(); HandleNewChat(capturedBot); })">
                                                 <Icon Document="@ArcIcons.Plus" Size="13px" />
                                             </div>
                                         }
@@ -617,7 +618,7 @@
 
                                         <div class="octo-bot-child-row"
                                              data-action="inline-new-chat"
-                                             @onclick="@(() => HandleNewChat(capturedBot.Id))">
+                                             @onclick="@(() => HandleNewChat(capturedBot))">
                                             <Icon Document="@ArcIcons.Plus" Size="11px" />
                                             <text style="color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotNewChat)</text>
                                         </div>
@@ -866,6 +867,7 @@
     [State]
     private int _revision;
 
+    // Only folds within the current search are temporary. Normal browsing uses BotDefinition.IsExpanded.
     private readonly HashSet<string> _collapsedBotIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedGroupIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
@@ -925,8 +927,14 @@
         ShowSearch = !ShowSearch;
         if (!ShowSearch)
         {
-            SearchQuery = "";
+            SetSearchQuery("");
         }
+    }
+
+    private void SetSearchQuery(string query)
+    {
+        _collapsedBotIds.Clear();
+        SearchQuery = query;
     }
 
     private static SvgDocument ResolveChatIcon(BotChatKind kind) => kind switch
@@ -1174,7 +1182,28 @@
     }
 
     private bool IsBotExpanded(BotDefinition bot) =>
-        (!string.IsNullOrWhiteSpace(SearchQuery) || bot.IsExpanded) && !_collapsedBotIds.Contains(bot.Id);
+        string.IsNullOrWhiteSpace(SearchQuery) ? bot.IsExpanded : !_collapsedBotIds.Contains(bot.Id);
+
+    private void SetBotExpanded(BotDefinition bot, bool expanded)
+    {
+        if (IsBotExpanded(bot) == expanded) return;
+        if (!string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            if (expanded) _collapsedBotIds.Remove(bot.Id);
+            else _collapsedBotIds.Add(bot.Id);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.SetBotExpanded(bot.Id, expanded);
+            return;
+        }
+        else
+        {
+            bot.IsExpanded = expanded;
+        }
+
+        Revision++;
+    }
 
     private bool IsGroupExpanded(string groupId) => !_collapsedGroupIds.Contains(groupId);
 
@@ -1206,7 +1235,7 @@
                 Id: $"bot-ctx-new-chat-{bot.Id}",
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuNewChat),
                 Icon: ArcIcons.Plus,
-                OnClick: () => HandleNewChat(bot.Id)),
+                OnClick: () => HandleNewChat(bot)),
             new(
                 Id: $"bot-ctx-rename-{bot.Id}",
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRename),
@@ -1554,24 +1583,18 @@
     {
         if (string.Equals(EffectiveSelectedBotId, bot.Id, StringComparison.Ordinal) && EffectiveActiveMode == "bot")
         {
-            if (!_collapsedBotIds.Add(bot.Id))
-            {
-                _collapsedBotIds.Remove(bot.Id);
-            }
+            SetBotExpanded(bot, !IsBotExpanded(bot));
+            return;
+        }
 
-            Revision++;
+        SetBotExpanded(bot, true);
+        if (OnSelectBot is not null)
+        {
+            OnSelectBot.Invoke(bot.Id);
         }
         else
         {
-            _collapsedBotIds.Remove(bot.Id);
-            if (OnSelectBot is not null)
-            {
-                OnSelectBot.Invoke(bot.Id);
-            }
-            else if (Bridge is not null)
-            {
-                Bridge.SelectBot(bot.Id);
-            }
+            Bridge?.SelectBot(bot.Id);
         }
     }
 
@@ -1781,20 +1804,20 @@
         }
     }
 
-    private void HandleNewChat(string botId)
+    private void HandleNewChat(BotDefinition bot)
     {
-        _collapsedBotIds.Remove(botId);
+        SetBotExpanded(bot, true);
         if (OnNewChat is not null)
         {
-            OnNewChat.Invoke(botId);
+            OnNewChat.Invoke(bot.Id);
         }
         else if (Bridge is not null)
         {
-            Bridge.CreateChat(botId);
+            Bridge.CreateChat(bot.Id);
         }
         else
         {
-            OnSelectBot?.Invoke(botId);
+            OnSelectBot?.Invoke(bot.Id);
         }
     }
 

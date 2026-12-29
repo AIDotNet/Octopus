@@ -1453,6 +1453,102 @@
     box-sizing: border-box;
 }
 
+.octo-bot-role-row {
+    display: flex;
+    flex-direction: row;
+    gap: 5px;
+    width: 100%;
+}
+
+.octo-bot-role,
+.octo-bot-app-chip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 7px;
+    background-color: var(--arc-surface);
+    color: var(--arc-text-secondary);
+    font-size: 11.5px;
+    cursor: pointer;
+}
+
+.octo-bot-role {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    padding: 5px 2px;
+    gap: 1px;
+}
+
+.octo-bot-role > text {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    max-width: 100%;
+}
+
+.octo-bot-app-chip {
+    flex-direction: row;
+    padding: 4px 6px;
+}
+
+.octo-bot-role:hover,
+.octo-bot-app-chip:hover {
+    border-color: var(--arc-border);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-bot-role.active,
+.octo-bot-app-chip.active {
+    border-color: var(--arc-accent);
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octo-starter-error {
+    flex: 1;
+    color: var(--arc-danger);
+    font-size: 11.5px;
+}
+
+.octo-new-bot-dialog .octo-bot-starter-setup {
+    gap: 7px;
+    padding: 10px 14px;
+}
+
+.octo-bot-starter-summary {
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-bot-starter-summary > text {
+    min-width: 0;
+    max-width: 48%;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+
+.octo-new-bot-dialog {
+    overflow: hidden;
+}
+
+.octo-new-bot-dialog > .octo-bot-form-body {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 6px 2px 2px;
+}
+
+.octo-new-bot-dialog > .octo-bot-form-body > *,
+.octo-new-bot-dialog > .octo-bot-form-header,
+.octo-new-bot-dialog > .octo-bot-form-footer {
+    flex-shrink: 0;
+}
+
 .octo-bot-dialog-card.compact {
     width: 440px;
 }

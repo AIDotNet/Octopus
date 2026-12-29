@@ -37,13 +37,14 @@ public sealed class SplitNavigationTests
         var main = shell.Need("octopus-main-card").GetBoundingClientRect();
         Assert.Equal(52, rail.Width, 1);
         Assert.Equal(268, list.Width, 1);
-        Assert.True(rail.Top >= 24);
+        Assert.Equal(30, rail.Top, 1);
+        Assert.Equal(rail.Top, list.Top, 1);
         Assert.True(list.Left >= rail.Right && main.Left >= list.Right);
         var projectButton = Button(shell, "projects").GetBoundingClientRect();
         var heading = shell.Need("inset-title-row");
         var title = heading.GetBoundingClientRect();
         Assert.Contains(AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects), heading.TextContent, StringComparison.Ordinal);
-        Assert.True(projectButton.Top >= rail.Top + 8);
+        Assert.Equal(40, projectButton.Top, 1);
         Assert.InRange(Math.Abs((title.Top + title.Height / 2) - (projectButton.Top + projectButton.Height / 2)), 0, 3);
         var lastPage = Button(shell, "marketplace").GetBoundingClientRect();
         Assert.True(shell.Need("navigation-more").GetBoundingClientRect().Top >= lastPage.Bottom + 14);
@@ -89,13 +90,23 @@ public sealed class SplitNavigationTests
         sidebar.SetFilterQuery("flaky");
         shell.Pump();
 
+        shell.Click(shell.Need(null, "data-status-filter", nameof(SessionStatusFilter.Working)));
+        Assert.Equal(SessionStatusFilter.Working, sidebar.StatusFilter);
         var projects = Button(shell, "projects").GetBoundingClientRect();
+        var rail = shell.Need("navigation-rail").GetBoundingClientRect();
+        shell.Shot("split-expanded");
         shell.Click(Button(shell, "projects"));
         Assert.Null(shell.Find("octopus-primary-sidebar"));
-        Assert.NotNull(shell.Find("navigation-rail"));
+        Assert.Equal(rail, shell.Need("navigation-rail").GetBoundingClientRect());
         Assert.Equal(projects, Button(shell, "projects").GetBoundingClientRect());
         AssertMacCaption(shell, "toggle-sidebar");
         shell.Shot("split-collapsed");
+        shell.Click(Button(shell, "projects"));
+        Assert.Equal(projects, Button(shell, "projects").GetBoundingClientRect());
+        Assert.Equal(SessionStatusFilter.Working, sidebar.StatusFilter);
+        var selected = shell.Need(null, "data-status-filter", nameof(SessionStatusFilter.Working));
+        Assert.Equal(selected.GetBoundingClientRect(), shell.Need("status-filter-indicator").GetBoundingClientRect());
+        shell.Click(Button(shell, "projects"));
         shell.Click(Button(shell, "fleet"));
         Assert.True(shell.Runtime.IsFleetMode);
         Assert.NotNull(shell.Find("navigation-fleet-sidebar"));
@@ -579,8 +590,12 @@ public sealed class SplitNavigationTests
             Workbench.Capture(view.Root.RootElement, $"filter-{language}-{width}");
             var bounds = bar.GetBoundingClientRect();
             Assert.True(bounds.Left >= 0 && bounds.Right <= width);
-            Assert.Equal(["150", "3", "111"], bar.Children.Select(pill => pill.Children.Last().TextContent));
-            foreach (var pill in bar.Children)
+            var pills = bar.Children.Where(static pill => pill.GetAttribute("data-status-filter") is not null).ToArray();
+            Assert.Equal(["150", "3", "111"], pills.Select(pill => pill.Children.Last().TextContent));
+            var indicator = view.FindByAttribute("data-slot", "status-filter-indicator");
+            Assert.NotNull(indicator);
+            Assert.Equal(pills[0].GetBoundingClientRect(), indicator.GetBoundingClientRect());
+            foreach (var pill in pills)
             {
                 var cell = pill.GetBoundingClientRect();
                 Assert.True(cell.Left >= bounds.Left && cell.Right <= bounds.Right, $"Filter {pill.TextContent} at {cell} exceeds {bounds}.");
@@ -616,7 +631,7 @@ public sealed class SplitNavigationTests
         var control = shell.Need(null, "data-action", action).GetBoundingClientRect();
         Assert.Equal(rail.Width, lead.Width, 1);
         Assert.Equal(lead.Right, top.Left, 1);
-        Assert.Equal(top.Bottom, lead.Bottom, 1);
+        Assert.Equal(30, lead.Height, 1);
         Assert.Equal(lead.Bottom, rail.Top, 1);
         Assert.True(control.Left >= AwWindowChromeController.MacTrafficLightMinimumInset);
         Assert.True(Button(shell, "projects").GetBoundingClientRect().Top >= top.Bottom);

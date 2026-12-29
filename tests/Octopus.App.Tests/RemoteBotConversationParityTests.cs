@@ -198,7 +198,8 @@ public sealed partial class RemoteBotConversationParityTests
 
         var file = Path.Combine(fixture.Session.Paths.DataDirectory, "notes.txt");
         Directory.CreateDirectory(fixture.Session.Paths.DataDirectory);
-        await File.WriteAllTextAsync(file, "hello host", TestContext.Current.CancellationToken);
+        // Sending pumps headless frames on the thread that mounted the conversation.
+        File.WriteAllText(file, "hello host");
 
         Assert.True(await fixture.Tab.SendAsync(fixture, new AwComposerSendPayload(
             "ask " + mention.InsertText,

@@ -1719,8 +1719,39 @@
     <unit id="BotTemplatePr"><segment><source>PR Reviewer</source><target state="translated">PR 审查员</target></segment></unit>
     <unit id="BotTemplateCi"><segment><source>On-call Watcher</source><target state="translated">巡检值班</target></segment></unit>
     <unit id="BotTemplateDaily"><segment><source>Daily Digest</source><target state="translated">日报助手</target></segment></unit>
+    <unit id="BotTemplateBlankHint"><segment><source>Define your own role and output</source><target state="translated">自定义职责和汇报方式</target></segment></unit>
+    <unit id="BotTemplatePrHint"><segment><source>Risks and verification steps</source><target state="translated">按风险列出问题和验证方法</target></segment></unit>
+    <unit id="BotTemplateCiHint"><segment><source>Failure cause and next steps</source><target state="translated">定位失败步骤，给出排查建议</target></segment></unit>
+    <unit id="BotTemplateDailyHint"><segment><source>Progress, reviews and blockers</source><target state="translated">整理进展、待审项和阻塞点</target></segment></unit>
+    <unit id="BotTemplateProduct"><segment><source>Product</source><target state="translated">产品经理</target></segment></unit>
+    <unit id="BotTemplateArchitecture"><segment><source>Architect</source><target state="translated">技术架构师</target></segment></unit>
+    <unit id="BotTemplateQa"><segment><source>Testing</source><target state="translated">测试工程师</target></segment></unit>
+    <unit id="BotTemplateResearch"><segment><source>Research</source><target state="translated">研究助手</target></segment></unit>
+    <unit id="BotTemplateProductHint"><segment><source>Priorities and acceptance tests</source><target state="translated">梳理优先级与验收条件</target></segment></unit>
+    <unit id="BotTemplateArchitectureHint"><segment><source>Trade-offs and migration plan</source><target state="translated">比较方案，规划迁移与回滚</target></segment></unit>
+    <unit id="BotTemplateQaHint"><segment><source>Regression cases and repro steps</source><target state="translated">设计回归用例与复现步骤</target></segment></unit>
+    <unit id="BotTemplateResearchHint"><segment><source>Evidence and open questions</source><target state="translated">核对来源、证据与待解问题</target></segment></unit>
+    <unit id="BotStarterConnectors"><segment><source>Suggested connectors</source><target state="translated">推荐连接器</target></segment></unit>
+    <unit id="BotStarterConnectorHelp"><segment><source>Finish sign-in or add a token under Connectors after creation.</source><target state="translated">仅添加已勾选的应用。创建后可在「连接器」中登录或填写令牌。</target></segment></unit>
+    <unit id="BotConnectorStoreUnavailable"><segment><source>Credential storage is unavailable.</source><target state="translated">凭据存储不可用，暂时无法授权。</target></segment></unit>
+    <unit id="BotConnectorSetupFailed"><segment><source>Could not set up this connector. Check the account and try again.</source><target state="translated">未能完成连接器配置，请检查账号或凭据后重试。</target></segment></unit>
+    <unit id="BotStarterTask"><segment><source>Scheduled task</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="BotStarterPreviewTask"><segment><source>Preview suggested task</source><target state="translated">预览推荐任务</target></segment></unit>
+    <unit id="BotStarterSuggested"><segment><source>Suggested</source><target state="translated">模板推荐</target></segment></unit>
+    <unit id="BotStarterTaskTitle"><segment><source>Task name</source><target state="translated">任务名称</target></segment></unit>
+    <unit id="BotStarterPrompt"><segment><source>Instructions for each run</source><target state="translated">每次执行的指令</target></segment></unit>
+    <unit id="BotStarterCron"><segment><source>Local time · 5-field cron</source><target state="translated">本地时间 · 五段式 Cron</target></segment></unit>
+    <unit id="BotStarterDelivery"><segment><source>Runs in Home while Octopus is open. No external delivery.</source><target state="translated">Octopus 运行时在主页会话执行，不推送到外部。</target></segment></unit>
+    <unit id="BotStarterInvalidCron"><segment><source>Enter a valid five-field cron with a future run.</source><target state="translated">请填写有下次执行时间的五段式 Cron。</target></segment></unit>
+    <unit id="BotStarterMissingPrompt"><segment><source>Enter instructions for the scheduled task.</source><target state="translated">请填写定时任务的执行指令。</target></segment></unit>
+    <unit id="BotStarterCount"><segment><source>Connectors {0} · Scheduled tasks {1}</source><target state="translated">{0} 个连接器 · {1} 个定时任务</target></segment></unit>
+    <unit id="BotStarterRecurring"><segment><source>Recurring</source><target state="translated">周期执行</target></segment></unit>
+    <unit id="BotStarterInterval"><segment><source>Every {0} h</source><target state="translated">每 {0} 小时</target></segment></unit>
+    <unit id="BotStarterWeekdays"><segment><source>Weekdays</source><target state="translated">工作日</target></segment></unit>
+    <unit id="BotStarterWeekly"><segment><source>Every {0}</source><target state="translated">每{0}</target></segment></unit>
+    <unit id="BotStarterModeHint"><segment><source>Permissions also apply to scheduled work. Review before enabling.</source><target state="translated">定时任务使用 Bot 的权限，请在启用前确认权限范围。</target></segment></unit>
     <unit id="BotDialogTitle"><segment><source>New Bot</source><target state="translated">新建 Bot</target></segment></unit>
-    <unit id="BotDialogDescription"><segment><source>A Bot is a long-lived agent with its own name, memory, and responsibilities.</source><target state="translated">Bot 是一个长期在线的智能体，有自己的名字、记忆和职责。</target></segment></unit>
+    <unit id="BotDialogDescription"><segment><source>Choose a role and edit its instructions. Connectors and scheduled tasks are optional.</source><target state="translated">先选角色，再调整职责。可按需添加连接器和定时任务。</target></segment></unit>
     <unit id="BotDialogNameLabel"><segment><source>Name</source><target state="translated">名字</target></segment></unit>
     <unit id="BotDialogNamePlaceholder"><segment><source>e.g. Watermelon, PR Reviewer</source><target state="translated">例如：西瓜、PR 审查员</target></segment></unit>
     <unit id="BotDialogAgentLabel"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
@@ -1730,6 +1761,12 @@
     <unit id="BotDialogSoulPlaceholder"><segment><source>Describe what it watches, does, and how it reports back</source><target state="translated">一两句话说清楚它盯什么、做什么、怎么向你汇报</target></segment></unit>
     <unit id="BotDialogSafetyNote"><segment><source>Read-only by default: asks before making external changes</source><target state="translated">默认只读：没得到你同意前不改任何东西</target></segment></unit>
     <unit id="BotDialogCreate"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
+    <unit id="BotBarMenu"><segment><source>Bot menu</source><target state="translated">Bot 菜单</target></segment></unit>
+    <unit id="BotBarDetails"><segment><source>Bot details</source><target state="translated">Bot 详情</target></segment></unit>
+    <unit id="BotBarSwitchBot"><segment><source>Switch Bot</source><target state="translated">切换 Bot</target></segment></unit>
+    <unit id="BotBarSwitchChat"><segment><source>Switch chat</source><target state="translated">切换会话</target></segment></unit>
+    <unit id="BotBarMoreTools"><segment><source>Show chat tools</source><target state="translated">展开会话工具</target></segment></unit>
+    <unit id="BotBarFewerTools"><segment><source>Hide chat tools</source><target state="translated">收起会话工具</target></segment></unit>
     <unit id="BotMenuNewChat"><segment><source>New chat</source><target state="translated">新会话</target></segment></unit>
     <unit id="BotMenuEditSoul"><segment><source>Edit SOUL.md</source><target state="translated">编辑 SOUL.md</target></segment></unit>
     <unit id="BotMenuEditMemory"><segment><source>Edit MEMORY.md</source><target state="translated">编辑 MEMORY.md</target></segment></unit>
@@ -2296,17 +2333,17 @@
     <unit id="OnboardingLayoutCodexTag3"><segment><source>Wider Focus Canvas</source><target state="translated">更大专注视野</target></segment></unit>
     <unit id="OnboardingLayoutTip"><segment><source>Layout preferences never touch your files and can be switched anytime in Layout Customizer.</source><target state="translated">此设置不会影响你的项目文件，完成向导后也可随时在「布局自定义」中切换。</target></segment></unit>
     <unit id="OnboardingAgentFoundCount"><segment><source>Found {0} ready-to-use AI coding agents on this computer</source><target state="translated">已在本机探测到 {0} 款可用的 AI 编码智能体</target></segment></unit>
-    <unit id="OnboardingBackendOwnBadge"><segment><source>Default · Zero Setup</source><target state="translated">默认 · 免配置</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkTitle"><segment><source>Use NextCoWork Provider</source><target state="translated">使用 NextCoWork 提供商</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkPriceBadge"><segment><source>Lower-Cost Models</source><target state="translated">更便宜的模型提供商</target></segment></unit>
+    <unit id="OnboardingBackendOwnBadge"><segment><source>No setup required</source><target state="translated">免配置</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkTitle"><segment><source>Sign in with Octopus</source><target state="translated">使用 Octopus 账号登录</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkPriceBadge"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundBadge"><segment><source>No Key Needed · Shared Quota</source><target state="translated">免配 Key · 共享额度</target></segment></unit>
     <unit id="OnboardingBackendCoWorkBoundBadge"><segment><source>Linked · Auto-Synced</source><target state="translated">已绑定 · 自动同步</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkHint"><segment><source>Access Claude, OpenAI, and Gemini coding models at lower rates. Link once to share balance automatically across all agents.</source><target state="translated">更低成本调用 Claude / OpenAI / Gemini 等主流编程模型，绑定一次即可在全部智能体间自动共享余额。</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit1"><segment><source>Lower pay-as-you-go rates than direct official billing</source><target state="translated">对比官方 API 成本更低，按量透明计费</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit2"><segment><source>Auto-matches Anthropic &amp; OpenAI protocols with zero manual keys</source><target state="translated">自动适配 Anthropic / OpenAI 协议，免填 API Key</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit3"><segment><source>Local loopback proxy rotates short-lived tokens safely</source><target state="translated">本机安全代理自动续签令牌，不暴露主凭据</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkSignInTitle"><segment><source>Sign in to your Octopus account first</source><target state="translated">请先登录 Octopus 账号</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkSignInSub"><segment><source>Sign in once to link NextCoWork and share model balance across all your agents.</source><target state="translated">登录后即可一对一绑定 NextCoWork，并在全部编码智能体间自动共享模型额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkHint"><segment><source>Use the models included in your Octopus subscription across supported agents.</source><target state="translated">通过 Octopus 订阅使用编程模型，在支持的 Agent 之间共享额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit1"><segment><source>Models vary by plan</source><target state="translated">可用模型由订阅套餐决定</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit2"><segment><source>No API key required</source><target state="translated">无需填写 API Key</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit3"><segment><source>One account for multiple agents</source><target state="translated">一个账号即可连接多个 Agent</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInTitle"><segment><source>Octopus subscription</source><target state="translated">Octopus 订阅</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInSub"><segment><source>Already subscribed? Sign in with the account you used to subscribe.</source><target state="translated">已有订阅？请使用开通订阅的 Octopus 账号登录。</target></segment></unit>
     <unit id="OnboardingBackendCoWorkSignInAction"><segment><source>Sign in to Octopus</source><target state="translated">登录 Octopus 账号</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundTitle"><segment><source>NextCoWork account not linked yet</source><target state="translated">尚未绑定 NextCoWork 账号</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundSub"><segment><source>Authorize in your browser to automatically sync compatible endpoints for this agent.</source><target state="translated">点击右侧按钮跳转浏览器授权，完成后将自动为当前智能体同步最优模型端点。</target></segment></unit>
