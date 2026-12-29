@@ -49,6 +49,7 @@ using Octopus.App.Terminals;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
 using Octopus.Core.Mcp;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
@@ -16856,6 +16857,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (File.Exists(resolved))
             {
                 OpenFileTab(resolved, lineNumber);
+            }
+            else if (pathPart.Contains('%') && FilePathDetector.ResolveTarget(trimmed, workingDir, File.Exists) is { } link)
+            {
+                // A bare Windows path can keep %20 in Uri.LocalPath. Prefer a real file with that spelling before decoding.
+                OpenFileTab(link.Path, link.Line);
             }
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
