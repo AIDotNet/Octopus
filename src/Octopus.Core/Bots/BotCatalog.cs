@@ -129,7 +129,7 @@ public static class BotCatalog
 
     public static IReadOnlyList<ConnectorAppDefinition> ConnectorApps { get; } =
     [
-        // Coding (11) — official Remote MCP endpoints
+        // Coding (12) — official Remote MCP endpoints
         new("github", "GitHub", "coding", "议题和 PR 中的提及与事件", "Mentions and events in issues and PRs", "#24292e", "GH", "GitBranch",
             McpUrl: "https://api.githubcopilot.com/mcp/", Transport: "http", AuthMode: "bearer", TokenUrl: "https://github.com/settings/personal-access-tokens/new"),
         new("gitee", "Gitee", "coding", "管理码云代码仓库、Issue 与 Pull Request", "Manage Gitee repositories, issues and pull requests", "#c71d23", "GT", "GitBranch",
@@ -148,6 +148,8 @@ public static class BotCatalog
             McpUrl: "https://mcp.neon.tech/mcp", Transport: "http", AuthMode: "oauth"),
         new("netlify", "Netlify", "coding", "部署站点并检查构建结果", "Deploy sites and check their builds", "#00c7b7", "NL", "Globe",
             McpUrl: "https://mcp.netlify.com/mcp", Transport: "http", AuthMode: "oauth"),
+        new("depot", "Depot", "coding", "排查失败的 CI 运行与容器构建，并查看用量", "Investigate failed CI runs and container builds, and check usage", "#080808", "DP", "Server",
+            McpUrl: "https://mcp.depot.dev/mcp", Transport: "http", AuthMode: "oauth"),
         new("gitlab", "GitLab", "coding", "读取并更新议题与合并请求", "Read and update issues and merge requests", "#fc6d26", "GL", "GitMerge",
             McpUrl: "https://{host}/api/v4/mcp", Transport: "http", AuthMode: "oauth",
             UrlVariable: new("host", "GitLab 主机", "GitLab Host", "gitlab.com", "gitlab.com")),
