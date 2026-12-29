@@ -9,6 +9,7 @@ using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Common;
 using Octopus.Core.Settings;
 using Octopus.Remote.Protocol;
@@ -1565,6 +1566,8 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     private string? _collabSource;
     private CollabEnvelope? _collab;
+    private string? _systemTriggerSource;
+    private BotSystemTriggerEnvelope? _systemTrigger;
 
     /// <summary>
     /// The collaboration envelope of a turn another session injected, or null when the user typed it. Such a turn has the
@@ -1591,9 +1594,34 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     public bool IsCollabMessage => Collab is not null;
 
+    /// <summary>
+    /// The system-triggered automation envelope (scheduled run or auto-compaction), or null when authored by a user or
+    /// peer session. Renders as a quiet collapsible system event divider rather than a user chat bubble.
+    /// </summary>
+    public BotSystemTriggerEnvelope? SystemTrigger
+    {
+        get
+        {
+            if (Kind != AwTimelineItemKind.User)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(_systemTriggerSource, Text))
+            {
+                _systemTrigger = BotSystemTriggerEnvelope.TryParse(VisibleUserText);
+                _systemTriggerSource = Text;
+            }
+
+            return _systemTrigger;
+        }
+    }
+
+    public bool IsSystemTrigger => SystemTrigger is not null;
+
     private AwParsedQuotePrompt GetParsedQuotedPrompt()
     {
-        var isCollab = IsCollabMessage;
+        var isCollab = IsCollabMessage || IsSystemTrigger;
         if (Kind != AwTimelineItemKind.User || isCollab)
         {
             return AwParsedQuotePrompt.Empty;
@@ -2411,6 +2439,11 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             if (Collab is { } collab)
             {
                 return collab.DisplayText;
+            }
+
+            if (SystemTrigger is { } trigger)
+            {
+                return trigger.Prompt;
             }
 
             var parsed = GetParsedQuotedPrompt();

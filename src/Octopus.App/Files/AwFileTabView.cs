@@ -125,6 +125,7 @@ public sealed class AwFileTabView : Component
     protected override void OnMount()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         _markdownScrollController.Scrolled += HandleMarkdownScrolled;
         _markdownScrollController.ScrollEnd += HandleMarkdownScrollEnd;
         SubscribeState(State);
@@ -1177,6 +1178,7 @@ public sealed class AwFileTabView : Component
 
     private Node BuildCodeBody()
     {
+        AwCodeEditorLanguages.EnsureRegistered();
         return new CodeEditor(State.GetOrCreateEditorDocument())
         {
             Key = "code-editor",

@@ -28,8 +28,7 @@ public sealed class BotScheduler : IDisposable
     public const int MinAutoCompactThresholdPercent = 50;
     public const int MaxAutoCompactThresholdPercent = 95;
 
-    internal const string AutoCompactPrompt =
-        "/compact Preserve the current patrol objective, recent findings, pending work items, MEMORY.md references, and the latest user or system instructions.";
+    internal const string AutoCompactPrompt = BotSystemTriggerEnvelope.AutoCompactPrompt;
 
     internal const string LookAroundPrompt =
         "Look around: check your connected apps, open work items and recent chats for anything new that needs the owner's attention. " +

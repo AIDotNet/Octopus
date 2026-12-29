@@ -1,8 +1,10 @@
+using System.Globalization;
 using AwA.Arc;
+using AwA.Bloub;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Bots;
 using Octopus.App.Localization;
-using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using ArcButton = AwA.Arc.Button;
 
@@ -25,6 +27,8 @@ public sealed class AwEmptyProjectView : Component
 
     public Action? OnStarOnGitHub { get; set; }
 
+    internal UIClock? ClockOverride { get; set; }
+
     protected override Node Build()
     {
         var tiles = new NodeList
@@ -42,10 +46,10 @@ public sealed class AwEmptyProjectView : Component
             Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:24px;gap:12px;",
             Children =
             [
-                new AwBrandLogoIcon { Alt = "Octopus", Size = 72 },
+                new AwEmptyProjectMascot { ClockOverride = ClockOverride },
                 new Text(AppLangResources.Get(AppLangResourceKind.EmptyProjectTitle))
                 {
-                    Style = "font-size:var(--arc-type-lg);font-weight:600;color:var(--arc-foreground);margin-top:8px;",
+                    Style = "font-size:var(--arc-type-lg);font-weight:600;color:var(--arc-foreground);margin-top:2px;",
                 },
                 new Text(AppLangResources.Get(AppLangResourceKind.EmptyProjectBody))
                 {
@@ -154,7 +158,8 @@ public sealed class AwEmptyProjectView : Component
     protected override bool PropsEqual(Component other) =>
         other is AwEmptyProjectView o
         && (OnOpenFile is not null) == (o.OnOpenFile is not null)
-        && (OnStarOnGitHub is not null) == (o.OnStarOnGitHub is not null);
+        && (OnStarOnGitHub is not null) == (o.OnStarOnGitHub is not null)
+        && ReferenceEquals(ClockOverride, o.ClockOverride);
 
     protected override void AdoptProps(Component other)
     {
@@ -164,5 +169,172 @@ public sealed class AwEmptyProjectView : Component
         OnNewAgentAnchored = o.OnNewAgentAnchored;
         OnOpenFile = o.OnOpenFile;
         OnStarOnGitHub = o.OnStarOnGitHub;
+        ClockOverride = o.ClockOverride;
+    }
+}
+
+/// <summary>
+/// Plush <c>AwA.Bloub</c> Octopus mascot for <see cref="AwEmptyProjectView"/> that smoothly cycles through resting
+/// expressions on the UI clock so only the mascot invalidates on each transition.
+/// </summary>
+internal sealed class AwEmptyProjectMascot : Component
+{
+    internal const float MascotSize = 104f;
+    internal static readonly TimeSpan AutoExpressionInterval = TimeSpan.FromSeconds(4.2);
+
+    internal static readonly BloubExpressionId[] AutoExpressions =
+    [
+        BloubExpressionId.Natural,
+        BloubExpressionId.Smile,
+        BloubExpressionId.Curious,
+        BloubExpressionId.Surprise,
+        BloubExpressionId.Focus,
+        BloubExpressionId.Unsure,
+        BloubExpressionId.Drowsy,
+        BloubExpressionId.Firm,
+        BloubExpressionId.Concern,
+    ];
+
+    private static readonly MaterialValue PlushInteractiveMaterial = BloubMaterials.Plush(brush: true);
+    private static readonly MaterialValue PlushStaticMaterial = BloubMaterials.Plush(brush: false);
+
+    private BloubBot? _bloubBot;
+    private IDisposable? _expressionTimer;
+    private int _expressionIndex;
+    private int _gestureIndex;
+    private ArcAppearance _appearance = ArcThemeManager.Current.Appearance;
+    private ArcMotionLevel _motion = ArcThemeManager.MotionLevel;
+
+    internal UIClock? ClockOverride { get; set; }
+
+    protected override void OnMount()
+    {
+        _appearance = ArcThemeManager.Current.Appearance;
+        _motion = ArcThemeManager.MotionLevel;
+        ArcThemeManager.Changed += OnThemeChanged;
+        SyncAutoExpressionTimer();
+    }
+
+    protected override void OnUnmount()
+    {
+        ArcThemeManager.Changed -= OnThemeChanged;
+        StopAutoExpressionTimer();
+        _bloubBot = null;
+    }
+
+    private void OnThemeChanged(ArcThemeState state)
+    {
+        var nextMotion = ArcThemeManager.MotionLevel;
+        if (state.Appearance == _appearance && nextMotion == _motion)
+        {
+            return;
+        }
+
+        _appearance = state.Appearance;
+        _motion = nextMotion;
+        SyncAutoExpressionTimer();
+        Invalidate();
+    }
+
+    protected override bool PropsEqual(Component other) =>
+        other is AwEmptyProjectMascot o && ReferenceEquals(ClockOverride, o.ClockOverride);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwEmptyProjectMascot)other;
+        ClockOverride = o.ClockOverride;
+    }
+
+    protected override Node Build()
+    {
+        UseEffect(() =>
+        {
+            SyncAutoExpressionTimer();
+            return null;
+        }, _motion, ClockOverride);
+
+        var allowMotion = _motion != ArcMotionLevel.Off;
+        var expression = AutoExpressions[_expressionIndex];
+        var theme = _appearance == ArcAppearance.Dark ? BloubTheme.Dark : BloubTheme.Light;
+
+        var bloub = new BloubBot
+        {
+            Shape = BloubShapeId.Octopus,
+            Material = allowMotion ? PlushInteractiveMaterial : PlushStaticMaterial,
+            Color = BloubColorId.Orange,
+            Expression = expression,
+            View = BloubView.Auto,
+            State = BloubStateId.Idle,
+            Theme = theme,
+            Size = MascotSize,
+            Follow = allowMotion,
+            Paused = !allowMotion,
+            OnClick = allowMotion ? HandleClick : null,
+        };
+        _bloubBot ??= bloub;
+
+        var host = new Div
+        {
+            Style = string.Create(
+                CultureInfo.InvariantCulture,
+                $"display:inline-flex;align-items:center;justify-content:center;width:{MascotSize:0.##}px;height:{MascotSize:0.##}px;flex-shrink:0;"),
+            Children = [bloub],
+        };
+        host.Attributes["data-slot"] = "empty-project-mascot";
+        host.Attributes["data-shape"] = "octopus";
+        host.Attributes["data-material"] = "plush";
+        host.Attributes["data-expression"] = expression.ToString().ToLowerInvariant();
+        return host;
+    }
+
+    private void HandleClick(PointerEvent _)
+    {
+        if (_motion == ArcMotionLevel.Off)
+        {
+            return;
+        }
+
+        _bloubBot?.Play(BotBloubMapper.NextGesture(_gestureIndex++));
+    }
+
+    private void SyncAutoExpressionTimer()
+    {
+        if (!IsMounted || _motion == ArcMotionLevel.Off)
+        {
+            StopAutoExpressionTimer();
+            return;
+        }
+
+        if (_expressionTimer is not null)
+        {
+            return;
+        }
+
+        var clock = ClockOverride ?? Root?.Clock;
+        if (clock is null)
+        {
+            return;
+        }
+
+        _expressionTimer = clock.Schedule(AutoExpressionInterval, OnAutoExpressionTick);
+    }
+
+    private void OnAutoExpressionTick()
+    {
+        _expressionTimer = null;
+        if (!IsMounted || _motion == ArcMotionLevel.Off)
+        {
+            return;
+        }
+
+        _expressionIndex = (_expressionIndex + 1) % AutoExpressions.Length;
+        Invalidate();
+        SyncAutoExpressionTimer();
+    }
+
+    private void StopAutoExpressionTimer()
+    {
+        _expressionTimer?.Dispose();
+        _expressionTimer = null;
     }
 }

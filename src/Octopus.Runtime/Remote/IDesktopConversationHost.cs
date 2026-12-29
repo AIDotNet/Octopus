@@ -60,6 +60,11 @@ public interface IDesktopConversationHost
         AcpRetryTurnMessage request,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Switches the active agent on a live desktop conversation. Returns <see langword="false"/> if not held.</summary>
+    Task<bool> TrySwitchAgentAsync(
+        AcpSwitchAgentMessage request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     /// <summary>Lists unresolved permission and plan approval cards across all open live desktop conversations.</summary>
     IReadOnlyList<PendingApprovalMessage> ListPendingApprovals();
 }

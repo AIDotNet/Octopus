@@ -277,11 +277,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     partial void OnSelectedModeIndexChanged(int value)
     {
-        if (_syncingComposerSheet || value < 0 || value >= Composer.Modes.Count) return;
-        var chosen = Composer.Modes[value];
-        if (!string.Equals(Composer.Mode, chosen.Id, StringComparison.Ordinal))
+        var options = EffectivePermissionOptions;
+        if (_syncingComposerSheet || value < 0 || value >= options.Count) return;
+        var chosen = options[value];
+        if (!string.Equals(EffectivePermissionValue, chosen.Id, StringComparison.Ordinal))
         {
-            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, chosen.Id));
+            _ = SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, chosen.Id));
         }
     }
 
@@ -424,6 +425,15 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         : MobileLangResources.Format(MobileLangResourceKind.ConversationSwitchAgentAction, PreviewingAgentName);
     public bool ShowEffortAndModeInSheet => !IsPreviewingOtherAgent;
     public bool HasViewingModels => ResolveViewingModels().Count > 0;
+    private IReadOnlyList<ConversationOption> EffectivePermissionOptions =>
+        Composer.HasPermissions ? Composer.Permissions : Composer.Modes;
+    private string? EffectivePermissionValue =>
+        Composer.HasPermissions ? Composer.Permission : Composer.Mode;
+    private string EffectivePermissionLabel =>
+        Composer.HasPermissions ? Composer.PermissionLabel : Composer.ModeLabel;
+    private ConversationOptionKind EffectivePermissionOptionKind =>
+        Composer.HasPermissions ? ConversationOptionKind.Permission : ConversationOptionKind.Mode;
+    public bool HasEffectivePermissions => EffectivePermissionOptions.Count > 0;
     public bool ShowComposerTopRow => Composer.HasChoices || CanSwitchAgent;
     public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, EffectiveAgentId);
     public string CompactModelLabel => FormatCompactModelName(
@@ -431,19 +441,19 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             ? Composer.ModelLabel
             : (CanSwitchAgent && !string.IsNullOrWhiteSpace(EffectiveAgentName)
                 ? EffectiveAgentName
-                : (Composer.HasModes ? Composer.ModeLabel : Composer.EffortLabel)));
+                : (HasEffectivePermissions ? EffectivePermissionLabel : Composer.EffortLabel)));
     public string CompactEffortLabel => Composer.HasEfforts ? Composer.EffortLabel : "";
     public bool HasCompactEffortLabel => Composer.HasModels && !string.IsNullOrEmpty(CompactEffortLabel);
-    public bool HasActiveModeBadge => Composer.HasModes && Composer.Modes.Count > 1
-        && !string.IsNullOrEmpty(Composer.Mode)
-        && !string.Equals(Composer.Mode, Composer.Modes[0].Id, StringComparison.Ordinal);
-    public bool ShowInlinePermissionTrigger => Composer.HasModes && !Voice.IsVoiceMode;
-    public bool ShowExpandedPermissionTrigger => Composer.HasModes;
-    public bool IsPermissionDanger => IsFullAccessModeId(Composer.Mode);
-    public SvgDocument PermissionModeIcon => ResolvePermissionModeIcon(Composer.Mode);
-    public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(Composer.ModeLabel)
+    public bool HasActiveModeBadge => EffectivePermissionOptions.Count > 1
+        && !string.IsNullOrEmpty(EffectivePermissionValue)
+        && !string.Equals(EffectivePermissionValue, EffectivePermissionOptions[0].Id, StringComparison.Ordinal);
+    public bool ShowInlinePermissionTrigger => HasEffectivePermissions && !Voice.IsVoiceMode;
+    public bool ShowExpandedPermissionTrigger => HasEffectivePermissions;
+    public bool IsPermissionDanger => IsFullAccessModeId(EffectivePermissionValue);
+    public SvgDocument PermissionModeIcon => ResolvePermissionModeIcon(EffectivePermissionValue);
+    public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(EffectivePermissionLabel)
         ? Text(MobileLangResourceKind.ConversationMode)
-        : $"{Text(MobileLangResourceKind.ConversationMode)}: {Composer.ModeLabel}";
+        : $"{Text(MobileLangResourceKind.ConversationMode)}: {EffectivePermissionLabel}";
     public bool ShowInlineModelTrigger => (Composer.HasChoices || CanSwitchAgent) && !Voice.IsVoiceMode;
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
@@ -466,7 +476,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         : Text(MobileLangResourceKind.ConversationPlaceholder);
     public bool ShowModelSearch => ResolveViewingModels().Count > 5;
     public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
-    public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
+    public IReadOnlyList<string> ModeOptionLabels => [.. EffectivePermissionOptions.Select(m => m.Label)];
     public string EffortSliderHint
     {
         get
@@ -943,7 +953,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             recent.OfType<ConversationAssistantEntry>().SelectMany(entry => entry.Tools.Reverse()).Select(tool => tool.Path),
             recent.Select(entry => entry switch
             {
-                ConversationUserEntry user => user.Text,
+                ConversationUserEntry user => user.IsSystemTrigger ? null : user.Text,
                 ConversationAssistantEntry assistant => assistant.Text,
                 _ => null,
             }));
@@ -1516,15 +1526,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private async Task ResetModeAsync()
     {
-        if (Composer.Modes.Count == 0) return;
-        await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, Composer.Modes[0].Id));
+        var options = EffectivePermissionOptions;
+        if (options.Count == 0) return;
+        await SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, options[0].Id));
     }
 
     [RelayCommand]
     private void OpenModelPicker() => RequestPicker(ConversationOptionKind.Model, MobileLangResourceKind.ConversationModel);
 
     [RelayCommand]
-    private void OpenModePicker() => RequestPicker(ConversationOptionKind.Mode, MobileLangResourceKind.ConversationMode);
+    private void OpenModePicker() => RequestPicker(EffectivePermissionOptionKind, MobileLangResourceKind.ConversationMode);
 
     [RelayCommand]
     private void OpenEffortPicker() => RequestPicker(ConversationOptionKind.Effort, MobileLangResourceKind.ConversationEffort);
@@ -1808,13 +1819,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void TryApplyPreferredFullAccessMode()
     {
-        if (!_preferFullAccessDefault || _appliedFullAccessDefault || _conversation is null || Composer.Modes.Count == 0)
+        var options = EffectivePermissionOptions;
+        if (!_preferFullAccessDefault || _appliedFullAccessDefault || _conversation is null || options.Count == 0)
         {
             return;
         }
 
         ConversationOption? fullOption = null;
-        foreach (var option in Composer.Modes)
+        foreach (var option in options)
         {
             if (IsFullAccessModeId(option.Id))
             {
@@ -1825,9 +1837,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (fullOption is null) return;
 
         _appliedFullAccessDefault = true;
-        if (!string.Equals(Composer.Mode, fullOption.Id, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(EffectivePermissionValue, fullOption.Id, StringComparison.OrdinalIgnoreCase))
         {
-            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, fullOption.Id));
+            _ = SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, fullOption.Id));
         }
     }
 
@@ -1907,12 +1919,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
                 EffortSliderIndex = 0;
             }
 
-            if (Composer.Modes.Count > 0)
+            var permOptions = EffectivePermissionOptions;
+            var permValue = EffectivePermissionValue;
+            if (permOptions.Count > 0)
             {
                 var idx = 0;
-                for (var i = 0; i < Composer.Modes.Count; i++)
+                for (var i = 0; i < permOptions.Count; i++)
                 {
-                    if (string.Equals(Composer.Modes[i].Id, Composer.Mode, StringComparison.Ordinal))
+                    if (string.Equals(permOptions[i].Id, permValue, StringComparison.Ordinal))
                     {
                         idx = i;
                         break;
@@ -1949,6 +1963,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CompactEffortLabel));
         OnPropertyChanged(nameof(HasCompactEffortLabel));
         OnPropertyChanged(nameof(HasActiveModeBadge));
+        OnPropertyChanged(nameof(HasEffectivePermissions));
         OnPropertyChanged(nameof(ShowInlinePermissionTrigger));
         OnPropertyChanged(nameof(ShowExpandedPermissionTrigger));
         OnPropertyChanged(nameof(IsPermissionDanger));

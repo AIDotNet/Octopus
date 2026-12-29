@@ -1,9 +1,11 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.UI;
 using Octopus.App.Bots;
 using Octopus.App.Dialogs;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
+using Octopus.App.Workspace;
 using Octopus.Core.Bots;
 using Xunit;
 
@@ -274,6 +276,121 @@ public sealed class BotBloubAvatarTests
             using var devBmp = devHandle.Root.RootElement.CaptureSnapshot(1);
             Assert.NotNull(devBmp);
             Assert.True(HasNonUniformPixels(devBmp!), "Expected device switcher with Bloub avatar to paint visible pixels.");
+        }
+    }
+
+    [Fact]
+    public void AwEmptyProjectView_renders_plush_Octopus_Bloub_and_cycles_expressions_automatically()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        try
+        {
+            var clock = new ManualUIClock();
+            var view = new AwEmptyProjectView
+            {
+                ClockOverride = clock,
+                OnNewTerminal = static () => { },
+                OnNewAgent = static () => { },
+                OnOpenFile = static () => { },
+            };
+
+            using var handle = session.MountNode(view, new Size(800, 600));
+            session.PumpFrames(2);
+
+            var mascot = FindBySlot(handle.Root.RootElement, "empty-project-mascot");
+            Assert.NotNull(mascot);
+            Assert.Equal("octopus", mascot!.GetAttribute("data-shape"));
+            Assert.Equal("plush", mascot.GetAttribute("data-material"));
+            Assert.Equal("natural", mascot.GetAttribute("data-expression"));
+
+            var bloub = FindBySlot(mascot, "bloub-bot");
+            Assert.NotNull(bloub);
+            Assert.Equal("idle", bloub!.GetAttribute("data-state"));
+            Assert.Equal("false", bloub.GetAttribute("data-paused"));
+
+            using (var bmp = handle.Root.RootElement.CaptureSnapshot(1))
+            {
+                Assert.NotNull(bmp);
+                Assert.True(HasNonUniformPixels(bmp!), "Expected empty project plush Octopus BloubBot to paint visible pixels.");
+            }
+
+            void SaveShot(string tag)
+            {
+                if (Environment.GetEnvironmentVariable("OCTOPUS_BLOUB_SHOT_DIR") is not { Length: > 0 } shotDir)
+                {
+                    return;
+                }
+
+                // Let BloubScheduler's 60fps loop advance past the 0.3s expression morph duration.
+                for (var step = 0; step < 24; step++)
+                {
+                    Thread.Sleep(18);
+                    session.PumpFrames(1);
+                }
+
+                Directory.CreateDirectory(shotDir);
+                using var snap = handle.Root.RootElement.CaptureSnapshot(2);
+                if (snap is not null)
+                {
+                    File.WriteAllBytes(
+                        Path.Combine(shotDir, $"empty-project-{tag}-{snap.Width}x{snap.Height}.rgba"),
+                        snap.ToRgbaUnpremultiplied());
+                }
+            }
+
+            SaveShot("natural");
+
+            clock.Advance(AwEmptyProjectMascot.AutoExpressionInterval);
+            session.PumpFrames(2);
+            Assert.Equal("smile", FindBySlot(handle.Root.RootElement, "empty-project-mascot")?.GetAttribute("data-expression"));
+            SaveShot("smile");
+
+            clock.Advance(AwEmptyProjectMascot.AutoExpressionInterval);
+            session.PumpFrames(2);
+            Assert.Equal("curious", FindBySlot(handle.Root.RootElement, "empty-project-mascot")?.GetAttribute("data-expression"));
+            SaveShot("curious");
+        }
+        finally
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    [Fact]
+    public void AwEmptyProjectView_pauses_mascot_and_stops_auto_expression_when_motion_off()
+    {
+        using var session = AwTestApp.Fresh();
+        try
+        {
+            var clock = new ManualUIClock();
+            var view = new AwEmptyProjectView
+            {
+                ClockOverride = clock,
+                OnNewTerminal = static () => { },
+                OnNewAgent = static () => { },
+            };
+
+            using var handle = session.MountNode(
+                view,
+                new Size(800, 600),
+                beforeMount: _ => ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Off }));
+            session.PumpFrames(2);
+
+            var mascot = FindBySlot(handle.Root.RootElement, "empty-project-mascot");
+            Assert.NotNull(mascot);
+            Assert.Equal("natural", mascot!.GetAttribute("data-expression"));
+            var bloub = FindBySlot(mascot, "bloub-bot");
+            Assert.NotNull(bloub);
+            Assert.Equal("true", bloub!.GetAttribute("data-paused"));
+
+            clock.Advance(AwEmptyProjectMascot.AutoExpressionInterval * 3);
+            session.PumpFrames(2);
+            Assert.Equal("natural", FindBySlot(handle.Root.RootElement, "empty-project-mascot")?.GetAttribute("data-expression"));
+        }
+        finally
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
         }
     }
 

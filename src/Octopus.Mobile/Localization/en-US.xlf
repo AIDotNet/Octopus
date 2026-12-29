@@ -1710,5 +1710,12 @@
     <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source></segment></unit>
     <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source></segment></unit>
     <unit id="ConversationAgentRunningBadge"><segment><source>Current</source></segment></unit>
+    <unit id="ConversationSystemTriggerLookAround"><segment><source>Look-around</source></segment></unit>
+    <unit id="ConversationSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source></segment></unit>
+    <unit id="ConversationSystemTriggerScheduled"><segment><source>Scheduled run</source></segment></unit>
+    <unit id="ConversationSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source></segment></unit>
+    <unit id="ConversationSystemTriggerAutoCompact"><segment><source>Auto-compact context</source></segment></unit>
+    <unit id="ConversationSystemTriggerEscalationBadge"><segment><source>Needs attention</source></segment></unit>
+    <unit id="ConversationSystemTriggerWorkItemLabel"><segment><source>Work item</source></segment></unit>
   </file>
 </xliff>

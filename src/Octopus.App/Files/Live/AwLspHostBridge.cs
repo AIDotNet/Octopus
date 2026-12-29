@@ -194,6 +194,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
     [
         new("csharp-ls", "C# (csharp-ls)", ["csharp"], "csharp-ls", []),
         new("typescript-language-server", "TypeScript / JavaScript", ["typescript", "typescriptreact", "javascript", "javascriptreact"], "typescript-language-server", ["--stdio"]),
+        new("vue-language-server", "Vue (vue-language-server)", ["vue"], "vue-language-server", ["--stdio"]),
         new("pyright", "Python (pyright)", ["python"], "pyright-langserver", ["--stdio"]),
         new("pylsp", "Python (pylsp)", ["python"], "pylsp", []),
         new("rust-analyzer", "Rust (rust-analyzer)", ["rust"], "rust-analyzer", []),

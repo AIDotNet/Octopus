@@ -245,11 +245,12 @@ public sealed partial class AwAgentGuiTabState
         return null;
     }
 
-    /// <summary>A user prompt worth listing: plain user turns only, not guest or collab-injected messages.</summary>
+    /// <summary>A user prompt worth listing: plain user turns only, not guest, collab-injected, or system-triggered runs.</summary>
     private static bool IsRegularPrompt(AwTimelineMessageItem item) =>
         item.Kind == AwTimelineItemKind.User
         && !item.IsGuest
-        && !item.IsCollabMessage;
+        && !item.IsCollabMessage
+        && !item.IsSystemTrigger;
 }
 
 /// <summary>What the timeline currently shows, as far as prompt navigation needs to know.</summary>

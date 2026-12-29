@@ -15,6 +15,7 @@ using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Common.Icons;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Plugins.Live;
@@ -5314,8 +5315,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (_settings is { Current.Agents: { } agentSettings })
         {
-            var legacy = McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, SessionMcpServerNames);
-            var user = new McpConfigInjector().ResolveForAgent(
+            var browserAccessHost = AwAppHost.TryGetExisting<CodexBrowserAccessHost>();
+            var injector = AwAppHost.TryGetExisting<McpConfigInjector>()
+                ?? new McpConfigInjector(codexBrowserAccessHost: browserAccessHost);
+            var legacy = McpConfigInjector.FilterLegacyAcpServers(
+                agentSettings.AcpMcpServers,
+                SessionMcpServerNames,
+                codexBrowserAccessHost: browserAccessHost);
+            var user = injector.ResolveForAgent(
                 agentSettings.McpServers,
                 State.AgentId,
                 State.WorkingDirectory,

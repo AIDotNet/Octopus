@@ -368,6 +368,7 @@ public sealed class ConversationTimeline
     {
         ConversationOptionKind.Model => AcpOptionKinds.Model,
         ConversationOptionKind.Mode => AcpOptionKinds.Mode,
+        ConversationOptionKind.Permission => AcpOptionKinds.Permission,
         _ => AcpOptionKinds.Effort,
     };
 
@@ -484,6 +485,9 @@ public sealed class ConversationTimeline
         var modes = Options(message.Modes);
         if (!composer.Modes.SequenceEqual(modes)) composer.Modes = modes;
         composer.Mode = message.Mode;
+        var permissions = message.Permissions is { Count: > 0 } ? Options(message.Permissions) : [];
+        if (!composer.Permissions.SequenceEqual(permissions)) composer.Permissions = permissions;
+        composer.Permission = message.Permission;
         var efforts = Options(message.Efforts);
         if (!composer.Efforts.SequenceEqual(efforts)) composer.Efforts = efforts;
         composer.Effort = message.Effort;

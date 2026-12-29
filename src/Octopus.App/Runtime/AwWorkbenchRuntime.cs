@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -8872,7 +8873,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
-        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames: null))
+        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames: null,
+            injector.NativeCodexConfigPath,
+            codexBrowserAccessHost: injector.CodexBrowserAccessHost))
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {
@@ -8989,7 +8994,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(
             agentSettings.AcpMcpServers,
             sessionMcpNames,
-            injector.NativeCodexConfigPath))
+            injector.NativeCodexConfigPath,
+            codexBrowserAccessHost: injector.CodexBrowserAccessHost))
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {
@@ -11006,7 +11012,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var resolvedId = targetDef?.Id ?? requestedId;
         var resolvedName = targetDef?.Name ?? resolvedId;
         var projectItem = _projects.FindItem(itemId);
-        var project = _projects.Current;
+        var project = _projects.FindProjectOf(itemId) ?? _projects.Current;
 
         string? chosenBackendRef = null;
         if (_previewedBackendsByTab.TryGetValue(itemId, out var perEngine)
@@ -18349,6 +18355,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     codexNativeConfigWatcher.Start();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+                {
+                }
+            }
+
+            if (AwAppHost.TryGetExisting<CodexBrowserAccessHost>() is { } codexBrowserAccessHost)
+            {
+                try
+                {
+                    codexBrowserAccessHost.Start();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or SocketException or InvalidOperationException or ObjectDisposedException)
                 {
                 }
             }

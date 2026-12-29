@@ -426,6 +426,41 @@ public class AcpLaunchResolverTests
     }
 
     [Fact]
+    public async Task Codex_adapter_injects_browser_access_host_environment()
+    {
+        using var paths = new TempAppPaths();
+        using var browserAccessHost = new Octopus.Agents.Providers.CodexBrowserAccessHost(paths);
+        var registry = new AcpRegistryClient(paths);
+        var installer = new AcpAdapterInstaller(paths, registry);
+
+        var binDir = Path.Combine(installer.AdapterRoot("codex"), "npm", "node_modules", ".bin");
+        Directory.CreateDirectory(binDir);
+        var fakeAdapter = Path.Combine(binDir, OperatingSystem.IsWindows() ? "codex-acp.cmd" : "codex-acp");
+        await File.WriteAllTextAsync(fakeAdapter, "#!/bin/sh\n", TestContext.Current.CancellationToken);
+
+        var codexDef = new Octopus.Agents.AgentCatalog(paths).Find("codex")!;
+        var resolver = new AcpLaunchResolver(
+            new FakeLocator(new()),
+            new FakeLoginEnv(),
+            adapterInstaller: installer,
+            codexBrowserAccessHost: browserAccessHost);
+
+        var install = new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex", Version = "0.171.0" };
+        var plan = await resolver.ResolveAsync(
+            codexDef,
+            install,
+            new AgentSettings(),
+            "/tmp/repo",
+            PermissionModes.Default,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(browserAccessHost.IsRunning);
+        Assert.Equal(browserAccessHost.PipePath, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.PipePathEnv]);
+        Assert.Equal(browserAccessHost.ExecutorId, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.ExecutorIdEnv]);
+        Assert.Equal(browserAccessHost.VerifyingIdentityBase64, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.VerifyingIdentityEnv]);
+    }
+
+    [Fact]
     public async Task Native_acp_enforces_min_version_and_allows_profile_command_override()
     {
         var locator = new FakeLocator(new()

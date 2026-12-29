@@ -1,3 +1,6 @@
+using AwA.Arc;
+using AwAUI.Svg;
+using Octopus.Core.Bots;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
@@ -20,6 +23,28 @@ public partial class ConversationEntryView
         get => _owner ?? throw new InvalidOperationException("The entry has no conversation.");
         set => _owner = value;
     }
+
+    private static SvgDocument SystemTriggerIcon(BotSystemTriggerEnvelope trigger) =>
+        trigger.HasEscalation
+            ? ArcIcons.TriangleAlert
+            : trigger.Kind switch
+            {
+                BotSystemTriggerKind.LookAround => ArcIcons.Eye,
+                BotSystemTriggerKind.MemoryMaintenance => ArcIcons.Sparkles,
+                BotSystemTriggerKind.AutoCompact => ArcIcons.Minimize2,
+                _ => ArcIcons.Clock,
+            };
+
+    private static string SystemTriggerTitle(BotSystemTriggerEnvelope trigger) =>
+        trigger.Kind switch
+        {
+            BotSystemTriggerKind.LookAround => MobileLangResources.Get(MobileLangResourceKind.ConversationSystemTriggerLookAround),
+            BotSystemTriggerKind.MemoryMaintenance => MobileLangResources.Get(MobileLangResourceKind.ConversationSystemTriggerMemoryMaintenance),
+            BotSystemTriggerKind.AutoCompact => MobileLangResources.Get(MobileLangResourceKind.ConversationSystemTriggerAutoCompact),
+            _ => trigger.HasTitle
+                ? MobileLangResources.Format(MobileLangResourceKind.ConversationSystemTriggerScheduledNamed, trigger.Title!)
+                : MobileLangResources.Get(MobileLangResourceKind.ConversationSystemTriggerScheduled),
+        };
 
     /// <summary>"Task delegated by Lead": what it is and who sent it. An old message names only an id; the session's title is better.</summary>
     private static string CollabTitle(ConversationUserEntry entry, RemoteSession? peer)

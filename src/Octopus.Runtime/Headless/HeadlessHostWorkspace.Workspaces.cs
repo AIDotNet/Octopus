@@ -812,6 +812,13 @@ public sealed partial class HeadlessHostWorkspace
             throw new RemoteException(RemoteMethods.NotAllowed, $"The agent '{targetDef.Name}' does not support GUI conversations.");
         }
 
+        if (_conversations.Find(request.ItemId) is not { IsConnected: true }
+            && DesktopConversationHostResolver?.Invoke() is { } desktopHost
+            && await desktopHost.TrySwitchAgentAsync(request).ConfigureAwait(false))
+        {
+            return;
+        }
+
         string? handoffSummary = null;
         if (request.CarryContext && _conversations.Find(request.ItemId) is { } existingConv)
         {

@@ -36,7 +36,8 @@ public sealed class AcpLaunchResolver(
     IShellCommandBuilder? shellCommandBuilder = null,
     AcpDialectRegistry? dialects = null,
     ProviderMaterializer? providerMaterializer = null,
-    IAppPaths? appPaths = null)
+    IAppPaths? appPaths = null,
+    CodexBrowserAccessHost? codexBrowserAccessHost = null)
 {
     private readonly IShellCommandBuilder _shell = shellCommandBuilder ?? new ShellCommandBuilder();
     private readonly AcpDialectRegistry _dialects = dialects ?? new AcpDialectRegistry();
@@ -203,21 +204,29 @@ public sealed class AcpLaunchResolver(
         dialect.ApplyPromptSuggestionPreference(env, settings.IsPromptSuggestionsEnabled(definition.Id));
 
         // Re-sync Octopus-managed isolated CODEX_HOME overlays right before spawning codex-acp so rotating
-        // native MCP settings (e.g. Computer Use SKY_CUA_NATIVE_PIPE_DIRECTORY) are never stale on launch/reconnect.
-        if (string.Equals(definition.Id, "codex", StringComparison.OrdinalIgnoreCase)
-            && env.TryGetValue("CODEX_HOME", out var codexHome)
-            && !string.IsNullOrWhiteSpace(codexHome))
+        // native MCP settings (e.g. Computer Use SKY_CUA_NATIVE_PIPE_DIRECTORY) are never stale on launch/reconnect,
+        // and inject Octopus's local codex.browserAccess.v1 IPC host env vars for Codex's node_repl browser plugin.
+        if (string.Equals(definition.Id, "codex", StringComparison.OrdinalIgnoreCase))
         {
-            if (providerMaterializer is not null)
+            if (env.TryGetValue("CODEX_HOME", out var codexHome)
+                && !string.IsNullOrWhiteSpace(codexHome))
             {
-                providerMaterializer.SyncIsolatedCodexConfig(codexHome);
+                if (providerMaterializer is not null)
+                {
+                    providerMaterializer.SyncIsolatedCodexConfig(codexHome);
+                }
+                else
+                {
+                    var homeFromEnv = OperatingSystem.IsWindows()
+                        ? (env.GetValueOrDefault("USERPROFILE") ?? env.GetValueOrDefault("HOME"))
+                        : (env.GetValueOrDefault("HOME") ?? env.GetValueOrDefault("USERPROFILE"));
+                    CodexNativeConfigSync.TryRefreshManagedCodexHome(env, homeFromEnv);
+                }
             }
-            else
+
+            if (!IsRemoteTransport(acp.Transport))
             {
-                var homeFromEnv = OperatingSystem.IsWindows()
-                    ? (env.GetValueOrDefault("USERPROFILE") ?? env.GetValueOrDefault("HOME"))
-                    : (env.GetValueOrDefault("HOME") ?? env.GetValueOrDefault("USERPROFILE"));
-                CodexNativeConfigSync.TryRefreshManagedCodexHome(env, homeFromEnv);
+                codexBrowserAccessHost?.ApplyEnvironment(env);
             }
         }
 

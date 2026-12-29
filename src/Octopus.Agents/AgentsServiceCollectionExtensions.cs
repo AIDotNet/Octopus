@@ -61,10 +61,13 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ISignalHub, SignalHub>();
         services.AddSingleton<ISignalAttachPlanner, SignalAttachPlanner>();
         services.AddSingleton<IMcpClient, McpJsonRpcClient>();
+        services.AddSingleton<CodexBrowserAccessHost>(sp => new CodexBrowserAccessHost(sp.GetService<IAppPaths>()));
         services.AddSingleton<McpConfigInjector>(sp =>
         {
             var materializer = sp.GetRequiredService<ProviderMaterializer>();
-            return new McpConfigInjector(CodexNativeConfigSync.NativeConfigPath(materializer.NativeHome));
+            return new McpConfigInjector(
+                CodexNativeConfigSync.NativeConfigPath(materializer.NativeHome),
+                codexBrowserAccessHost: sp.GetRequiredService<CodexBrowserAccessHost>());
         });
         services.AddSingleton<Memory.IProjectMemoryService, Memory.ProjectMemoryService>();
         services.AddSingleton<IProbeRunner, ProbeRunner>();

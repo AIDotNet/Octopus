@@ -27,6 +27,10 @@
                                  OnBodyReady="RegisterCollabMarkdown"
                                  OnBodySelectionChanged="@(() => HandleMarkdownSelectionChanged(CollabMarkdownId))" />
         }
+        else if (Item.SystemTrigger is { } systemTrigger)
+        {
+            <AwSystemTriggerRow Item="@Item" Envelope="@systemTrigger" />
+        }
         else if (Item.Kind == AwTimelineItemKind.User)
         {
             <div class="aw-user-turn">

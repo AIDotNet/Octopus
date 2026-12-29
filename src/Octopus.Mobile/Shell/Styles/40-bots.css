@@ -330,7 +330,7 @@
 .botCenterAvatarAnchor {
     background: transparent;
     border-width: 0;
-    padding: 0 8px;
+    padding: 0 4px;
     justify-items: center;
     align-items: start;
     overflow: visible;

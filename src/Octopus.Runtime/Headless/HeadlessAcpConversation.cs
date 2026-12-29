@@ -3623,7 +3623,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             if (seen.Add(cfg.Name)) list.Add(cfg);
         }
-        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames);
+        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames,
+            _mcpInjector.NativeCodexConfigPath,
+            codexBrowserAccessHost: _mcpInjector.CodexBrowserAccessHost);
         foreach (var cfg in legacyAcpServers)
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
