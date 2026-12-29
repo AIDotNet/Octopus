@@ -25,7 +25,7 @@ public sealed partial class BotScheduleMcpServer
         var minutes = KeepAliveMinutes(args, DefaultDesktopKeepAliveMinutes);
         var (status, endpoint, error) = await StartDesktopAsync(Str(args, "url"), minutes, ct).ConfigureAwait(false);
         if (error is not null) return Error(error);
-        return Text(DescribeDesktop(status!, endpoint, minutes).ToJsonString());
+        return JsonText(DescribeDesktop(status!, endpoint, minutes));
     }
 
     private async Task<JsonObject> DesktopRequestTakeoverAsync(BotDefinition bot, string chatId, JsonObject? args, CancellationToken ct)
@@ -56,7 +56,7 @@ public sealed partial class BotScheduleMcpServer
             "finish the step in the visible Chromium window, then reply here once done. " +
             "Do not type secrets on their behalf and do not poll; end your turn and continue when they answer. " +
             "When they confirm, mark the work item done with work_item_set_status and carry on over CDP.";
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private async Task<(DesktopStatusMessage? Status, string? Endpoint, string? Error)> StartDesktopAsync(string? url, int keepAliveMinutes, CancellationToken ct)

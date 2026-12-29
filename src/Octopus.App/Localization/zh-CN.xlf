@@ -3977,5 +3977,19 @@
     <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">{0} 是通过官方脚本或独立二进制安装的，无法由包管理器自动卸载。你可以在文件管理器中打开安装位置手动删除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
     <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">未能识别管理这份 {0} 的包管理器，无法自动卸载。你可以在文件管理器中打开所在位置手动移除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
     <unit id="AgentGuiCodexCuaPipeChanged"><segment><source>Codex Computer Use (node_repl) pipe is unavailable or changed. Click Reconnect to reload the MCP child process without restarting Octopus.</source><target state="translated">Codex Computer Use (node_repl) 管道不可用或已轮换，请点击“重新连接”以重载 MCP 子进程（无需重启 Octopus）。</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerLookAround"><segment><source>Look-around</source><target state="translated">定期巡视</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source><target state="translated">记忆维护</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduled"><segment><source>Scheduled run</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source><target state="translated">定时任务 · {0}</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerEscalationBadge"><segment><source>Needs attention</source><target state="translated">需关注</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerWorkItemLabel"><segment><source>Work item</source><target state="translated">关联任务</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitle"><segment><source>Edited {0} files</source><target state="translated">已编辑 {0} 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitleSingular"><segment><source>Edited 1 file</source><target state="translated">已编辑 1 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayReview"><segment><source>Review</source><target state="translated">审阅</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMore"><segment><source>Show {0} more files</source><target state="translated">再显示 {0} 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMoreSingular"><segment><source>Show 1 more file</source><target state="translated">再显示 1 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowLess"><segment><source>Show fewer files</source><target state="translated">收起文件列表</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayOpenDiffTooltip"><segment><source>Open diff on the right</source><target state="translated">在右侧查看改动对比</target></segment></unit>
   </file>
 </xliff>

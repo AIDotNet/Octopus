@@ -109,7 +109,7 @@ public sealed partial class HeadlessCollabHandler
         var limit = (int)Math.Clamp(rawMax ?? defaultLimit, 1L, maximumLimit);
 
         static JsonObject Refuse(string message) =>
-            Error(new JsonObject { ["error"] = "artifact_unavailable", ["message"] = message }.ToJsonString());
+            Error(new JsonObject { ["error"] = "artifact_unavailable", ["message"] = message }.ToJsonString(CollabMcpServer.WireJsonOptions));
 
         if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(path))
         {
@@ -365,7 +365,7 @@ public sealed partial class HeadlessCollabHandler
                     VisibleToItemIds: visibleTo,
                     EventId: eventId,
                     DeliveryId: plan.DeliveryId,
-                    PayloadJson: payload.ToJsonString());
+                    PayloadJson: payload.ToJsonString(CollabMcpServer.WireJsonOptions));
 
                 task.IndependentJudgeConfirmed = true;
                 task.IndependentJudgeConfirmationEventId = eventId;
@@ -503,7 +503,7 @@ public sealed partial class HeadlessCollabHandler
         {
             ["error"] = errorKind,
             ["message"] = message,
-        }.ToJsonString();
+        }.ToJsonString(CollabMcpServer.WireJsonOptions);
 
     private static string IndependentJudgeError(string message, JsonObject? receipt = null)
     {
@@ -517,7 +517,7 @@ public sealed partial class HeadlessCollabHandler
             obj["independent_judge"] = receipt;
         }
 
-        return obj.ToJsonString();
+        return obj.ToJsonString(CollabMcpServer.WireJsonOptions);
     }
 
     private static string? ResolveDirectoryIdentity(string? path)

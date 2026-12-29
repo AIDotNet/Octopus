@@ -283,6 +283,13 @@
                                       OnRemoveItem="@OnRemoveQueuedItem"
                                       OnMoveItem="@OnMoveQueuedItem" />
 
+        @if (!IsCompactCard)
+        {
+            <AwImpactedFilesTrayView State="@State"
+                                     OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                     OnOpenImpactedFilePath="@OnOpenImpactedFilePath" />
+        }
+
         @if (State.BubbledApprovals.Count > 0)
         {
             <div class="aw-bubbled-approvals" data-slot="agent-bubbled-approvals">

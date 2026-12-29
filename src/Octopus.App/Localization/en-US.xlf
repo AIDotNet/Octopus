@@ -3972,5 +3972,19 @@
     <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source></segment></unit>
     <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source></segment></unit>
     <unit id="AgentGuiCodexCuaPipeChanged"><segment><source>Codex Computer Use (node_repl) pipe is unavailable or changed. Click Reconnect to reload the MCP child process without restarting Octopus.</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerLookAround"><segment><source>Look-around</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduled"><segment><source>Scheduled run</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerAutoCompact"><segment><source>Auto-compact context</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerEscalationBadge"><segment><source>Needs attention</source></segment></unit>
+    <unit id="AgentGuiSystemTriggerWorkItemLabel"><segment><source>Work item</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitle"><segment><source>Edited {0} files</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitleSingular"><segment><source>Edited 1 file</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayReview"><segment><source>Review</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMore"><segment><source>Show {0} more files</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMoreSingular"><segment><source>Show 1 more file</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowLess"><segment><source>Show fewer files</source></segment></unit>
+    <unit id="AgentGuiImpactedTrayOpenDiffTooltip"><segment><source>Open diff on the right</source></segment></unit>
   </file>
 </xliff>

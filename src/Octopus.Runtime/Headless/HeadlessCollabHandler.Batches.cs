@@ -1118,8 +1118,11 @@ public sealed partial class HeadlessCollabHandler
 
     /// <summary>
     /// Records the end of a delegated member's turn. In an <c>all</c> batch, a plain end-of-turn summary without an
-    /// explicit terminal <c>reply_thread</c> is marked tentative and does NOT settle the member; an error or failed
-    /// turn marks the member terminal (<see cref="CollabTaskStatus.Failed"/>) and re-evaluates the owning batch.
+    /// explicit terminal <c>reply_thread</c> is marked tentative and does NOT settle the member; for a standalone local
+    /// delegation (<c>batch is null</c>), concluding a turn with a final response automatically records a
+    /// <c>reply_thread</c> event so <c>await_events</c> receives the full answer without requiring an explicit
+    /// <c>reply_thread</c> call (#567). An error or failed turn marks the member terminal
+    /// (<see cref="CollabTaskStatus.Failed"/>) and re-evaluates the owning batch.
     /// </summary>
     public async Task NotifyTurnEndedAsync(
         string itemId,
@@ -1128,17 +1131,26 @@ public sealed partial class HeadlessCollabHandler
         string? finalText,
         bool succeeded,
         string? error = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? deliveryId = null)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
 
         string? batchToEvaluate = null;
         var changed = false;
+        var notifyParticipants = false;
 
         lock (_gate)
         {
             var task = FindTaskForMemberLocked(itemId, taskId, threadId);
             if (task is null || task.Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(deliveryId)
+                && !string.IsNullOrWhiteSpace(task.ActiveDeliveryId)
+                && !string.Equals(task.ActiveDeliveryId, deliveryId, StringComparison.Ordinal))
             {
                 return;
             }
@@ -1158,6 +1170,37 @@ public sealed partial class HeadlessCollabHandler
 
                     changed = true;
                 }
+                else if (batch is null
+                    && task.Status == CollabTaskStatus.Running
+                    && !string.IsNullOrWhiteSpace(task.ActiveDeliveryId)
+                    && !string.Equals(task.ResultDeliveryId, task.ActiveDeliveryId, StringComparison.Ordinal))
+                {
+                    var trimmed = finalText?.Trim();
+                    if (!string.IsNullOrWhiteSpace(trimmed))
+                    {
+                        var activeDeliveryId = task.ActiveDeliveryId;
+                        task.Status = CollabTaskStatus.Completed;
+                        task.Outcome = CollabResults.Agreed;
+                        task.ReportedSummary = trimmed;
+                        task.ResultDeliveryId = activeDeliveryId;
+                        task.ActiveDeliveryId = null;
+
+                        var seq = RecordEventLocked(
+                            kind: "reply_thread",
+                            threadId: task.ThreadId,
+                            taskId: task.TaskId,
+                            fromItemId: itemId,
+                            targetItemId: task.CallerItemId,
+                            outcome: CollabResults.Agreed,
+                            summary: trimmed,
+                            includeSenderAsRecipient: false,
+                            additionalVisibleItemId: task.CallerItemId,
+                            deliveryId: activeDeliveryId);
+                        task.UpdatedSeq = seq;
+                        notifyParticipants = true;
+                        changed = true;
+                    }
+                }
             }
             else
             {
@@ -1171,7 +1214,7 @@ public sealed partial class HeadlessCollabHandler
                     member.ReportText = task.ReportedSummary;
                 }
 
-                RecordEventLocked(
+                var seq = RecordEventLocked(
                     kind: "task_failed",
                     threadId: task.ThreadId,
                     taskId: task.TaskId,
@@ -1181,9 +1224,16 @@ public sealed partial class HeadlessCollabHandler
                     summary: task.ReportedSummary,
                     includeSenderAsRecipient: false,
                     additionalVisibleItemId: task.CallerItemId);
+                task.UpdatedSeq = seq;
                 batchToEvaluate = batch?.BatchId;
+                notifyParticipants = true;
                 changed = true;
             }
+        }
+
+        if (notifyParticipants)
+        {
+            NotifyThreadParticipants();
         }
 
         if (changed)

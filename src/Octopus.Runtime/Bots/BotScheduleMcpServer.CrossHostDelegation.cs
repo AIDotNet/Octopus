@@ -42,7 +42,7 @@ public sealed partial class BotScheduleMcpServer
         }
 
         var payload = new JsonObject { ["items"] = array };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private async Task<JsonObject> DelegateRemoteBotAsync(BotDefinition callerBot, string callerChatId, JsonObject? args, CancellationToken ct)
@@ -94,12 +94,12 @@ public sealed partial class BotScheduleMcpServer
                 errPayload["status"] = result.Task.Status.ToString().ToLowerInvariant();
             }
 
-            return Error(errPayload.ToJsonString());
+            return JsonError(errPayload);
         }
 
         var okPayload = SerializeDelegationTask(result.Task);
         okPayload["message"] = $"Delegated task {result.Task.TaskId} to '{result.Task.TargetBotName}' on '{result.Task.TargetHostName}'. Results will be redacted and automatically returned to this chat.";
-        return Text(okPayload.ToJsonString());
+        return JsonText(okPayload);
     }
 
     private JsonObject GetRemoteDelegationStatus(BotDefinition callerBot, JsonObject? args)
@@ -119,7 +119,7 @@ public sealed partial class BotScheduleMcpServer
                 return Error($"Delegation task '{taskId}' not found.");
             }
 
-            return Text(SerializeDelegationTask(task).ToJsonString());
+            return JsonText(SerializeDelegationTask(task));
         }
 
         var limit = Int(args, "limit") ?? 20;
@@ -131,7 +131,7 @@ public sealed partial class BotScheduleMcpServer
         }
 
         var payload = new JsonObject { ["tasks"] = array };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private async Task<JsonObject> CancelRemoteDelegationAsync(JsonObject? args, CancellationToken ct)
@@ -158,7 +158,7 @@ public sealed partial class BotScheduleMcpServer
             ["canceled"] = true,
             ["status"] = task is null ? "canceled" : task.Status.ToString().ToLowerInvariant(),
         };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private static JsonObject SerializeDelegationTask(BotDelegationTask task)

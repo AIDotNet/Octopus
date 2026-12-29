@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Core.Agents;
 
@@ -551,9 +553,9 @@ public sealed class CollabMcpServer : IDisposable
         }
     }
 
-    private static readonly System.Text.Json.JsonSerializerOptions WireJsonOptions = new()
+    internal static readonly JsonSerializerOptions WireJsonOptions = new()
     {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     private static string SerializeResult(JsonNode id, JsonObject result) =>
@@ -574,7 +576,7 @@ public sealed class CollabMcpServer : IDisposable
                 ["code"] = code,
                 ["message"] = message,
             },
-        }.ToJsonString();
+        }.ToJsonString(WireJsonOptions);
 
     private sealed record HttpReq(string Method, string Path, Dictionary<string, string> Headers, string Body);
 

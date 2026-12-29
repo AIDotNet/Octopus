@@ -1516,7 +1516,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     finalText: null,
                     succeeded: false,
                     error: message,
-                    cancellationToken: CancellationToken.None), CancellationToken.None);
+                    cancellationToken: CancellationToken.None,
+                    deliveryId: droppedItem.CollabDeliveryId), CancellationToken.None);
             }
         }
 
@@ -1824,7 +1825,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                         finalMarkdown,
                         succeeded,
                         errorText,
-                        CancellationToken.None).ConfigureAwait(false);
+                        CancellationToken.None,
+                        deliveryId: prompt.CollabDeliveryId).ConfigureAwait(false);
                     IAcpSession? settlingSession;
                     lock (_gate) { settlingSession = _session; }
                     if (IsAwaitingIdle && settlingSession is not null)

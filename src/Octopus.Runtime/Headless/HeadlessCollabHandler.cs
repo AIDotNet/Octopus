@@ -792,7 +792,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                         {
                             ["error"] = "isolation_unavailable",
                             ["message"] = $"Strict isolation could not create an isolated worktree: {worktreeError}",
-                        }.ToJsonString());
+                        }.ToJsonString(CollabMcpServer.WireJsonOptions));
                     }
 
                     if (sourceSnapshot is not null)
@@ -2182,7 +2182,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         content.Add((JsonNode)new JsonObject
         {
             ["type"] = "text",
-            ["text"] = payload.ToJsonString(),
+            ["text"] = payload.ToJsonString(CollabMcpServer.WireJsonOptions),
         });
         return new JsonObject
         {

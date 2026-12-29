@@ -871,6 +871,165 @@ public sealed class HeadlessCollabAwaitEventsTests
         Assert.Empty(Assert.IsType<JsonArray>(outsider["events"]));
     }
 
+    [Fact]
+    public async Task Local_delegate_task_turn_end_auto_reports_full_response_to_await_events()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+
+        var delegated = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject
+            {
+                ["agent_id"] = "claude",
+                ["prompt"] = "Review the pull request thoroughly.",
+            },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var childItemId = delegated["item_id"]!.GetValue<string>();
+        var deliveryId = delegated["delivery_id"]!.GetValue<string>();
+
+        var fullAnswer = "Review findings:\n" + new string('A', 3700) + "\nEnd of review.";
+
+        var awaitTask = harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 5,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct);
+        await WaitForPendingCountAsync(harness.Handler, 1, ct);
+
+        await harness.Handler.NotifyTurnEndedAsync(
+            childItemId,
+            threadId,
+            taskId,
+            fullAnswer,
+            succeeded: true,
+            cancellationToken: ct,
+            deliveryId: deliveryId);
+
+        var awaited = ParsePayload(await awaitTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.False(awaited["timed_out"]?.GetValue<bool>());
+        var ev = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(awaited["events"])));
+        Assert.Equal("reply_thread", ev["kind"]?.GetValue<string>());
+        Assert.Equal(taskId, ev["task_id"]?.GetValue<string>());
+        Assert.Equal(childItemId, ev["from_item_id"]?.GetValue<string>());
+        Assert.Equal(harness.Lead.Id, ev["target_item_id"]?.GetValue<string>());
+        Assert.Equal("agreed", ev["outcome"]?.GetValue<string>());
+        Assert.Equal(deliveryId, ev["delivery_id"]?.GetValue<string>());
+        Assert.Equal(fullAnswer, ev["summary"]?.GetValue<string>());
+
+        var outsider = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Outsider.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        Assert.Empty(Assert.IsType<JsonArray>(outsider["events"]));
+    }
+
+    [Fact]
+    public async Task Local_delegate_task_turn_end_preserves_explicit_needs_input_continue_and_rejects_stale_delivery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+
+        // 1. Explicit needs_input reply followed by turn end must NOT auto-complete as agreed.
+        var d1 = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject { ["agent_id"] = "claude", ["prompt"] = "Check migration." },
+            ct));
+        var t1 = d1["thread_id"]!.GetValue<string>();
+        var task1 = d1["task_id"]!.GetValue<string>();
+        var child1 = d1["item_id"]!.GetValue<string>();
+        var dlv1 = d1["delivery_id"]!.GetValue<string>();
+
+        _ = ParsePayload(await harness.Handler.CallToolAsync(
+            child1,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = t1,
+                ["delivery_id"] = dlv1,
+                ["outcome"] = "needs_input",
+                ["summary"] = "Need database choice.",
+            },
+            ct));
+
+        await harness.Handler.NotifyTurnEndedAsync(child1, t1, task1, "Waiting for answer.", succeeded: true, cancellationToken: ct, deliveryId: dlv1);
+
+        var events1 = Assert.IsType<JsonArray>(ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject { ["timeout_seconds"] = 0, ["after_seq"] = 0, ["thread_id"] = t1 },
+            ct))["events"]);
+        var single1 = Assert.IsType<JsonObject>(Assert.Single(events1));
+        Assert.Equal("needs_input", single1["outcome"]?.GetValue<string>());
+
+        // 2. Explicit continue reply followed by turn end must NOT auto-overwrite as agreed.
+        var d2 = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject { ["agent_id"] = "claude", ["prompt"] = "Run multi-step audit." },
+            ct));
+        var t2 = d2["thread_id"]!.GetValue<string>();
+        var task2 = d2["task_id"]!.GetValue<string>();
+        var child2 = d2["item_id"]!.GetValue<string>();
+        var dlv2 = d2["delivery_id"]!.GetValue<string>();
+
+        _ = ParsePayload(await harness.Handler.CallToolAsync(
+            child2,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = t2,
+                ["delivery_id"] = dlv2,
+                ["outcome"] = "continue",
+                ["summary"] = "Step 1 done, continuing.",
+            },
+            ct));
+
+        await harness.Handler.NotifyTurnEndedAsync(child2, t2, task2, "Interim note.", succeeded: true, cancellationToken: ct, deliveryId: dlv2);
+
+        var events2 = Assert.IsType<JsonArray>(ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject { ["timeout_seconds"] = 0, ["after_seq"] = 0, ["thread_id"] = t2 },
+            ct))["events"]);
+        var single2 = Assert.IsType<JsonObject>(Assert.Single(events2));
+        Assert.Equal("continue", single2["outcome"]?.GetValue<string>());
+
+        // 3. Stale delivery_id must be ignored and leave the active delivery open.
+        var d3 = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject { ["agent_id"] = "claude", ["prompt"] = "Inspect tests." },
+            ct));
+        var t3 = d3["thread_id"]!.GetValue<string>();
+        var task3 = d3["task_id"]!.GetValue<string>();
+        var child3 = d3["item_id"]!.GetValue<string>();
+
+        await harness.Handler.NotifyTurnEndedAsync(child3, t3, task3, "Stale reply.", succeeded: true, cancellationToken: ct, deliveryId: "dlv_stale");
+
+        var events3 = Assert.IsType<JsonArray>(ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject { ["timeout_seconds"] = 0, ["after_seq"] = 0, ["thread_id"] = t3 },
+            ct))["events"]);
+        Assert.Empty(events3);
+    }
+
     private static async Task WaitForPendingCountAsync(HeadlessCollabHandler handler, int expected, CancellationToken ct)
     {
         for (var i = 0; i < 200; i++)

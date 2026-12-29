@@ -1231,18 +1231,38 @@
 .octo-bot-bubble {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     padding: 10px 12px;
     border-radius: 10px;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border-subtle);
     max-width: 82%;
+    min-width: 0;
 }
 
 .octo-bot-bubble.user {
     align-self: flex-end;
     background-color: var(--arc-surface);
     border-color: var(--arc-border);
+}
+
+.octo-bot-markdown-body {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    user-select: text;
+}
+
+.octo-bot-markdown-body pre,
+.octo-bot-markdown-body .sm-code-block {
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 8px;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
 }
 
 .octo-bot-composer {

@@ -1881,7 +1881,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     }
 
     /// <summary>Opens an interactive <see cref="AwDiffTabView"/> for explicit original/modified texts.</summary>
-    public DockPane? OpenDiffTab(string filePath, string originalText, string modifiedText, bool canEditModified = false)
+    public DockPane? OpenDiffTab(
+        string filePath,
+        string originalText,
+        string modifiedText,
+        bool canEditModified = false,
+        bool openOnRight = false,
+        string? sourceItemId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var project = _projects.Current;
@@ -1905,6 +1911,51 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             WorkingDirectory = project.Path,
             RemoteHostId = project.RemoteHost,
         };
+
+        if (openOnRight)
+        {
+            return OpenProjectItemOnRight(project, item, sourceItemId);
+        }
+
+        return OpenProjectItem(project, item);
+    }
+
+    private DockPane OpenProjectItemOnRight(Project project, ProjectItem item, string? sourceItemId)
+    {
+        var dock = GetOrCreateProjectDock(project);
+        var groups = dock.Workspace.AllGroups().ToList();
+        var sourceGroup = !string.IsNullOrWhiteSpace(sourceItemId) && dock.Workspace.FindPane(sourceItemId) is { } srcPane
+            ? dock.Workspace.FindGroupContaining(srcPane)
+            : null;
+        var anchorGroup = sourceGroup
+            ?? (dock.Workspace.ActivePane is { } active ? dock.Workspace.FindGroupContaining(active) : null)
+            ?? groups.FirstOrDefault();
+
+        // Reuse an already-open sibling split group (typically the right pane) so clicking multiple modified files
+        // updates the right-hand review pane without covering the agent conversation or spawning extra columns.
+        var siblingGroup = anchorGroup is not null
+            ? groups.FirstOrDefault(g => !ReferenceEquals(g, anchorGroup))
+            : null;
+        if (siblingGroup is not null)
+        {
+            return OpenProjectItem(project, item, targetGroup: siblingGroup);
+        }
+
+        if (anchorGroup is not null && dock.CanSplitGroup)
+        {
+            using (EnterSidebarSync())
+            {
+                _projects.AddItem(project, item, activate: true);
+            }
+
+            if (dock.SplitNewItem(anchorGroup, item, DockDropZone.Right))
+            {
+                SyncFromProjectService();
+                RefreshQuickJumpSources();
+                NotifyStateChanged();
+                return dock.Workspace.FindPane(item.Id) ?? OpenProjectItem(project, item);
+            }
+        }
 
         return OpenProjectItem(project, item);
     }
@@ -8251,7 +8302,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 collab.ConfirmIndependentJudgePromptWritten(sessionItemId, taskId, threadId, deliveryId, generation);
             }
         };
-        controller.OnCollabTurnEnded = static (sessionItemId, turnRef, succeeded, errorText) =>
+        controller.OnCollabTurnEnded = static (sessionItemId, turnRef, succeeded, finalText, errorText) =>
         {
             if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
             {
@@ -8263,10 +8314,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                             sessionItemId,
                             turnRef.ThreadId,
                             turnRef.TaskId,
-                            null,
+                            finalText,
                             succeeded,
                             errorText,
-                            CancellationToken.None).ConfigureAwait(false);
+                            CancellationToken.None,
+                            deliveryId: turnRef.DeliveryId).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -8471,7 +8523,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     NotifyStateChanged();
                 },
                 OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
-                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir, item.Id),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnRetryTurn = msg => RetryAgentTurn(controller, msg),
                 OnForkTurn = msg => ForkAgentSession(project, item, state, upToMessage: msg),
@@ -8738,7 +8790,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     NotifyStateChanged();
                 },
                 OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
-                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir, item.Id),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnOpenSettings = () => OpenSettings("agents"),
                 OnAddProviderRequested = () => OpenSettings("providers"),
@@ -16927,7 +16979,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void OpenImpactedFileDiff(AwImpactedFileItem impacted, string workingDir)
+    private void OpenImpactedFileDiff(AwImpactedFileItem impacted, string workingDir, string? sourceItemId = null)
     {
         if (_disposed || string.IsNullOrWhiteSpace(impacted.Path))
         {
@@ -16937,12 +16989,73 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var fullPath = ResolveAgentFilePath(impacted.Path, workingDir);
         if (impacted.HasDiffContent)
         {
-            OpenDiffTab(fullPath, impacted.DiffOriginal ?? string.Empty, impacted.DiffModified ?? string.Empty);
+            OpenDiffTab(
+                fullPath,
+                impacted.DiffOriginal ?? string.Empty,
+                impacted.DiffModified ?? string.Empty,
+                openOnRight: true,
+                sourceItemId: sourceItemId);
+            return;
         }
-        else
+
+        _ = OpenImpactedFileDiffFromGitOrFallbackAsync(fullPath, workingDir, sourceItemId);
+    }
+
+    private async Task OpenImpactedFileDiffFromGitOrFallbackAsync(string fullPath, string workingDir, string? sourceItemId)
+    {
+        if (_disposed)
         {
-            OpenFileTab(fullPath);
+            return;
         }
+
+        var project = _projects.Current;
+        var isRemote = !string.IsNullOrWhiteSpace(project?.RemoteHost);
+        var repoRoot = !string.IsNullOrWhiteSpace(workingDir) ? workingDir : project?.Path;
+
+        if (!isRemote && !string.IsNullOrWhiteSpace(repoRoot) && Directory.Exists(repoRoot))
+        {
+            try
+            {
+                var relPath = Path.GetRelativePath(repoRoot, fullPath).Replace('\\', '/');
+                if (!relPath.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relPath))
+                {
+                    var git = ResolveGitService(project);
+                    var head = await git.ReadObjectTextAsync(repoRoot, "HEAD", relPath, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    var currentExists = File.Exists(fullPath);
+                    var currentText = currentExists ? SafeReadText(fullPath) : string.Empty;
+                    var originalText = head.Status == GitObjectReadStatus.Found ? head.Text ?? string.Empty : string.Empty;
+                    if (head.Status == GitObjectReadStatus.Found || currentExists)
+                    {
+                        _platformServices.Dispatcher.Post(() =>
+                        {
+                            if (!_disposed)
+                            {
+                                OpenDiffTab(
+                                    fullPath,
+                                    originalText,
+                                    currentText,
+                                    canEditModified: currentExists,
+                                    openOnRight: true,
+                                    sourceItemId: sourceItemId);
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Fall back to opening the plain file when Git history lookup is unavailable.
+            }
+        }
+
+        _platformServices.Dispatcher.Post(() =>
+        {
+            if (!_disposed)
+            {
+                OpenFileTab(fullPath);
+            }
+        });
     }
 
     /// <summary>

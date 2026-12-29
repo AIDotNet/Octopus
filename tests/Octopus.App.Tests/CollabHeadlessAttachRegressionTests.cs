@@ -243,6 +243,74 @@ public sealed class CollabHeadlessAttachRegressionTests
     }
 
     [Fact]
+    public async Task Local_headless_delegate_task_automatically_delivers_full_final_answer_via_await_events()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = Path.Combine(env.Root, "auto-report-repo");
+        Directory.CreateDirectory(projectDir);
+
+        var fullAnswer = "Code review summary:\n" + new string('R', 3710) + "\nFinal verdict: ready to merge.";
+        var headlessFactory = new RecordingAcpSessionFactory
+        {
+            OnCreate = session => session.NextPromptHandler = (_, _, _) =>
+            {
+                session.Emit(new AcpTextDeltaEvent("assistant", fullAnswer, null));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            },
+        };
+
+        try
+        {
+            env.ConfigureHost(headlessFactory, new RecordingDesktopTransportFactory());
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            runtime.Settings.Update(s => s.Agents.Collab.Enabled = true);
+            await runtime.InitializeAsync(ct);
+
+            await runtime.AddProjectAsync(projectDir, "Auto Report Repo", activate: true, ct);
+            var parentPane = runtime.OpenAgentTab("claude", projectDir);
+            Assert.NotNull(parentPane);
+            WaitUntil(() => runtime.FindAgentSession(parentPane!.Id)?.IsConnected == true, ct);
+
+            var handler = AwAppHost.Get<HeadlessCollabHandler>();
+            var delegated = ParsePayload(await handler.CallToolAsync(
+                parentPane!.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["agent_id"] = "codebuddy",
+                    ["prompt"] = "Review the changes and report back.",
+                },
+                ct));
+            var threadId = delegated["thread_id"]!.GetValue<string>();
+            var taskId = delegated["task_id"]!.GetValue<string>();
+            var childId = delegated["item_id"]!.GetValue<string>();
+
+            var awaited = ParsePayload(await handler.CallToolAsync(
+                parentPane.Id,
+                "await_events",
+                new JsonObject
+                {
+                    ["timeout_seconds"] = 10,
+                    ["after_seq"] = 0,
+                    ["thread_id"] = threadId,
+                },
+                ct));
+            Assert.False(awaited["timed_out"]?.GetValue<bool>());
+            var ev = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(awaited["events"])));
+            Assert.Equal("reply_thread", ev["kind"]?.GetValue<string>());
+            Assert.Equal(taskId, ev["task_id"]?.GetValue<string>());
+            Assert.Equal(childId, ev["from_item_id"]?.GetValue<string>());
+            Assert.Equal("agreed", ev["outcome"]?.GetValue<string>());
+            Assert.Equal(fullAnswer, ev["summary"]?.GetValue<string>());
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
     public async Task HeadlessCollabHandler_list_peers_read_session_and_send_message_reuse_open_desktop_controller()
     {
         var ct = TestContext.Current.CancellationToken;

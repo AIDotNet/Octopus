@@ -630,7 +630,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             ["group"] = created.Group,
             ["message"] = $"Created and loaded bot '{created.Name}' (id={created.Id}, agent={created.AgentId}, workspace={workspace}, depth={created.CreationDepth}). No restart required.",
         };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private static bool IsValidAgentIdSyntax(string agentId)
@@ -790,7 +790,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             result["timed_out"] = timedOut;
             result["reply_summary"] = replySummary;
         }
-        return Text(result.ToJsonString());
+        return JsonText(result);
     }
 
     private JsonObject ReadBotChat(BotDefinition callerBot, JsonObject? args)
@@ -858,7 +858,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             ["summary"] = summary,
             ["requested_by_bot_id"] = callerBot.Id,
         };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private BotDefinition? FindBotByIdOrName(string targetRef) =>
@@ -1580,8 +1580,14 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
     private static string? Str(JsonObject? args, string name)
     {
         if (args?[name] is not JsonValue v) return null;
-        return v.TryGetValue<string>(out var s) ? s : v.ToJsonString();
+        return v.TryGetValue<string>(out var s) ? s : v.ToJsonString(CollabMcpServer.WireJsonOptions);
     }
+
+    private static JsonObject JsonText(JsonNode payload) =>
+        Text(payload.ToJsonString(CollabMcpServer.WireJsonOptions));
+
+    private static JsonObject JsonError(JsonNode payload) =>
+        Error(payload.ToJsonString(CollabMcpServer.WireJsonOptions));
 
     private static JsonObject Text(string text) => new()
     {

@@ -413,7 +413,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     public Action<string, string?, string?, string?, long?>? OnCollabPromptWritten { get; set; }
 
     /// <summary>Optional callback invoked whenever a collaboration turn finishes, regardless of queued prompts.</summary>
-    public Action<string, CollabTurnRef, bool, string?>? OnCollabTurnEnded { get; set; }
+    public Action<string, CollabTurnRef, bool, string?, string?>? OnCollabTurnEnded { get; set; }
 
     /// <summary>Optional callback invoked once the session is truly idle (including after collab delivery release and ACP v2 settling).</summary>
     public Action<string>? OnCollabSessionIdle { get; set; }
@@ -2979,6 +2979,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
             var completedNormally = false;
             var suppressedCancel = false;
+            string? finalAssistantText = null;
             try
             {
                 await AwPastedImages.WhenSavedAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
@@ -2991,8 +2992,22 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 Bridge.EndUserTurn(epoch, result);
                 Interlocked.CompareExchange(ref _memoryReminder, null, reminder);
-                RunOnUi(() => _taskMemory = (_taskMemory ?? new AwSessionTaskMemory()).Advance(
-                    State.Messages.Skip(turnStart), State.ActivityTray.WorkflowTasks));
+                RunOnUi(() =>
+                {
+                    _taskMemory = (_taskMemory ?? new AwSessionTaskMemory()).Advance(
+                        State.Messages.Skip(turnStart), State.ActivityTray.WorkflowTasks);
+                    for (var i = State.Messages.Count - 1; i >= turnStart; i--)
+                    {
+                        var msg = State.Messages[i];
+                        if (msg is null || msg.Kind != AwTimelineItemKind.Assistant) continue;
+                        var text = msg.EffectiveSearchableText.Trim();
+                        if (text.Length > 0)
+                        {
+                            finalAssistantText = text;
+                            break;
+                        }
+                    }
+                });
                 completedNormally = true;
                 if (result.Usage is { TotalTokens: > 0 } turnUsage)
                 {
@@ -3063,7 +3078,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 if (!_disposed && collabTurnRef is { ThreadId: { Length: > 0 } })
                 {
-                    OnCollabTurnEnded?.Invoke(ItemId, collabTurnRef, completedNormally, completedNormally || userCancelled ? null : State.ErrorBanner);
+                    OnCollabTurnEnded?.Invoke(ItemId, collabTurnRef, completedNormally, finalAssistantText, completedNormally || userCancelled ? null : State.ErrorBanner);
                 }
 
                 if ((completedNormally || suppressedCancel) && !_disposed)
