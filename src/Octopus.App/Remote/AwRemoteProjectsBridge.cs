@@ -2597,7 +2597,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         if (agentChanged)
         {
-            ClearRemoteCommands(session.Composer.MentionPicker);
+            session.Composer.MentionPicker.SetWireCommands(null);
         }
 
         ApplyAcpStateString(remoteState, snapshot.ItemId, snapshot.State, snapshot.StatusDetail, snapshot.ErrorText);
@@ -2706,7 +2706,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         if (agentChanged)
         {
-            ClearRemoteCommands(session.Composer.MentionPicker);
+            session.Composer.MentionPicker.SetWireCommands(null);
         }
 
         if (update.State is not null || update.StatusDetail is not null || update.ErrorText is not null)
@@ -2771,24 +2771,6 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             && !string.Equals(update.State, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase))
         {
             session.Composer.EnginePicker.IsLoadingModels = false;
-        }
-    }
-
-    private static void ClearRemoteCommands(AwMentionPickerState picker)
-    {
-        var removed = false;
-        for (var i = picker.AllItems.Count - 1; i >= 0; i--)
-        {
-            if (picker.AllItems[i].Category == AwMentionCategory.Commands)
-            {
-                picker.AllItems.RemoveAt(i);
-                removed = true;
-            }
-        }
-
-        if (removed)
-        {
-            picker.NotifySlashCommandsChanged();
         }
     }
 
@@ -2950,35 +2932,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 }
             }
 
-            if (composer.Commands is not null)
-            {
-                var allItems = uiComposer.MentionPicker.AllItems;
-                for (var i = allItems.Count - 1; i >= 0; i--)
-                {
-                    if (allItems[i].Category == AwMentionCategory.Commands)
-                    {
-                        allItems.RemoveAt(i);
-                    }
-                }
-
-                foreach (var cmd in composer.Commands)
-                {
-                    if (string.IsNullOrWhiteSpace(cmd.Name))
-                    {
-                        continue;
-                    }
-
-                    var name = cmd.Name.TrimStart('/');
-                    allItems.Add(new AwMentionRow(
-                        Id: "cmd:" + name,
-                        Title: "/" + name,
-                        InsertText: "/" + name + " ",
-                        Category: AwMentionCategory.Commands,
-                        Subtitle: cmd.Description));
-                }
-
-                uiComposer.MentionPicker.NotifySlashCommandsChanged();
-            }
+            uiComposer.MentionPicker.SetWireCommands(composer.Commands);
 
             uiComposer.PromptSuggestion = string.IsNullOrWhiteSpace(composer.PromptSuggestion)
                 ? null

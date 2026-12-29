@@ -25,7 +25,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class AgentGuiAwTests
+public sealed partial class AgentGuiAwTests
 {
     [Fact]
     public void MarkdownServicesFactory_registers_highlight_mermaid_and_ratex_and_renders_stream()
@@ -412,6 +412,419 @@ public sealed class AgentGuiAwTests
         Assert.Equal(afterFlag, picker.CommandsRevision);
         picker.NotifySlashCommandsChanged();
         Assert.True(picker.CommandsRevision > afterFlag);
+    }
+
+    [Fact]
+    public void MentionPicker_slash_groups_octopus_and_agent_commands_under_sections()
+    {
+        var picker = new AwMentionPickerState
+        {
+            OffersCompactCommand = true,
+            PluginSlashCommandsProvider = () => [new AwMentionRow(
+                "plugin:template",
+                "/tmpl",
+                "/tmpl",
+                AwMentionCategory.Commands,
+                Subtitle: "Template",
+                PluginSlashCommandId: "demo.composer.template")],
+        };
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        picker.AllItems.Add(new AwMentionRow("cmd-fast", "/compress-fast", "/compress-fast ", AwMentionCategory.Commands, Subtitle: "Fast compression"));
+        picker.OpenSlashCommands(string.Empty);
+
+        var rows = picker.DisplayRows.ToList();
+        var sections = rows.Where(static r => r.IsSectionHeader).ToList();
+        Assert.Equal(2, sections.Count);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionOctopus), sections[0].Title);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent), sections[1].Title);
+        Assert.True(sections[0].IsFirstSection);
+        Assert.False(sections[0].IsSelectable);
+        Assert.False(sections[1].IsSelectable);
+
+        var agentIndex = rows.IndexOf(sections[1]);
+        var octopusRows = rows.Take(agentIndex).Where(static r => r.IsSuggestion).ToList();
+        var agentRows = rows.Skip(agentIndex + 1).Where(static r => r.IsSuggestion).ToList();
+        Assert.Contains(octopusRows, static r => r.Title == "/compact");
+        Assert.Contains(octopusRows, static r => r.Title == "/tmpl");
+        Assert.Equal(["/review", "/compress-fast"], agentRows.Select(static r => r.Title).ToArray());
+        Assert.Equal(octopusRows.Count.ToString(), sections[0].CountText);
+        Assert.Equal(agentRows.Count.ToString(), sections[1].CountText);
+
+        // The header count comes from the same flat list and includes plugin commands.
+        Assert.Equal(rows.Count(static r => r.IsSuggestion), picker.FilteredRows.Count);
+        Assert.Equal(picker.FilteredRows.Count.ToString(), picker.HeaderSummary);
+        Assert.Contains(picker.FilteredRows, static r => r.Title == "/tmpl");
+
+        // Keyboard navigation skips section headers and wraps back to the first Octopus command.
+        var selectable = rows.Where(static r => r.IsSelectable).ToList();
+        Assert.Equal(selectable[0].Title, picker.SelectedDisplayRow?.Title);
+        for (var i = 1; i < selectable.Count; i++)
+        {
+            Assert.True(picker.MoveSelection(1));
+            Assert.Equal(selectable[i].Title, picker.SelectedDisplayRow?.Title);
+        }
+
+        Assert.True(picker.MoveSelection(1));
+        Assert.Equal(selectable[0].Title, picker.SelectedDisplayRow?.Title);
+
+        // A query that matches only one side keeps the list flat without an orphan header.
+        picker.OpenSlashCommands("compress-fast");
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.IsSectionHeader);
+        Assert.Equal("/compress-fast", Assert.Single(picker.DisplayRows, static r => r.IsSuggestion).Title);
+        Assert.Equal("1", picker.HeaderSummary);
+
+        // No match anywhere yields no rows, no sections, no summary and no selection.
+        picker.OpenSlashCommands("no-such-command");
+        Assert.Empty(picker.DisplayRows);
+        Assert.Empty(picker.FilteredRows);
+        Assert.Equal(string.Empty, picker.HeaderSummary);
+        Assert.Null(picker.SelectedDisplayRow);
+    }
+
+    [Fact]
+    public void Mention_picker_slash_view_renders_octopus_and_agent_sections()
+    {
+        using var session = AwTestApp.Fresh();
+        var picker = new AwMentionPickerState();
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+
+        AwMentionRow? selected = null;
+        var view = new AwMentionPickerView { State = picker, OnItemSelected = row => selected = row };
+        using var mounted = session.MountNode(view, new Size(720, 420));
+        picker.OpenSlashCommands(string.Empty);
+        session.PumpFrames(2);
+
+        var sections = FindAllBySlot(mounted.Root.RootElement, "mention-picker-section");
+        Assert.Equal(2, sections.Count);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionOctopus), CollectAllText(sections[0]), StringComparison.Ordinal);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent), CollectAllText(sections[1]), StringComparison.Ordinal);
+        var commandRows = FindAllBySlot(mounted.Root.RootElement, "mention-picker-row");
+        var summary = FindBySlot(mounted.Root.RootElement, "mention-picker-summary");
+        Assert.NotNull(summary);
+        Assert.Contains(commandRows.Count.ToString(), CollectAllText(summary!), StringComparison.Ordinal);
+
+        // Mouse click on the Agent row selects it and closes the picker.
+        var reviewElement = Assert.Single(commandRows, static r => r.GetAttribute("data-mention-id") == "cmd-review");
+        ClickElement(mounted, reviewElement);
+        session.PumpFrames(2);
+        Assert.Equal("cmd-review", selected?.Id);
+        Assert.False(picker.IsOpen);
+    }
+
+    [Fact]
+    public void MentionPicker_slash_prefers_command_name_match_over_plugin_description_match()
+    {
+        var picker = new AwMentionPickerState
+        {
+            PluginSlashCommandsProvider = () => [new AwMentionRow(
+                "plugin:template",
+                "/tmpl",
+                "/tmpl",
+                AwMentionCategory.Commands,
+                Subtitle: "Review template",
+                PluginSlashCommandId: "demo.composer.template")],
+        };
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+
+        picker.OpenSlashCommands("review");
+        Assert.Equal("cmd-review", picker.GetSelectedRow()?.Id);
+
+        picker.OpenSlashCommands("rev");
+        Assert.Equal("cmd-review", picker.GetSelectedRow()?.Id);
+
+        // An identically named plugin command must not shadow the ACP command.
+        picker.PluginSlashCommandsProvider = () => [new AwMentionRow(
+            "plugin:review",
+            "/review",
+            "/review",
+            AwMentionCategory.Commands,
+            Subtitle: "Plugin review",
+            PluginSlashCommandId: "demo.composer.review")];
+        picker.OpenSlashCommands("review");
+        Assert.Equal("cmd-review", picker.GetSelectedRow()?.Id);
+
+        // Replacing the provider while the picker is open recalculates selection as well.
+        var lateProvider = new AwMentionPickerState();
+        lateProvider.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        lateProvider.OpenSlashCommands("review");
+        Assert.Equal("cmd-review", lateProvider.GetSelectedRow()?.Id);
+        lateProvider.PluginSlashCommandsProvider = () => [new AwMentionRow(
+            "plugin:review",
+            "/review",
+            "/review",
+            AwMentionCategory.Commands,
+            Subtitle: "Plugin review",
+            PluginSlashCommandId: "demo.composer.review")];
+        Assert.Equal("cmd-review", lateProvider.GetSelectedRow()?.Id);
+
+        // A command-name substring match still beats a description-only plugin match.
+        var substring = new AwMentionPickerState
+        {
+            PluginSlashCommandsProvider = () => [new AwMentionRow(
+                "plugin:template",
+                "/tmpl",
+                "/tmpl",
+                AwMentionCategory.Commands,
+                Subtitle: "Review template",
+                PluginSlashCommandId: "demo.composer.template")],
+        };
+        substring.AllItems.Add(new AwMentionRow("cmd-code-review", "/code-review", "/code-review ", AwMentionCategory.Commands, Subtitle: "Code review"));
+        substring.OpenSlashCommands("review");
+        Assert.Equal("cmd-code-review", substring.GetSelectedRow()?.Id);
+
+        // Name substring beats a description-only match even when both commands come from the same source.
+        var sameSource = new AwMentionPickerState();
+        sameSource.AllItems.Add(new AwMentionRow("cmd-other", "/other", "/other ", AwMentionCategory.Commands, Subtitle: "Review changes"));
+        sameSource.AllItems.Add(new AwMentionRow("cmd-code-review", "/code-review", "/code-review ", AwMentionCategory.Commands, Subtitle: "Code review"));
+        sameSource.OpenSlashCommands("review");
+        Assert.Equal("cmd-code-review", sameSource.GetSelectedRow()?.Id);
+    }
+
+    [Fact]
+    public void MentionPicker_slash_recalculates_selection_when_commands_arrive_or_disappear()
+    {
+        var picker = new AwMentionPickerState
+        {
+            PluginSlashCommandsProvider = () => [new AwMentionRow(
+                "plugin:template",
+                "/tmpl",
+                "/tmpl",
+                AwMentionCategory.Commands,
+                Subtitle: "Review template",
+                PluginSlashCommandId: "demo.composer.template")],
+        };
+        picker.OpenSlashCommands("review");
+        Assert.Equal("plugin:template", picker.GetSelectedRow()?.Id);
+
+        // A late ACP command update re-runs automatic selection for the current query.
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        picker.NotifySlashCommandsChanged();
+        Assert.Equal("cmd-review", picker.GetSelectedRow()?.Id);
+
+        // An explicit keyboard selection is preserved by stable row key across command updates.
+        picker.MoveSelection(1);
+        Assert.Equal("plugin:template", picker.GetSelectedRow()?.Id);
+        picker.AllItems.Add(new AwMentionRow("cmd-other", "/other", "/other ", AwMentionCategory.Commands, Subtitle: "Other"));
+        picker.NotifySlashCommandsChanged();
+        Assert.Equal("plugin:template", picker.GetSelectedRow()?.Id);
+
+        // Removing the auto-selected command falls back to the best remaining match.
+        picker.OpenSlashCommands("x");
+        picker.OpenSlashCommands("review");
+        Assert.Equal("cmd-review", picker.GetSelectedRow()?.Id);
+        Assert.True(picker.AllItems.Remove(Assert.Single(picker.AllItems, static r => r.Id == "cmd-review")));
+        picker.NotifySlashCommandsChanged();
+        Assert.Equal("plugin:template", picker.GetSelectedRow()?.Id);
+    }
+
+    [Fact]
+    public void MentionPicker_caches_plugin_slash_commands_until_commands_change()
+    {
+        var calls = 0;
+        IReadOnlyList<AwMentionRow> Rows()
+        {
+            calls++;
+            return [new AwMentionRow("plugin:template", "/tmpl", "/tmpl", AwMentionCategory.Commands, Subtitle: "Template", PluginSlashCommandId: "p")];
+        }
+
+        var picker = new AwMentionPickerState { PluginSlashCommandsProvider = Rows };
+        picker.OpenSlashCommands(string.Empty);
+        Assert.Contains(picker.DisplayRows, static r => r.Title == "/tmpl");
+        Assert.Contains(picker.FilteredRows, static r => r.Title == "/tmpl");
+        Assert.NotEmpty(picker.HeaderSummary);
+        Assert.Equal(1, calls);
+
+        picker.NotifySlashCommandsChanged();
+        Assert.Contains(picker.DisplayRows, static r => r.Title == "/tmpl");
+        Assert.Equal(2, calls);
+
+        picker.PluginSlashCommandsProvider = () => [new AwMentionRow(
+            "plugin:other",
+            "/other",
+            "/other",
+            AwMentionCategory.Commands,
+            Subtitle: "Other",
+            PluginSlashCommandId: "p2")];
+        Assert.Contains(picker.DisplayRows, static r => r.Title == "/other");
+    }
+
+    [Fact]
+    public void Remote_agent_tab_picker_hides_local_session_history_and_builtin_skills()
+    {
+        var remote = new AwRemoteAgentGuiTabState();
+        Assert.False(remote.Session.Composer.CanUseSkills);
+        remote.Session.Composer.MentionPicker.OpenSlashCommands(string.Empty);
+        Assert.DoesNotContain(remote.Session.Composer.MentionPicker.DisplayRows, static r => r.Title == "/sessions");
+        Assert.DoesNotContain(remote.Session.Composer.MentionPicker.DisplayRows, static r => r.Title == "/octopus-plugin");
+
+        var local = new AwAgentGuiTabState();
+        local.Composer.MentionPicker.OpenSlashCommands(string.Empty);
+        Assert.Contains(local.Composer.MentionPicker.DisplayRows, static r => r.Title == "/sessions");
+        Assert.Contains(local.Composer.MentionPicker.DisplayRows, static r => r.Title == "/octopus-plugin");
+    }
+
+    [Fact]
+    public void AgentGuiTabView_offers_sessions_only_when_history_callback_is_present()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var withHistory = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var withHistoryView = new AwAgentGuiTabView
+        {
+            State = withHistory,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+            OnOpenHistory = () => { },
+        };
+        using (session.MountNode(withHistoryView, new Size(920, 640)))
+        {
+            session.PumpFrames(2);
+            Assert.True(withHistory.Composer.MentionPicker.OffersSessionHistory);
+            withHistory.Composer.MentionPicker.OpenSlashCommands("sessions");
+            Assert.Contains(withHistory.Composer.MentionPicker.DisplayRows, static r => r.Title == "/sessions");
+        }
+
+        var withoutHistory = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var withoutHistoryView = new AwAgentGuiTabView
+        {
+            State = withoutHistory,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+        using (session.MountNode(withoutHistoryView, new Size(920, 640)))
+        {
+            session.PumpFrames(2);
+            Assert.False(withoutHistory.Composer.MentionPicker.OffersSessionHistory);
+            withoutHistory.Composer.MentionPicker.OpenSlashCommands("sessions");
+            Assert.DoesNotContain(withoutHistory.Composer.MentionPicker.DisplayRows, static r => r.Title == "/sessions");
+        }
+    }
+
+    [Fact]
+    public void History_callback_availability_changes_adopt_into_mounted_components()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var tabState = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var tabHarness = new AgentTabHistoryHarness { State = tabState };
+        using (session.MountNode(tabHarness, new Size(920, 640)))
+        {
+            session.PumpFrames(2);
+            Assert.False(tabState.Composer.MentionPicker.OffersSessionHistory);
+            tabHarness.SetHistory(true);
+            session.PumpFrames(2);
+            Assert.True(tabState.Composer.MentionPicker.OffersSessionHistory);
+            tabHarness.SetHistory(false);
+            session.PumpFrames(2);
+            Assert.False(tabState.Composer.MentionPicker.OffersSessionHistory);
+        }
+
+        var composerState = new AwComposerState();
+        var composerHarness = new ComposerHistoryHarness { State = composerState };
+        using (session.MountNode(composerHarness, new Size(760, 320)))
+        {
+            session.PumpFrames(2);
+            Assert.False(composerState.MentionPicker.OffersSessionHistory);
+            composerHarness.SetHistory(true);
+            session.PumpFrames(2);
+            Assert.True(composerState.MentionPicker.OffersSessionHistory);
+            composerHarness.SetHistory(false);
+            session.PumpFrames(2);
+            Assert.False(composerState.MentionPicker.OffersSessionHistory);
+        }
+    }
+
+    [Fact]
+    public void Mention_picker_slash_scrolls_auto_selected_row_into_view()
+    {
+        using var session = AwTestApp.Fresh();
+        var pluginRows = Enumerable.Range(0, 20)
+            .Select(static i => new AwMentionRow(
+                $"plugin:{i}",
+                $"/tmpl-{i}",
+                $"/tmpl-{i}",
+                AwMentionCategory.Commands,
+                Subtitle: "Review template",
+                PluginSlashCommandId: $"demo.composer.tmpl{i}"))
+            .ToArray();
+        var picker = new AwMentionPickerState { PluginSlashCommandsProvider = () => pluginRows };
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+
+        var view = new AwMentionPickerView { State = picker };
+        using var mounted = session.MountNode(view, new Size(720, 420));
+        picker.OpenSlashCommands("review");
+        session.PumpFrames(3);
+
+        var list = FindBySlot(mounted.Root.RootElement, "mention-picker-list-host");
+        Assert.NotNull(list);
+        Assert.True(list!.ScrollController.OffsetY > 0.0, $"Expected the list to scroll, OffsetY={list.ScrollController.OffsetY}");
+        var selected = Assert.Single(
+            FindAllBySlot(mounted.Root.RootElement, "mention-picker-row"),
+            static r => r.GetAttribute("data-selected") == "true");
+        var viewport = list.GetBoundingRect();
+        var row = selected.GetBoundingRect();
+        Assert.InRange(row.Y, viewport.Y, viewport.Y + viewport.Height);
+        Assert.InRange(row.Y + row.Height, viewport.Y, viewport.Y + viewport.Height);
+
+        // Wrapping from the last row back to the first must reveal the first row as well.
+        var offsetAtBottom = list.ScrollController.OffsetY;
+        Assert.True(picker.MoveSelection(1));
+        session.PumpFrames(3);
+        Assert.Equal(0, picker.SelectedIndex);
+        Assert.True(
+            list.ScrollController.OffsetY < offsetAtBottom,
+            $"Expected the list to scroll back up, before={offsetAtBottom}, after={list.ScrollController.OffsetY}");
+        var firstSelected = Assert.Single(
+            FindAllBySlot(mounted.Root.RootElement, "mention-picker-row"),
+            static r => r.GetAttribute("data-selected") == "true");
+        var firstRow = firstSelected.GetBoundingRect();
+        Assert.InRange(firstRow.Y, viewport.Y, viewport.Y + viewport.Height);
+        Assert.InRange(firstRow.Y + firstRow.Height, viewport.Y, viewport.Y + viewport.Height);
+    }
+
+    [Fact]
+    public void Mention_picker_slash_scrolls_selected_row_when_mounted_already_open()
+    {
+        using var session = AwTestApp.Fresh();
+        var pluginRows = Enumerable.Range(0, 20)
+            .Select(static i => new AwMentionRow(
+                $"plugin:{i}",
+                $"/tmpl-{i}",
+                $"/tmpl-{i}",
+                AwMentionCategory.Commands,
+                Subtitle: "Review template",
+                PluginSlashCommandId: $"demo.composer.tmpl{i}"))
+            .ToArray();
+        var picker = new AwMentionPickerState { PluginSlashCommandsProvider = () => pluginRows };
+        picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        picker.OpenSlashCommands("review");
+
+        var view = new AwMentionPickerView { State = picker };
+        using var mounted = session.MountNode(view, new Size(720, 420));
+        session.PumpFrames(3);
+
+        var list = FindBySlot(mounted.Root.RootElement, "mention-picker-list-host");
+        Assert.NotNull(list);
+        Assert.True(list!.ScrollController.OffsetY > 0.0, $"Expected the list to scroll on mount, OffsetY={list.ScrollController.OffsetY}");
+
+        // Unrelated background items must not snap a manually scrolled list back to the selection.
+        list.ScrollController.JumpTo(0.0, 0.0);
+        picker.AllItems.Add(new AwMentionRow("file-1", "Program.cs", "@src/Program.cs", AwMentionCategory.Files, Subtitle: "src"));
+        session.PumpFrames(2);
+        Assert.Equal(0.0, list.ScrollController.OffsetY, 3);
     }
 
     [Fact]
@@ -1740,6 +2153,59 @@ public sealed class AgentGuiAwTests
         var rows = collab.BuildMentionSuggestions(callerItemId: string.Empty);
         var deviceRow = Assert.Single(rows, static r => r.Category == AwMentionCategory.Devices);
         Assert.Equal("claude", deviceRow.AgentId);
+    }
+
+    private sealed partial class AgentTabHistoryHarness : Component
+    {
+        private bool _hasHistory;
+
+        public AwAgentGuiTabState State { get; set; } = new();
+
+        public void SetHistory(bool enabled)
+        {
+            _hasHistory = enabled;
+            Invalidate();
+        }
+
+        protected override Node Build() => new Div
+        {
+            Style = "width: 100%; height: 100%;",
+            Children =
+            {
+                new AwAgentGuiTabView
+                {
+                    State = State,
+                    MarkdownServices = AwMarkdownServicesFactory.Shared,
+                    OnOpenHistory = _hasHistory ? () => { } : null,
+                },
+            },
+        };
+    }
+
+    private sealed partial class ComposerHistoryHarness : Component
+    {
+        private bool _hasHistory;
+
+        public AwComposerState State { get; set; } = new();
+
+        public void SetHistory(bool enabled)
+        {
+            _hasHistory = enabled;
+            Invalidate();
+        }
+
+        protected override Node Build() => new Div
+        {
+            Style = "width: 100%; height: 100%;",
+            Children =
+            {
+                new AwAgentComposerView
+                {
+                    State = State,
+                    OnOpenSessionHistory = _hasHistory ? () => { } : null,
+                },
+            },
+        };
     }
 
     private sealed class StubAgentScanner(IReadOnlyList<AgentInstallation> installations) : IAgentScanner

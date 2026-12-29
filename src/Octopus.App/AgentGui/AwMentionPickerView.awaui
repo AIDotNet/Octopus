@@ -11,6 +11,9 @@
     var selectableCount = CountSelectable(displayRows);
     var clampedSelected = selectableCount > 0 ? Math.Clamp(State.SelectedIndex, 0, selectableCount - 1) : -1;
     var isSlash = State.Mode == AwMentionPickerMode.SlashCommand;
+    var headerSummary = isSlash
+        ? selectableCount > 0 ? selectableCount.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty
+        : State.HeaderSummary;
 
     <div class="aw-mention-card"
          data-slot="mention-picker-view"
@@ -33,10 +36,10 @@
                 <Icon Document="@HeaderIcon" Size="12px" />
             </span>
             <text class="aw-mention-header-title" data-slot="mention-picker-title">@State.HeaderTitle</text>
-            @if (State.HasHeaderSummary)
+            @if (!string.IsNullOrWhiteSpace(headerSummary))
             {
                 <span class="aw-mention-header-summary" data-slot="mention-picker-summary">
-                    <text>@State.HeaderSummary</text>
+                    <text>@headerSummary</text>
                 </span>
             }
         </div>
@@ -69,7 +72,8 @@
         {
             var selectableCursor = 0;
             <div class="@(isSlash ? "aw-mention-scroll slash" : "aw-mention-scroll")"
-                 data-slot="mention-picker-list-host">
+                 data-slot="mention-picker-list-host"
+                 @ref="_listRef">
                 @for (var i = 0; i < displayRows.Count; i++)
                 {
                     var row = displayRows[i];
@@ -247,7 +251,10 @@
 
     public Action? OnKeepFocus { get; set; }
 
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _listRef = new();
     private AwMentionPickerState? _subscribedState;
+    private string? _lastRevealSignature;
+    private bool _revealScheduled;
 
     private SvgDocument HeaderIcon
     {
@@ -281,6 +288,8 @@
     {
         AwAgentGuiStyles.EnsureRegistered();
         SyncStateSubscription();
+        _lastRevealSignature = null;
+        ScheduleRevealSelectedRow();
     }
 
     protected override void OnUnmount()
@@ -298,6 +307,8 @@
         if (IsMounted)
         {
             SyncStateSubscription();
+            _lastRevealSignature = null;
+            ScheduleRevealSelectedRow();
         }
     }
 
@@ -310,6 +321,7 @@
 
         UnsubscribeState();
         _subscribedState = State;
+        _lastRevealSignature = null;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.AllItems.CollectionChanged += HandleCollectionChanged;
     }
@@ -383,11 +395,95 @@
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
         Invalidate();
+        ScheduleRevealSelectedRow();
     }
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Invalidate();
+    }
+
+    private string BuildRevealSignature()
+    {
+        if (!State.IsOpen)
+        {
+            return string.Empty;
+        }
+
+        var rows = State.DisplayRows;
+        var selectedIndex = State.SelectedIndex;
+        var selectableIndex = 0;
+        string? selectedKey = null;
+        foreach (var row in rows)
+        {
+            if (!row.IsSelectable)
+            {
+                continue;
+            }
+
+            if (selectableIndex == selectedIndex)
+            {
+                selectedKey = row.Key;
+            }
+
+            selectableIndex++;
+        }
+
+        return $"{State.Mode}\u001f{State.Query}\u001f{selectedIndex}\u001f{selectedKey}\u001f{rows.Count}";
+    }
+
+    private void ScheduleRevealSelectedRow()
+    {
+        if (_revealScheduled || Root is not { } root)
+        {
+            return;
+        }
+
+        _revealScheduled = true;
+        root.RequestAfterLayout(() =>
+        {
+            _revealScheduled = false;
+            RevealSelectedRowIfChanged();
+        });
+    }
+
+    private void RevealSelectedRowIfChanged()
+    {
+        var signature = BuildRevealSignature();
+        if (string.Equals(signature, _lastRevealSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastRevealSignature = signature;
+        RevealSelectedRow();
+    }
+
+    private void RevealSelectedRow()
+    {
+        if (!State.IsOpen || _listRef.Current is not { IsAttached: true } list)
+        {
+            return;
+        }
+
+        foreach (var row in list.ElementChildren)
+        {
+            if (!string.Equals(row.GetAttribute("data-selected"), "true", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var view = list.GetBoundingRect();
+            var rect = row.GetBoundingRect();
+            if (rect.Y < view.Y || rect.Y + rect.Height > view.Y + view.Height)
+            {
+                var scroll = list.ScrollController;
+                var centered = scroll.OffsetY + rect.Y - view.Y - ((view.Height - rect.Height) * 0.5);
+                scroll.JumpTo(0.0, Math.Clamp(centered, 0.0, Math.Max(0.0, scroll.MaxOffset.Y)));
+            }
+
+            return;
+        }
     }
 
     private void HandleGoBack(global::AwAUI.UI.PointerEvent e)

@@ -1158,7 +1158,20 @@ public sealed class LiveAcpSessionTests
         });
         Assert.Contains(state.Composer.MentionPicker.AllItems, static r => r.Title == "/compact");
 
-        // The next snapshot names another agent without a command list; the previous agent's commands must not linger.
+        // Host-supplied wire commands are grouped under Agent; local Octopus built-ins stay under Octopus.
+        var picker = state.Composer.MentionPicker;
+        picker.OpenSlashCommands(string.Empty);
+        var remoteRows = picker.DisplayRows.ToList();
+        Assert.Contains(remoteRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionOctopus));
+        var agentSection = Assert.Single(remoteRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        var agentStart = remoteRows.IndexOf(agentSection);
+        Assert.Contains(remoteRows.Skip(agentStart + 1), static r => r.Title == "/compact");
+        Assert.Contains(remoteRows.Skip(agentStart + 1), static r => r.Title == "/compress-fast");
+
+        // The next snapshot names another agent without a command list; the previous agent's commands must not linger
+        // and the still-open picker must drop the now-empty Agent section header.
         adapter.ApplySnapshot(new AcpSnapshotMessage
         {
             ItemId = "item-1",
@@ -1169,6 +1182,68 @@ public sealed class LiveAcpSessionTests
             Composer = new AcpComposerMessage(),
         });
         Assert.DoesNotContain(state.Composer.MentionPicker.AllItems, static r => r.Category == AwMentionCategory.Commands);
+        Assert.True(picker.IsOpen);
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
+    }
+
+    [Fact]
+    public void Conversation_adapter_clears_commands_when_the_same_agent_stops_offering_them()
+    {
+        var state = new AwAgentGuiTabState { AgentId = "qwen", AgentName = "Qwen Code" };
+        using var adapter = new AwConversationAdapter(state, new NoopConversationEndpoint("item-1"));
+        adapter.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 1,
+            State = AcpStates.Ready,
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        var picker = state.Composer.MentionPicker;
+        picker.OpenSlashCommands(string.Empty);
+        Assert.Contains(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+
+        // An identical composer command list does not rebuild rows or bump the command revision.
+        var revision = picker.CommandsRevision;
+        adapter.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 2,
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        Assert.Equal(revision, picker.CommandsRevision);
+        Assert.Contains(picker.AllItems, static r => r.Title == "/compact");
+
+        // A full composer update for the same agent with no commands clears the stale rows and section.
+        adapter.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 3,
+            Composer = new AcpComposerMessage(),
+        });
+        Assert.DoesNotContain(picker.AllItems, static r => r.Category == AwMentionCategory.Commands);
+        Assert.True(picker.IsOpen);
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
     }
 
     private sealed class NoopConversationEndpoint(string itemId) : IAwConversationEndpoint

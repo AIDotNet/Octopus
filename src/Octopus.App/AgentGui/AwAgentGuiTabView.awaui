@@ -798,7 +798,8 @@
         && ReferenceEquals(HeaderExtras, next.HeaderExtras)
         && (OnOpenWorkingChanges is not null) == (next.OnOpenWorkingChanges is not null)
         && (OnOpenImpactedFilePath is not null) == (next.OnOpenImpactedFilePath is not null)
-        && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
+        && ReferenceEquals(PathExistsCheck, next.PathExistsCheck)
+        && (OnOpenHistory is not null) == (next.OnOpenHistory is not null);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
@@ -883,22 +884,28 @@
         OnCreateCustomAgent = next.OnCreateCustomAgent;
         OnConfigureCustomAgents = next.OnConfigureCustomAgents;
         OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
+        SyncSessionHistoryAvailability();
         if (IsMounted)
         {
             SyncStateSubscription();
         }
     }
 
+    private void SyncSessionHistoryAvailability() =>
+        State.Composer.MentionPicker.OffersSessionHistory = OnOpenHistory is not null;
+
     private void SyncStateSubscription()
     {
         if (ReferenceEquals(_subscribedState, State))
         {
+            SyncSessionHistoryAvailability();
             return;
         }
 
         UnsubscribeState();
         _reviewIndex = -1;
         _subscribedState = State;
+        SyncSessionHistoryAvailability();
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;

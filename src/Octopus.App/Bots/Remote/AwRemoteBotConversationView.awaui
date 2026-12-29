@@ -632,6 +632,7 @@
     internal AwAgentGuiTabView BuildTabView()
     {
         // The view keeps the callbacks it got first until its props change, so each one reads what is current when called.
+        _sessionState.Composer.MentionPicker.OffersSessionHistory = false;
         var view = new AwAgentGuiTabView
         {
             State = _sessionState,

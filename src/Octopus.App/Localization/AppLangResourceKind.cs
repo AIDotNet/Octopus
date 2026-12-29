@@ -1710,6 +1710,8 @@ public enum AppLangResourceKind
     AgentGuiSessionHistory,
     AgentGuiSlashSessionsDescription,
     AgentGuiSlashCompactDescription,
+    AgentGuiSlashSectionOctopus,
+    AgentGuiSlashSectionAgent,
     AgentGuiSessionHistoryEmpty,
     AgentGuiSessionDelete,
     AgentGuiSessionSwitch,

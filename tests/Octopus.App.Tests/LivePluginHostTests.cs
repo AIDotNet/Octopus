@@ -34,7 +34,7 @@ namespace Octopus.App.Tests;
 /// <see cref="JauntPluginRuntimeFactory"/> via <see cref="AwPluginRuntimeHost"/> and rendering their live
 /// contributions through <c>AwAUI.Headless</c>.
 /// </summary>
-public sealed class LivePluginHostTests
+public sealed partial class LivePluginHostTests
 {
     [Fact]
     public Task SessionTelemetry_builtin_plugin_activates_updates_status_bar_renders_popover_copies_diagnostics_and_cleans_up() =>
@@ -1371,6 +1371,73 @@ public sealed class LivePluginHostTests
     }
 
     [Fact]
+    public Task Composer_prop_adoption_reuses_plugin_slash_provider_delegate() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginRoot = CreateComposerEcosystemPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginRoot.Path],
+        });
+        await host.StartAsync(ct);
+
+        var state = new AwComposerState();
+        var harness = new ComposerAdoptionHarness(state, host);
+        using var handle = session.MountNode(harness, new Size(760, 260));
+        await WaitUntilAsync(() => state.MentionPicker.PluginSlashCommandsProvider is not null, timeoutMs: 5000, ct);
+
+        var provider = state.MentionPicker.PluginSlashCommandsProvider;
+        state.MentionPicker.OpenSlashCommands(string.Empty);
+        Assert.Contains(state.MentionPicker.DisplayRows, static r => r.Title == "/tmpl");
+
+        // Rebuilding the parent with a changed child prop adopts the existing composer instead of remounting it.
+        var builds = harness.BuildCount;
+        harness.SetVisible(false);
+        session.PumpFrames(2);
+        Assert.True(harness.BuildCount > builds);
+        Assert.Same(provider, state.MentionPicker.PluginSlashCommandsProvider);
+        Assert.Contains(state.MentionPicker.DisplayRows, static r => r.Title == "/tmpl");
+    });
+
+    [Fact]
+    public Task Composer_state_switch_detaches_and_refreshes_plugin_commands_on_return() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginRoot = CreateComposerEcosystemPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginRoot.Path],
+        });
+        await host.StartAsync(ct);
+
+        var stateA = new AwComposerState();
+        var stateB = new AwComposerState();
+        var harness = new ComposerAdoptionHarness(stateA, host);
+        using var handle = session.MountNode(harness, new Size(760, 260));
+        await WaitUntilAsync(() => stateA.MentionPicker.PluginSlashCommandsProvider is not null, timeoutMs: 5000, ct);
+        stateA.MentionPicker.OpenSlashCommands(string.Empty);
+        Assert.Contains(stateA.MentionPicker.DisplayRows, static r => r.Title == "/tmpl");
+
+        harness.SetState(stateB);
+        session.PumpFrames(2);
+        Assert.NotNull(stateB.MentionPicker.PluginSlashCommandsProvider);
+        Assert.Null(stateA.MentionPicker.PluginSlashCommandsProvider);
+
+        // Remove the plugin while the composer shows B; returning to A must not reuse its stale cached commands.
+        await host.UnloadPluginAsync("demo.composer", ct);
+        await WaitUntilAsync(() => host.Composer.SlashCommands.Count == 0, timeoutMs: 5000, ct);
+        session.PumpFrames(3);
+        harness.SetState(stateA);
+        session.PumpFrames(3);
+        Assert.NotNull(stateA.MentionPicker.PluginSlashCommandsProvider);
+        Assert.DoesNotContain(stateA.MentionPicker.DisplayRows, static r => r.Title == "/tmpl");
+    });
+
+    [Fact]
     public Task Composer_actions_slots_slash_commands_and_willSendPrompt_work_end_to_end_with_live_plugin() =>
         RunOnUiThreadAsync(async ct =>
     {
@@ -1923,6 +1990,43 @@ public sealed class LivePluginHostTests
         {
             add { }
             remove { }
+        }
+    }
+
+    private sealed partial class ComposerAdoptionHarness(AwComposerState state, AwPluginRuntimeHost pluginHost) : Component
+    {
+        private AwComposerState _state = state;
+        private bool _visible = true;
+
+        public int BuildCount { get; private set; }
+
+        public void SetState(AwComposerState next)
+        {
+            _state = next;
+            Invalidate();
+        }
+
+        public void SetVisible(bool visible)
+        {
+            _visible = visible;
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            BuildCount++;
+            return new Div
+            {
+                Children =
+                {
+                    new AwAgentComposerView
+                    {
+                        State = _state,
+                        PluginHost = pluginHost,
+                        IsHostVisible = _visible,
+                    },
+                },
+            };
         }
     }
 

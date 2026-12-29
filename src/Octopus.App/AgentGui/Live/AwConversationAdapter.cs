@@ -367,30 +367,11 @@ public class AwConversationAdapter : IDisposable
             RefreshEngines();
             if (agentChanged)
             {
-                ClearCommands();
+                State.Composer.MentionPicker.SetWireCommands(null);
             }
         }
 
         ApplyAgentName(agentName);
-    }
-
-    private void ClearCommands()
-    {
-        var picker = State.Composer.MentionPicker;
-        var removed = false;
-        for (var i = picker.AllItems.Count - 1; i >= 0; i--)
-        {
-            if (picker.AllItems[i].Category == AwMentionCategory.Commands)
-            {
-                picker.AllItems.RemoveAt(i);
-                removed = true;
-            }
-        }
-
-        if (removed)
-        {
-            picker.NotifySlashCommandsChanged();
-        }
     }
 
     private void ApplyAgentName(string? agentName)
@@ -1231,10 +1212,7 @@ public class AwConversationAdapter : IDisposable
                 ApplyCustomOptions(composer.CustomOptions);
             }
 
-            if (composer.Commands is not null)
-            {
-                ApplyCommands(composer.Commands);
-            }
+            State.Composer.MentionPicker.SetWireCommands(composer.Commands);
 
             State.Composer.PromptSuggestion = string.IsNullOrWhiteSpace(composer.PromptSuggestion) ? null : composer.PromptSuggestion;
         }
@@ -1361,36 +1339,6 @@ public class AwConversationAdapter : IDisposable
         {
             _ = SetOptionAsync(AcpOptionKinds.Custom, option.SelectedChoiceId, option.Id);
         }
-    }
-
-    private void ApplyCommands(IReadOnlyList<AcpSlashCommandMessage> commands)
-    {
-        var picker = State.Composer.MentionPicker;
-        for (var i = picker.AllItems.Count - 1; i >= 0; i--)
-        {
-            if (picker.AllItems[i].Category == AwMentionCategory.Commands)
-            {
-                picker.AllItems.RemoveAt(i);
-            }
-        }
-
-        foreach (var command in commands)
-        {
-            if (string.IsNullOrWhiteSpace(command.Name))
-            {
-                continue;
-            }
-
-            var name = command.Name.TrimStart('/');
-            picker.AllItems.Add(new AwMentionRow(
-                Id: "cmd:" + name,
-                Title: "/" + name,
-                InsertText: "/" + name + " ",
-                Category: AwMentionCategory.Commands,
-                Subtitle: command.Description));
-        }
-
-        picker.NotifySlashCommandsChanged();
     }
 
     private void ApplyTelemetry(AcpTelemetryMessage telemetry) =>
