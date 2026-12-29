@@ -580,6 +580,19 @@ public interface ICollabSessionBridge
 
     /// <summary>Produces a concise summary of recent conversation turns for peer inspection without waking the model.</summary>
     string ReadRecentSummary(int maxTurns = 5);
+
+    /// <summary>Reads peer messages for read_session with a separate limit from the UI preview.</summary>
+    string ReadSession(int maxTurns, int maxChars) => ReadRecentSummary(maxTurns);
+
+    internal static string LimitMessage(string text, int maxChars)
+    {
+        if (text.Length <= maxChars) return text;
+        const string marker = "… [truncated]";
+        var end = maxChars - marker.Length;
+        if (end <= 0) return "…";
+        if (char.IsHighSurrogate(text[end - 1])) end--;
+        return string.Concat(text.AsSpan(0, end), marker);
+    }
 }
 
 /// <summary>Dispatches authenticated MCP tool calls from <see cref="CollabMcpServer"/> into the coordinator.</summary>

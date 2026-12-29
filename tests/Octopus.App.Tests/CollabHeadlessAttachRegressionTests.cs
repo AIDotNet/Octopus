@@ -196,6 +196,53 @@ public sealed class CollabHeadlessAttachRegressionTests
     }
 
     [Fact]
+    public async Task Read_session_marks_clipped_replies_and_can_read_the_tail_of_a_completed_delegation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = Path.Combine(env.Root, "long-reply");
+        Directory.CreateDirectory(projectDir);
+        const string marker = "… [truncated]";
+        var answer = new string('x', 1200 - marker.Length - 1) + "🌍" + new string('y', 2500) + " end of review";
+        var factory = new RecordingAcpSessionFactory();
+        factory.OnCreate = session => session.NextPromptHandler = (_, _, _) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", answer, null));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        try
+        {
+            env.ConfigureHost(factory, new RecordingDesktopTransportFactory());
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            runtime.Settings.Update(s => s.Agents.Collab.Enabled = true);
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Long reply", activate: true, ct);
+            var parent = runtime.OpenAgentTab("claude", projectDir);
+            Assert.NotNull(parent);
+            WaitUntil(() => runtime.FindAgentSession(parent.Id)?.IsConnected == true, ct);
+            var handler = AwAppHost.Get<HeadlessCollabHandler>();
+            var delegated = ParsePayload(await handler.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject { ["agent_id"] = "codebuddy", ["prompt"] = "Review this" }, ct));
+            var id = delegated["item_id"]!.GetValue<string>();
+            WaitUntil(() => factory.LastSession?.CompletedPromptCount == 1 && AwAppHost.Get<HeadlessAcpManager>().Find(id)?.IsBusy == false, ct);
+
+            var preview = ParsePayload(await handler.CallToolAsync(parent.Id, "read_session", new JsonObject { ["item_id"] = id }, ct));
+            var summary = preview["summary"]!.GetValue<string>();
+            Assert.EndsWith(marker, summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("\uFFFD", summary, StringComparison.Ordinal);
+            var expanded = ParsePayload(await handler.CallToolAsync(parent.Id, "read_session",
+                new JsonObject { ["item_id"] = id, ["max_turns"] = 1, ["max_chars"] = 4096 }, ct));
+            Assert.Contains(answer, expanded["summary"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Single(factory.LastSession!.Prompts);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
     public async Task HeadlessCollabHandler_list_peers_read_session_and_send_message_reuse_open_desktop_controller()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -220,7 +267,8 @@ public sealed class CollabHeadlessAttachRegressionTests
             WaitUntil(() => runtime.FindAgentSession(desktopItemId)?.IsConnected == true, ct);
 
             // Seed one turn on the desktop tab so read_session has content.
-            Assert.True(await runtime.SendAgentPromptAsync(desktopItemId, CreateSendPayload("Inspect build config"), ct));
+            var prompt = "Inspect build config " + new string('x', 500);
+            Assert.True(await runtime.SendAgentPromptAsync(desktopItemId, CreateSendPayload(prompt), ct));
 
             var callerItem = new ProjectItem
             {
@@ -245,10 +293,12 @@ public sealed class CollabHeadlessAttachRegressionTests
             var readPayload = ParsePayload(await collabHandler.CallToolAsync(
                 callerItem.Id,
                 "read_session",
-                new JsonObject { ["item_id"] = desktopItemId },
+                new JsonObject { ["item_id"] = desktopItemId, ["max_turns"] = 1 },
                 ct));
             Assert.True(readPayload["connected"]?.GetValue<bool>());
-            Assert.Contains("Inspect build config", readPayload["summary"]?.GetValue<string>() ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains(prompt, readPayload["summary"]?.GetValue<string>() ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("[User]", readPayload["summary"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.DoesNotContain(prompt, runtime.FindAgentSession(desktopItemId)!.ReadRecentSummary(), StringComparison.Ordinal);
 
             // send_message delivers directly to the open desktop controller without spawning a duplicate headless ACP session.
             var sendPayload = ParsePayload(await collabHandler.CallToolAsync(
@@ -352,6 +402,14 @@ public sealed class CollabHeadlessAttachRegressionTests
             WaitUntil(() => headlessSession.CompletedPromptCount >= 1, ct);
             Assert.Equal("allow_once", resolvedOptionId);
             Assert.Empty(runtime.ExplorerState.Collab.PendingApprovals);
+
+            // The approval row must not displace either message in a one-turn read.
+            var read = ParsePayload(await collabHandler.CallToolAsync(parentId, "read_session",
+                new JsonObject { ["item_id"] = childItemId, ["max_turns"] = 1 }, ct));
+            var summary = read["summary"]!.GetValue<string>();
+            Assert.Contains("Run test suite", summary, StringComparison.Ordinal);
+            Assert.Contains("Approved with allow_once.", summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("Run dotnet test", summary, StringComparison.Ordinal);
 
             // Start a second long-running turn and cancel it via Explorer Collab panel without creating a duplicate process.
             headlessSession.NextPromptHandler = async (_, _, token) =>
