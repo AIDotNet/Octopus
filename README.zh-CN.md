@@ -8,7 +8,7 @@
 
 按项目组织终端、64 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、Bot 与 IM 渠道、文件、Git 工作树、多后端沙盒、SSH 隧道、云桌面与远程设备 —— 基于 .NET 11、**AwAUI** 与 NativeAOT 原生编译，全程端到端加密。
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [新手教程 · 用 CoWork 做第一份清单](docs/cowork-start.zh-CN.md)
 
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
