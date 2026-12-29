@@ -318,6 +318,27 @@ public sealed class AwDesktopConversationHost(
         return true;
     }
 
+    public async Task<bool> TrySwitchAgentAsync(AcpSwitchAgentMessage request, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(request.ItemId) || string.IsNullOrWhiteSpace(request.TargetAgentId))
+        {
+            return false;
+        }
+
+        var runtime = _runtimeProvider();
+        if (runtime is null || FindLiveController(request.ItemId) is null)
+        {
+            return false;
+        }
+
+        await runtime.SwitchAgentOnTabAsync(
+            request.ItemId,
+            request.TargetAgentId.Trim(),
+            string.IsNullOrWhiteSpace(request.TargetModelId) ? null : request.TargetModelId.Trim(),
+            cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
     public IReadOnlyList<PendingApprovalMessage> ListPendingApprovals()
     {
         if (_disposed)
@@ -915,6 +936,15 @@ public sealed class AwDesktopConversationHost(
 
                     break;
 
+                case AwNoticeSegment notice:
+                    blocks.Add(new AcpBlockMessage
+                    {
+                        Id = notice.Id,
+                        Kind = AcpBlockKinds.Notice,
+                        Text = Head(notice.Text, AcpLimits.TextChars),
+                    });
+                    break;
+
                 case AwMarkdownSegment md:
                     var segText = controller.Bridge.GetLiveSegmentMarkdownOnUi(msg, md);
                     if (!string.IsNullOrEmpty(segText))
@@ -1262,6 +1292,54 @@ public sealed class AwDesktopConversationHost(
         };
     }
 
+    private static List<AcpSwitchableAgentMessage> BuildSwitchableAgentsOnUi(AwAcpSessionController controller)
+    {
+        var picker = controller.State.Composer.EnginePicker;
+        if (picker.Engines.Count == 0)
+        {
+            return [];
+        }
+
+        var currentAgentId = controller.State.AgentId;
+        var result = new List<AcpSwitchableAgentMessage>(picker.Engines.Count);
+        foreach (var engine in picker.Engines)
+        {
+            var agentId = !string.IsNullOrWhiteSpace(engine.AgentId) ? engine.AgentId : engine.Id;
+            if (string.IsNullOrWhiteSpace(agentId))
+            {
+                continue;
+            }
+
+            var models = new List<AcpSwitchableModelMessage>();
+            foreach (var model in picker.Models)
+            {
+                if (!string.Equals(model.EngineId, agentId, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(model.EngineId, engine.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                models.Add(new AcpSwitchableModelMessage
+                {
+                    Id = model.Id,
+                    Label = model.Label,
+                    Note = NullIfWhiteSpace(model.Description),
+                    ProviderName = NullIfWhiteSpace(model.Meta),
+                });
+            }
+
+            result.Add(new AcpSwitchableAgentMessage
+            {
+                Id = agentId,
+                Name = string.IsNullOrWhiteSpace(engine.Name) ? agentId : engine.Name,
+                IsCurrent = string.Equals(agentId, currentAgentId, StringComparison.OrdinalIgnoreCase),
+                Models = models,
+            });
+        }
+
+        return result;
+    }
+
     private static List<AcpWorkflowTaskMessage> BuildTasksOnUi(AwAcpSessionController controller) =>
         [
             .. controller.State.ActivityTray.WorkflowTasks.Select(static t => new AcpWorkflowTaskMessage
@@ -1410,6 +1488,7 @@ public sealed class AwDesktopConversationHost(
         private string? _lastTasksJson;
         private string? _lastSubagentsJson;
         private string? _lastQueuedJson;
+        private string? _lastSwitchableHash;
 
         public DesktopConversationMirror(AwDesktopConversationHost owner, string itemId, AwAcpSessionController controller)
         {
@@ -1740,6 +1819,7 @@ public sealed class AwDesktopConversationHost(
             var tasks = BuildTasksOnUi(_controller);
             var subagents = BuildSubagentsOnUi(_controller);
             var queued = BuildQueuedPromptsOnUi(_controller);
+            var switchable = BuildSwitchableAgentsOnUi(_controller);
 
             _lastEntryJson.Clear();
             _lastEntryOrder.Clear();
@@ -1758,6 +1838,7 @@ public sealed class AwDesktopConversationHost(
             _lastTasksJson = Serialize(tasks, RemoteJsonContext.Default.ListAcpWorkflowTaskMessage);
             _lastSubagentsJson = Serialize(subagents, RemoteJsonContext.Default.ListAcpSubagentMessage);
             _lastQueuedJson = Serialize(queued, RemoteJsonContext.Default.ListAcpQueuedPromptMessage);
+            _lastSwitchableHash = SyncDigest.ComputeSwitchableAgents(switchable.Count > 0 ? switchable : null);
 
             return new AcpSnapshotMessage
             {
@@ -1774,6 +1855,7 @@ public sealed class AwDesktopConversationHost(
                 QueuedPrompts = queued,
                 Composer = composer,
                 Tasks = tasks.Count > 0 ? tasks : null,
+                SwitchableAgents = switchable.Count > 0 ? switchable : null,
                 Subagents = subagents.Count > 0 ? subagents : null,
             };
         }
@@ -1842,11 +1924,13 @@ public sealed class AwDesktopConversationHost(
             var tasks = BuildTasksOnUi(_controller);
             var subagents = BuildSubagentsOnUi(_controller);
             var queued = BuildQueuedPromptsOnUi(_controller);
+            var switchable = BuildSwitchableAgentsOnUi(_controller);
 
             var composerJson = Serialize(composer, RemoteJsonContext.Default.AcpComposerMessage);
             var tasksJson = Serialize(tasks, RemoteJsonContext.Default.ListAcpWorkflowTaskMessage);
             var subagentsJson = Serialize(subagents, RemoteJsonContext.Default.ListAcpSubagentMessage);
             var queuedJson = Serialize(queued, RemoteJsonContext.Default.ListAcpQueuedPromptMessage);
+            var switchableHash = SyncDigest.ComputeSwitchableAgents(switchable.Count > 0 ? switchable : null);
 
             var update = new AcpUpdateMessage
             {
@@ -1909,6 +1993,13 @@ public sealed class AwDesktopConversationHost(
             {
                 _lastSubagentsJson = subagentsJson;
                 update.Subagents = subagents;
+                changed = true;
+            }
+
+            if (!string.Equals(_lastSwitchableHash, switchableHash, StringComparison.Ordinal))
+            {
+                _lastSwitchableHash = switchableHash;
+                update.SwitchableAgents = switchable;
                 changed = true;
             }
 

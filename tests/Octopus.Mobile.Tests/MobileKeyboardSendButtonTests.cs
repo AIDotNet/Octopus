@@ -135,9 +135,13 @@ public sealed class MobileKeyboardSendButtonTests
         Assert.True(screen.Field("PromptField").IsFocused);
         Assert.True(screen.Window.HeadlessTextInput.IsKeyboardShown);
 
-        // Tapping empty timeline space still blurs the input and hides the keyboard.
-        var timeline = screen.Get("TimelineScroll").BoundingRect;
-        screen.Tap(new Point(timeline.Left + (timeline.Width / 2), timeline.Top + 40));
+        // The timeline center may contain a button after platform-dependent font layout. Tap its empty side margin.
+        var timeline = screen.Get("TimelineScroll");
+        var bounds = timeline.BoundingRect;
+        var content = screen.Get("TimelineContentStack").BoundingRect;
+        var gutter = new Point((bounds.Left + content.Left) / 2, (bounds.Top + screen.Field("PromptField").BoundingRect.Top) / 2);
+        Assert.Same(timeline, screen.Host.Pipeline.HitTest(gutter));
+        screen.Tap(gutter);
         Phone.Pump();
 
         Assert.False(screen.Field("PromptField").IsFocused);

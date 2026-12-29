@@ -6,6 +6,7 @@ using Octopus.App.AgentLauncher;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Calendar;
 using Octopus.App.Import;
+using Octopus.App.Localization;
 using Octopus.App.Onboarding;
 using Octopus.App.Prompts;
 using Octopus.App.Settings;
@@ -13,7 +14,6 @@ using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.General;
 using Octopus.App.Settings.Skills;
 using Octopus.App.Updates;
-using Octopus.App.Localization;
 using Octopus.Core.Settings;
 using Octopus.Plugins.Customizations;
 using Xunit;
@@ -37,6 +37,11 @@ public sealed class SettingsBotsTests
 
         using var handle = session.MountNode(settingsView, new Size(1200, 800));
 
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-nav-key", "wallet"));
+        settingsView.SelectSection("wallet");
+        session.PumpFrames(2);
+        Assert.Equal("account-devices", settingsView.ActiveSectionKey);
+
         string[] sections =
         [
             "general",
@@ -57,7 +62,6 @@ public sealed class SettingsBotsTests
             "account-devices",
             "remote-hosts",
             "shortcuts",
-            "wallet",
             "experiments",
             "about",
         ];
@@ -295,16 +299,18 @@ public sealed class SettingsBotsTests
         }
     }
 
-    private static Element? FindBySlot(Element root, string slot)
+    private static Element? FindBySlot(Element root, string slot) => FindByAttribute(root, "data-slot", slot);
+
+    private static Element? FindByAttribute(Element root, string attribute, string slot)
     {
-        if (string.Equals(root.GetAttribute("data-slot"), slot, StringComparison.Ordinal))
+        if (string.Equals(root.GetAttribute(attribute), slot, StringComparison.Ordinal))
         {
             return root;
         }
 
         foreach (var child in root.Children)
         {
-            if (FindBySlot(child, slot) is { } match)
+            if (FindByAttribute(child, attribute, slot) is { } match)
             {
                 return match;
             }

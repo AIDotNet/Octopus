@@ -6,7 +6,7 @@
   "description": "Displays live Git change bars (added, modified, deleted) in the code editor gutter with inline hunk preview, undoable revert, single-hunk staging, file-header controls, and keyboard hunk navigation.",
   "publisher": "Octopus",
   "icon": "lucide:git-commit-vertical",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.1",
   "engines": {
     "api": 0,
     "engine": ">=2.8.0"

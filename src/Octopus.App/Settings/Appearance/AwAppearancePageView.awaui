@@ -198,63 +198,37 @@
         <!-- Layout Presets -->
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("布局预设", "Layout Presets")</text>
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Inset ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="inset"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Inset))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInset)</text>
-                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInsetDesc)</text>
+            @foreach (var preset in AwLayoutPreset.All)
+            {
+                var id = preset.Id;
+                var selected = LayoutPreset == id;
+                <div @key="@id" class="@(selected ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                     data-layout-preset="@id" tabindex="0" role="button"
+                     aria-label="@AppLangResources.Get(preset.Title)" aria-pressed="@(selected ? "true" : "false")"
+                     @onkeydown="@(e => OnPresetKeyDown(e, id))"
+                     @onclick="@(() => OnLayoutPresetChanged(id))">
+                    @preset.BuildPreview()
+                    <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(preset.Title)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(preset.Description)</text>
+                    </div>
+                    @if (selected)
+                    {
+                        <Icon Document="@ArcIcons.Check" Size="14px" />
+                    }
                 </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Inset)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
-
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Classic ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="classic"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Classic))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("经典双栏", "Classic Dual-Rail")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("54px 项目图标轨 + 会话列表 + 右侧辅助栏", "54px project rail + session list + right inspector")</text>
-                </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Classic)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
-
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Codex ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="codex"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Codex))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("Codex 单栏树", "Codex Single-Column Tree")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("收起图标轨，左侧以项目折叠树直接列出聊天与浮层菜单", "Collapses icon rail; expandable project tree with inline chats")</text>
-                </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Codex)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
-
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Focus ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="focus"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Focus))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("专注模式", "Focus Mode")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("隐藏图标轨与两侧边栏，聚焦主对话工作区", "Hides icon rail and sidebars to focus on main workspace")</text>
-                </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Focus)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
+            }
         </div>
 
         <!-- Primary Sidebar Design -->
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("左侧主边栏设计", "Primary Sidebar Style")</text>
-            <div class="octo-row-inline">
+            <div class="octo-row-inline" style="flex-wrap: wrap;">
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Split ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Split))">
+                    @AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetSplit)
+                </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Inset ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Inset))">
@@ -280,7 +254,7 @@
                 <div class="octo-layout-check-row">
                     <AwA.Arc.Checkbox Checked="@ShowActivityBar"
                                       CheckedChanged="@(v => SetSlot(nameof(ShowActivityBar), v))"
-                                      Label="@AwSettingsText.Bi("左侧图标轨 (Activity Bar)", "Activity Bar")" />
+                                      Label="@AppLangResources.Get(AppLangResourceKind.NavigationActivityBar)" />
                 </div>
                 <div class="octo-layout-check-row">
                     <AwA.Arc.Checkbox Checked="@ShowPrimarySidebar"
@@ -769,21 +743,22 @@
         LayoutRevision++;
     }
 
-    private void PersistLayout()
+    private void UpdateLayout(Action<LayoutCustomizerState> update)
     {
-        EffectiveSettings?.Update(s =>
-        {
-            s.Layout.Preset = LayoutPreset;
-            s.Layout.SidebarMode = SidebarMode;
-            s.Layout.ShowActivityBar = ShowActivityBar;
-            s.Layout.ShowPrimarySidebar = ShowPrimarySidebar;
-            s.Layout.ShowStatusBar = ShowStatusBar;
-            s.Layout.SidebarSectionOrder = [.. _sidebarSections.Select(static x => x.Id)];
-            s.Layout.HiddenSidebarSections = [.. _sidebarSections.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.Layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.Layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.RightPanel.IsOpen = ShowSecondarySidebar;
-        });
+        var state = EffectiveLayoutState ?? new LayoutCustomizerState(EffectiveSettings);
+        update(state);
+        LayoutPreset = state.ActivePreset;
+        SidebarMode = state.SidebarMode;
+        ShowActivityBar = state.ShowActivityBar;
+        ShowPrimarySidebar = state.ShowPrimarySidebar;
+        ShowSecondarySidebar = state.ShowSecondarySidebar;
+        ShowStatusBar = state.ShowStatusBar;
+        LayoutRevision++;
+    }
+
+    private void UpdateLayoutItems(Action<WorkbenchLayoutSettings> update)
+    {
+        EffectiveSettings?.Update(s => update(s.Layout));
         LayoutRevision++;
     }
 
@@ -906,83 +881,38 @@
 
     private void OnReplayClicked(global::AwAUI.UI.PointerEvent _) => ReplayStreamPreview();
 
-    private void OnLayoutPresetChanged(string value)
+    private void OnPresetKeyDown(KeyEvent e, string id)
     {
-        LayoutPreset = value;
-        if (string.Equals(value, WorkbenchLayoutPresets.Codex, StringComparison.Ordinal))
-        {
-            ShowActivityBar = false;
-            ShowPrimarySidebar = true;
-            SidebarMode = SidebarLayoutModes.CodexTree;
-            ShowStatusBar = false;
-        }
-        else if (string.Equals(value, WorkbenchLayoutPresets.Focus, StringComparison.Ordinal))
-        {
-            ShowActivityBar = false;
-            ShowPrimarySidebar = false;
-            ShowSecondarySidebar = false;
-            ShowStatusBar = false;
-        }
-        else if (string.Equals(value, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal))
-        {
-            ShowActivityBar = true;
-            ShowPrimarySidebar = true;
-            SidebarMode = SidebarLayoutModes.Classic;
-        }
-        else
-        {
-            LayoutPreset = WorkbenchLayoutPresets.Inset;
-            ShowActivityBar = false;
-            ShowPrimarySidebar = true;
-            SidebarMode = SidebarLayoutModes.Inset;
-        }
-
-        EffectiveLayoutState?.ApplyPreset(LayoutPreset);
-        PersistLayout();
+        if (e.Key is not ("Enter" or " " or "Space")) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        OnLayoutPresetChanged(id);
     }
 
-    private void SetSidebarMode(string mode)
-    {
-        // The inset sidebar replaces the rail; the classic panel needs it to switch projects.
-        if (string.Equals(mode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
-        {
-            ShowActivityBar = false;
-        }
-        else if (string.Equals(mode, SidebarLayoutModes.Classic, StringComparison.Ordinal)
-                 && string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.Ordinal))
-        {
-            ShowActivityBar = true;
-        }
+    private void OnLayoutPresetChanged(string value) => UpdateLayout(state => state.ApplyPreset(value));
 
-        SidebarMode = mode;
-        LayoutPreset = WorkbenchLayoutPresets.Custom;
-        EffectiveLayoutState?.SetSidebarMode(mode);
-        PersistLayout();
-    }
+    private void SetSidebarMode(string mode) => UpdateLayout(state => state.SetSidebarMode(mode));
 
     private void SetSlot(string slotName, bool visible)
     {
-        switch (slotName)
+        UpdateLayout(state =>
         {
-            case nameof(ShowActivityBar):
-                ShowActivityBar = visible;
-                EffectiveLayoutState?.SetShowActivityBar(visible);
-                break;
-            case nameof(ShowPrimarySidebar):
-                ShowPrimarySidebar = visible;
-                EffectiveLayoutState?.SetShowPrimarySidebar(visible);
-                break;
-            case nameof(ShowSecondarySidebar):
-                ShowSecondarySidebar = visible;
-                EffectiveLayoutState?.SetShowSecondarySidebar(visible);
-                break;
-            case nameof(ShowStatusBar):
-                ShowStatusBar = visible;
-                EffectiveLayoutState?.SetShowStatusBar(visible);
-                break;
-        }
-
-        PersistLayout();
+            switch (slotName)
+            {
+                case nameof(ShowActivityBar):
+                    state.SetShowActivityBar(visible);
+                    break;
+                case nameof(ShowPrimarySidebar):
+                    state.SetShowPrimarySidebar(visible);
+                    break;
+                case nameof(ShowSecondarySidebar):
+                    state.SetShowSecondarySidebar(visible);
+                    break;
+                case nameof(ShowStatusBar):
+                    state.SetShowStatusBar(visible);
+                    break;
+            }
+        });
     }
 
     private void ToggleSidebarSection(string id, bool visible)
@@ -991,7 +921,7 @@
         if (idx >= 0)
         {
             _sidebarSections[idx] = _sidebarSections[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenSidebarSections = [.. _sidebarSections.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
@@ -1002,7 +932,7 @@
         if (idx >= 0 && next >= 0 && next < _sidebarSections.Count)
         {
             (_sidebarSections[idx], _sidebarSections[next]) = (_sidebarSections[next], _sidebarSections[idx]);
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.SidebarSectionOrder = [.. _sidebarSections.Select(static x => x.Id)]);
         }
     }
 
@@ -1012,7 +942,7 @@
         if (idx >= 0)
         {
             _projectMenuItems[idx] = _projectMenuItems[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
@@ -1022,32 +952,13 @@
         if (idx >= 0)
         {
             _statusBarItems[idx] = _statusBarItems[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
     private void OnResetLayoutToDefault(global::AwAUI.UI.PointerEvent _)
     {
-        LayoutPreset = WorkbenchLayoutPresets.Inset;
-        SidebarMode = SidebarLayoutModes.Inset;
-        ShowActivityBar = false;
-        ShowPrimarySidebar = true;
-        ShowSecondarySidebar = false;
-        ShowStatusBar = false;
-        EffectiveSettings?.Update(s =>
-        {
-            s.Layout.Preset = WorkbenchLayoutPresets.Inset;
-            s.Layout.SidebarMode = SidebarLayoutModes.Inset;
-            s.Layout.ShowActivityBar = false;
-            s.Layout.ShowPrimarySidebar = true;
-            s.Layout.ShowStatusBar = false;
-            s.Layout.SidebarSectionOrder = [];
-            s.Layout.HiddenSidebarSections = [];
-            s.Layout.HiddenProjectMenuItems = [];
-            s.Layout.HiddenStatusBarItems = [];
-            s.RightPanel.IsOpen = false;
-        });
-        EffectiveLayoutState?.ResetToDefault();
+        UpdateLayout(static state => state.ResetToDefault());
         SyncLayoutFromSettings();
     }
 

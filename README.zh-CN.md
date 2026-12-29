@@ -4,16 +4,16 @@
 
 # Octopus
 
-**开源跨平台 ADE（智能体开发环境）与原生 AI 编码工作台**
+**源码可用跨平台 ADE（智能体开发环境）与原生 AI 编码工作台**
 
 按项目组织终端、64 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、Bot 与 IM 渠道、文件、Git 工作树、多后端沙盒、SSH 隧道、云桌面与远程设备 —— 基于 .NET 11、**AwAUI** 与 NativeAOT 原生编译，全程端到端加密。
 
-[English](README.md) · **简体中文**
+[English](README.md) · **简体中文** · [新手教程 · 用 CoWork 做第一份清单](docs/cowork-start.zh-CN.md)
 
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
 [![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
@@ -26,7 +26,7 @@
 
 ## 什么是 ADE（智能体开发环境）？
 
-传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款 ACP 图形审批 ⇄ 真终端双模式**、**多智能体协作与 Fleet 设备工作台**、**常驻 Bot 与 9 大 IM 渠道桥接**、**Git Worktree 与 6 种沙盒隔离后端**、**无头 CLI / 守护进程**，并支持通过 Android / iOS / 鸿蒙端到端加密随时远程接管与操控云桌面。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的源码可用跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **64 款编码智能体**、**51 款 ACP 图形审批 ⇄ 真终端双模式**、**多智能体协作与 Fleet 设备工作台**、**常驻 Bot 与 9 大 IM 渠道桥接**、**Git Worktree 与 6 种沙盒隔离后端**、**无头 CLI / 守护进程**，并支持通过 Android / iOS / 鸿蒙端到端加密随时远程接管与操控云桌面。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [64 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 
@@ -134,6 +134,9 @@
 
 ### Bot、IM 渠道与定时自动化
 - **常驻 Bot 与 Bot 群组**：创建自带 `SOUL.md` / `MEMORY.md` 的常驻 Bot，按 Bot 独立配置智能体、接口平台与默认模型、授权工作目录、多 Bot 群组协作、带审计日志的跨主机委派；云主机 Bot 右侧栏还内嵌**云桌面**标签页，支持浏览器登录接管。
+  - 在群里输入 `@成员` 或 `@everyone`，输入框上方会提示回复对象。点击回复旁的「详情」可查看本轮请求、回复、文件变更和可用的工具记录，并在同一成员会话内翻阅历史。各话题独立保留草稿。
+  - Bot 可单独一行输出 `/handoff @成员 任务内容`，也可直接点名并明确要求执行带编号的任务，例如 `@Coder JOB-2 请开始测试`。新旧群组默认都不会因普通提及派发任务。开启「Bot 提及时自动接力」后，普通提及可邀请尚未参与本次请求的成员。
+  - 使用「协调者复核」时，先将消息发给一位成员。每轮子任务全部成功后，协调者会复核结果，可以把下一项任务派给同一成员，也可以汇总结束。全员消息不触发复核。「按需并行」允许派发但不追加复核。「独立评审」只允许你指定的成员或默认回复者作答。
 - **9 大内置 IM 渠道桥接**：原生对接**飞书 / Lark**（CardKit 2.0 流式卡片）、**钉钉**（Stream 模式 AI 卡片）、**企业微信智能机器人**、**微信 ClawBot**、**QQ 机器人**、**Telegram**、**Discord**、**Slack**（Socket Mode 与 Block Kit 审批），以及支持自定义 Node/Python/Go 适配器的**本地桥接（`ws://127.0.0.1`）**。
 - **项目级定时任务**：通过 `ProjectScheduler` 或 `octopus schedule` 为项目配置周期性智能体任务，支持执行历史记录、暂停/恢复以及用量预算熔断保护。
 
@@ -343,9 +346,9 @@ packaging/awaui/pack-ohos.sh --release --no-install --out-dir dist
 
 ---
 
-## 开源协议
+## 许可协议
 
-Octopus 基于 [MIT License](LICENSE) 开源。
+Octopus 基于 [MIT + No Capture License (MITNC-1.1)](LICENSE)（`LicenseRef-MITNC-1.1`，源码可用协议）发布。
 
 ---
 

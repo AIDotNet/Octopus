@@ -1,0 +1,163 @@
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Settings
+@using global::Octopus.Core.Bots
+
+@if (Service is { } service && Connector is { } connector)
+{
+    <div class="octo-col" style="gap: 6px;" data-slot="bot-connector-access" data-app-id="@connector.AppId">
+        @if (!IsRemote && !service.ConnectorRuntime.IsSecretStoreAvailable)
+        {
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorStoreUnavailable)</text>
+        }
+        else if (connector.AuthMode == "oauth")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@Busy"
+                            OnClick="@(_ => StartSetup())">
+                @AwBotUiHelpers.L(Busy ? AppLangResourceKind.BotConnectorOAuthSigningIn : AppLangResourceKind.BotConnectorOAuthSignIn)
+            </AwA.Arc.Button>
+        }
+        else if (connector.AuthMode == "bearer")
+        {
+            @if (BotCatalog.FindConnectorApp(connector.AppId)?.TokenUrl is { } tokenUrl)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenTokenPage(tokenUrl))">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotConnectorGetToken)
+                </AwA.Arc.Button>
+            }
+            <div class="octo-row-inline" style="gap: 6px;">
+                <div style="flex: 1; min-width: 0;" data-field="connector-token">
+                    <AwA.Arc.PasswordField Value="@Token" ValueChanged="@(v => Token = v)" Disabled="@Busy"
+                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorAuthTokenNeeded)"
+                                           Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(Busy || string.IsNullOrWhiteSpace(Token))" OnClick="@(_ => StartSetup())">
+                    @AwBotUiHelpers.L(AppLangResourceKind.Save)
+                </AwA.Arc.Button>
+            </div>
+        }
+        @if (Notice is { } key)
+        {
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(key)</text>
+        }
+    </div>
+}
+
+@code {
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public string HostDeviceKey { get; set; } = "local";
+    private bool IsRemote => HostDeviceKey != "local";
+    public IBotService? Service { get; set; }
+    public string BotId { get; set; } = "";
+    public BotConnectorBinding? Connector { get; set; }
+
+    [State]
+    private string _token = "";
+
+    [State]
+    private bool _busy;
+
+    [State]
+    private AppLangResourceKind? _notice;
+
+    private CancellationTokenSource? _pending;
+
+    protected override void OnUnmount()
+    {
+        _pending?.Cancel();
+        _pending?.Dispose();
+        _pending = null;
+        Token = "";
+    }
+
+    private static void OpenTokenPage(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void StartSetup()
+    {
+        if (Busy || Service is not { } service || Connector is not { } binding
+            || (binding.AuthMode == "bearer" && string.IsNullOrWhiteSpace(Token)))
+        {
+            return;
+        }
+
+        if (IsRemote)
+        {
+            if (Bridge is null || binding.AuthMode != "bearer") return;
+        }
+        else
+        {
+            if (!service.ConnectorRuntime.IsSecretStoreAvailable
+                || service.Bots.FirstOrDefault(b => b.Id == BotId) is not { } bot
+                || bot.Connectors.FirstOrDefault(c => c.Id == binding.Id) is not { } local
+                || !AwBotUiHelpers.CanSetUpConnector(bot, local))
+            {
+                return;
+            }
+
+            binding = local;
+        }
+
+        var token = Token.Trim();
+        Token = "";
+        Notice = null;
+        Busy = true;
+        _pending = new CancellationTokenSource();
+        _ = CompleteSetupAsync(service, BotId, binding, token, _pending.Token);
+    }
+
+    private async Task CompleteSetupAsync(IBotService service, string botId, BotConnectorBinding binding, string token, CancellationToken ct)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        AppLangResourceKind? notice = null;
+        try
+        {
+            if (IsRemote)
+            {
+                if (Bridge is null || !await Bridge.SaveRemoteConnectorTokenAsync(HostDeviceKey, botId, binding.Id, token, ct).ConfigureAwait(false))
+                {
+                    notice = AppLangResourceKind.BotConnectorSetupFailed;
+                }
+            }
+            else if (binding.AuthMode == "oauth")
+            {
+                var result = await service.SignInConnectorOAuthAsync(botId, binding.Id, ct: ct).ConfigureAwait(false);
+                if (!result.Succeeded)
+                {
+                    notice = result.Cancelled ? AppLangResourceKind.BotConnectorOAuthCancelled : AppLangResourceKind.BotConnectorSetupFailed;
+                }
+            }
+            else
+            {
+                var updated = await service.ConfigureConnectorAsync(
+                    botId, binding.Id, binding.Url, binding.Transport, binding.VariableValue, token, ct: ct).ConfigureAwait(false);
+                if (updated?.HasSecret != true) notice = AppLangResourceKind.BotConnectorSetupFailed;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception)
+        {
+            // Service and keychain errors may contain private details. Only show a localized failure.
+            notice = AppLangResourceKind.BotConnectorSetupFailed;
+        }
+
+        dispatcher?.Post(() =>
+        {
+            if (ct.IsCancellationRequested) return;
+            _pending?.Dispose();
+            _pending = null;
+            Busy = false;
+            Notice = notice;
+        });
+    }
+}

@@ -641,9 +641,9 @@
                 @* LAYER 1A: Floating Standard Top Chrome (图1 ~ 图6) *@
                 @if (Vm.ShowStandardFloatingTopBar)
                 {
-                    <div data-name="FloatingTopBar" class="g" style="align-self: start; margin: 8px 14px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    <div data-name="FloatingTopBar" class="g" style="align-self: start; margin: 8px 14px 0; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 6px;">
                         @* Top-Left: Back button when pushed from 4-tab shell, or Left Drawer trigger in standalone root mode *@
-                        <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 4px 0 0;">
+                        <div class="p" style="justify-self: start; align-self: start; grid-column: 1; grid-row: 1; margin: 4px 0 0;">
                             @if (Vm.IsSecondaryWorkspace)
                             {
                                 <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center;">
@@ -710,12 +710,12 @@
                                     }
                                 </div>
                                 <MGlass Class="appleGlassNameCapsule" Radius="9999" Padding="3.5px 13px" Sheen="0.35" Style="align-self: center; margin: -9px 0 0;">
-                                    <text data-name="HeaderBotNameText" class="t trim" style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); max-width: 136px;">@Vm.ActiveBotName</text>
+                                    <text data-name="HeaderBotNameText" class="t trim" style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); max-width: 124px;">@Vm.ActiveBotName</text>
                                 </MGlass>
                             </div>
                         </Tap>
                         @* Top-Right Context-Aware Apple Liquid Glass Actions *@
-                        <div class="p" style="align-self: start; grid-column: 3; grid-row: 1; margin: 4px 0 0;">
+                        <div class="p" style="justify-self: end; align-self: start; grid-column: 3; grid-row: 1; margin: 4px 0 0;">
                             @* Tab 0 (Chat): Dual-action Apple glass pill [Switch Session | New Sub-Chat] *@
                             @if (Vm.ShowChatQuickActions)
                             {
@@ -773,14 +773,14 @@
                 @* LAYER 1B: System Files Top Chrome (图8) *@
                 @if (Vm.ShowSystemFilesTopBar)
                 {
-                    <div data-name="SystemFilesTopBar" class="g" style="align-self: start; margin: 12px 14px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
-                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                    <div data-name="SystemFilesTopBar" class="g" style="align-self: start; margin: 12px 14px 0; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 8px;">
+                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;">
                             <Tap Name="SystemFilesBackButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.Back)" OnClick="@Run(Vm.NavigateSystemFilesBackCommand)" Disabled="@Off(Vm.NavigateSystemFilesBackCommand)">
                                 <Glyph Icon="@ArcIcons.ChevronLeft" Size="19" Style="color: var(--arc-foreground);" />
                             </Tap>
                         </MGlass>
                         <text class="t trim" style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; font-size: 17px; font-weight: 600;">@Vm.SystemFilesTitle</text>
-                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;">
+                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: end; align-self: center; grid-column: 3; grid-row: 1;">
                             <Tap Name="SystemFilesManageButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.BotSpaceSystemFilesOpenFull)" OnClick="@Run(Vm.OpenFullFilesManagerCommand)" Disabled="@Off(Vm.OpenFullFilesManagerCommand)">
                                 <Glyph Icon="@ArcIcons.Ellipsis" Size="18" Style="color: var(--arc-foreground);" />
                             </Tap>

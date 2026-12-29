@@ -1770,4 +1770,12 @@ public enum MobileLangResourceKind
     ConversationSwitchAgentAction,
     ConversationSwitchingAgent,
     ConversationAgentRunningBadge,
+    // System-triggered bot turns (scheduled runs, look-around, memory maintenance, auto-compact).
+    ConversationSystemTriggerLookAround,
+    ConversationSystemTriggerMemoryMaintenance,
+    ConversationSystemTriggerScheduled,
+    ConversationSystemTriggerScheduledNamed,
+    ConversationSystemTriggerAutoCompact,
+    ConversationSystemTriggerEscalationBadge,
+    ConversationSystemTriggerWorkItemLabel,
 }

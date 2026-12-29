@@ -80,7 +80,7 @@ public partial class AwAgentConversationHeaderView
             });
         }
 
-        details.Add(new AgentIcon { Key = "logo", AgentId = State.AgentId, AgentName = State.AgentName, Size = 14 });
+        details.Add(new AgentIcon { Key = "logo", AgentId = State.AgentId, AgentName = State.AgentName, Size = 13 });
 
         // A new session is named after its agent; saying the name twice adds nothing.
         if (hasTitle && !string.Equals(title, State.AgentName, StringComparison.OrdinalIgnoreCase))
@@ -185,6 +185,20 @@ public partial class AwAgentConversationHeaderView
                 }));
         }
 
+        if (OnContinueInTerminal is not null)
+        {
+            children.Add(BuildInsetButton(
+                "agent-header-terminal",
+                ArcIcons.Terminal,
+                AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal),
+                isOpen: false,
+                _ =>
+                {
+                    ClosePopover();
+                    OnContinueInTerminal?.Invoke();
+                }));
+        }
+
         var items = BuildMoreItems();
         if (items.Count > 0)
         {
@@ -224,23 +238,6 @@ public partial class AwAgentConversationHeaderView
                         },
                     },
                 ],
-            });
-        }
-
-        if (OnContinueInTerminal is not null)
-        {
-            var label = AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal);
-            children.Add(new Div
-            {
-                Key = "agent-header-terminal",
-                Class = "aw-inset-header-terminal",
-                OnClick = _ =>
-                {
-                    ClosePopover();
-                    OnContinueInTerminal?.Invoke();
-                },
-                Children = [new Svg(ArcIcons.Terminal) { Class = "aw-inset-header-icon" }, new Text(label)],
-                Attributes = { ["data-slot"] = "agent-header-terminal", ["title"] = label },
             });
         }
 

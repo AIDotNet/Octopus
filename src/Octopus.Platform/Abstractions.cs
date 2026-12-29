@@ -9,6 +9,8 @@ public interface IAppPaths
     string CacheDirectory { get; }
     /// <summary>Device key, relay session, and paired-peer metadata. Defaults to <c>&lt;DataDirectory&gt;/remote</c>.</summary>
     string RemoteDirectory => Path.Combine(DataDirectory, "remote");
+    /// <summary>Previous platform-specific data directory migrated from (if any).</summary>
+    string? LegacyDataDirectory => null;
 }
 
 /// <summary>The dialect a command line must be quoted for. Chosen by shell, not by operating system.</summary>

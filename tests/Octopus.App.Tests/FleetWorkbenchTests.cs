@@ -1388,14 +1388,17 @@ public sealed class FleetWorkbenchTests
         public void OpenMenu(string key) =>
             RightClick(State.IsRoom ? Center(Need("fleet-plate", "data-device", key)) : Head(Card(key)));
 
-        private IEnumerable<Element> MenuItems => All(Root).Where(static e => e.GetAttribute("role") == "menuitem");
+        // Arc can retain the closed popup's cached children after it stops accepting input.
+        private IEnumerable<Element> MenuItems => FindAll(Root, "data-slot", "arc-menu-content")
+            .Where(static popup => popup.GetAttribute("data-state") == "open" && popup.GetAttribute("aria-hidden") != "true")
+            .SelectMany(static popup => FindAll(popup, "role", "menuitem"));
 
         public IReadOnlyList<string> Menu() => [.. MenuItems.Select(static e => e.TextContent?.Trim() ?? "")];
 
         public void Choose(string label)
         {
             FleetWorkbenchTests.Click(Mounted, MenuItems.Single(e => e.TextContent?.Trim() == label));
-            // A closing menu takes the pointer until it has faded.
+            // Wait for the menu to stop accepting input before the next gesture.
             Assert.True(WaitFor(() => Menu().Count == 0));
         }
 

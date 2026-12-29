@@ -37,6 +37,11 @@ public sealed class RemoteBotShellTests
             var root = mounted.Root.RootElement;
             Assert.NotNull(FindBySlot(root, "remote-bot-conversation"));
 
+            var identity = FindBySlot(root, "bot-top-identity");
+            Assert.NotNull(identity);
+            Assert.Equal(botId, identity.GetAttribute("data-bot-id"));
+            Assert.NotNull(FindBySlot(identity, "bot-avatar-bloub"));
+
             shell.DetachRemoteBotChat(bridge.Bots.Single(b => b.Id == botId), "chat-1");
             session.PumpFrames(4);
 

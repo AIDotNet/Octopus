@@ -1,0 +1,129 @@
+@using Octopus.App.Localization
+@using Octopus.Core.Bots
+
+@{
+    var isExpanded = Envelope.CanExpand && !Item.IsCollapsedUserTurn;
+}
+
+<div class="aw-system-trigger-wrap"
+     data-slot="timeline-system-trigger"
+     data-trigger-kind="@Envelope.Kind"
+     data-expanded="@(isExpanded ? "true" : "false")">
+    <div class="aw-system-divider-wrap">
+        <div class="aw-system-divider-rule"></div>
+        <div class="@PillClass"
+             data-slot="timeline-system-trigger-pill"
+             @onclick="HandleToggle">
+            <span class="@IconClass">
+                <Icon Document="@TriggerIcon" Size="11.5px" />
+            </span>
+            <text class="aw-system-trigger-label">@LabelText</text>
+            @if (Envelope.HasEscalation)
+            {
+                <text class="aw-system-trigger-escalation-badge">@AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerEscalationBadge)</text>
+            }
+            @if (Item.HasTimestamp)
+            {
+                <text class="aw-system-trigger-time">@($"· {Item.TimestampText}")</text>
+            }
+            @if (Envelope.CanExpand)
+            {
+                <span class="@(isExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
+                    <Icon Document="@ArcIcons.ChevronDown" Size="10.5px" />
+                </span>
+            }
+        </div>
+        <div class="aw-system-divider-rule"></div>
+    </div>
+
+    @if (isExpanded && Envelope.CanExpand)
+    {
+        <div class="aw-system-trigger-detail" data-slot="timeline-system-trigger-detail">
+            @if (Envelope.HasLinkedWorkItem)
+            {
+                <div class="aw-system-trigger-meta" data-slot="timeline-system-trigger-workitem">
+                    <text class="aw-system-trigger-meta-label">@AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerWorkItemLabel)</text>
+                    <text class="aw-system-trigger-meta-value">@Envelope.LinkedWorkItem</text>
+                </div>
+            }
+            @if (Envelope.HasEscalation)
+            {
+                <div class="aw-notice-strip warning" data-slot="timeline-system-trigger-escalation">
+                    <text class="aw-notice-strip-body">@Envelope.EscalationNotice</text>
+                </div>
+            }
+            @if (Envelope.HasPrompt)
+            {
+                <text class="aw-system-trigger-prompt" data-slot="timeline-system-trigger-prompt">@Envelope.Prompt</text>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public AwTimelineMessageItem Item { get; set; } = new() { Id = "empty" };
+
+    public BotSystemTriggerEnvelope Envelope { get; set; } = new(
+        BotSystemTriggerKind.ScheduledTask,
+        null,
+        null,
+        null,
+        null,
+        string.Empty);
+
+    private string PillClass => Envelope.CanExpand
+        ? (Envelope.HasEscalation ? "aw-agent-switch-pill aw-system-trigger-pill expandable warning" : "aw-agent-switch-pill aw-system-trigger-pill expandable")
+        : "aw-agent-switch-pill aw-system-trigger-pill";
+
+    private string IconClass => Envelope.HasEscalation
+        ? "aw-system-trigger-icon warning"
+        : "aw-system-trigger-icon";
+
+    private SvgDocument TriggerIcon => Envelope.HasEscalation
+        ? ArcIcons.TriangleAlert
+        : Envelope.Kind switch
+        {
+            BotSystemTriggerKind.LookAround => ArcIcons.Eye,
+            BotSystemTriggerKind.MemoryMaintenance => ArcIcons.Sparkles,
+            BotSystemTriggerKind.AutoCompact => ArcIcons.Minimize2,
+            _ => ArcIcons.Clock,
+        };
+
+    private string LabelText => Envelope.Kind switch
+    {
+        BotSystemTriggerKind.LookAround => AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerLookAround),
+        BotSystemTriggerKind.MemoryMaintenance => AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerMemoryMaintenance),
+        BotSystemTriggerKind.AutoCompact => AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerAutoCompact),
+        _ => Envelope.HasTitle
+            ? AppLangResources.Format(AppLangResourceKind.AgentGuiSystemTriggerScheduledNamed, Envelope.Title!)
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiSystemTriggerScheduled),
+    };
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwSystemTriggerRow next
+        && ReferenceEquals(Item, next.Item)
+        && Equals(Envelope, next.Envelope);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwSystemTriggerRow)other;
+        Item = next.Item;
+        Envelope = next.Envelope;
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+    }
+
+    private void HandleToggle(PointerEvent e)
+    {
+        if (!Envelope.CanExpand)
+        {
+            return;
+        }
+
+        Item.IsCollapsedUserTurn = !Item.IsCollapsedUserTurn;
+        Invalidate();
+    }
+}

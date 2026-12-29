@@ -33,7 +33,8 @@
                     OnOpenCalendar="OpenCalendar"
                     OnOpenConnectors="@(() => ActiveMode = "connectors")"
                     OnOpenAuthorizedRoots="@(() => ActiveMode = "roots")"
-                    OnNewBotRequested="@(() => ActiveModal = "new-bot")"
+                    OnNewBotRequested="@(() => OpenNewBot(null))"
+                    OnSelectTemplate="OpenNewBot"
                     OnNewGroupRequested="@(() => ActiveModal = "new-group")"
                     OnNewCategoryRequested="@(() => ActiveModal = "category")"
                     OnImportBotRequested="@(() => ActiveModal = "import-bot")"
@@ -50,7 +51,7 @@
         else if (ActiveMode == "connectors")
         {
             <div style="padding: 18px 20px; flex: 1; min-height: 0; overflow-y: auto;">
-                <AwConnectorCatalogView ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
+                <AwConnectorCatalogView Bot="@selectedBot" Bridge="@Bridge" TemplateId="@selectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
                                         OnConnectorToggled="HandleConnectorToggled" />
             </div>
         }
@@ -143,7 +144,7 @@
                     </text>
                     <div class="octo-bot-primary-btn"
                          style="margin-top: 8px; height: 32px; padding: 0 16px;"
-                         @onclick="@(_ => ActiveModal = "new-bot")">
+                         @onclick="@(_ => OpenNewBot(null))">
                         <Icon Document="@ArcIcons.Plus" Size="14px" />
                         <text>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</text>
                     </div>
@@ -159,7 +160,7 @@
             @switch (ActiveModal)
             {
                 case "new-bot":
-                    <AwNewBotDialogView OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwNewBotDialogView InitialTemplateId="@_newBotTemplateId" OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "new-group":
                     <AwBotGroupDialogView Bridge="@Bridge" AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
@@ -212,6 +213,14 @@
 
     [State]
     private string _activeModal = "";
+
+    private string? _newBotTemplateId;
+
+    private void OpenNewBot(BotTemplateDefinition? template)
+    {
+        _newBotTemplateId = template?.Id;
+        ActiveModal = "new-bot";
+    }
 
     [State]
     private bool _channelWizardIsRemote;
@@ -585,28 +594,12 @@
         }
     }
 
-    private void OnBotCreated(BotDefinition bot)
+    private void OnBotCreated(NewBotRequest request)
     {
-        if (Bridge is not null)
-        {
-            var created = Bridge.CreateBot(new NewBotRequest(
-                Name: bot.Name,
-                AgentId: bot.AgentId,
-                Color: bot.Color,
-                TemplateId: bot.TemplateId,
-                Soul: bot.Soul,
-                HostDeviceKey: bot.HostDeviceKey,
-                Model: bot.Model,
-                WorkingDirectory: bot.WorkingDirectory,
-                BackendRef: bot.BackendRef));
-            SelectedBotId = created.Id;
-        }
-        else
-        {
-            _bots.Add(bot);
-            SelectedBotId = bot.Id;
-            SelectedChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id ?? "";
-        }
+        var bot = Bridge?.CreateBot(request) ?? AwBotTemplateDraft.CreatePreview(request, TimeProvider.System);
+        if (Bridge is null) _bots.Add(bot);
+        SelectedBotId = bot.Id;
+        SelectedChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id ?? "";
 
         ActiveMode = "bot";
         ActiveModal = "";

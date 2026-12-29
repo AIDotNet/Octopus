@@ -2,6 +2,8 @@ using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.Agents.Providers;
+using Octopus.App.Composition;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Storage;
@@ -414,8 +416,14 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
         if (_settings is { Current.Agents: { } agentSettings })
         {
-            var legacy = McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames: null);
-            var user = new McpConfigInjector().ResolveForAgent(
+            var browserAccessHost = AwAppHost.TryGetExisting<CodexBrowserAccessHost>();
+            var injector = AwAppHost.TryGetExisting<McpConfigInjector>()
+                ?? new McpConfigInjector(codexBrowserAccessHost: browserAccessHost);
+            var legacy = McpConfigInjector.FilterLegacyAcpServers(
+                agentSettings.AcpMcpServers,
+                sessionMcpNames: null,
+                codexBrowserAccessHost: browserAccessHost);
+            var user = injector.ResolveForAgent(
                 agentSettings.McpServers,
                 request.AgentId,
                 request.WorkingDirectory);

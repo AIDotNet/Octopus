@@ -40,4 +40,6 @@ public sealed class WindowsAppPaths : IAppPaths
     }
 
     public string CacheDirectory => Directory.CreateDirectory(_cache).FullName;
+
+    public string? LegacyDataDirectory => string.IsNullOrWhiteSpace(_legacyData) ? null : _legacyData;
 }

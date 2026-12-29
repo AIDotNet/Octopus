@@ -6,8 +6,10 @@ namespace Octopus.App.Bots.Groups;
 public interface IBotGroupRemoteRuntime
 {
     Task<bool> DeliverAsync(BotGroupRemoteTurn turn, BotGroupRemoteCallbacks callbacks, CancellationToken cancellationToken = default);
-    Task StopAsync(string hostId, string botId, string chatId, string roomKey, CancellationToken cancellationToken = default);
-    void OpenInspector(string hostId, string botId, string chatId);
+    Task StopAsync(string hostId, string botId, string chatId, string roomKey, string? operationId = null,
+        CancellationToken cancellationToken = default);
+    bool IsMemberChat(string hostId, string botId, string chatId);
+    Task<BotGroupTurnTrace?> ReadTurnTraceAsync(string hostId, string botId, string chatId, string operationId, CancellationToken cancellationToken);
     string? ResolveChatId(string hostId, string botId, string logicalChatId) => null;
 }
 

@@ -32,7 +32,7 @@ public interface IAgentConversationTarget : IChannelTurnTarget, ICollabSessionBr
 
     (bool IsStreaming, string? CurrentToolTitle, int ToolCallCount) GetLiveTurnSummary(bool includeToolTitle);
 
-    IReadOnlyList<BotGroupTraceStep> GetGroupTraceSteps();
+    BotGroupTurnTrace? GetTurnTrace(string operationId);
 }
 
 /// <summary>Outcome of attempting to release an idle conflicting session before handing ownership to another surface.</summary>

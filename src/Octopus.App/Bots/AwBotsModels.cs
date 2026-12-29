@@ -238,9 +238,12 @@ public sealed record BotShareBundle(
     IReadOnlyList<string> SecurityFindings,
     int SoulLineCount,
     int SkillCount,
-    int ScheduleCount,
     int ConnectorCount,
-    bool HasMemory);
+    bool HasMemory)
+{
+    // Only these settings travel with the bot. Local schedule records also include copies of both built-ins.
+    public int ScheduleCount => (Payload.LookAroundEnabled ? 1 : 0) + (Payload.TidyUpMemoryEnabled ? 1 : 0);
+}
 
 /// <summary>Result of verifying channel credentials against a live channel plugin.</summary>
 public sealed record AwChannelVerifyResult(
@@ -299,6 +302,56 @@ public static class AwBotUiHelpers
 
     public static string Format(AppLangResourceKind key, params object[] args) =>
         string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(key), args);
+
+    public static string ConnectorStatus(BotConnectorBinding connector) => L(connector switch
+    {
+        { Enabled: false } => AppLangResourceKind.BotScheduleOff,
+        { HasSecret: false, AuthMode: "oauth" } => AppLangResourceKind.BotConnectorAuthOAuthNeeded,
+        { HasSecret: false, AuthMode: "bearer" } => AppLangResourceKind.BotConnectorAuthTokenNeeded,
+        { HasSecret: true, AuthMode: "oauth" } => AppLangResourceKind.BotConnectorAuthOAuthSignedIn,
+        { HasSecret: true, AuthMode: "bearer" } => AppLangResourceKind.BotConnectorAuthTokenSet,
+        { AuthMode: "none" } => AppLangResourceKind.BotConnectorAuthNone,
+        _ => AppLangResourceKind.BotConnectorCatalogAdded,
+    });
+
+    // Only offer the quick sign-in flow for the catalog endpoint. A custom URL needs its own review.
+    public static bool CanSetUpConnector(BotDefinition bot, BotConnectorBinding connector) =>
+        connector is { Enabled: true, HasSecret: false, AuthMode: "oauth" or "bearer" }
+        && (!IsRemote(bot) || connector.AuthMode == "bearer")
+        && BotCatalog.FindConnectorApp(connector.AppId) is { } app
+        && app.AuthMode == connector.AuthMode && !string.IsNullOrWhiteSpace(connector.Url)
+        && string.Equals(connector.Url, BotCatalog.ResolveMcpUrl(app), StringComparison.Ordinal);
+
+    public static string ScheduleTitle(BotSchedule schedule) => schedule.Kind switch
+    {
+        BotScheduleKinds.LookAround => L(AppLangResourceKind.BotSettingsLookAround),
+        BotScheduleKinds.MemoryMaintenance => L(AppLangResourceKind.BotSettingsMemoryMaintenance),
+        _ => string.IsNullOrWhiteSpace(schedule.Title) ? schedule.Prompt : schedule.Title,
+    };
+
+    public static string TemplateLabel(string id) => L(id switch
+    {
+        "pr" => AppLangResourceKind.BotTemplatePr,
+        "ci" => AppLangResourceKind.BotTemplateCi,
+        "daily" => AppLangResourceKind.BotTemplateDaily,
+        "product" => AppLangResourceKind.BotTemplateProduct,
+        "architecture" => AppLangResourceKind.BotTemplateArchitecture,
+        "qa" => AppLangResourceKind.BotTemplateQa,
+        "research" => AppLangResourceKind.BotTemplateResearch,
+        _ => AppLangResourceKind.BotTemplateBlank,
+    });
+
+    public static string TemplateHint(string id) => L(id switch
+    {
+        "pr" => AppLangResourceKind.BotTemplatePrHint,
+        "ci" => AppLangResourceKind.BotTemplateCiHint,
+        "daily" => AppLangResourceKind.BotTemplateDailyHint,
+        "product" => AppLangResourceKind.BotTemplateProductHint,
+        "architecture" => AppLangResourceKind.BotTemplateArchitectureHint,
+        "qa" => AppLangResourceKind.BotTemplateQaHint,
+        "research" => AppLangResourceKind.BotTemplateResearchHint,
+        _ => AppLangResourceKind.BotTemplateBlankHint,
+    });
 
     public static string GetInitial(string? name, string fallback = "B")
     {

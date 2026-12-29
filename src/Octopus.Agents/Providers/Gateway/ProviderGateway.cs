@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -6,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Core.Agents;
 
 namespace Octopus.Agents.Providers;
@@ -13,18 +15,34 @@ namespace Octopus.Agents.Providers;
 /// <summary>Process-local model API only. Supports single-provider leases and unified multi-provider model routing.</summary>
 public sealed class ProviderGateway : IDisposable
 {
+    private static readonly TimeSpan AuthRejectCooldown = TimeSpan.FromMinutes(10);
+
     private readonly IModelProviderService _providers;
     private readonly Func<ICoWorkProviderBridge?>? _coworkFactory;
     private readonly Func<ITeamProviderBridge?>? _teamBridgeFactory;
+    private readonly Func<IProviderSubscriptionService?>? _subscriptionFactory;
+    private readonly TimeProvider _clock;
+    private readonly ConcurrentDictionary<string, HttpClient> _proxyClients = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ProviderSessionLease> _tunnelLeases = new(StringComparer.Ordinal);
 
     public ProviderGateway(
         IModelProviderService providers,
         Func<ICoWorkProviderBridge?>? coworkFactory = null,
-        Func<ITeamProviderBridge?>? teamBridgeFactory = null)
+        Func<ITeamProviderBridge?>? teamBridgeFactory = null,
+        Func<IProviderSubscriptionService?>? subscriptionFactory = null,
+        TimeProvider? timeProvider = null,
+        HttpClient? httpClient = null)
     {
         _providers = providers;
         _coworkFactory = coworkFactory;
         _teamBridgeFactory = teamBridgeFactory;
+        _subscriptionFactory = subscriptionFactory;
+        _clock = timeProvider ?? TimeProvider.System;
+        if (httpClient is not null)
+        {
+            _http = httpClient;
+            _ownsHttp = false;
+        }
         providers.Changed += OnProvidersChanged;
     }
 
@@ -83,6 +101,7 @@ public sealed class ProviderGateway : IDisposable
                         && shared.Fingerprint == id)
                     {
                         _sharedTokens.Remove(entry.SharedKey);
+                        _tunnelLeases.TryRemove(entry.SharedKey, out _);
                     }
                     _routes[id] = new Registration(entry.Route, entry.Parent);
                     entry.Dispose();
@@ -104,9 +123,34 @@ public sealed class ProviderGateway : IDisposable
         PooledConnectionLifetime = TimeSpan.FromMinutes(10),
     })
     { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly bool _ownsHttp = true;
     private HttpListener? _listener;
     private bool _disposed;
     public int Port { get; private set; }
+
+    /// <summary>
+    /// Ensures a long-lived local loopback endpoint for forwarding a managed or OAuth subscription provider
+    /// through Octopus's encrypted remote tunnel without ever sending real upstream tokens off this device.
+    /// </summary>
+    public (string BaseUrl, string LocalToken) EnsureTunnelEndpoint(ModelProviderRecord provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        var projected = provider.WithProtocolView(provider.Protocol);
+        var key = $"tunnel:{projected.Id}:{projected.Protocol}";
+        while (true)
+        {
+            var lease = _tunnelLeases.GetOrAdd(key, k => Open(projected, parent: null, sharedKey: k));
+            if (CurrentProviderId(Fingerprint(lease.Token)) is not null)
+            {
+                return (ClientUrl(projected.Protocol), lease.Token);
+            }
+
+            if (_tunnelLeases.TryRemove(new KeyValuePair<string, ProviderSessionLease>(key, lease)))
+            {
+                lease.Dispose();
+            }
+        }
+    }
 
     internal static string NewToken() => "oct-local-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     internal static string Fingerprint(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -410,6 +454,7 @@ public sealed class ProviderGateway : IDisposable
             }
 
             byte[]? bufferedBody = null;
+            var bodyDecompressed = false;
             var effectivePath = rawPath;
             ModelProviderRecord? resolvedProvider;
 
@@ -419,7 +464,8 @@ public sealed class ProviderGateway : IDisposable
                 {
                     using var ms = new MemoryStream();
                     await incoming.InputStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-                    bufferedBody = ms.ToArray();
+                    bufferedBody = CodexGatewayShaping.DecompressIfNeeded(ms.ToArray(), incoming.Headers["Content-Encoding"]);
+                    bodyDecompressed = true;
                 }
 
                 (resolvedProvider, bufferedBody, effectivePath) = ResolveUnifiedTarget(route, rawPath, bufferedBody);
@@ -436,6 +482,20 @@ public sealed class ProviderGateway : IDisposable
             }
 
             var projected = resolvedProvider.WithProtocolView(route.Protocol);
+            if (projected.IsCodexSubscription)
+            {
+                await HandleCodexSubscriptionAsync(
+                    context,
+                    route,
+                    projected,
+                    effectivePath,
+                    bufferedBody,
+                    bodyDecompressed,
+                    () => started = true,
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             string? key;
             Uri? origin;
 
@@ -511,6 +571,7 @@ public sealed class ProviderGateway : IDisposable
             foreach (var name in incoming.Headers.AllKeys.OfType<string>())
             {
                 if (ProviderRoute.Reserved(name)) continue;
+                if (bodyDecompressed && string.Equals(name, "Content-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!outbound.Headers.TryAddWithoutValidation(name, incoming.Headers[name]))
                 {
                     outbound.Content?.Headers.TryAddWithoutValidation(name, incoming.Headers[name]);
@@ -772,6 +833,478 @@ public sealed class ProviderGateway : IDisposable
         await response.OutputStream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
     }
 
+    private async Task HandleCodexSubscriptionAsync(
+        HttpListenerContext context,
+        ProviderRoute route,
+        ModelProviderRecord projected,
+        string effectivePath,
+        byte[]? bufferedBody,
+        bool bodyAlreadyDecompressed,
+        Action markStarted,
+        CancellationToken cancellationToken)
+    {
+        var incoming = context.Request;
+        var response = context.Response;
+
+        var subscriptions = _subscriptionFactory?.Invoke();
+        if (subscriptions is null)
+        {
+            await ErrorAsync(response, 503, "Subscription service unavailable.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!ProviderRoute.TryGetOrigin(projected, out var origin) || origin is null || (origin.IsLoopback && origin.Port == Port))
+        {
+            await ErrorAsync(response, 403, "Provider unavailable.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var queryPairs = incoming.QueryString.AllKeys.OfType<string>()
+            .Where(static keyName => keyName.ToLowerInvariant() is "alt" or "beta" or "page" or "limit" or "pagetoken" or "pagesize"
+                or "before_id" or "after_id" or "api-version" or "client_version")
+            .Select(keyName => (Key: keyName, Value: incoming.QueryString[keyName] ?? ""))
+            .ToList();
+
+        var isModelsRequest = !incoming.IsWebSocketRequest
+            && string.Equals(incoming.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
+            && IsModelsListPath(effectivePath, route.Protocol);
+        if (isModelsRequest && !queryPairs.Any(static p => string.Equals(p.Key, "client_version", StringComparison.OrdinalIgnoreCase)))
+        {
+            queryPairs.Add(("client_version", subscriptions.ResolveCodexClientVersion(projected)));
+        }
+
+        var query = string.Join('&', queryPairs.Select(static p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}"));
+        var target = route.Target(origin, incoming.HttpMethod, effectivePath, query, incoming.IsWebSocketRequest);
+        if (target is null)
+        {
+            await ErrorAsync(response, 404, "Unsupported model API.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var isResponsesPost = !incoming.IsWebSocketRequest
+            && string.Equals(incoming.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+            && effectivePath.TrimEnd('/') is "/v1/responses" or "/responses";
+
+        var plainBody = bufferedBody;
+        if (plainBody is null && incoming.HasEntityBody && !incoming.IsWebSocketRequest)
+        {
+            using var ms = new MemoryStream();
+            await incoming.InputStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            plainBody = ms.ToArray();
+        }
+
+        if (!bodyAlreadyDecompressed && plainBody is { Length: > 0 })
+        {
+            plainBody = CodexGatewayShaping.DecompressIfNeeded(plainBody, incoming.Headers["Content-Encoding"]);
+        }
+
+        var clientWantedStream = true;
+        string? promptCacheKey = null;
+        if (isResponsesPost && plainBody is { Length: > 0 })
+        {
+            var shaped = CodexGatewayShaping.ShapeResponsesRequestBody(plainBody);
+            plainBody = shaped.Body;
+            clientWantedStream = shaped.ClientWantedStream;
+            promptCacheKey = shaped.PromptCacheKey;
+        }
+
+        var stickyKey = CodexGatewayShaping.ExtractStickyKey(incoming.Headers, promptCacheKey);
+        var switchMode = ProviderSubscriptionSwitchModes.Normalize(projected.Subscription?.SwitchMode);
+        var failoverEnabled = ProviderSubscriptionSwitchModes.SupportsFailover(switchMode);
+        var tried = new HashSet<string>(StringComparer.Ordinal);
+        string? forcedAccountId = null;
+
+        while (true)
+        {
+            ResolvedSubscriptionCredentials creds;
+            try
+            {
+                creds = await subscriptions.ResolveCredentialsAsync(
+                    projected,
+                    stickyKey,
+                    tried,
+                    forcedAccountId,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (SubscriptionAuthException ex)
+            {
+                if (failoverEnabled && !string.IsNullOrWhiteSpace(ex.AccountId))
+                {
+                    tried.Add(ex.AccountId);
+                    var next = await subscriptions.FailOverAsync(
+                        projected.Id,
+                        ex.AccountId,
+                        cooldownUntil: null,
+                        ex.Message,
+                        tried,
+                        cancellationToken).ConfigureAwait(false);
+                    if (next is not null)
+                    {
+                        forcedAccountId = ProviderSubscriptionSwitchModes.UsesScheduler(switchMode) ? null : next;
+                        continue;
+                    }
+                }
+
+                await ErrorAsync(response, 401, ex.Message, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            using (creds)
+            {
+                if (incoming.IsWebSocketRequest)
+                {
+                    var (wsHandled, retryNext) = await TryProxyCodexWebSocketAsync(
+                        context,
+                        target,
+                        projected,
+                        creds,
+                        subscriptions,
+                        failoverEnabled,
+                        tried,
+                        markStarted,
+                        cancellationToken).ConfigureAwait(false);
+                    if (wsHandled)
+                    {
+                        return;
+                    }
+
+                    if (retryNext is { } nextWs)
+                    {
+                        forcedAccountId = ProviderSubscriptionSwitchModes.UsesScheduler(switchMode) ? null : nextWs;
+                        continue;
+                    }
+
+                    await ErrorAsync(response, 502, "Failed to establish Codex WebSocket session.", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                var client = ResolveHttpClientForProxy(creds.HttpProxy);
+                var currentCreds = creds;
+                HttpResponseMessage? upstream = null;
+                try
+                {
+                    upstream = await SendCodexHttpOnceAsync(client, incoming, target, projected, currentCreds, plainBody, isResponsesPost, cancellationToken).ConfigureAwait(false);
+
+                    // On 401, force-refresh this account once before considering failover.
+                    if (upstream.StatusCode == HttpStatusCode.Unauthorized && currentCreds.CanRefresh)
+                    {
+                        upstream.Dispose();
+                        upstream = null;
+                        try
+                        {
+                            var refreshed = await subscriptions.RefreshAfterUnauthorizedAsync(projected, currentCreds.AccountId, cancellationToken).ConfigureAwait(false);
+                            currentCreds = refreshed;
+                            client = ResolveHttpClientForProxy(currentCreds.HttpProxy);
+                            upstream = await SendCodexHttpOnceAsync(client, incoming, target, projected, currentCreds, plainBody, isResponsesPost, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (SubscriptionAuthException ex)
+                        {
+                            if (failoverEnabled)
+                            {
+                                tried.Add(currentCreds.AccountId);
+                                var next = await subscriptions.FailOverAsync(
+                                    projected.Id,
+                                    currentCreds.AccountId,
+                                    cooldownUntil: null,
+                                    ex.Message,
+                                    tried,
+                                    cancellationToken).ConfigureAwait(false);
+                                if (next is not null)
+                                {
+                                    forcedAccountId = ProviderSubscriptionSwitchModes.UsesScheduler(switchMode) ? null : next;
+                                    continue;
+                                }
+                            }
+
+                            await ErrorAsync(response, 401, ex.Message, cancellationToken).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+
+                    if (failoverEnabled && upstream.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    {
+                        var until = _clock.GetUtcNow() + AuthRejectCooldown;
+                        tried.Add(currentCreds.AccountId);
+                        var next = await subscriptions.FailOverAsync(
+                            projected.Id,
+                            currentCreds.AccountId,
+                            until,
+                            $"{(int)upstream.StatusCode} Upstream rejected account.",
+                            tried,
+                            cancellationToken).ConfigureAwait(false);
+                        if (next is not null)
+                        {
+                            upstream.Dispose();
+                            upstream = null;
+                            forcedAccountId = ProviderSubscriptionSwitchModes.UsesScheduler(switchMode) ? null : next;
+                            continue;
+                        }
+                    }
+
+                    if (failoverEnabled && (int)upstream.StatusCode == 429)
+                    {
+                        var until = CodexGatewayShaping.ParseRateLimitReset(upstream, _clock.GetUtcNow());
+                        tried.Add(currentCreds.AccountId);
+                        var next = await subscriptions.FailOverAsync(
+                            projected.Id,
+                            currentCreds.AccountId,
+                            until,
+                            $"429 Rate limited until {until.UtcDateTime:yyyy-MM-dd HH:mm} UTC.",
+                            tried,
+                            cancellationToken).ConfigureAwait(false);
+                        if (next is not null)
+                        {
+                            upstream.Dispose();
+                            upstream = null;
+                            forcedAccountId = ProviderSubscriptionSwitchModes.UsesScheduler(switchMode) ? null : next;
+                            continue;
+                        }
+                    }
+
+                    // Collapse forced SSE stream back into a single JSON object if the downstream client wanted stream:false.
+                    var responseContentType = upstream.Content.Headers.ContentType?.MediaType ?? "";
+                    if (isResponsesPost
+                        && !clientWantedStream
+                        && upstream.IsSuccessStatusCode
+                        && responseContentType.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await using var sseStream = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                        var collapsed = await CodexGatewayShaping.CollapseSseToCompletedResponseJsonAsync(sseStream, cancellationToken).ConfigureAwait(false);
+                        if (collapsed is null)
+                        {
+                            await ErrorAsync(response, 502, "Upstream Codex stream ended without a completed response.", cancellationToken).ConfigureAwait(false);
+                            return;
+                        }
+
+                        response.StatusCode = 200;
+                        response.ContentType = "application/json; charset=utf-8";
+                        response.ContentLength64 = collapsed.Length;
+                        markStarted();
+                        await response.OutputStream.WriteAsync(collapsed, cancellationToken).ConfigureAwait(false);
+                        await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    response.StatusCode = (int)upstream.StatusCode;
+                    foreach (var (name, values) in upstream.Headers.Concat(upstream.Content.Headers))
+                    {
+                        if (!ProviderRoute.Reserved(name))
+                        {
+                            response.Headers[name] = string.Join(", ", values);
+                        }
+                    }
+
+                    if (upstream.Content.Headers.ContentLength is { } contentLen)
+                    {
+                        response.ContentLength64 = contentLen;
+                    }
+                    else
+                    {
+                        response.SendChunked = true;
+                    }
+
+                    await using var bodyStream = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                    var buffer = new byte[16384];
+                    while (await bodyStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false) is > 0 and var read)
+                    {
+                        markStarted();
+                        await response.OutputStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                        await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return;
+                }
+                finally
+                {
+                    upstream?.Dispose();
+                }
+            }
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendCodexHttpOnceAsync(
+        HttpClient client,
+        HttpListenerRequest incoming,
+        Uri target,
+        ModelProviderRecord projected,
+        ResolvedSubscriptionCredentials creds,
+        byte[]? plainBody,
+        bool isResponsesPost,
+        CancellationToken cancellationToken)
+    {
+        using var outbound = new HttpRequestMessage(new HttpMethod(incoming.HttpMethod), target);
+        if (plainBody is not null)
+        {
+            if (isResponsesPost && plainBody.Length > 0)
+            {
+                var compressed = CodexGatewayShaping.CompressZstd(plainBody);
+                outbound.Content = new ByteArrayContent(compressed);
+                outbound.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                outbound.Content.Headers.ContentEncoding.Add("zstd");
+            }
+            else
+            {
+                outbound.Content = new ByteArrayContent(plainBody);
+                if (!string.IsNullOrWhiteSpace(incoming.ContentType))
+                {
+                    outbound.Content.Headers.TryAddWithoutValidation("Content-Type", incoming.ContentType);
+                }
+            }
+        }
+
+        foreach (var name in incoming.Headers.AllKeys.OfType<string>())
+        {
+            if (ProviderRoute.Reserved(name)
+                || string.Equals(name, "Content-Encoding", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!outbound.Headers.TryAddWithoutValidation(name, incoming.Headers[name]))
+            {
+                outbound.Content?.Headers.TryAddWithoutValidation(name, incoming.Headers[name]);
+            }
+        }
+
+        foreach (var (name, value) in projected.Headers)
+        {
+            if (ProviderRoute.Reserved(name) || value.Contains('\r') || value.Contains('\n'))
+            {
+                continue;
+            }
+
+            outbound.Headers.Remove(name);
+            outbound.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        CodexGatewayShaping.ApplyCodexRequestHeaders(outbound, creds, stream: isResponsesPost);
+        return await client.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(bool Handled, string? NextAccountId)> TryProxyCodexWebSocketAsync(
+        HttpListenerContext context,
+        Uri target,
+        ModelProviderRecord projected,
+        ResolvedSubscriptionCredentials creds,
+        IProviderSubscriptionService subscriptions,
+        bool failoverEnabled,
+        HashSet<string> tried,
+        Action markStarted,
+        CancellationToken cancellationToken)
+    {
+        var current = creds;
+        var retriedRefresh = false;
+
+        while (true)
+        {
+            using var upstream = new ClientWebSocket();
+            var hasOpenAiBeta = false;
+            foreach (var name in context.Request.Headers.AllKeys.OfType<string>())
+            {
+                if (ProviderRoute.Reserved(name) || IsRestrictedWebSocketHeader(name))
+                {
+                    continue;
+                }
+
+                var val = context.Request.Headers[name];
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    if (string.Equals(name, "OpenAI-Beta", StringComparison.OrdinalIgnoreCase)) hasOpenAiBeta = true;
+                    upstream.Options.SetRequestHeader(name, val);
+                }
+            }
+
+            foreach (var (name, value) in projected.Headers)
+            {
+                if (!ProviderRoute.Reserved(name) && !IsRestrictedWebSocketHeader(name) && !value.Contains('\r') && !value.Contains('\n'))
+                {
+                    if (string.Equals(name, "OpenAI-Beta", StringComparison.OrdinalIgnoreCase)) hasOpenAiBeta = true;
+                    upstream.Options.SetRequestHeader(name, value);
+                }
+            }
+
+            if (!hasOpenAiBeta)
+            {
+                upstream.Options.SetRequestHeader("OpenAI-Beta", CodexSubscriptionProtocol.OpenAiBetaHeader);
+            }
+
+            upstream.Options.SetRequestHeader("Authorization", $"Bearer {current.AccessToken}");
+            upstream.Options.SetRequestHeader("originator", CodexSubscriptionProtocol.Originator);
+            upstream.Options.SetRequestHeader("User-Agent", current.UserAgent);
+            if (!string.IsNullOrWhiteSpace(current.ChatGptAccountId))
+            {
+                upstream.Options.SetRequestHeader("chatgpt-account-id", current.ChatGptAccountId);
+            }
+
+            var socketUri = new UriBuilder(target)
+            {
+                Scheme = target.Scheme == "https" ? "wss" : "ws",
+                Port = target.Port,
+            }.Uri;
+
+            var accepted = false;
+            try
+            {
+                var client = ResolveHttpClientForProxy(current.HttpProxy);
+                await upstream.ConnectAsync(socketUri, client, cancellationToken).ConfigureAwait(false);
+                using var downstream = (await context.AcceptWebSocketAsync(null).ConfigureAwait(false)).WebSocket;
+                accepted = true;
+                markStarted();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var send = PumpAsync(downstream, upstream, linked.Token);
+                var receive = PumpAsync(upstream, downstream, linked.Token);
+                await Task.WhenAny(send, receive).ConfigureAwait(false);
+                await linked.CancelAsync().ConfigureAwait(false);
+                await Task.WhenAll(send, receive).ConfigureAwait(false);
+                return (true, null);
+            }
+            catch (WebSocketException ex) when (!accepted && ex.Message.Contains("401", StringComparison.Ordinal) && current.CanRefresh && !retriedRefresh)
+            {
+                retriedRefresh = true;
+                try
+                {
+                    current = await subscriptions.RefreshAfterUnauthorizedAsync(projected, current.AccountId, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                catch (SubscriptionAuthException)
+                {
+                    if (!failoverEnabled) return (false, null);
+                    tried.Add(current.AccountId);
+                    var next = await subscriptions.FailOverAsync(projected.Id, current.AccountId, null, "401 WebSocket refresh failed.", tried, cancellationToken).ConfigureAwait(false);
+                    return (false, next);
+                }
+            }
+            catch (WebSocketException ex) when (!accepted && failoverEnabled && (ex.Message.Contains("429", StringComparison.Ordinal) || ex.Message.Contains("401", StringComparison.Ordinal) || ex.Message.Contains("403", StringComparison.Ordinal)))
+            {
+                tried.Add(current.AccountId);
+                var is429 = ex.Message.Contains("429", StringComparison.Ordinal);
+                var until = _clock.GetUtcNow() + (is429 ? TimeSpan.FromMinutes(5) : AuthRejectCooldown);
+                var reason = is429 ? "429 WebSocket rate limited." : "401 WebSocket rejected by upstream.";
+                var next = await subscriptions.FailOverAsync(projected.Id, current.AccountId, until, reason, tried, cancellationToken).ConfigureAwait(false);
+                return (false, next);
+            }
+            catch (WebSocketException) when (accepted)
+            {
+                // WebSocket was already upgraded; do not attempt HTTP error fallback or retry.
+                return (true, null);
+            }
+        }
+    }
+
+    private static bool IsRestrictedWebSocketHeader(string name) => name.ToLowerInvariant() is
+        "accept" or "content-type" or "content-encoding" or "date" or "expect" or "if-modified-since" or "range";
+
+    private HttpClient ResolveHttpClientForProxy(string? httpProxy)
+    {
+        if (string.IsNullOrWhiteSpace(httpProxy))
+        {
+            return _http;
+        }
+
+        return _proxyClients.GetOrAdd(httpProxy.Trim(), static proxy => CodexSubscriptionProtocol.CreateHttpClient(proxy, Timeout.InfiniteTimeSpan));
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -781,9 +1314,13 @@ public sealed class ProviderGateway : IDisposable
             _providers.Changed -= OnProvidersChanged;
             _stop.Cancel();
             _listener?.Close();
+            foreach (var lease in _tunnelLeases.Values) lease.Dispose();
+            _tunnelLeases.Clear();
             foreach (var entry in _routes.Values) entry.Dispose();
             _routes.Clear();
-            _http.Dispose();
+            foreach (var proxyClient in _proxyClients.Values) proxyClient.Dispose();
+            _proxyClients.Clear();
+            if (_ownsHttp) _http.Dispose();
             _stop.Dispose();
         }
     }

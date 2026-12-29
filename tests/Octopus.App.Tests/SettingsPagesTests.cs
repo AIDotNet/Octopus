@@ -38,6 +38,28 @@ namespace Octopus.App.Tests;
 public sealed partial class SettingsPagesTests
 {
     [Fact]
+    public void DevicePicker_overlays_navigation()
+    {
+        using var session = AwTestApp.Fresh();
+        var view = new AwSettingsView { Settings = session.Settings, ThemeService = session.ThemeService };
+        using var handle = session.MountNode(view, new Size(1080, 720));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        Element Slot(string name) => Assert.IsAssignableFrom<Element>(FindBySlot(root, name));
+        var before = Slot("settings-nav-list").GetBoundingRect();
+        ClickElement(handle, Slot("settings-device-trigger"));
+        session.PumpFrames(12);
+        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
+        Assert.True(Slot("settings-device-picker").GetBoundingRect().Height > 0);
+
+        ClickElement(handle, Slot("settings-device-trigger"));
+        session.PumpFrames(12);
+        Assert.False(view.TryDismissInnerModal());
+        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
+    }
+
+    [Fact]
     public async Task Providers_page_has_no_fake_rows_and_persists_crud_to_provider_and_secret_stores()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -941,6 +963,8 @@ public sealed partial class SettingsPagesTests
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-ledger-card"));
 
         var billingText = CollectText(handle.Root.RootElement);
+        Assert.Contains("Octopus", billingText, StringComparison.Ordinal);
+        Assert.DoesNotContain("CoWork", billingText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("499.69 / 500 Credits", billingText, StringComparison.Ordinal);
         Assert.Contains("Free", billingText, StringComparison.Ordinal);
         Assert.Contains("1,000 Credits", billingText, StringComparison.Ordinal);

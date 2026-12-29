@@ -27,6 +27,8 @@ public sealed class AwPluginPanelHost : Component
 
     public bool IsLoading { get; set; }
 
+    public bool ShowHeader { get; set; } = true;
+
     public string? ErrorMessage { get; set; }
 
     public Action? OnRefresh { get; set; }
@@ -149,7 +151,7 @@ public sealed class AwPluginPanelHost : Component
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px; gap: 8px;",
         };
 
-        if (!string.IsNullOrWhiteSpace(effectiveTitle) || effectiveOnRefresh is not null)
+        if (ShowHeader && (!string.IsNullOrWhiteSpace(effectiveTitle) || effectiveOnRefresh is not null))
         {
             var header = new Div
             {
@@ -200,6 +202,7 @@ public sealed class AwPluginPanelHost : Component
         EventSink = o.EventSink;
         Surface = o.Surface;
         IsLoading = o.IsLoading;
+        ShowHeader = o.ShowHeader;
         ErrorMessage = o.ErrorMessage;
         OnRefresh = o.OnRefresh;
         SyncSurfaceSubscription();

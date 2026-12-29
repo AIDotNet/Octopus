@@ -172,6 +172,68 @@ public sealed class AwAgentTurnBridge : IDisposable
         public string? DiffModified { get; set; }
 
         public long Sequence { get; set; }
+
+        private readonly Dictionary<string, GitFileDiff> _steps = new(StringComparer.Ordinal);
+        private GitFileDiff? _changes;
+        private int _retainedLines;
+        private int _retainedChars;
+
+        public void Record(string stepId, GitFileDiff diff)
+        {
+            // A streaming update replaces its own step. Independent edits of one file remain separate in the review.
+            if (_steps.TryGetValue(stepId, out var previous))
+            {
+                _retainedLines -= previous.Lines.Count;
+                _retainedChars -= previous.Lines.Sum(static line => line.Text.Length);
+            }
+
+            // Bound the whole file, including repeated edits, to the line budget and the size of two snapshots.
+            var keep = 0;
+            while (keep < diff.Lines.Count && _retainedLines < GitDiffParser.MaxLines)
+            {
+                var length = diff.Lines[keep].Text.Length;
+                if (_retainedChars + length > 2 * MaxToolDiffTextChars) break;
+                _retainedChars += length;
+                _retainedLines++;
+                keep++;
+            }
+
+            _steps[stepId] = keep == diff.Lines.Count ? diff : diff with { Lines = diff.Lines.Take(keep).ToArray() };
+            _changes = null;
+        }
+
+        public GitFileDiff? Changes => _changes ??= CombineSteps();
+
+        private GitFileDiff? CombineSteps()
+        {
+            if (_steps.Count == 0) return null;
+            if (_steps.Count == 1) return _steps.Values.First();
+
+            var lines = new List<GitDiffLine>();
+            var added = 0;
+            var removed = 0;
+            var total = 0;
+            var kind = GitFileDiffKind.Empty;
+            foreach (var step in _steps.Values)
+            {
+                added += step.Added;
+                removed += step.Removed;
+                if (kind == GitFileDiffKind.Empty) kind = step.Kind;
+                if (step.TotalLines == 0) continue;
+
+                kind = GitFileDiffKind.Text;
+                if (total > 0 && step.Lines.Count > 0 && step.Lines[0].Kind != GitDiffLineKind.Hunk)
+                {
+                    if (lines.Count < GitDiffParser.MaxLines) lines.Add(new GitDiffLine(GitDiffLineKind.Hunk, null, null, "…"));
+                    total++;
+                }
+
+                total += step.TotalLines;
+                lines.AddRange(step.Lines.Take(GitDiffParser.MaxLines - lines.Count));
+            }
+
+            return new GitFileDiff(kind, lines, total, added, removed);
+        }
     }
 
     private readonly AwAgentGuiTabState _state;
@@ -182,8 +244,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly object _replayGate = new();
     private readonly object _headlessUiGate = new();
     private readonly List<AcpRuntimeEvent> _replayBuffer = [];
-    private readonly Dictionary<(string StepId, string Path), (int Added, int Removed)> _impactedDiffStats = new();
-    private readonly Dictionary<string, ImpactedFileDetail> _impactedFileDetails = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ImpactedFileDetail> _impactedFileDetails =
+        new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
     private long _impactedFileSequence;
     private readonly List<string> _effortOptionValues = [];
     private readonly List<MarkdownStream> _ownedStreams = [];
@@ -478,7 +540,6 @@ public sealed class AwAgentTurnBridge : IDisposable
             _lastConfigOptions = [];
             if (_state.Messages.Count == 0)
             {
-                _impactedDiffStats.Clear();
                 _impactedFileDetails.Clear();
                 _pendingHiddenToolDiffs.Clear();
                 _pendingHiddenToolOutputs.Clear();
@@ -572,7 +633,6 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Messages.Clear();
             _state.ActivityTray.WorkflowTasks.Clear();
             _state.ActivityTray.NotifyDerivedChanged();
-            _impactedDiffStats.Clear();
             _impactedFileDetails.Clear();
             _pendingHiddenToolDiffs.Clear();
             _pendingHiddenToolOutputs.Clear();
@@ -694,21 +754,12 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                             if (!string.IsNullOrWhiteSpace(savedTool.DiffText))
                             {
-                                var (added, removed) = ApplySavedDiffTextToToolStep(step, savedTool.PrimaryPath, savedTool.DiffText);
-                                if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (added > 0 || removed > 0))
+                                var changes = ApplySavedDiffTextToToolStep(step, savedTool.PrimaryPath, savedTool.DiffText);
+                                if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (changes.Added > 0 || changes.Removed > 0))
                                 {
-                                    var normalized = savedTool.PrimaryPath.Trim();
-                                    var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
                                     impactedDiffs.Add(new HydratedImpactedDiff(
-                                        StepId: stepId,
-                                        PathKey: pathKey,
-                                        DisplayPath: normalized,
-                                        Added: added,
-                                        Removed: removed,
-                                        Status: added > 0 && removed == 0 ? "A" : "M",
-                                        DiffOriginal: step.DiffOriginal,
-                                        DiffModified: step.DiffModified,
-                                        RecordDetail: true));
+                                        stepId, savedTool.PrimaryPath.Trim(), changes.Removed == 0 ? "A" : "M",
+                                        step.DiffOriginal, step.DiffModified, changes));
                                 }
                             }
 
@@ -805,7 +856,6 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
-                    _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
                     _pendingHiddenToolOutputs.Clear();
@@ -820,16 +870,10 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 for (var i = 0; i < impactedDiffs.Count; i++)
                 {
-                    var d = impactedDiffs[i];
-                    _impactedDiffStats[(d.StepId, d.PathKey)] = (d.Added, d.Removed);
-                    if (d.RecordDetail)
-                    {
-                        RecordImpactedFileDetailOnUi(d.PathKey, d.DisplayPath, d.Status, d.DiffOriginal, d.DiffModified);
-                    }
+                    RecordImpactedFileDetailOnUi(impactedDiffs[i]);
                 }
 
-                var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-                RefreshImpactedStatsOnUi(pathComparer);
+                RefreshImpactedStatsOnUi();
                 if (addedCount > 0)
                 {
                     HydrationSource = AwTimelineHydrationSource.SavedMultiAgentTimeline;
@@ -865,7 +909,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         var agentId = _state.AgentId;
         var agentName = _state.AgentName;
         var built = new List<AwTimelineMessageItem>(Math.Min(turns.Count, 256));
-        var impactedKeys = new List<(string StepId, string PathKey)>();
+        var impactedPaths = new List<string>();
 
         AwTimelineMessageItem? currentAssistant = null;
         StringBuilder? currentMarkdownBuf = null;
@@ -1000,9 +1044,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                                 continue;
                             }
 
-                            var normalized = file.Trim();
-                            var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
-                            impactedKeys.Add((stepId, pathKey));
+                            impactedPaths.Add(file.Trim());
                         }
                     }
 
@@ -1035,7 +1077,6 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
-                    _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
                     _pendingHiddenToolOutputs.Clear();
@@ -1048,12 +1089,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                     addedCount++;
                 }
 
-                for (var i = 0; i < impactedKeys.Count; i++)
+                foreach (var path in impactedPaths)
                 {
-                    _impactedDiffStats.TryAdd(impactedKeys[i], (0, 0));
+                    _impactedFileDetails.TryAdd(path, new ImpactedFileDetail { DisplayPath = path });
                 }
 
-                if (_impactedDiffStats.Count > 0 || replaceExisting)
+                if (_impactedFileDetails.Count > 0 || replaceExisting)
                 {
                     RefreshImpactedStatsOnUi();
                 }
@@ -3242,7 +3283,6 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
-                    _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
                     _pendingHiddenToolOutputs.Clear();
@@ -3401,6 +3441,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                     else
                     {
                         _turnProducedVisibleOutput = true;
+                        if (!noticeEvt.IsReplay && _activeAssistantItem is { IsStreaming: true, UsesSegments: true } current)
+                        {
+                            SealActiveMarkdownSegmentOnUi(current);
+                            current.AppendNotice(text);
+                            break;
+                        }
                     }
 
                     _state.Messages.Add(new AwTimelineMessageItem
@@ -4014,14 +4060,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private readonly record struct HydratedImpactedDiff(
         string StepId,
-        string PathKey,
         string DisplayPath,
-        int Added,
-        int Removed,
         string Status,
         string? DiffOriginal,
         string? DiffModified,
-        bool RecordDetail);
+        GitFileDiff? Changes);
 
     private sealed class ReplayMaterialization
     {
@@ -4336,28 +4379,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                         continue;
                     }
 
-                    var normalizedPath = diff.Path.Trim();
-                    var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
-                    var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
-                        ? diff.OldText[..MaxToolDiffTextChars]
-                        : diff.OldText;
-                    var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
-                        ? diff.NewText[..MaxToolDiffTextChars]
-                        : diff.NewText;
-                    var (added, removed) = CountDiffLines(diff.GitPatch, boundedOriginal, boundedModified);
-                    var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
-                        ? "A"
-                        : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
-                    impactedDiffs.Add(new HydratedImpactedDiff(
-                        StepId: step.Id,
-                        PathKey: pathKey,
-                        DisplayPath: normalizedPath,
-                        Added: added,
-                        Removed: removed,
-                        Status: status,
-                        DiffOriginal: boundedOriginal,
-                        DiffModified: boundedModified,
-                        RecordDetail: true));
+                    impactedDiffs.Add(DescribeImpactedDiff(step.Id, diff));
                 }
             }
 
@@ -4591,7 +4613,6 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (shouldReplace)
             {
                 _state.Messages.Clear();
-                _impactedDiffStats.Clear();
                 _impactedFileDetails.Clear();
                 _pendingHiddenToolDiffs.Clear();
                 _pendingHiddenToolOutputs.Clear();
@@ -4607,16 +4628,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 for (var i = 0; i < materialization.ImpactedDiffs.Count; i++)
                 {
-                    var d = materialization.ImpactedDiffs[i];
-                    _impactedDiffStats[(d.StepId, d.PathKey)] = (d.Added, d.Removed);
-                    if (d.RecordDetail)
-                    {
-                        RecordImpactedFileDetailOnUi(d.PathKey, d.DisplayPath, d.Status, d.DiffOriginal, d.DiffModified);
-                    }
+                    RecordImpactedFileDetailOnUi(materialization.ImpactedDiffs[i]);
                 }
 
-                var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-                RefreshImpactedStatsOnUi(pathComparer);
+                RefreshImpactedStatsOnUi();
             }
 
             HydrationSource = AwTimelineHydrationSource.LiveAcp;
@@ -5423,7 +5438,6 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void RecordImpactedDiffsOnUi(string stepId, IReadOnlyList<AcpToolDiff> diffs)
     {
-        var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         for (var i = 0; i < diffs.Count; i++)
         {
             var diff = diffs[i];
@@ -5432,28 +5446,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                 continue;
             }
 
-            var normalizedPath = diff.Path.Trim();
-            var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
-            var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
-                ? diff.OldText[..MaxToolDiffTextChars]
-                : diff.OldText;
-            var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
-                ? diff.NewText[..MaxToolDiffTextChars]
-                : diff.NewText;
-            var (added, removed) = CountDiffLines(diff.GitPatch, boundedOriginal, boundedModified);
-            var key = (stepId, pathKey);
-            _impactedDiffStats[key] = (added, removed);
-
-            var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
-                ? "A"
-                : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
-            RecordImpactedFileDetailOnUi(pathKey, normalizedPath, status, boundedOriginal, boundedModified);
+            RecordImpactedFileDetailOnUi(DescribeImpactedDiff(stepId, diff));
         }
 
         if (_state.IsHostVisible)
         {
             _impactedStatsDirtyWhileHidden = false;
-            RefreshImpactedStatsOnUi(pathComparer);
+            RefreshImpactedStatsOnUi();
         }
         else
         {
@@ -5523,94 +5522,64 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
-    private void RecordImpactedFileDetailOnUi(
-        string pathKey,
-        string displayPath,
-        string status,
-        string? diffOriginal,
-        string? diffModified)
+    private static HydratedImpactedDiff DescribeImpactedDiff(string stepId, AcpToolDiff diff)
     {
-        var seq = ++_impactedFileSequence;
-        if (_impactedFileDetails.TryGetValue(pathKey, out var detail))
+        var bounded = BoundDiffForRetention(diff);
+        var changes = !string.IsNullOrWhiteSpace(diff.GitPatch)
+            ? GitDiffParser.ParsePatch(diff.GitPatch)
+            : !string.IsNullOrEmpty(bounded.OldText) || !string.IsNullOrEmpty(bounded.NewText)
+                ? GitDiffParser.FromTexts(bounded.OldText ?? string.Empty, bounded.NewText)
+                : null;
+        var status = diff.Operation switch
         {
-            detail.DisplayPath = displayPath;
-            detail.Sequence = seq;
-            if (string.Equals(status, "D", StringComparison.Ordinal))
-            {
-                detail.Status = "D";
-            }
-            else if (!string.Equals(detail.Status, "A", StringComparison.Ordinal))
-            {
-                detail.Status = status;
-            }
+            "add" or "create" => "A",
+            "delete" => "D",
+            "modify" or "update" => "M",
+            _ when string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) => "A",
+            _ when !string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) => "D",
+            _ => "M",
+        };
+        return new HydratedImpactedDiff(stepId, diff.Path.Trim(), status, bounded.OldText, bounded.NewText, changes);
+    }
 
-            if (detail.DiffOriginal is null && diffOriginal is not null)
-            {
-                detail.DiffOriginal = diffOriginal;
-            }
-
-            if (diffModified is not null)
-            {
-                detail.DiffModified = diffModified;
-            }
+    private void RecordImpactedFileDetailOnUi(HydratedImpactedDiff diff)
+    {
+        if (!_impactedFileDetails.TryGetValue(diff.DisplayPath, out var detail))
+        {
+            detail = new ImpactedFileDetail { DisplayPath = diff.DisplayPath };
+            _impactedFileDetails[diff.DisplayPath] = detail;
         }
-        else
+
+        detail.DisplayPath = diff.DisplayPath;
+        detail.Sequence = ++_impactedFileSequence;
+        if (diff.Status == "D" || detail.Status != "A")
         {
-            _impactedFileDetails[pathKey] = new ImpactedFileDetail
-            {
-                DisplayPath = displayPath,
-                Status = status,
-                DiffOriginal = diffOriginal,
-                DiffModified = diffModified,
-                Sequence = seq,
-            };
+            detail.Status = diff.Status;
+        }
+
+        // A later status update may name the file without resending its patch.
+        if (diff.Changes is { } changes)
+        {
+            detail.DiffOriginal ??= diff.DiffOriginal;
+            detail.DiffModified = diff.DiffModified ?? detail.DiffModified;
+            detail.Record(diff.StepId, changes);
         }
     }
 
-    private void RefreshImpactedStatsOnUi(StringComparer? pathComparer = null)
+    private void RefreshImpactedStatsOnUi()
     {
-        if (_impactedDiffStats.Count == 0)
-        {
-            _state.ImpactedFilesCount = 0;
-            _state.ImpactedAdded = 0;
-            _state.ImpactedRemoved = 0;
-            if (_state.ImpactedFiles.Count > 0)
-            {
-                _state.ImpactedFiles.Clear();
-            }
-
-            return;
-        }
-
-        var comparer = pathComparer ?? (OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
-        var perFileTotals = new Dictionary<string, (int Added, int Removed)>(comparer);
         var totalAdded = 0;
         var totalRemoved = 0;
-        foreach (var (key, stats) in _impactedDiffStats)
-        {
-            if (perFileTotals.TryGetValue(key.Path, out var existing))
-            {
-                perFileTotals[key.Path] = (existing.Added + stats.Added, existing.Removed + stats.Removed);
-            }
-            else
-            {
-                perFileTotals[key.Path] = stats;
-            }
-
-            totalAdded += stats.Added;
-            totalRemoved += stats.Removed;
-        }
-
-        _state.ImpactedFilesCount = perFileTotals.Count;
-        _state.ImpactedAdded = totalAdded;
-        _state.ImpactedRemoved = totalRemoved;
-
-        var rows = new List<(long Seq, AwImpactedFileItem Item)>(perFileTotals.Count);
+        var rows = new List<(long Seq, AwImpactedFileItem Item)>(_impactedFileDetails.Count);
         var workDir = _state.WorkingDirectory;
-        foreach (var (pathKey, totals) in perFileTotals)
+        foreach (var detail in _impactedFileDetails.Values)
         {
-            _impactedFileDetails.TryGetValue(pathKey, out var detail);
-            var rawPath = detail?.DisplayPath ?? pathKey;
+            var changes = detail.Changes;
+            var added = changes?.Added ?? 0;
+            var removed = changes?.Removed ?? 0;
+            totalAdded += added;
+            totalRemoved += removed;
+            var rawPath = detail.DisplayPath;
             var displayRel = rawPath;
             if (!string.IsNullOrWhiteSpace(workDir) && Path.IsPathRooted(rawPath))
             {
@@ -5632,17 +5601,25 @@ public sealed class AwAgentTurnBridge : IDisposable
             var fileName = lastSlash >= 0 ? normalizedDisplay[(lastSlash + 1)..] : normalizedDisplay;
             var dirPath = lastSlash > 0 ? normalizedDisplay[..lastSlash] : string.Empty;
             rows.Add((
-                detail?.Sequence ?? 0,
+                detail.Sequence,
                 new AwImpactedFileItem(
                     Path: rawPath,
                     FileName: fileName,
                     DirectoryPath: dirPath,
-                    Status: detail?.Status ?? "M",
-                    Added: totals.Added,
-                    Removed: totals.Removed,
-                    DiffOriginal: detail?.DiffOriginal,
-                    DiffModified: detail?.DiffModified)));
+                    Status: detail.Status,
+                    Added: added,
+                    Removed: removed,
+                    DiffOriginal: detail.DiffOriginal,
+                    DiffModified: detail.DiffModified)
+                {
+                    Changes = changes,
+                }));
         }
+
+        _state.ImpactedFilesCount = rows.Count;
+        _state.ImpactedAdded = totalAdded;
+        _state.ImpactedRemoved = totalRemoved;
+        if (rows.Count == 0 && _state.ImpactedFiles.Count == 0) return;
 
         rows.Sort(static (a, b) => b.Seq.CompareTo(a.Seq));
 
@@ -5789,82 +5766,6 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         return $"{tokens.ToString(CultureInfo.InvariantCulture)} tok";
-    }
-
-    private static (int Added, int Removed) CountDiffLines(string? gitPatch, string? boundedOldText, string? boundedNewText)
-    {
-        var added = 0;
-        var removed = 0;
-        if (!string.IsNullOrWhiteSpace(gitPatch))
-        {
-            foreach (var raw in gitPatch.AsSpan().EnumerateLines())
-            {
-                if (raw.StartsWith("+++", StringComparison.Ordinal) || raw.StartsWith("---", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (raw.Length > 0 && raw[0] == '+')
-                {
-                    added++;
-                }
-                else if (raw.Length > 0 && raw[0] == '-')
-                {
-                    removed++;
-                }
-            }
-
-            return (added, removed);
-        }
-
-        if (!string.IsNullOrEmpty(boundedOldText) && !string.IsNullOrEmpty(boundedNewText))
-        {
-            var hunks = GitLineDiff.ComputeHunks(boundedOldText, boundedNewText);
-            foreach (var hunk in hunks)
-            {
-                switch (hunk.Kind)
-                {
-                    case GitLineHunkKind.Added:
-                        added += Math.Max(0, hunk.EndLine - hunk.StartLine + 1);
-                        break;
-                    case GitLineHunkKind.Deleted:
-                        removed += Math.Max(0, hunk.OldEndLine - hunk.OldStartLine + 1);
-                        break;
-                    case GitLineHunkKind.Modified:
-                        added += Math.Max(0, hunk.EndLine - hunk.StartLine + 1);
-                        removed += Math.Max(0, hunk.OldEndLine - hunk.OldStartLine + 1);
-                        break;
-                }
-            }
-
-            return (added, removed);
-        }
-
-        if (!string.IsNullOrEmpty(boundedOldText))
-        {
-            removed = CountNewlineDelimitedLines(boundedOldText);
-        }
-
-        if (!string.IsNullOrEmpty(boundedNewText))
-        {
-            added = CountNewlineDelimitedLines(boundedNewText);
-        }
-
-        return (added, removed);
-    }
-
-    private static int CountNewlineDelimitedLines(string text)
-    {
-        var lines = 1;
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (text[i] == '\n')
-            {
-                lines++;
-            }
-        }
-
-        return lines;
     }
 
     private void ApplyCommandsOnUi(IReadOnlyList<AcpAvailableCommand> commands)
@@ -6138,7 +6039,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         var removed = removeIfEmpty
             && string.IsNullOrWhiteSpace(item.MarkdownText)
             && string.IsNullOrWhiteSpace(item.ThinkingText)
-            && item.ToolCalls.Count == 0;
+            && item.ToolCalls.Count == 0
+            && !item.Segments.Any(static segment => segment is AwNoticeSegment);
 
         if (removed)
         {
@@ -6493,7 +6395,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _ => "running",
         };
 
-    private static (int Added, int Removed) ApplySavedDiffTextToToolStep(AwToolCallStep step, string? primaryPath, string diffText)
+    private static GitFileDiff ApplySavedDiffTextToToolStep(AwToolCallStep step, string? primaryPath, string diffText)
     {
         step.DiffFilePath = primaryPath ?? string.Empty;
         step.DiffLines.Clear();
@@ -6509,8 +6411,6 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
         }
 
-        var added = 0;
-        var removed = 0;
         foreach (var raw in lines)
         {
             if (hasDiffMarkers)
@@ -6527,12 +6427,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                 if (raw.StartsWith('+'))
                 {
                     step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, raw));
-                    added++;
                 }
                 else if (raw.StartsWith('-'))
                 {
                     step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, raw));
-                    removed++;
                 }
                 else
                 {
@@ -6542,11 +6440,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             else
             {
                 step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, "+ " + raw));
-                added++;
             }
         }
 
-        return (added, removed);
+        return hasDiffMarkers ? GitDiffParser.ParsePatch(diffText) : GitDiffParser.AllAdded(diffText);
     }
 
     internal static void ApplyDiffToToolStep(AwToolCallStep step, AcpToolDiff diff)
@@ -7199,7 +7096,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         && string.IsNullOrWhiteSpace(item.CompactionNotice)
         && string.IsNullOrWhiteSpace(item.SessionNotice)
         && item.ToolCalls.Count == 0
-        && item.Attachments.Count == 0;
+        && item.Attachments.Count == 0
+        && !item.Segments.Any(static segment => segment is AwNoticeSegment);
 
     internal static bool IsBuiltInSessionMcp(string? name) =>
         !string.IsNullOrWhiteSpace(name)

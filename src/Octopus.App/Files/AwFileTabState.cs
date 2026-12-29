@@ -423,6 +423,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return existing;
         }
 
+        AwCodeEditorLanguages.EnsureRegistered();
         var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.DisplayPath, IsRemoteFile);
         _editorDocument = new EditorDocument(uri, Text, LanguageId);
         return _editorDocument;

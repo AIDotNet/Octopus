@@ -42,7 +42,7 @@ public static class BotGroupContextBuilder
         sb.AppendLine("<active_assignments>");
         foreach (var entry in assignments)
         {
-            sb.Append("- @").Append(entry.BotName).Append(": ").Append(entry.Status);
+            sb.Append("- ").Append(BotGroupMentionParser.FormatMention(entry.BotName)).Append(": ").Append(entry.Status);
             if (entry.VerificationState != BotGroupTurnVerificationState.None)
             {
                 sb.Append(" (").Append(entry.VerificationState).Append(')');
@@ -180,6 +180,34 @@ public static class BotGroupContextBuilder
         return FitEntriesJson(entries, keptTailCount: 1);
     }
 
+    // Give every result space in the review. Dropping older entries can hide a completed task and invite a repeat.
+    public static string BuildReviewContextJson(IReadOnlyList<BotGroupMessage> results)
+    {
+        if (results.Count == 0) return "[]";
+        var budget = MaxContextChars / results.Count;
+        var buffer = new ArrayBufferWriter<byte>();
+        var entries = new List<ContextEntry>(results.Count);
+        foreach (var message in results)
+        {
+            if (message.Turns.LastOrDefault() is not { Status: BotGroupTurnStatus.Completed } turn) continue;
+            var text = message.IsExplicitAssignment && message.HandoffContent is { Length: > 0 } task
+                ? $"Assignment: {BotGroupMentionParser.AssignmentTitle(task)}\nResult: {turn.Reply}"
+                : turn.Reply ?? "";
+
+            // JSON escaping can expand non-ASCII reports. Preserve both the task ID and the final verdict.
+            while (text.Length > 3 && MeasureSingleEntryArrayChars(buffer, "bot", turn.BotId, turn.BotName, text) > budget)
+            {
+                var keep = text.Length / 4;
+                var head = char.IsHighSurrogate(text[keep - 1]) ? keep - 1 : keep;
+                var tail = char.IsLowSurrogate(text[^keep]) ? keep - 1 : keep;
+                text = string.Concat(text.AsSpan(..head), "…", text.AsSpan(^tail..));
+            }
+            entries.Add(new ContextEntry("bot", turn.BotId, turn.BotName, text));
+        }
+
+        return FitEntriesJson(entries);
+    }
+
     /// <summary>Builds the full prompt envelope delivered into a member bot's ACP session.</summary>
     public static string BuildTurnPromptEnvelope(
         string groupName,
@@ -189,20 +217,39 @@ public static class BotGroupContextBuilder
         BotGroupMessage message,
         BotGroupMessage? originalOwnerMessage = null,
         string? activeAssignmentsBlock = null,
-        BotGroupCollabMode collabMode = BotGroupCollabMode.OrchestratorLed)
+        BotGroupCollabMode collabMode = BotGroupCollabMode.OrchestratorLed,
+        bool autoHandoffOnMention = false)
     {
         var sb = new StringBuilder(incrementalContextJson.Length + 512 + (activeAssignmentsBlock?.Length ?? 0));
         sb.Append("[Octopus Bot Group: ").Append(groupName)
-            .Append(" | You are @").Append(selfBotName)
+            .Append(" | You are ").Append(BotGroupMentionParser.FormatMention(selfBotName))
             .Append(" | Mode: ").Append(collabMode)
             .Append(" | Members: ");
         for (var i = 0; i < memberNames.Count; i++)
         {
             if (i > 0) sb.Append(", ");
-            sb.Append('@').Append(memberNames[i]);
+            sb.Append(BotGroupMentionParser.FormatMention(memberNames[i]));
         }
         sb.AppendLine("]");
-        sb.AppendLine("Rules: Answer concisely as your role in this group. To hand off a follow-up to another member, address them with @MemberName outside code blocks. Check <active_assignments> before dispatching so you do not duplicate active work. Do not address yourself or @everyone.");
+        sb.AppendLine("Rules: Answer concisely as your role. Check <active_assignments> first. Never dispatch to yourself or @everyone.");
+        if (collabMode == BotGroupCollabMode.IndependentReview)
+        {
+            sb.AppendLine("Review independently. Answer the owner directly. Delegation is disabled for this group.");
+        }
+        else
+        {
+            var owner = message.IsOwner ? message : originalOwnerMessage;
+            if (collabMode == BotGroupCollabMode.OrchestratorLed && !message.IsCoordinatorSummary
+                && owner?.Turns.Count(t => t.RetryOfOperationId is null) == 1)
+            {
+                sb.AppendLine("The coordinator receives each batch of successful results for review. Report your own result directly.");
+            }
+            sb.AppendLine("To assign work, put /handoff @MemberName task description on its own line. One task per member per reply.");
+            sb.AppendLine("Use the plan's task ID first when available. Never repeat an assigned task or merely announce that you dispatched it.");
+            sb.AppendLine(autoHandoffOnMention && !message.IsCoordinatorSummary
+                ? "Ordinary @mentions also invite members who have not participated in this request."
+                : "Ordinary @mentions do not dispatch work. Do not delegate greetings or work already assigned.");
+        }
 
         if (!string.IsNullOrWhiteSpace(activeAssignmentsBlock))
         {
@@ -219,14 +266,28 @@ public static class BotGroupContextBuilder
         }
 
         sb.AppendLine();
-        if (message.IsMentionHandoff && !string.IsNullOrWhiteSpace(message.RequesterBotName))
+        if (message.IsCoordinatorSummary)
         {
-            sb.Append("[Handoff from @").Append(message.RequesterBotName).AppendLine("]");
+            sb.AppendLine("[Coordinator review]");
+            sb.Append("Original owner request: ").AppendLine(originalOwnerMessage?.Text);
+            sb.AppendLine("Review the results against the owner's plan. If finished or blocked, summarize and stop. Do not invent extra work.");
+            if (collabMode == BotGroupCollabMode.OrchestratorLed)
+            {
+                sb.AppendLine("If a required step remains and is ready, use /handoff now. You may assign the same member a different task.");
+            }
+        }
+        else if (message.IsMentionHandoff && !string.IsNullOrWhiteSpace(message.RequesterBotName))
+        {
+            sb.Append("[Handoff from ").Append(BotGroupMentionParser.FormatMention(message.RequesterBotName)).AppendLine("]");
             if (originalOwnerMessage is not null && !string.IsNullOrWhiteSpace(originalOwnerMessage.Text))
             {
                 sb.Append("Original owner request: ").AppendLine(originalOwnerMessage.Text);
             }
-            sb.AppendLine("Read the quoted room history above (especially the message mentioning you) and respond directly.");
+            if (!string.IsNullOrWhiteSpace(message.HandoffContent))
+            {
+                sb.Append("Assignment: ").AppendLine(message.HandoffContent);
+            }
+            sb.AppendLine("Use the quoted room history for context and respond directly.");
         }
         else
         {

@@ -1,7 +1,9 @@
 @using global::AwAUI.Platform
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
+@using global::Octopus.App.Explorer
 @using global::Octopus.App.Platform
+@using global::Octopus.App.Shell
 @using global::Octopus.Core.Bots
 
 @{
@@ -11,12 +13,32 @@
     SyncSettingsDraftIfNeeded(group, liveGroup);
     var effectiveMembers = ResolveEffectiveMembers(liveGroup);
     var candidateBots = ResolveAddableMembers(effectiveMembers);
+    var inspection = PanelActions.Selection;
+    var showDetails = inspection is not null && inspection.GroupId == group?.Id && inspection.ThreadId == EffectiveThreadId;
 }
 
 <div class="octo-bots-right-panel" data-slot="bot-group-right-panel" data-tab="@ActiveTab" data-lang="@LangVersion" data-rev="@Revision">
+    <AwWindowDragStrip Chrome="@Chrome" Class="@("octo-bots-right-top octo-group-top")" DataSlot="@("bot-group-right-tabs")">
+        <div class="octo-group-tab-space" data-window-region="caption" @ref="_tabSpace">
+            @if (group is not null)
+            {
+                <div @key="@_tabClass" class="@_tabClass" data-window-region="client"
+                     @onpointerdown="@(e => e.StopPropagation())" @ondoubletap="@(e => e.StopPropagation())">
+                    <AwExplorerTabStrip Items="@BuildTabs(effectiveMembers.Count)" ActiveKey="@ActiveTab" />
+                </div>
+            }
+        </div>
+        @if (TopBarTrailing is not null)
+        {
+            <div class="octo-group-tab-actions" data-window-region="client"
+                 @onpointerdown="@(e => e.StopPropagation())" @ondoubletap="@(e => e.StopPropagation())">
+                @TopBarTrailing
+            </div>
+        }
+    </AwWindowDragStrip>
+
     @if (group is null)
     {
-        <div class="octo-bots-right-top" />
         <div class="octo-bot-right-empty">
             <div class="octo-bots-empty-icon-box">
                 <Icon Document="@ArcIcons.Users" Size="18px" />
@@ -27,35 +49,15 @@
             </text>
         </div>
     }
+    else if (showDetails && inspection is { } selected && svc is not null)
+    {
+        <AwBotGroupTurnDetails @key="@selected.Turn.OperationId" Service="@svc"
+                               Message="@selected.Message" Turn="@selected.Turn" GroupId="@selected.GroupId"
+                               ThreadId="@selected.ThreadId" PanelActions="@PanelActions" OnClose="@(OnCloseDetails ?? PanelActions.CloseDetails)" />
+    }
     else
     {
-        <div class="octo-bots-right-top">
-            <div class="octo-right-tab-group">
-                <div class="@(ActiveTab == "overview" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
-                     @onclick="@(() => ActiveTab = "overview")">
-                    <Icon Document="@ArcIcons.Users" Size="13.5px" />
-                    <span class="@(ActiveTab == "overview" ? "" : "octo-right-tab-label-hidden")">
-                        <text>@(AwBotUiHelpers.IsZh ? $"团队 {effectiveMembers.Count}" : $"Team {effectiveMembers.Count}")</text>
-                    </span>
-                </div>
-                <div class="@(ActiveTab == "items" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
-                     @onclick="@(() => ActiveTab = "items")">
-                    <Icon Document="@ArcIcons.ListChecks" Size="13.5px" />
-                    <span class="@(ActiveTab == "items" ? "" : "octo-right-tab-label-hidden")">
-                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabItems)</text>
-                    </span>
-                </div>
-                <div class="@(ActiveTab == "settings" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
-                     @onclick="@(() => ActiveTab = "settings")">
-                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="13.5px" />
-                    <span class="@(ActiveTab == "settings" ? "" : "octo-right-tab-label-hidden")">
-                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTitle)</text>
-                    </span>
-                </div>
-            </div>
-        </div>
-
-        <div class="octo-bots-right-scroll">
+        <div @key="@ActiveTab" class="octo-bots-right-scroll">
             @if (!string.IsNullOrWhiteSpace(StatusMessage))
             {
                 <div style="margin-bottom: 8px;">
@@ -76,11 +78,7 @@
                         var liveActivity = liveGroup is not null && svc is not null
                             ? svc.GetMemberLiveActivity(liveGroup.Id, EffectiveThreadId, capturedMember.Id)
                             : null;
-                        var isInspected = string.Equals(InspectedMemberId, capturedMember.Id, StringComparison.Ordinal);
-                        var traceSteps = isInspected && liveGroup is not null && svc is not null
-                            ? svc.GetMemberTraceSteps(liveGroup.Id, EffectiveThreadId, capturedMember.Id)
-                            : [];
-                        <div @key="@capturedMember.Id" class="octo-group-member-card" data-member-id="@capturedMember.Id">
+                        <div @key="@capturedMember.Id" class="octo-group-member-card" data-slot="group-member-card" data-member-id="@capturedMember.Id">
                             <div class="octo-row-between" style="align-items: flex-start; gap: 8px;">
                                 <div class="octo-row-inline" style="gap: 9px; min-width: 0; align-items: flex-start;">
                                     <AwBotAvatarView BotId="@capturedMember.Id"
@@ -122,13 +120,15 @@
                                 <div class="octo-group-member-action-btn"
                                      data-action="group-mention-member"
                                      @onclick="@(() => OnMentionMember?.Invoke(capturedMember))">
-                                    <text>@(AwBotUiHelpers.IsZh ? "@ 提及" : "@ Mention")</text>
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMentionMember)</text>
                                 </div>
                                 <div class="octo-group-member-action-btn"
-                                     data-action="group-inspect-member"
+                                     data-action="group-inspect-member" role="button" tabindex="0"
+                                     aria-label="@($"{capturedMember.Name} · {AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnInspect)}")"
+                                     @onkeydown="@(e => AwBotGroupPanelActions.Activate(e, () => HandleInspectMember(capturedMember)))"
                                      @onclick="@(() => HandleInspectMember(capturedMember))">
-                                    <text>@(AwBotUiHelpers.IsZh ? "查看过程" : "Inspect")</text>
-                                    <Icon Document="@(isInspected ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="11px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnInspect)</text>
+                                    <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
                                 </div>
                                 @if (liveGroup is not null && effectiveMembers.Count > 1)
                                 {
@@ -141,33 +141,6 @@
                                 }
                             </div>
 
-                            @if (isInspected)
-                            {
-                                <div class="octo-col" style="gap: 4px; padding-top: 6px; border-top: 1px solid var(--arc-border-subtle);" data-slot="group-member-trace">
-                                    @if (traceSteps.Count == 0)
-                                    {
-                                        <text style="font-size: 11px; color: var(--arc-text-muted);">
-                                            @(AwBotUiHelpers.IsZh ? "暂无活跃执行轨迹。" : "No live execution trace yet.")
-                                        </text>
-                                    }
-                                    else
-                                    {
-                                        @foreach (var step in traceSteps.TakeLast(6))
-                                        {
-                                            <div @key="@step.Id" class="octo-col" style="gap: 1px;">
-                                                <div class="octo-row-between" style="gap: 4px;">
-                                                    <text style="font-size: 11px; font-weight: 600;">@step.Title</text>
-                                                    <text style="font-size: 10px; color: var(--arc-text-muted);">@step.StatusLabel</text>
-                                                </div>
-                                                @if (!string.IsNullOrWhiteSpace(step.Body))
-                                                {
-                                                    <text style="font-size: 10.5px; color: var(--arc-text-secondary);">@step.Body</text>
-                                                }
-                                            </div>
-                                        }
-                                    }
-                                </div>
-                            }
                         </div>
                     }
 
@@ -198,21 +171,21 @@
                 <div class="octo-col" style="gap: 10px;" data-slot="group-settings-form">
                     <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightSectionSettings)</text>
                     <div class="octo-bot-group-box inset-seps">
-                        <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;">
-                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNameLabel)</text>
+                        <div class="octo-bot-group-row octo-group-setting">
+                            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNameLabel)</text>
                             <AwA.Arc.Input Value="@DraftName"
                                            ValueChanged="@(v => DraftName = v)"
                                            Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNamePlaceholder)"
                                            Size="ControlSize.Small" />
                         </div>
                         <div class="octo-bot-group-sep" />
-                        <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;">
-                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
-                            <div class="octo-row-inline" style="gap: 5px;">
-                                <div style="flex: 1; min-width: 0;">
+                        <div class="octo-bot-group-row octo-group-setting">
+                            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                            <div class="octo-bot-form-input-row">
+                                <div class="octo-bot-form-input-grow" style="overflow: hidden;" data-slot="group-settings-directory">
                                     <AwA.Arc.Input Value="@DraftSharedDir"
                                                    ValueChanged="@(v => DraftSharedDir = v)"
-                                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
+                                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.FolderBrowserEditPath)"
                                                    Size="ControlSize.Small" />
                                 </div>
                                 <AwA.Arc.Button Variant="ButtonVariant.Ghost"
@@ -221,27 +194,42 @@
                                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                                 </AwA.Arc.Button>
                             </div>
+                            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)</text>
                         </div>
                         <div class="octo-bot-group-sep" />
-                        <div class="octo-bot-group-row">
-                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)</text>
-                            <div style="min-width: 120px;">
-                                <AwA.Arc.Select Value="@DraftReplyMode"
-                                                ValueChanged="@(v => DraftReplyMode = v)"
-                                                Options="@ReplyModeOptions"
-                                                Size="ControlSize.Small" />
+                        <div class="octo-bot-group-row octo-group-setting" data-slot="group-settings-reply">
+                            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)</text>
+                            <AwA.Arc.Select Value="@DraftReplyMode"
+                                            ValueChanged="@(v => DraftReplyMode = v)"
+                                            Options="@AwBotGroupTimeline.ReplyOptions(effectiveMembers)"
+                                            Size="ControlSize.Small" />
+                        </div>
+                        <div class="octo-bot-group-sep" />
+                        <div class="octo-bot-group-row octo-group-setting" data-slot="group-settings-collaboration">
+                            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupCollaboration)</text>
+                            <AwA.Arc.Select Value="@Collaboration" ValueChanged="@(v => Collaboration = v)"
+                                            Options="@AwBotGroupTimeline.CollaborationOptions" Size="ControlSize.Small" />
+                            <text class="octo-settings-row-desc">@AwBotGroupTimeline.CollaborationHelp(Collaboration)</text>
+                        </div>
+                        @if (Collaboration != nameof(BotGroupCollabMode.IndependentReview))
+                        {
+                            <div class="octo-bot-group-sep" />
+                            <div class="octo-bot-group-row octo-group-setting" data-slot="group-settings-handoff">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <AwA.Arc.Checkbox Checked="@AutoHandoff" CheckedChanged="@(v => AutoHandoff = v)" />
+                                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupAutoHandoff)</text>
+                                </div>
+                                <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupHandoffHelp)</text>
                             </div>
-                        </div>
-                        <div class="octo-bot-group-sep" />
-                        <div class="octo-bot-group-row">
-                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)</text>
-                            <div style="min-width: 90px;">
+                            <div class="octo-bot-group-sep" />
+                            <div class="octo-bot-group-row octo-group-setting">
+                                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)</text>
                                 <AwA.Arc.Select Value="@DraftMaxHops"
                                                 ValueChanged="@(v => DraftMaxHops = v)"
                                                 Options="@MaxHopsOptions"
                                                 Size="ControlSize.Small" />
                             </div>
-                        </div>
+                        }
                     </div>
 
                     <div class="octo-row-inline" style="justify-content: flex-end; gap: 6px;">
@@ -272,7 +260,7 @@
                 var groupItems = effectiveMembers.SelectMany(m => m.Items.Select(i => (Bot: m, Item: i))).ToList();
                 @if (groupItems.Count == 0)
                 {
-                    <div class="octo-bot-right-empty">
+                    <div class="octo-bot-right-empty" data-slot="group-items-empty">
                         <Icon Document="@ArcIcons.ListChecks" Size="20px" />
                         <text style="font-size: 13px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightItemsEmptyTitle)</text>
                         <text style="font-size: 11.5px; color: var(--arc-text-secondary);">
@@ -301,12 +289,16 @@
 </div>
 
 @code {
+    private readonly Ref<Element> _tabSpace = new();
+    private string _tabClass = "octo-group-tabs";
     private string? _syncedGroupId;
     private int _syncedGroupRevision = -1;
     private IBotGroupService? _subscribedGroupService;
     private AwBotRuntimeBridge? _subscribedBridge;
     private bool _isUnmounted;
 
+    public AwWindowChromeController? Chrome { get; set; }
+    public Node? TopBarTrailing { get; set; }
     public AwBotRuntimeBridge? Bridge { get; set; }
     public IBotGroupService? GroupService { get; set; }
     public AwBotGroupEntry? Group { get; set; }
@@ -314,7 +306,8 @@
     public IReadOnlyList<BotDefinition>? AvailableBots { get; set; }
     public string? ThreadId { get; set; }
     public Action<BotDefinition>? OnMentionMember { get; set; }
-    public Action<BotDefinition>? OnInspectMember { get; set; }
+    public Action? OnCloseDetails { get; set; }
+    public AwBotGroupPanelActions PanelActions { get; set; } = new();
     public Action<AwBotGroupEntry>? OnGroupUpdated { get; set; }
     public Action<string>? OnGroupDeleted { get; set; }
 
@@ -322,7 +315,10 @@
     private string _activeTab = "overview";
 
     [State]
-    private string _inspectedMemberId = "";
+    private bool _autoHandoff;
+
+    [State]
+    private string _collaboration = nameof(BotGroupCollabMode.OrchestratorLed);
 
     [State]
     private string _selectedAddBotId = "";
@@ -372,11 +368,36 @@
             ? explicitList
             : EffectiveBridge?.BuildGroupCandidates() ?? Members;
 
-    private IReadOnlyList<SelectOption> ReplyModeOptions =>
-    [
-        new("mentions", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeMentions)),
-        new("all", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeAll)),
-    ];
+    private void FitTabs(UIRoot root)
+    {
+        if (_tabSpace.Current is not { } space) return;
+        // Recreate the strip only when its density changes so the indicator remeasures the selected button.
+        var tabClass = space.BoundingRect.Width switch
+        {
+            >= 202 => "octo-group-tabs",
+            >= 184 => "octo-group-tabs dense",
+            >= 150 when AwBotUiHelpers.IsZh => "octo-group-tabs dense",
+            >= 120 => "octo-group-tabs compact",
+            _ => "octo-group-tabs tight",
+        };
+        if (_tabClass == tabClass) return;
+        _tabClass = tabClass;
+        Invalidate();
+    }
+
+    private IReadOnlyList<AwExplorerTabItem> BuildTabs(int memberCount)
+    {
+        var team = AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabOverview);
+        var items = AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabItems);
+        var settings = AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTitle);
+        return
+        [
+            new("overview", team, team, ArcIcons.Users, "bot-group-tab-overview",
+                BadgeCount: memberCount, OnClick: () => SelectTab("overview")),
+            new("items", items, items, ArcIcons.ListChecks, "bot-group-tab-items", OnClick: () => SelectTab("items")),
+            new("settings", settings, settings, ArcIcons.SlidersHorizontal, "bot-group-tab-settings", OnClick: () => SelectTab("settings")),
+        ];
+    }
 
     private static IReadOnlyList<SelectOption> MaxHopsOptions =>
     [
@@ -390,6 +411,8 @@
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
+        PanelActions.SelectionChanged += OnSelectionChanged;
+        Root?.LayoutCompleted += FitTabs;
         AppLangResources.LanguageChanged += OnLanguageChanged;
 
         if (EffectiveGroupService is { } svc)
@@ -408,6 +431,9 @@
     protected override void OnUnmount()
     {
         _isUnmounted = true;
+        PanelActions.SelectionChanged -= OnSelectionChanged;
+        if (PanelActions.Selection?.GroupId == Group?.Id) PanelActions.Select(null);
+        Root?.LayoutCompleted -= FitTabs;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedGroupService is not null)
         {
@@ -420,6 +446,14 @@
             _subscribedBridge.Changed -= OnBridgeChanged;
             _subscribedBridge = null;
         }
+    }
+
+    private void OnSelectionChanged() => Revision++;
+
+    private void SelectTab(string key)
+    {
+        PanelActions.Select(null);
+        ActiveTab = key;
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
@@ -476,7 +510,14 @@
         _syncedGroupRevision = rev;
         DraftName = liveGroup?.Name ?? group.Name;
         DraftSharedDir = liveGroup?.WorkingDirectory ?? group.SharedDirectory;
-        DraftReplyMode = liveGroup?.ReplyMode.Kind == BotGroupReplyModeKind.All ? "all" : "mentions";
+        AutoHandoff = liveGroup?.AutoHandoffOnMention == true;
+        Collaboration = (liveGroup?.CollabMode ?? BotGroupCollabMode.OrchestratorLed).ToString();
+        DraftReplyMode = liveGroup?.ReplyMode switch
+        {
+            { Kind: BotGroupReplyModeKind.All } => "all",
+            { Kind: BotGroupReplyModeKind.Bot } mode => "bot:" + mode.BotId,
+            _ => "mentions",
+        };
         DraftMaxHops = (liveGroup?.MaxHops ?? BotGroupDefinition.DefaultMaxHops).ToString(global::System.Globalization.CultureInfo.InvariantCulture);
     }
 
@@ -509,9 +550,19 @@
 
     private void HandleInspectMember(BotDefinition member)
     {
-        InspectedMemberId = string.Equals(InspectedMemberId, member.Id, StringComparison.Ordinal) ? "" : member.Id;
-        OnInspectMember?.Invoke(member);
-        Revision++;
+        if (EffectiveGroupService is not { } service || Group is not { } group) return;
+        var threadId = EffectiveThreadId;
+        var chatId = service.FindGroup(group.Id)?.GetRoomMembers(threadId).FirstOrDefault(m => m.BotId == member.Id)?.ChatId;
+        var latest = chatId is null ? null : service.ReadMemberSession(group.Id, threadId, member.Id, chatId).LastOrDefault();
+        if (latest is null)
+        {
+            IsErrorStatus = false;
+            StatusMessage = AwBotUiHelpers.Format(AppLangResourceKind.BotGroupNoSession, member.Name);
+            return;
+        }
+
+        StatusMessage = "";
+        PanelActions.Select(new GroupInspection(group.Id, threadId, latest.Message, latest.Turn));
     }
 
     private void HandleAddMember(BotGroupDefinition liveGroup, IReadOnlyList<BotDefinition> candidates)
@@ -616,15 +667,13 @@
     {
         var name = string.IsNullOrWhiteSpace(DraftName) ? group.Name : DraftName.Trim();
         var sharedDir = string.IsNullOrWhiteSpace(DraftSharedDir) ? null : DraftSharedDir.Trim();
-        var replyKind = string.Equals(DraftReplyMode, "all", StringComparison.OrdinalIgnoreCase)
-            ? BotGroupReplyModeKind.All
-            : BotGroupReplyModeKind.Mentions;
+        var replyMode = AwBotGroupTimeline.ReplyMode(DraftReplyMode);
         var maxHops = int.TryParse(DraftMaxHops, out var parsed) && parsed > 0 ? parsed : BotGroupDefinition.DefaultMaxHops;
 
         if (liveGroup is not null && (EffectiveBridge is not null || EffectiveGroupService is not null))
         {
             IsSaving = true;
-            _ = SaveGroupSettingsAsync(liveGroup, name, sharedDir, replyKind, maxHops);
+            _ = SaveGroupSettingsAsync(liveGroup, name, sharedDir, replyMode, maxHops);
             return;
         }
 
@@ -637,7 +686,7 @@
         BotGroupDefinition liveGroup,
         string name,
         string? sharedDir,
-        BotGroupReplyModeKind replyKind,
+        BotGroupReplyMode replyMode,
         int maxHops)
     {
         try
@@ -646,7 +695,9 @@
                 GroupId: liveGroup.Id,
                 Revision: liveGroup.Revision,
                 Name: name,
-                ReplyMode: new BotGroupReplyMode { Kind = replyKind },
+                ReplyMode: replyMode,
+                CollabMode: AwBotGroupTimeline.CollaborationMode(Collaboration),
+                AutoHandoffOnMention: AutoHandoff,
                 MaxHops: maxHops,
                 WorkingDirectory: sharedDir,
                 UpdateWorkingDirectory: true);

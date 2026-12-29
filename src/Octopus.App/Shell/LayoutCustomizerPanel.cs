@@ -3,6 +3,7 @@ using AwA.Arc;
 using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Localization;
+using Octopus.App.Sidebar;
 using Octopus.Core.Settings;
 using Octopus.Storage;
 using ArcButton = AwA.Arc.Button;
@@ -15,7 +16,7 @@ public sealed record LayoutToggleItem(string Id, string Title, bool IsVisible, b
 
 /// <summary>
 /// Observable state model for <see cref="LayoutCustomizerPanel"/> backed by <see cref="WorkbenchLayoutSettings"/>.
-/// Supports presets (<c>inset</c>, <c>classic</c>, <c>codex</c>, <c>focus</c>), sidebar styles, slot toggles,
+/// Supports presets, sidebar styles, slot toggles,
 /// section ordering, and JSON preview without reflection (NativeAOT-safe).
 /// </summary>
 public sealed partial class LayoutCustomizerState : ObservableObject
@@ -54,8 +55,11 @@ public sealed partial class LayoutCustomizerState : ObservableObject
     public LayoutCustomizerState(ISettingsStore? settings = null)
     {
         _settings = settings;
+        Navigation = new NavigationOrder(settings);
         LoadFromSettings();
     }
+
+    internal NavigationOrder Navigation { get; }
 
     public IReadOnlyList<LayoutSectionItem> Sections => _sections;
 
@@ -87,6 +91,11 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         ActivePreset = preset;
         switch (preset)
         {
+            case WorkbenchLayoutPresets.Split:
+                ShowActivityBar = true;
+                ShowPrimarySidebar = true;
+                SidebarMode = SidebarLayoutModes.Split;
+                break;
             case WorkbenchLayoutPresets.Codex:
                 ShowActivityBar = false;
                 ShowPrimarySidebar = true;
@@ -115,14 +124,19 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         PersistAndNotify();
     }
 
-    /// <summary>Whether the inset single sidebar is active; it replaces the project rail.</summary>
-    public bool IsInset => string.Equals(SidebarMode, SidebarLayoutModes.Inset, StringComparison.OrdinalIgnoreCase);
+    public bool IsInset => SidebarLayoutModes.UsesInsetCard(SidebarMode);
+
+    public bool ShowNavigationRail => ShowActivityBar && string.Equals(SidebarMode, SidebarLayoutModes.Split, StringComparison.OrdinalIgnoreCase);
 
     public void SetSidebarMode(string mode)
     {
         var wasInset = IsInset;
         SidebarMode = mode;
-        if (IsInset)
+        if (string.Equals(mode, SidebarLayoutModes.Split, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowActivityBar = true;
+        }
+        else if (IsInset)
         {
             ShowActivityBar = false;
         }
@@ -197,7 +211,7 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         }
 
         _sections[idx] = _sections[idx] with { IsVisible = !_sections[idx].IsVisible };
-        PersistAndNotify();
+        PersistAndNotify(layout => layout.HiddenSidebarSections = [.. _sections.Where(static x => !x.IsVisible).Select(static x => x.Id)]);
     }
 
     public void MoveSection(string sectionId, int delta)
@@ -215,7 +229,7 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         }
 
         (_sections[idx], _sections[next]) = (_sections[next], _sections[idx]);
-        PersistAndNotify();
+        PersistAndNotify(layout => layout.SidebarSectionOrder = [.. _sections.Select(static x => x.Id)]);
     }
 
     public void ToggleProjectMenuItem(string itemId)
@@ -227,7 +241,7 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         }
 
         _projectMenuItems[idx] = _projectMenuItems[idx] with { IsVisible = !_projectMenuItems[idx].IsVisible };
-        PersistAndNotify();
+        PersistAndNotify(layout => layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.IsVisible).Select(static x => x.Id)]);
     }
 
     public void ToggleStatusBarItem(string itemId)
@@ -239,7 +253,7 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         }
 
         _statusBarItems[idx] = _statusBarItems[idx] with { IsVisible = !_statusBarItems[idx].IsVisible };
-        PersistAndNotify();
+        PersistAndNotify(layout => layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.IsVisible).Select(static x => x.Id)]);
     }
 
     public void ToggleJsonPreview()
@@ -250,14 +264,21 @@ public sealed partial class LayoutCustomizerState : ObservableObject
 
     public void ResetToDefault()
     {
-        ActivePreset = WorkbenchLayoutPresets.Inset;
-        SidebarMode = SidebarLayoutModes.Inset;
-        ShowActivityBar = false;
+        ActivePreset = WorkbenchLayoutPresets.Split;
+        SidebarMode = SidebarLayoutModes.Split;
+        ShowActivityBar = true;
+        Navigation.Reset();
         ShowPrimarySidebar = true;
         ShowSecondarySidebar = false;
         ShowStatusBar = false;
-        ResetDefaultCollections();
-        PersistAndNotify();
+        ResetDefaultCollections(reset: true);
+        PersistAndNotify(static layout =>
+        {
+            layout.SidebarSectionOrder = [];
+            layout.HiddenSidebarSections = [];
+            layout.HiddenProjectMenuItems = [];
+            layout.HiddenStatusBarItems = [];
+        });
     }
 
     public string BuildLayoutJsonPreview()
@@ -301,9 +322,9 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         ResetDefaultCollections();
     }
 
-    private void ResetDefaultCollections()
+    private void ResetDefaultCollections(bool reset = false)
     {
-        var layout = _settings?.Current.Layout;
+        var layout = reset ? null : _settings?.Current.Layout;
         var hiddenSections = layout?.HiddenSidebarSections ?? [];
         IReadOnlyList<string> order = layout?.SidebarSectionOrder is { Count: > 0 } saved ? saved : DefaultSectionOrder;
 
@@ -332,7 +353,7 @@ public sealed partial class LayoutCustomizerState : ObservableObject
         _statusBarItems.Add(new LayoutToggleItem("settings", AppLangResources.Get(AppLangResourceKind.Settings), !hiddenStatus.Contains("settings")));
     }
 
-    private void PersistAndNotify()
+    private void PersistAndNotify(Action<WorkbenchLayoutSettings>? updateItems = null)
     {
         _settings?.Update(s =>
         {
@@ -341,10 +362,8 @@ public sealed partial class LayoutCustomizerState : ObservableObject
             s.Layout.ShowActivityBar = ShowActivityBar;
             s.Layout.ShowPrimarySidebar = ShowPrimarySidebar;
             s.Layout.ShowStatusBar = ShowStatusBar;
-            s.Layout.SidebarSectionOrder = _sections.Select(static x => x.Id).ToList();
-            s.Layout.HiddenSidebarSections = _sections.Where(static x => !x.IsVisible).Select(static x => x.Id).ToList();
-            s.Layout.HiddenProjectMenuItems = _projectMenuItems.Where(static x => !x.IsVisible).Select(static x => x.Id).ToList();
-            s.Layout.HiddenStatusBarItems = _statusBarItems.Where(static x => !x.IsVisible).Select(static x => x.Id).ToList();
+            // Switching layouts must preserve menu choices made on the Appearance page, including plugin ids.
+            updateItems?.Invoke(s.Layout);
             s.RightPanel.IsOpen = ShowSecondarySidebar;
         });
 
@@ -422,9 +441,10 @@ public sealed class LayoutCustomizerPanel : Component
 
         var presetRow = new Div
         {
-            Style = "display:flex;flex-direction:row;gap:6px;",
+            Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;",
             Children =
             [
+                BuildPresetButton(state, WorkbenchLayoutPresets.Split, AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetSplit)),
                 BuildPresetButton(state, WorkbenchLayoutPresets.Inset, AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInset)),
                 BuildPresetButton(state, WorkbenchLayoutPresets.Classic, isZh ? "经典模式" : "Classic"),
                 BuildPresetButton(state, WorkbenchLayoutPresets.Codex, "Codex"),
@@ -434,9 +454,10 @@ public sealed class LayoutCustomizerPanel : Component
 
         var modeRow = new Div
         {
-            Style = "display:flex;flex-direction:row;gap:6px;",
+            Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:6px;",
             Children =
             [
+                BuildModeButton(state, SidebarLayoutModes.Split, AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetSplit)),
                 BuildModeButton(state, SidebarLayoutModes.Inset, AppLangResources.Get(AppLangResourceKind.AppearanceSidebarStyleInset)),
                 BuildModeButton(state, SidebarLayoutModes.Classic, isZh ? "经典侧栏" : "Classic Sidebar"),
                 BuildModeButton(state, SidebarLayoutModes.CodexTree, isZh ? "树形侧栏" : "Codex Tree"),
@@ -448,7 +469,7 @@ public sealed class LayoutCustomizerPanel : Component
             Style = "display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:8px;background-color:var(--arc-surface-muted);",
             Children =
             [
-                BuildToggleRow(isZh ? "左侧项目图标轨" : "Activity Bar", state.ShowActivityBar, state.ToggleActivityBar, "slot-activity-bar"),
+                BuildToggleRow(AppLangResources.Get(AppLangResourceKind.NavigationActivityBar), state.ShowActivityBar, state.ToggleActivityBar, "slot-activity-bar"),
                 BuildToggleRow(isZh ? "主侧边栏" : "Primary Sidebar", state.ShowPrimarySidebar, state.TogglePrimarySidebar, "slot-primary-sidebar"),
                 BuildToggleRow(isZh ? "右侧辅助面板" : "Secondary Sidebar", state.ShowSecondarySidebar, state.ToggleSecondarySidebar, "slot-secondary-sidebar"),
                 BuildToggleRow(isZh ? "底部状态栏" : "Status Bar", state.ShowStatusBar, state.ToggleStatusBar, "slot-status-bar"),

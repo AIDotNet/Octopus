@@ -851,6 +851,43 @@ public sealed partial class AwBotRuntimeBridge
         SyncSnapshots();
     }
 
+    internal async Task<bool> SaveRemoteConnectorTokenAsync(
+        string hostDeviceKey, string botId, string connectorId, string token, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrWhiteSpace(token) || token.Length > 4096) return false;
+
+        // Bot and binding ids can coincide across hosts. Never resolve a credential edit via the active device.
+        var hostId = NormalizeRemoteHostId(hostDeviceKey);
+        if (string.IsNullOrWhiteSpace(hostId)) return false;
+        BotDefinition? bot;
+        lock (_gate)
+        {
+            bot = FindRemoteBotLocked(botId, hostId);
+        }
+
+        if (bot is null || bot.HostDeviceKey != hostDeviceKey
+            || bot.Connectors.FirstOrDefault(c => c.Id == connectorId) is not { AuthMode: "bearer" } binding
+            || !AwBotUiHelpers.CanSetUpConnector(bot, binding)
+            || ResolveRemoteClient(hostDeviceKey) is not { } client)
+        {
+            return false;
+        }
+
+        var result = await client.ConfigureBotConnectorAsync(new ConfigureBotConnectorMessage
+        {
+            BotId = bot.Id,
+            ConnectorId = binding.Id,
+            AppId = binding.AppId,
+            Url = binding.Url,
+            Transport = binding.Transport,
+            VariableValue = binding.VariableValue,
+            BearerToken = token.Trim(),
+        }, cancellationToken).ConfigureAwait(false);
+        await ReloadHostBotsAsync(bot).ConfigureAwait(false);
+        return result.Id == bot.Id && result.Connectors.Any(c => c.Id == binding.Id && c.AppId == binding.AppId && c.HasSecret);
+    }
+
     public void AddConnector(string botId, string appId)
     {
         ThrowIfDisposed();

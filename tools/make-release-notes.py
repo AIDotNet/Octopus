@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the release notes of a tag as Markdown, from the commits since the previous release.
+"""Write a tag's release notes from its CHANGELOG.md entry, falling back to the commits since the previous release.
 
     tools/make-release-notes.py --tag v1.0.1133 [--repo AIDotNet/Octopus] [--out notes.md]
 
@@ -91,10 +91,32 @@ def section(subject: str) -> str:
     return "improved"
 
 
+def changelog_entry(tag: str) -> str:
+    """Use the tagged text even when rebuilding a release from a newer checkout."""
+    if not TAG.fullmatch(tag):
+        return ""
+    try:
+        changelog = git("show", f"{tag}:CHANGELOG.md")
+    except subprocess.CalledProcessError:
+        return ""
+    for entry in re.split(r"^##[ \t]+", changelog, flags=re.MULTILINE)[1:]:
+        heading, _, body = entry.partition("\n")
+        if heading.split(" — ", 1)[0].strip() == tag[1:]:
+            return body.strip()
+    return ""
+
+
 def notes(tag: str, repo: str) -> str:
     previous = previous_tag(tag)
     range_spec = f"{previous}..{tag}" if previous else tag
     base = f"https://github.com/{repo}"
+    body = changelog_entry(tag) or commit_notes(range_spec, base)
+    if previous:
+        body = f"{body}\n\n**Full Changelog**: {base}/compare/{previous}...{tag}"
+    return body.strip() + "\n"
+
+
+def commit_notes(range_spec: str, base: str) -> str:
     owner = pull_requests(range_spec)
 
     grouped: dict[str, list[str]] = {name: [] for name, _ in SECTIONS}
@@ -128,11 +150,7 @@ def notes(tag: str, repo: str) -> str:
             out.extend(items)
     if count > MAX_ENTRIES:
         out.append(f"- … and {count - MAX_ENTRIES} more")
-    if previous:
-        if out:
-            out.append("")
-        out.append(f"**Full Changelog**: {base}/compare/{previous}...{tag}")
-    return "\n".join(out).strip() + "\n"
+    return "\n".join(out)
 
 
 def main() -> int:

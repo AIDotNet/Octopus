@@ -1,3 +1,4 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -10,9 +11,9 @@ using Octopus.App.Preview;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
-using Octopus.Core.Projects;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 using Xunit;
 
@@ -306,6 +307,89 @@ public sealed class LauncherParityTests
         Assert.Equal(string.Empty, menu.CurrentExpandedAgentId);
         Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel"));
         Assert.Equal([true, false], events);
+    }
+
+    [Theory]
+    [InlineData(300, 13)]
+    [InlineData(300, 18)]
+    [InlineData(470, 24)]
+    public void EmptyProjectView_keeps_all_actions_inside_a_narrow_pane(int width, int fontSize)
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetFontSize(fontSize);
+        var terminalOpened = false;
+        var fileOpened = false;
+        var view = new AwEmptyProjectView
+        {
+            OnNewTerminal = () => terminalOpened = true,
+            OnOpenFile = () => fileOpened = true,
+            OnStarOnGitHub = static () => { },
+        };
+
+        using var handle = session.MountNode(view, new Size(width, 480));
+        var root = handle.Root.RootElement;
+        var previousBottom = 0f;
+        foreach (var action in new[] { "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
+        {
+            var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
+            var bounds = button.GetBoundingRect();
+            Assert.InRange(bounds.Left, 0, width);
+            Assert.InRange(bounds.Right, bounds.Left + 1, width);
+            Assert.InRange(bounds.Top, previousBottom, 480);
+            Assert.InRange(bounds.Bottom, bounds.Top + 1, 480);
+            previousBottom = bounds.Bottom;
+            ClickElement(handle, button);
+        }
+
+        Assert.True(terminalOpened);
+        Assert.True(fileOpened);
+    }
+
+    [Theory]
+    [InlineData(ArcMotionLevel.Full, false, true)]
+    [InlineData(ArcMotionLevel.Full, true, false)]
+    [InlineData(ArcMotionLevel.Reduced, false, false)]
+    [InlineData(ArcMotionLevel.Off, false, false)]
+    public void EmptyProjectView_hover_plays_once_per_entry_when_motion_is_allowed(ArcMotionLevel motion, bool systemReduced, bool animate)
+    {
+        using var session = AwTestApp.Fresh();
+        session.Platform.ReducedMotionPreference.PrefersReducedMotion = systemReduced;
+        var clock = new ManualUIClock();
+        var opened = false;
+        var starts = new List<string>();
+        var ends = new List<string>();
+        var view = new Div
+        {
+            Style = "width:100%;height:100%;",
+            OnAnimationStart = e => starts.Add(e.AnimationName),
+            OnAnimationEnd = e => ends.Add(e.AnimationName),
+            Children = [new AwEmptyProjectView { OnOpenFile = static () => { }, OnStarOnGitHub = () => opened = true }],
+        };
+        using var handle = session.MountNode(view, new Size(640, 420), host =>
+        {
+            host.Root.Clock = clock;
+            ArcThemeManager.ApplyToRoot(host.Root, ArcThemeManager.Current with { MotionLevel = motion });
+        });
+
+        var root = handle.Root.RootElement;
+        var entries = 0;
+        foreach (var action in new[] { "empty-star-github", "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
+        {
+            var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
+            var bounds = button.GetBoundingRect();
+            entries++;
+            MovePointer(handle, bounds.Center, entries * 1000);
+            Assert.Equal(animate ? entries : 0, starts.Count(name => name == "octopus-empty-glint"));
+            Assert.Equal(animate ? entries - 1 : 0, ends.Count(name => name == "octopus-empty-glint"));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            session.PumpFrames();
+            Assert.Equal(animate ? entries : 0, ends.Count(name => name == "octopus-empty-glint"));
+            Assert.Equal(bounds, button.GetBoundingRect());
+        }
+
+        Assert.False(opened);
+        ClickElement(handle, Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", "empty-star-github")));
+        Assert.True(opened);
     }
 
     [Fact]

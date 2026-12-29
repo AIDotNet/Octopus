@@ -64,6 +64,7 @@ public sealed class AwDiffTabView : Component
     protected override void OnMount()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         SubscribeState(State);
     }
 
@@ -76,6 +77,7 @@ public sealed class AwDiffTabView : Component
     protected override Node Build()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         SubscribeState(State);
 
         var trailing = new List<Node>

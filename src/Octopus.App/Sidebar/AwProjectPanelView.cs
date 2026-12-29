@@ -401,17 +401,12 @@ public sealed class AwProjectPanelView : Component
             var allSessions = state.GetAllSessions(currentProject.Id);
             if (allSessions.Count > 0)
             {
-                var counts = state.CountSessions(currentProject.Id);
-                contentChildren.Add(new Div
+                contentChildren.Add(new AwSessionFilterBar
                 {
-                    Class = "octopus-status-filter-bar octopus-panel-status-filter",
-                    Attributes = { ["data-slot"] = "panel-status-filter" },
-                    Children =
-                    [
-                        BuildFilterPill(state, SessionStatusFilter.All, AppLangResources.Get(AppLangResourceKind.SidebarFilterAll), counts.All, showWarningDot: false),
-                        BuildFilterPill(state, SessionStatusFilter.Working, AppLangResources.Get(AppLangResourceKind.SidebarFilterWorking), counts.Working, showWarningDot: counts.HasWaiting),
-                        BuildFilterPill(state, SessionStatusFilter.Completed, AppLangResources.Get(AppLangResourceKind.SidebarFilterCompleted), counts.Completed, showWarningDot: false),
-                    ],
+                    State = state,
+                    Counts = state.CountSessions(currentProject.Id),
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
                 });
             }
 
@@ -901,39 +896,6 @@ public sealed class AwProjectPanelView : Component
         btn.Attributes["title"] = label;
         btn.Attributes["aria-label"] = label;
         return btn;
-    }
-
-    internal static Div BuildFilterPill(
-        AwSidebarState state,
-        SessionStatusFilter filter,
-        string label,
-        int count,
-        bool showWarningDot)
-    {
-        var active = state.StatusFilter == filter;
-        var pillChildren = new NodeList();
-        if (showWarningDot)
-        {
-            pillChildren.Add(new Div
-            {
-                Style = "width:5px;height:5px;border-radius:999px;background-color:var(--arc-warning);flex-shrink:0;",
-            });
-        }
-
-        pillChildren.Add(new Text(label));
-        pillChildren.Add(new Text(count.ToString(CultureInfo.InvariantCulture))
-        {
-            Class = "octopus-status-filter-count",
-        });
-
-        var pill = new Div
-        {
-            Class = active ? "octopus-status-filter-pill active" : "octopus-status-filter-pill",
-            OnClick = _ => state.SetStatusFilter(filter),
-            Children = pillChildren,
-        };
-        pill.Attributes["data-status-filter"] = filter.ToString();
-        return pill;
     }
 
     private void BeginProjectRename(AwProjectChipItem project)

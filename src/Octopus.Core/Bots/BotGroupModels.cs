@@ -123,6 +123,7 @@ public sealed class BotGroupDefinition
     public int MaxHops { get; set; } = DefaultMaxHops;
     /// <summary>Optional work / permission mode override for all members (<c>auto</c>, <c>accept_edits</c>, <c>ask</c>, <c>read_only</c>); <c>null</c> follows each bot's own setting.</summary>
     public string? PermissionMode { get; set; }
+    public bool AutoHandoffOnMention { get; set; }
     /// <summary>Collaboration coordination mode metadata (#426).</summary>
     public BotGroupCollabMode CollabMode { get; set; } = BotGroupCollabMode.OrchestratorLed;
     public List<BotGroupMember> Members { get; set; } = [];
@@ -286,6 +287,8 @@ public sealed class BotGroupMessage
     public string? RequesterBotId { get; set; }
     public string? RequesterBotName { get; set; }
     public bool IsMentionHandoff { get; set; }
+    public bool IsExplicitAssignment { get; set; }
+    public bool IsCoordinatorSummary { get; set; }
     /// <summary>The requester bot's message content/excerpt that contained the @mention triggering this handoff.</summary>
     public string? HandoffContent { get; set; }
     /// <summary>The source turn operation id whose reply triggered this handoff.</summary>

@@ -379,6 +379,97 @@ public sealed class AgentUsagePluginTests
     }
 
     [Fact]
+    public async Task Codex_SecondaryUnauthenticatedAccount_DoesNotPolluteWorkingAccountWithError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (harness, manager, agents) = await StartAsync((_, a) =>
+        {
+            a.Accounts["codex"] = [("c0dex0000001", "Default"), ("c0dex0000002", "Unauth")];
+            a.ProbeFailures["codex:c0dex0000002"] = "account/rateLimits/read: codex account authentication required to read rate limits";
+        });
+        await using var _ = harness;
+        var plugin = manager.Find(Id)!;
+
+        await Harness.WaitUntil(() => harness.Usage.Get("codex", "c0dex0000001") is not null && agents.Probes.Contains("codex:c0dex0000002"), 10_000);
+
+        var clicked = JsonNode.Parse(await plugin.InvokeAsync("indicator.click:octopus.agent-usage.indicator", [], TimeSpan.FromSeconds(5), cancellationToken: ct))!;
+        var instance = clicked["instanceId"]!.GetValue<string>();
+        var onSelect = Find(clicked["tree"], "Tabs")!["p"]!["onSelect"]!["$h"]!.GetValue<string>();
+        await plugin.InvokeAsync("view.event", [instance, onSelect, new JsonArray("codex")], TimeSpan.FromSeconds(5), cancellationToken: ct);
+        var tree = JsonNode.Parse(await plugin.InvokeAsync("view.render", [instance], TimeSpan.FromSeconds(5), cancellationToken: ct))!
+            .ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+        Assert.Contains("Default", tree);
+        Assert.DoesNotContain("查询失败", tree);
+        Assert.DoesNotContain("Query failed", tree);
+        Assert.DoesNotContain("authentication required", tree);
+    }
+
+    [Fact]
+    public async Task Codex_SingleUnauthenticatedAccount_ShowsUnavailableHintAndRecovers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (harness, manager, agents) = await StartAsync((_, a) =>
+        {
+            a.Accounts["codex"] = [("c0dex0000001", "Default")];
+            a.ProbeFailures["codex:c0dex0000001"] = "account/rateLimits/read: codex account authentication required to read rate limits";
+        });
+        await using var _ = harness;
+        var plugin = manager.Find(Id)!;
+
+        await Harness.WaitUntil(() => harness.Usage.Get("codex", "c0dex0000001")?.Snapshot["unavailable"] is not null, 10_000);
+
+        async Task<string> CodexTabText()
+        {
+            var clicked = JsonNode.Parse(await plugin.InvokeAsync("indicator.click:octopus.agent-usage.indicator", [], TimeSpan.FromSeconds(5), cancellationToken: ct))!;
+            var instance = clicked["instanceId"]!.GetValue<string>();
+            var onSelect = Find(clicked["tree"], "Tabs")!["p"]!["onSelect"]!["$h"]!.GetValue<string>();
+            await plugin.InvokeAsync("view.event", [instance, onSelect, new JsonArray("codex")], TimeSpan.FromSeconds(5), cancellationToken: ct);
+            return JsonNode.Parse(await plugin.InvokeAsync("view.render", [instance], TimeSpan.FromSeconds(5), cancellationToken: ct))!
+                .ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+
+        var unauthText = await CodexTabText();
+        Assert.DoesNotContain("查询失败", unauthText);
+        Assert.DoesNotContain("Query failed", unauthText);
+        Assert.True(unauthText.Contains("尚未登录") || unauthText.Contains("not signed in"), unauthText);
+
+        agents.ProbeFailures.TryRemove("codex:c0dex0000001", out var _);
+        await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: ct);
+        await Harness.WaitUntil(() => harness.Usage.Get("codex", "c0dex0000001")?.Snapshot["windows"]?.AsArray().Count > 0, 10_000);
+
+        var signedInText = await CodexTabText();
+        Assert.DoesNotContain("查询失败", signedInText);
+        Assert.Contains("61%", signedInText);
+    }
+
+    [Fact]
+    public async Task Codex_PerAccountProbeError_IdentifiesTheFailingAccount()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (harness, manager, agents) = await StartAsync((_, a) =>
+        {
+            a.Accounts["codex"] = [("c0dex0000001", "Default"), ("c0dex0000002", "Work")];
+            a.ProbeFailures["codex:c0dex0000002"] = "the program did not finish in time";
+        });
+        await using var _ = harness;
+        var plugin = manager.Find(Id)!;
+
+        await Harness.WaitUntil(() => harness.Usage.Get("codex", "c0dex0000001") is not null && agents.Probes.Contains("codex:c0dex0000002"), 10_000);
+
+        var clicked = JsonNode.Parse(await plugin.InvokeAsync("indicator.click:octopus.agent-usage.indicator", [], TimeSpan.FromSeconds(5), cancellationToken: ct))!;
+        var instance = clicked["instanceId"]!.GetValue<string>();
+        var onSelect = Find(clicked["tree"], "Tabs")!["p"]!["onSelect"]!["$h"]!.GetValue<string>();
+        await plugin.InvokeAsync("view.event", [instance, onSelect, new JsonArray("codex")], TimeSpan.FromSeconds(5), cancellationToken: ct);
+        var tree = JsonNode.Parse(await plugin.InvokeAsync("view.render", [instance], TimeSpan.FromSeconds(5), cancellationToken: ct))!
+            .ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+        Assert.Contains("Default", tree);
+        Assert.Contains("Work", tree);
+        Assert.Contains("the program did not finish in time", tree);
+    }
+
+    [Fact]
     public async Task ClaudeAccounts_ThatHaveNotReportedYet_AreNamedOnOneLine()
     {
         var (harness, manager, _) = await StartAsync((h, a) =>
@@ -1617,6 +1708,9 @@ public sealed class AgentUsagePluginTests
         /// <summary>Agent ids whose next probe should fail once, then succeed normally.</summary>
         public ConcurrentDictionary<string, bool> FailNextProbes { get; } = new();
 
+        /// <summary>Persistent probe failure messages keyed by "agent:account".</summary>
+        public ConcurrentDictionary<string, string> ProbeFailures { get; } = new();
+
         /// <summary>The accounts the host "finds" for an agent: (key, label).</summary>
         public ConcurrentDictionary<string, (string Key, string Label)[]> Accounts { get; } = new();
 
@@ -1655,6 +1749,10 @@ public sealed class AgentUsagePluginTests
                 if (agentId is not null && FailNextProbes.TryRemove(agentId, out var _))
                 {
                     return Task.FromResult(PluginReply.Of(new JsonObject { ["ok"] = false, ["error"] = "NotDeclared" }));
+                }
+                if (agentId is not null && ProbeFailures.TryGetValue($"{agentId}:{call.String("account")}", out var failureMessage))
+                {
+                    return Task.FromResult(PluginReply.Of(new JsonObject { ["ok"] = false, ["error"] = "RpcError", ["message"] = failureMessage }));
                 }
                 var futureIso = DateTimeOffset.UtcNow.AddHours(3).ToString("O");
                 var futureWeekIso = DateTimeOffset.UtcNow.AddDays(5).ToString("O");

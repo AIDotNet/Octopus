@@ -247,14 +247,15 @@ public sealed class CloudDesktopPaneTests
         Assert.Equal("false", floating.GetAttribute("data-maximized"));
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "cloud-desktop-pane"));
 
-        var maxBtn = FindBySlot(handle.Root.RootElement, "cloud-desktop-maximize");
+        // Arc buttons own their data-slot. Locate the actual controls by their localized titles.
+        var maxBtn = handle.FindByAttribute("title", AppLangResources.Get(AppLangResourceKind.CloudDesktopMaximize));
         Assert.NotNull(maxBtn);
         handle.Click(maxBtn);
         session.PumpFrames();
         floating = FindBySlot(handle.Root.RootElement, "cloud-desktop-floating-window");
         Assert.Equal("true", floating?.GetAttribute("data-maximized"));
 
-        var closeBtn = FindBySlot(handle.Root.RootElement, "cloud-desktop-close");
+        var closeBtn = handle.FindByAttribute("title", AppLangResources.Get(AppLangResourceKind.CloudDesktopHide));
         Assert.NotNull(closeBtn);
         handle.Click(closeBtn);
         session.PumpFrames();

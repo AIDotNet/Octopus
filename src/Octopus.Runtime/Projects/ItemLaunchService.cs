@@ -45,7 +45,8 @@ public sealed class ItemLaunchService(
     Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
     IPluginMcpAttachmentPlanner? pluginMcp = null,
     ITeamConfigService? teamConfig = null,
-    Octopus.Sandbox.Signals.SandboxSignalBridge? sandboxSignalBridge = null) : IItemLaunchService
+    Octopus.Sandbox.Signals.SandboxSignalBridge? sandboxSignalBridge = null,
+    CodexBrowserAccessHost? codexBrowserAccessHost = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -489,6 +490,13 @@ public sealed class ItemLaunchService(
                 }
             }
 
+            if (string.Equals(definition.Id, "codex", StringComparison.OrdinalIgnoreCase)
+                && sandboxProfile is null
+                && codexBrowserAccessHost is not null)
+            {
+                codexBrowserAccessHost.ApplyEnvironment(baseEnv, command.Environment);
+            }
+
             if (conditionalExpectedExecutable is not null && collab is not null)
             {
                 var detachedCommand = baseArgs.Count > 0 || baseEnv.Count > 0
@@ -524,7 +532,7 @@ public sealed class ItemLaunchService(
                     CombineLeases(providerLease, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease)), attachedMcpEntries);
             }
 
-            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
+            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null || baseEnv.Count > 0)
             {
                 if (collab is not null)
                 {

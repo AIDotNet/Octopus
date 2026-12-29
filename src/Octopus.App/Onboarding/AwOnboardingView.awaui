@@ -287,7 +287,7 @@
             }
             else if (IsLayoutStep)
             {
-                <!-- ======================== STAGE 1: WORKBENCH LAYOUT (Inset, Classic, Codex) ======================== -->
+                <!-- ======================== STAGE 1: WORKBENCH LAYOUT ======================== -->
                 <div class="octo-onb-step-wrap layouts" data-slot="onboarding-layout-stage">
                     <div class="octo-onb-step-heading">
                         <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutTitle)</text>
@@ -295,14 +295,17 @@
                     </div>
 
                     <div class="octo-onb-layout-grid">
-                        <!-- Single Sidebar + Inset Card Layout (default) -->
+                        <!-- The two inset layouts share the same project tree. -->
                         <div class="@(IsInsetLayoutSelected ? "octo-onb-layout-card selected" : "octo-onb-layout-card")"
-                             data-slot="onboarding-layout-inset"
-                             @onclick="@(() => SelectLayout(WorkbenchLayoutPresets.Inset))">
+                             data-slot="onboarding-layout-projects"
+                             @onclick="@(() => SelectLayout(PreviewInsetPreset))">
                             <div class="octo-row-between">
                                 <div class="octo-row-inline" style="gap: 8px;">
-                                    <text style="font-size: 15.5px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetName)</text>
-                                    <span class="octo-onb-coral-badge">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetBadge)</span>
+                                    <text style="font-size: 15.5px; font-weight: 600;">@AppLangResources.Get(PreviewSplit ? AppLangResourceKind.AppearanceLayoutPresetSplit : AppLangResourceKind.OnboardingLayoutInsetName)</text>
+                                    @if (PreviewSplit)
+                                    {
+                                        <span class="octo-onb-coral-badge">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetBadge)</span>
+                                    }
                                 </div>
                                 <div class="@(IsInsetLayoutSelected ? "octo-onb-radio-dot selected" : "octo-onb-radio-dot")">
                                     @if (IsInsetLayoutSelected)
@@ -320,9 +323,19 @@
                                         <span class="octo-onb-wf-dot yellow"></span>
                                         <span class="octo-onb-wf-dot green"></span>
                                     </div>
-                                    <text class="octo-onb-wf-label">Sidebar + Inset Card</text>
+                                    <text class="octo-onb-wf-label">@AppLangResources.Get(AppLangResourceKind.NavigationProjects)</text>
                                 </div>
                                 <div class="octo-onb-wf-body inset">
+                                    @if (PreviewSplit)
+                                    {
+                                        <div class="octo-onb-wf-rail">
+                                            <Icon Document="@ArcIcons.Folder" Size="12px" />
+                                            <Icon Document="@ArcIcons.Monitor" Size="12px" />
+                                            <Icon Document="@ArcIcons.Box" Size="12px" />
+                                            <div style="flex: 1;"></div>
+                                            <div style="width: 14px; height: 14px; border-radius: 5px; background-color: var(--arc-accent); margin-bottom: 6px;"></div>
+                                        </div>
+                                    }
                                     <div class="octo-onb-wf-sidebar inset">
                                         <div style="height: 15px; border-radius: 5px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);"></div>
                                         <div class="octo-onb-wf-bar" style="width: 58px;"></div>
@@ -349,11 +362,20 @@
                                 </div>
                             </div>
 
-                            <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetDesc)</text>
-                            <div class="octo-onb-tag-row">
-                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag1)</span>
-                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag2)</span>
-                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutInsetTag3)</span>
+                            <text class="octo-onb-card-body">@AppLangResources.Get(PreviewSplit ? AppLangResourceKind.AppearanceLayoutPresetSplitDesc : AppLangResourceKind.OnboardingLayoutInsetDesc)</text>
+                            <div class="octo-onb-tag-row" @onclick="@(e => e.StopPropagation())">
+                                <div data-slot="onboarding-layout-split">
+                                    <AwA.Arc.Button Size="ControlSize.Small" Variant="@(PreviewSplit ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                                    OnClick="@(_ => SelectLayout(WorkbenchLayoutPresets.Split))">
+                                        @AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetSplit)
+                                    </AwA.Arc.Button>
+                                </div>
+                                <div data-slot="onboarding-layout-inset">
+                                    <AwA.Arc.Button Size="ControlSize.Small" Variant="@(PreviewSplit ? ButtonVariant.Ghost : ButtonVariant.Secondary)"
+                                                    OnClick="@(_ => SelectLayout(WorkbenchLayoutPresets.Inset))">
+                                        @AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetInset)
+                                    </AwA.Arc.Button>
+                                </div>
                             </div>
                         </div>
 
@@ -717,7 +739,7 @@
             }
             else if (IsBackendStep)
             {
-                <!-- ======================== STAGE 4: MODEL CONNECTION (Built-in + NextCoWork + Custom BYOK) ======================== -->
+                <!-- ======================== STAGE 4: MODEL CONNECTION (Built-in + Octopus + Custom BYOK) ======================== -->
                 <div class="octo-onb-step-wrap" data-slot="onboarding-backend-stage">
                     <div class="octo-onb-step-heading">
                         <text class="octo-onb-step-title">@BackendHeadingText</text>
@@ -725,27 +747,7 @@
                     </div>
 
                     <div class="octo-onboarding-card">
-                        <!-- Option 1: Built-in Sign-In -->
-                        <div class="@(BackendChoice == "native" ? "octo-onb-choice selected" : "octo-onb-choice")"
-                             data-slot="onboarding-backend-native"
-                             @onclick="@(() => SelectBackendChoice("native"))">
-                            <div class="octo-onb-choice-icon" style="color: var(--arc-success);">
-                                <Icon Document="@ArcIcons.CircleCheck" Size="17px" />
-                            </div>
-                            <div class="octo-onb-choice-info">
-                                <div class="octo-row-inline" style="gap: 8px;">
-                                    <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn)</text>
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnBadge)</AwA.Arc.Badge>
-                                </div>
-                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnHint)</text>
-                            </div>
-                            @if (BackendChoice == "native")
-                            {
-                                <Icon Document="@ArcIcons.Check" Size="16px" />
-                            }
-                        </div>
-
-                        <!-- Option 2: Featured NextCoWork Provider -->
+                        <!-- Octopus subscription -->
                         <div class="@(BackendChoice == "cowork" ? "octo-onb-cowork-card selected" : "octo-onb-cowork-card")"
                              data-slot="onboarding-backend-cowork">
                             <div class="octo-onb-cowork-head" @onclick="@(() => SelectBackendChoice("cowork"))">
@@ -797,6 +799,26 @@
                                         </div>
                                     }
                                 </div>
+                            }
+                        </div>
+
+                        <!-- Built-in Sign-In -->
+                        <div class="@(BackendChoice == "native" ? "octo-onb-choice selected" : "octo-onb-choice")"
+                             data-slot="onboarding-backend-native"
+                             @onclick="@(() => SelectBackendChoice("native"))">
+                            <div class="octo-onb-choice-icon" style="color: var(--arc-success);">
+                                <Icon Document="@ArcIcons.CircleCheck" Size="17px" />
+                            </div>
+                            <div class="octo-onb-choice-info">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn)</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnBadge)</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnHint)</text>
+                            </div>
+                            @if (BackendChoice == "native")
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="16px" />
                             }
                         </div>
 
@@ -1129,7 +1151,7 @@
     private double _stepStartOffsetX;
 
     [State]
-    private string _selectedLayoutPreset = WorkbenchLayoutPresets.Inset;
+    private string _selectedLayoutPreset = WorkbenchLayoutPresets.Split;
 
     [State]
     private string _projectPath = string.Empty;
@@ -1144,7 +1166,7 @@
     private string _selectedAgentId = "claude";
 
     [State]
-    private string _backendChoice = "native";
+    private string _backendChoice = "cowork";
 
     [State]
     private string _selectedBackendRef = string.Empty;
@@ -1264,6 +1286,10 @@
 
     private bool IsInsetLayoutSelected => !IsClassicLayoutSelected && !IsCodexLayoutSelected;
 
+    private bool PreviewSplit => SelectedLayoutPreset != WorkbenchLayoutPresets.Inset;
+
+    private string PreviewInsetPreset => PreviewSplit ? WorkbenchLayoutPresets.Split : WorkbenchLayoutPresets.Inset;
+
     private bool IsClassicLayoutSelected =>
         string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Classic, StringComparison.OrdinalIgnoreCase);
 
@@ -1279,10 +1305,11 @@
 
     // Left to right, as the cards are shown; the arrow keys walk through it.
     private static readonly string[] LayoutPresetOrder =
-        [WorkbenchLayoutPresets.Inset, WorkbenchLayoutPresets.Classic, WorkbenchLayoutPresets.Codex];
+        [WorkbenchLayoutPresets.Split, WorkbenchLayoutPresets.Inset, WorkbenchLayoutPresets.Classic, WorkbenchLayoutPresets.Codex];
 
     private static string SidebarModeFor(string preset) => preset switch
     {
+        WorkbenchLayoutPresets.Split => SidebarLayoutModes.Split,
         WorkbenchLayoutPresets.Classic => SidebarLayoutModes.Classic,
         WorkbenchLayoutPresets.Codex => SidebarLayoutModes.CodexTree,
         _ => SidebarLayoutModes.Inset,
@@ -1394,7 +1421,7 @@
         {
             if (BackendChoice == "cowork")
             {
-                return "NextCoWork";
+                return AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkTitle);
             }
 
             if (BackendChoice != "provider")
@@ -1557,7 +1584,7 @@
         {
             s.Layout.Preset = normalized;
             s.Layout.SidebarMode = SidebarModeFor(normalized);
-            s.Layout.ShowActivityBar = string.Equals(normalized, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal);
+            s.Layout.ShowActivityBar = normalized is WorkbenchLayoutPresets.Classic or WorkbenchLayoutPresets.Split;
             s.Onboarding.LayoutPreset = normalized;
         });
     }
@@ -1965,7 +1992,7 @@
                 s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
                 s.Layout.Preset = SelectedLayoutPreset;
                 s.Layout.SidebarMode = SidebarModeFor(NormalizeLayoutPreset(SelectedLayoutPreset));
-                s.Layout.ShowActivityBar = IsClassicLayoutSelected;
+                s.Layout.ShowActivityBar = IsClassicLayoutSelected || SelectedLayoutPreset == WorkbenchLayoutPresets.Split;
                 if (MakeDefaultAgent && !string.IsNullOrWhiteSpace(SelectedAgentId))
                 {
                     s.Agents.DefaultAgentId = SelectedAgentId;

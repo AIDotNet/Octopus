@@ -32,6 +32,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     private readonly IBotService _bots;
     private readonly IBotStore _botStore;
     private readonly IBotGroupService? _groups;
+    private readonly IBotGroupRemoteRuntime? _remoteGroups;
     private readonly AwSidebarState? _sidebarState;
     private readonly AwUiDispatcher? _dispatcher;
     private readonly TimeProvider _timeProvider;
@@ -64,11 +65,13 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         BotChannelRuntime? channelRuntime = null,
         ISecretStore? secretStore = null,
         BotScheduler? scheduler = null,
-        BotScheduleMcpServer? botScheduleMcp = null)
+        BotScheduleMcpServer? botScheduleMcp = null,
+        IBotGroupRemoteRuntime? remoteGroups = null)
     {
         _bots = bots ?? throw new ArgumentNullException(nameof(bots));
         _botStore = botStore ?? throw new ArgumentNullException(nameof(botStore));
         _groups = groups;
+        _remoteGroups = remoteGroups;
         _sidebarState = sidebarState;
         _dispatcher = dispatcher;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -498,6 +501,25 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             _bots.SetBotMode(true);
             SyncSnapshots();
         }
+    }
+
+    public void SetBotExpanded(string botId, bool expanded)
+    {
+        ThrowIfDisposed();
+        if (_bots.Bots.Any(b => string.Equals(b.Id, botId, StringComparison.Ordinal)))
+        {
+            _bots.SetBotExpanded(botId, expanded);
+            return;
+        }
+
+        // Expansion is local to this client. MapRemoteBot carries it forward on the next host refresh.
+        lock (_gate)
+        {
+            if (FindRemoteBotLocked(botId) is not { } remote || remote.IsExpanded == expanded) return;
+            remote.IsExpanded = expanded;
+        }
+
+        DispatchSync();
     }
 
     public void RenameBot(string botId, string name)
@@ -1633,6 +1655,18 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public bool SetScheduleEnabled(string botId, string scheduleId, bool enabled)
     {
         ThrowIfDisposed();
+        if (Scheduler is { } scheduler)
+        {
+            var schedule = _bots.Bots.FirstOrDefault(b => b.Id == botId)?.Schedules.FirstOrDefault(s => s.Id == scheduleId);
+            if (schedule is null || schedule.Enabled == enabled) return false;
+
+            // Built-ins are derived from bot settings. Editing just the schedule would be undone on the next settings change.
+            scheduler.SetEnabled(botId, scheduleId, enabled);
+            _botStore.Flush();
+            SyncSnapshots();
+            return true;
+        }
+
         var changed = _bots.MutateSchedules(botId, schedules =>
         {
             var target = schedules.FirstOrDefault(s => string.Equals(s.Id, scheduleId, StringComparison.Ordinal));
@@ -2401,7 +2435,6 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var findings = _bots.Home.RunSecurityCheck(bot, includeMemory);
         var soulLines = _bots.Home.CountSoulLines(bot);
         var skillCount = _bots.Home.CountSkillEntries(bot);
-        var scheduleCount = bot.Schedules.Count + (bot.LookAroundEnabled ? 1 : 0) + (bot.TidyUpMemoryEnabled ? 1 : 0);
         var connectorCount = payload.Connectors.Count;
 
         return new BotShareBundle(
@@ -2411,7 +2444,6 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             SecurityFindings: findings,
             SoulLineCount: soulLines,
             SkillCount: skillCount,
-            ScheduleCount: scheduleCount,
             ConnectorCount: connectorCount,
             HasMemory: !string.IsNullOrWhiteSpace(payload.MemoryMarkdown));
     }
@@ -2481,8 +2513,6 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var soulLines = string.IsNullOrWhiteSpace(payload.SoulMarkdown)
             ? 0
             : payload.SoulMarkdown.Split('\n').Count(static l => !string.IsNullOrWhiteSpace(l));
-        var scheduleCount = (payload.LookAroundEnabled ? 1 : 0) + (payload.TidyUpMemoryEnabled ? 1 : 0);
-
         return (new BotShareBundle(
             Payload: payload,
             ShareUri: shareUri,
@@ -2490,7 +2520,6 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             SecurityFindings: findings,
             SoulLineCount: soulLines,
             SkillCount: 0,
-            ScheduleCount: scheduleCount,
             ConnectorCount: payload.Connectors.Count,
             HasMemory: !string.IsNullOrWhiteSpace(payload.MemoryMarkdown)), null);
     }
@@ -3165,6 +3194,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     private BotDefinition MapRemoteBot(string normalizedHostId, BotMessage message, BotDefinition? previous)
     {
         var chats = message.Chats
+            .Where(c => _remoteGroups?.IsMemberChat(normalizedHostId, message.Id, c.Id) != true)
             .OrderByDescending(static c => string.Equals(c.Kind, "home", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(static c => c.LastActivityAt)
             .Select(static c => MapRemoteBotChat(c))

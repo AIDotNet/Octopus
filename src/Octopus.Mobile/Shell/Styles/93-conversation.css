@@ -5,6 +5,23 @@
     border-radius: 16px 16px 4px 16px;
     padding: 8px 12px;
 }
+.systemTriggerPill {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 4px 10px;
+}
+.systemTriggerPill.warning {
+    border-color: color-mix(in srgb, var(--arc-warning) 38%, var(--arc-border-subtle));
+}
+.systemTriggerDetail {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+    border-radius: 10px;
+    padding: 8px 10px;
+}
 .attachChip {
     background: var(--arc-surface-muted);
     border-color: var(--arc-border);

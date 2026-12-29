@@ -9,8 +9,10 @@ using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Common;
 using Octopus.Core.Settings;
+using Octopus.Git;
 using Octopus.Remote.Protocol;
 using StreamMark.AwAUI;
 
@@ -107,7 +109,15 @@ public sealed record AwImpactedFileItem(
 
     public bool HasDirectoryPath => !string.IsNullOrWhiteSpace(DirectoryPath);
 
-    public bool HasDiffContent => DiffOriginal is not null || DiffModified is not null;
+    internal GitFileDiff? Changes { get; init; }
+
+    // Patch-only ACP events carry an empty NewText. It does not mean that the file was deleted.
+    public bool HasDiffContent => Changes is { Kind: not GitFileDiffKind.Empty }
+        || !string.IsNullOrEmpty(DiffOriginal) || !string.IsNullOrEmpty(DiffModified);
+
+    internal GitFileDiff? GetChanges() => HasDiffContent
+        ? Changes ?? GitDiffParser.FromTexts(DiffOriginal ?? string.Empty, DiffModified ?? string.Empty)
+        : null;
 
     public string AddedText => Added > 0 ? $"+{Added}" : string.Empty;
 
@@ -1565,6 +1575,8 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     private string? _collabSource;
     private CollabEnvelope? _collab;
+    private string? _systemTriggerSource;
+    private BotSystemTriggerEnvelope? _systemTrigger;
 
     /// <summary>
     /// The collaboration envelope of a turn another session injected, or null when the user typed it. Such a turn has the
@@ -1591,9 +1603,34 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     public bool IsCollabMessage => Collab is not null;
 
+    /// <summary>
+    /// The system-triggered automation envelope (scheduled run or auto-compaction), or null when authored by a user or
+    /// peer session. Renders as a quiet collapsible system event divider rather than a user chat bubble.
+    /// </summary>
+    public BotSystemTriggerEnvelope? SystemTrigger
+    {
+        get
+        {
+            if (Kind != AwTimelineItemKind.User)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(_systemTriggerSource, Text))
+            {
+                _systemTrigger = BotSystemTriggerEnvelope.TryParse(VisibleUserText);
+                _systemTriggerSource = Text;
+            }
+
+            return _systemTrigger;
+        }
+    }
+
+    public bool IsSystemTrigger => SystemTrigger is not null;
+
     private AwParsedQuotePrompt GetParsedQuotedPrompt()
     {
-        var isCollab = IsCollabMessage;
+        var isCollab = IsCollabMessage || IsSystemTrigger;
         if (Kind != AwTimelineItemKind.User || isCollab)
         {
             return AwParsedQuotePrompt.Empty;
@@ -1822,6 +1859,24 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         BumpSegments();
     }
 
+    internal void AppendNotice(string text)
+    {
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+        var notice = new AwNoticeSegment { Id = NextSegmentId("notice"), Text = text };
+        // Keep the preparing ticker after any notices that precede the first output.
+        if (_activeCluster is { StepCount: 0 } preparing && ReferenceEquals(Segments[^1], preparing))
+        {
+            Segments.Insert(Segments.Count - 1, notice);
+        }
+        else
+        {
+            Segments.Add(notice);
+        }
+
+        BumpSegments();
+    }
+
     /// <summary>Appends a reasoning delta: continues the trailing thought step or opens a new one in the tail cluster.</summary>
     public AwWorkStep? AppendThought(string delta, bool? isActive = null)
     {
@@ -1923,11 +1978,10 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
                 return (null, false);
             }
 
-            if (_activeCluster is { StepCount: 0 } empty && Segments.Count == 1 && ReferenceEquals(Segments[0], empty))
+            if (_activeCluster is { StepCount: 0 } empty && Segments.Count > 0 && ReferenceEquals(Segments[^1], empty))
             {
-                // A lone "Preparing…" cluster at the start of a pure-text reply is dropped cleanly.
                 empty.Seal();
-                Segments.RemoveAt(0);
+                Segments.RemoveAt(Segments.Count - 1);
                 _activeCluster = null;
             }
             else if (_activeCluster is { } previous && !previous.HasAnyRunningTool())
@@ -2411,6 +2465,11 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             if (Collab is { } collab)
             {
                 return collab.DisplayText;
+            }
+
+            if (SystemTrigger is { } trigger)
+            {
+                return trigger.Prompt;
             }
 
             var parsed = GetParsedQuotedPrompt();

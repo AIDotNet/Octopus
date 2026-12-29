@@ -10,6 +10,48 @@ namespace Octopus.App.Bots.Remote;
 internal sealed class RemoteBotGroupSessionStore(string folder)
 {
     private readonly object _gate = new();
+    private HashSet<(string Host, string Bot, string Chat)>? _memberChats;
+
+    public bool IsMemberChat(string hostId, string botId, string chatId)
+    {
+        lock (_gate)
+        {
+            // Hosts expose dedicated member chats as ordinary chats. Only our persisted mapping proves ownership.
+            _memberChats ??= LoadMemberChats();
+            return _memberChats.Contains((hostId, botId, chatId));
+        }
+    }
+
+    private HashSet<(string Host, string Bot, string Chat)> LoadMemberChats()
+    {
+        HashSet<(string, string, string)> index = [];
+        if (!Directory.Exists(folder)) return index;
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(folder, "*.json"))
+            {
+                try
+                {
+                    var state = JsonSerializer.Deserialize(File.ReadAllText(path), RemoteBotGroupStateJsonContext.Default.RemoteBotGroupSessionState);
+                    if (state is { HostId.Length: > 0, BotId.Length: > 0, LogicalChatId.Length: > 0, ActualChatId.Length: > 0 }
+                        && path == FilePath(state.HostId, state.BotId, state.LogicalChatId))
+                    {
+                        index.Add((state.HostId, state.BotId, state.ActualChatId));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Skipped unreadable group session mapping: {0}", ex.GetType().Name);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Unable to list group session mappings: {0}", ex.GetType().Name);
+        }
+
+        return index;
+    }
 
     public RemoteBotGroupSessionState? Read(string hostId, string botId, string logicalChatId)
     {
@@ -42,6 +84,7 @@ internal sealed class RemoteBotGroupSessionStore(string folder)
                     file.Flush(flushToDisk: true);
                 }
                 File.Move(temporary, path, overwrite: true);
+                _memberChats?.Add((state.HostId, state.BotId, state.ActualChatId));
             }
             finally
             {

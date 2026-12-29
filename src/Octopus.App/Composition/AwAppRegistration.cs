@@ -18,8 +18,8 @@ using Octopus.App.Collab;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
-using Octopus.App.Fleet;
 using Octopus.App.Files.Live;
+using Octopus.App.Fleet;
 using Octopus.App.Platform;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
@@ -236,7 +236,8 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
             sp.GetService<TimeProvider>(),
             channelRuntime: sp.GetService<BotChannelRuntime>(),
-            secretStore: sp.GetService<ISecretStore>()));
+            secretStore: sp.GetService<ISecretStore>(),
+            remoteGroups: sp.GetService<IBotGroupRemoteRuntime>()));
 
         services.TryAddSingleton<SystemConnectivityMonitor>();
 

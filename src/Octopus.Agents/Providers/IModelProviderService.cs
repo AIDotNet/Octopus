@@ -9,6 +9,7 @@ public sealed record ProviderTestResult(bool Succeeded, int LatencyMs, string? E
 /// <summary>Logical grouping for built-in provider templates in the Add Provider gallery.</summary>
 public enum ProviderPresetCategory
 {
+    Subscription,
     Domestic,
     Official,
     Gateway,
@@ -41,7 +42,10 @@ public sealed record ProviderPreset(
     bool RequiresApiKey = true,
     string KeyPlaceholder = "sk-...",
     string? DocsUrl = null,
-    IReadOnlyList<ProviderPresetEndpoint>? Endpoints = null)
+    IReadOnlyList<ProviderPresetEndpoint>? Endpoints = null,
+    ProviderAuthKind AuthKind = ProviderAuthKind.ApiKey,
+    string? SubscriptionKind = null,
+    string? ModelVendor = null)
 {
     public IReadOnlyList<ProviderPresetEndpoint> GetEffectiveEndpoints() =>
         Endpoints is { Count: > 0 }

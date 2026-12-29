@@ -1710,5 +1710,12 @@
     <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source><target state="translated">切换到 {0}</target></segment></unit>
     <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source><target state="translated">正在切换到 {0}…</target></segment></unit>
     <unit id="ConversationAgentRunningBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
+    <unit id="ConversationSystemTriggerLookAround"><segment><source>Look-around</source><target state="translated">定期巡视</target></segment></unit>
+    <unit id="ConversationSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source><target state="translated">记忆维护</target></segment></unit>
+    <unit id="ConversationSystemTriggerScheduled"><segment><source>Scheduled run</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="ConversationSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source><target state="translated">定时任务 · {0}</target></segment></unit>
+    <unit id="ConversationSystemTriggerAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="ConversationSystemTriggerEscalationBadge"><segment><source>Needs attention</source><target state="translated">需关注</target></segment></unit>
+    <unit id="ConversationSystemTriggerWorkItemLabel"><segment><source>Work item</source><target state="translated">关联任务</target></segment></unit>
   </file>
 </xliff>

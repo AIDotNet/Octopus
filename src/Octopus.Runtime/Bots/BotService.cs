@@ -29,6 +29,7 @@ public sealed class BotService : IBotService
     public const string BackingProjectPrefix = "bot:";
 
     private readonly IBotStore _store;
+    private readonly TimeProvider _clock;
     private readonly IAgentCatalog _catalog;
     private readonly IAgentScanner _scanner;
     private readonly ISettingsStore _settings;
@@ -48,8 +49,10 @@ public sealed class BotService : IBotService
         BotHomeManager home,
         IItemActivityService? activity = null,
         BotConnectorRuntime? connectorRuntime = null,
-        Func<IRuntimeSessionHost?>? tabs = null)
+        Func<IRuntimeSessionHost?>? tabs = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _store = store;
         _catalog = catalog;
         _scanner = scanner;
@@ -223,7 +226,7 @@ public sealed class BotService : IBotService
             : request.Color.Trim();
 
         var botId = Guid.NewGuid().ToString("N");
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
         var homeChat = new BotChat
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -265,12 +268,16 @@ public sealed class BotService : IBotService
             IsPaused = false,
             IsExpanded = true,
             LookAroundEnabled = request.LookAroundEnabled,
+            LookAroundIntervalHours = Math.Clamp(request.LookAroundIntervalHours, 1, 24),
             TidyUpMemoryEnabled = request.TidyUpMemoryEnabled,
             HomeChatId = homeChat.Id,
             ActiveChatId = homeChat.Id,
             Chats = [homeChat],
             CreatedAt = now,
         };
+
+        // Validate and attach the complete setup before publishing the bot to observers or writing its home.
+        request.Starter?.ApplyToNewBot(bot, _clock);
 
         _store.Update(d =>
         {
@@ -1350,22 +1357,8 @@ public sealed class BotService : IBotService
             return existing;
         }
 
-        var resolvedUrl = BotCatalog.ResolveMcpUrl(app);
-        var binding = new BotConnectorBinding
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            AppId = app.Id,
-            DisplayName = app.Name,
-            Category = app.CategoryId,
-            Description = app.DescriptionZh,
-            Url = resolvedUrl,
-            Transport = app.Transport,
-            AuthMode = app.AuthMode,
-            VariableValue = app.UrlVariable?.DefaultValue,
-            Enabled = true,
-            StatusText = BotServiceStrings.ConnectorConnected(),
-            ConnectedAt = DateTimeOffset.UtcNow,
-        };
+        var binding = BotStarterSetup.CreateBinding(app, _clock.GetUtcNow());
+        binding.StatusText = BotServiceStrings.ConnectorConnected();
 
         _store.Update(d =>
         {
@@ -1422,7 +1415,7 @@ public sealed class BotService : IBotService
             Description = app.DescriptionZh,
             Url = resolvedUrl,
             Transport = app.Transport,
-            AuthMode = hasToken ? "bearer" : app.AuthMode,
+            AuthMode = hasToken ? GoogleWorkspaceOAuth.AuthMode(app.Id, bearerToken) : app.AuthMode,
             HasSecret = hasToken,
             VariableValue = string.IsNullOrWhiteSpace(variableValue) ? app.UrlVariable?.DefaultValue : variableValue.Trim(),
             Enabled = true,
@@ -1585,7 +1578,7 @@ public sealed class BotService : IBotService
             else if (!string.IsNullOrWhiteSpace(bearerToken))
             {
                 target.HasSecret = true;
-                target.AuthMode = "bearer";
+                target.AuthMode = GoogleWorkspaceOAuth.AuthMode(target.AppId, bearerToken);
             }
         });
 

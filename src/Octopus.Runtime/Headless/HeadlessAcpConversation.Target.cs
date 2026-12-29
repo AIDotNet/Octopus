@@ -462,59 +462,22 @@ public sealed partial class HeadlessAcpConversation
         }
     }
 
-    public IReadOnlyList<BotGroupTraceStep> GetGroupTraceSteps()
+    public BotGroupTurnTrace? GetTurnTrace(string operationId)
     {
-        var steps = new List<BotGroupTraceStep>();
         lock (_gate)
         {
-            var assistantIndices = new List<int>(2);
-            for (var i = _entries.Count - 1; i >= 0 && assistantIndices.Count < 2; i--)
+            for (var i = _entries.Count - 2; i >= 0; i--)
             {
-                if (_entries[i].Kind == AcpEntryKinds.Assistant) assistantIndices.Add(i);
-            }
-            assistantIndices.Reverse();
-            var seq = 0;
-            foreach (var idx in assistantIndices)
-            {
-                var entry = _entries[idx];
-                if (!string.IsNullOrWhiteSpace(entry.Thought))
+                if (_entries[i].Kind == AcpEntryKinds.User
+                    && _sentPrompts.TryGetValue(_entries[i], out var prompt) && prompt.OperationId == operationId
+                    && _entries[i + 1].Kind == AcpEntryKinds.Assistant)
                 {
-                    seq++;
-                    var thought = entry.Thought.Trim();
-                    if (thought.Length > 1200) thought = thought[..1200] + "…";
-                    steps.Add(new BotGroupTraceStep(
-                        $"thought-{seq}",
-                        IsThought: true,
-                        Title: "Thinking",
-                        StatusLabel: entry.IsStreaming ? "Running" : "Done",
-                        Body: thought,
-                        IsRunning: entry.IsStreaming,
-                        IsFailed: false));
-                }
-                if (entry.Tools is { Count: > 0 } tools)
-                {
-                    for (var j = 0; j < tools.Count; j++)
-                    {
-                        seq++;
-                        var tool = tools[j];
-                        var running = string.Equals(tool.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
-                        var failed = string.Equals(tool.Status, "failed", StringComparison.OrdinalIgnoreCase)
-                            || (tool.ExitCode is { } code && code != 0);
-                        var body = Blank(tool.Command) ?? Blank(tool.Path) ?? Blank(tool.Output) ?? "";
-                        if (body.Length > 600) body = body[..600] + "…";
-                        steps.Add(new BotGroupTraceStep(
-                            $"tool-{seq}",
-                            IsThought: false,
-                            Title: Blank(tool.Title) ?? tool.Kind,
-                            StatusLabel: running ? "Running" : failed ? "Failed" : "Done",
-                            Body: body,
-                            IsRunning: running,
-                            IsFailed: failed));
-                    }
+                    return BotGroupTurnTrace.FromEntry(_entries[i + 1]);
                 }
             }
         }
-        return steps;
+
+        return null;
     }
 
     private Task<bool> EnqueueInternalAsync(

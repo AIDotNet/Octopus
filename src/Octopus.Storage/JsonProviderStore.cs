@@ -205,6 +205,59 @@ public sealed class JsonProviderStore : IProviderStore, IDisposable
                 provider.Headers.Remove(key);
             }
 
+            if (provider.AuthKind == ProviderAuthKind.OAuthSubscription)
+            {
+                provider.Subscription ??= new ProviderSubscriptionConfig();
+                provider.Subscription.Kind = string.IsNullOrWhiteSpace(provider.Subscription.Kind)
+                    ? ProviderSubscriptionKinds.OpenAICodex
+                    : provider.Subscription.Kind.Trim().ToLowerInvariant();
+                provider.Subscription.SwitchMode = ProviderSubscriptionSwitchModes.Normalize(provider.Subscription.SwitchMode);
+                provider.Subscription.ClientVersionOverride = string.IsNullOrWhiteSpace(provider.Subscription.ClientVersionOverride)
+                    ? null
+                    : provider.Subscription.ClientVersionOverride.Trim();
+                provider.Subscription.Accounts ??= [];
+                HashSet<string> seenAccounts = [with(StringComparer.Ordinal)];
+                provider.Subscription.Accounts.RemoveAll(a =>
+                    a is null
+                    || string.IsNullOrWhiteSpace(a.Id)
+                    || !seenAccounts.Add(a.Id.Trim()));
+
+                var hasCurrent = false;
+                for (var i = 0; i < provider.Subscription.Accounts.Count; i++)
+                {
+                    var account = provider.Subscription.Accounts[i];
+                    account.Id = account.Id.Trim();
+                    account.DisplayName = string.IsNullOrWhiteSpace(account.DisplayName)
+                        ? (string.IsNullOrWhiteSpace(account.Email) ? account.Id : account.Email.Trim())
+                        : account.DisplayName.Trim();
+                    account.Email = string.IsNullOrWhiteSpace(account.Email) ? null : account.Email.Trim();
+                    account.Plan = string.IsNullOrWhiteSpace(account.Plan) ? null : account.Plan.Trim();
+                    account.UpstreamAccountId = string.IsNullOrWhiteSpace(account.UpstreamAccountId) ? null : account.UpstreamAccountId.Trim();
+                    account.LastError = string.IsNullOrWhiteSpace(account.LastError) ? null : account.LastError.Trim();
+                    account.Source = string.IsNullOrWhiteSpace(account.Source) ? null : account.Source.Trim();
+                    account.HttpProxy = string.IsNullOrWhiteSpace(account.HttpProxy) ? null : account.HttpProxy.Trim();
+                    if (!account.Enabled)
+                    {
+                        account.IsCurrent = false;
+                    }
+                    else if (account.IsCurrent)
+                    {
+                        if (hasCurrent)
+                        {
+                            account.IsCurrent = false;
+                        }
+                        else
+                        {
+                            hasCurrent = true;
+                        }
+                    }
+                }
+            }
+            else if (provider.Subscription is not null && provider.Subscription.Accounts.Count == 0)
+            {
+                provider.Subscription = null;
+            }
+
             provider.Models ??= [];
             HashSet<string> seenModels = [with(StringComparer.Ordinal)];
             provider.Models.RemoveAll(m =>

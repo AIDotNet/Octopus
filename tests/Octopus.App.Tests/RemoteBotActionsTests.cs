@@ -48,6 +48,38 @@ public sealed partial class RemoteBotConversationParityTests
     }
 
     [Fact]
+    public async Task Remote_connector_token_is_saved_only_on_the_matching_host()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var bridge = ConnectManagedBot(fixture);
+        var bot = ManagedBot();
+        var binding = Assert.Single(bot.Connectors);
+        binding.AppId = "luckin";
+        binding.AuthMode = "bearer";
+        binding.Url = BotCatalog.FindConnectorApp("luckin")?.McpUrl;
+        bridge.ApplyRemoteHostBots("host-1", [bot], "Host");
+        bridge.RemoteBotsFetcher = (_, _) => Task.FromResult<IReadOnlyList<BotMessage>>([bot]);
+        var panel = new AwBotRightPanelView { Bridge = bridge, Bot = bridge.Bots.Single(b => b.Id == bot.Id) };
+        using var mounted = fixture.Session.MountNode(panel, new Size(320, 800));
+        panel.SelectTab("connectors");
+        fixture.Session.PumpFrames(3);
+        Assert.NotNull(FindByAttribute(mounted.Root.RootElement, "data-field", "connector-token"));
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.False(fixture.Wait(bridge.SaveRemoteConnectorTokenAsync("remote:other", bot.Id, binding.Id, "test-only", ct)));
+        Assert.False(fixture.Wait(bridge.SaveRemoteConnectorTokenAsync("remote:host-1", bot.Id, binding.Id, " ", ct)));
+        Assert.Empty(fixture.Host.BotCalls);
+        fixture.Host.ConnectorConfigured = request =>
+        {
+            binding.HasSecret = request.BotId == bot.Id && request.ConnectorId == binding.Id && request.AppId == binding.AppId
+                && request.Url == binding.Url && request.BearerToken == "test-only";
+            return bot;
+        };
+        Assert.True(fixture.Wait(bridge.SaveRemoteConnectorTokenAsync("remote:host-1", bot.Id, binding.Id, " test-only ", ct)));
+        fixture.WaitUntil(() => bridge.Bots.Single(b => b.Id == bot.Id).Connectors.Single().HasSecret);
+    }
+
+    [Fact]
     public async Task Managing_a_remote_bot_changes_it_on_its_host()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -585,7 +617,10 @@ public sealed partial class RemoteBotConversationParityTests
 
         public Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => Record($"connector.toggle {request.ConnectorId} {request.Enabled}");
 
-        public Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request) => RecordBot($"connector.add {request.AppId}");
+        public Func<ConfigureBotConnectorMessage, BotMessage>? ConnectorConfigured { get; set; }
+
+        public Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request) =>
+            ConnectorConfigured is { } configure ? Task.FromResult(configure(request)) : RecordBot($"connector.add {request.AppId}");
 
         public Task<BotMessage> RemoveBotConnectorAsync(RemoveBotConnectorMessage request) => RecordBot($"connector.remove {request.ConnectorId}");
 

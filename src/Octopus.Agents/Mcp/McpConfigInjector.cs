@@ -18,14 +18,18 @@ namespace Octopus.Agents.Mcp;
 /// </summary>
 public sealed class McpConfigInjector(
     string? nativeCodexConfigPath = null,
-    Func<IReadOnlyList<string>>? enumerateWindowsPipes = null)
+    Func<IReadOnlyList<string>>? enumerateWindowsPipes = null,
+    CodexBrowserAccessHost? codexBrowserAccessHost = null)
 {
     private readonly string _nativeCodexConfigPath = string.IsNullOrWhiteSpace(nativeCodexConfigPath)
         ? CodexNativeConfigSync.NativeConfigPath()
         : nativeCodexConfigPath;
     private readonly Func<IReadOnlyList<string>>? _enumerateWindowsPipes = enumerateWindowsPipes;
+    private readonly CodexBrowserAccessHost? _codexBrowserAccessHost = codexBrowserAccessHost;
 
     public string NativeCodexConfigPath => _nativeCodexConfigPath;
+
+    public CodexBrowserAccessHost? CodexBrowserAccessHost => _codexBrowserAccessHost;
 
     /// <summary>Whether Octopus knows how to inject per-session user MCP configs into this CLI agent's terminal launch.</summary>
     public static bool SupportsCliInjection(string? agentId) =>
@@ -80,7 +84,7 @@ public sealed class McpConfigInjector(
                 if (!allowlist.Contains(candidate.NormalizedName)) continue;
                 var cfg = candidate.Record.ToAcpConfig();
                 cfg.Enabled = true;
-                RefreshDynamicMcpEnv(cfg, _nativeCodexConfigPath, _enumerateWindowsPipes);
+                RefreshDynamicMcpEnv(cfg, _nativeCodexConfigPath, _enumerateWindowsPipes, _codexBrowserAccessHost);
                 if (!string.IsNullOrWhiteSpace(cfg.Name))
                 {
                     overridden.Add(cfg);
@@ -95,7 +99,7 @@ public sealed class McpConfigInjector(
         {
             if (server is null || !server.AppliesTo(agentId, projectPath)) continue;
             var cfg = server.ToAcpConfig();
-            RefreshDynamicMcpEnv(cfg, _nativeCodexConfigPath, _enumerateWindowsPipes);
+            RefreshDynamicMcpEnv(cfg, _nativeCodexConfigPath, _enumerateWindowsPipes, _codexBrowserAccessHost);
             if (string.IsNullOrWhiteSpace(cfg.Name) || !seen.Add(cfg.Name)) continue;
             resolved.Add(cfg);
         }
@@ -104,44 +108,73 @@ public sealed class McpConfigInjector(
 
     /// <summary>
     /// Refreshes runtime-volatile environment variables on an MCP server config (such as Codex Computer Use's
-    /// rotating <c>SKY_CUA_NATIVE_PIPE_DIRECTORY</c>) so imported or cached MCP definitions do not launch with stale pipes.
+    /// rotating <c>SKY_CUA_NATIVE_PIPE_DIRECTORY</c> and Codex browser-use's <c>BROWSER_USE_ACCESS_*</c> host
+    /// credentials) so imported or cached MCP definitions do not launch with stale pipes or missing host auth.
     /// </summary>
     public static void RefreshDynamicMcpEnv(
         AcpMcpServerConfig config,
         string? nativeCodexConfigPath = null,
-        Func<IReadOnlyList<string>>? enumerateWindowsPipes = null)
+        Func<IReadOnlyList<string>>? enumerateWindowsPipes = null,
+        CodexBrowserAccessHost? codexBrowserAccessHost = null)
     {
-        if (config.Env is null || config.Env.Count == 0)
+        if (config.Env is { Count: > 0 })
         {
-            return;
-        }
-
-        string? matchedKey = null;
-        string? existingValue = null;
-        foreach (var (k, v) in config.Env)
-        {
-            if (string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase))
+            string? matchedKey = null;
+            string? existingValue = null;
+            foreach (var (k, v) in config.Env)
             {
-                matchedKey = k;
-                existingValue = v;
-                break;
+                if (string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedKey = k;
+                    existingValue = v;
+                    break;
+                }
+            }
+
+            if (matchedKey is not null)
+            {
+                var nativePath = string.IsNullOrWhiteSpace(nativeCodexConfigPath)
+                    ? CodexNativeConfigSync.NativeConfigPath()
+                    : nativeCodexConfigPath;
+                var resolved = CodexNativeConfigSync.ResolveEffectiveSkyCuaPipe(nativePath, enumerateWindowsPipes)
+                    ?? CodexNativeConfigSync.ResolveLiveSkyCuaPipe(existingValue, enumerateWindowsPipes);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    config.Env[matchedKey] = resolved;
+                }
             }
         }
 
-        if (matchedKey is null)
+        if (codexBrowserAccessHost is not null && IsCodexNodeReplServer(config))
         {
-            return;
+            config.Env ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            codexBrowserAccessHost.ApplyEnvironment(config.Env);
+        }
+    }
+
+    internal static bool IsCodexNodeReplServer(AcpMcpServerConfig config)
+    {
+        if (string.Equals(BotCatalog.NormalizeMcpServerName(config.Name), "node_repl", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
         }
 
-        var nativePath = string.IsNullOrWhiteSpace(nativeCodexConfigPath)
-            ? CodexNativeConfigSync.NativeConfigPath()
-            : nativeCodexConfigPath;
-        var resolved = CodexNativeConfigSync.ResolveEffectiveSkyCuaPipe(nativePath, enumerateWindowsPipes)
-            ?? CodexNativeConfigSync.ResolveLiveSkyCuaPipe(existingValue, enumerateWindowsPipes);
-        if (!string.IsNullOrWhiteSpace(resolved))
+        if (config.Env is not { Count: > 0 } env)
         {
-            config.Env[matchedKey] = resolved;
+            return false;
         }
+
+        foreach (var key in env.Keys)
+        {
+            if (string.Equals(key, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "NODE_REPL_TRUSTED_SERVICES", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "BROWSER_USE_AVAILABLE_BACKENDS", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -152,13 +185,16 @@ public sealed class McpConfigInjector(
         IReadOnlyList<AcpMcpServerConfig>? servers,
         IReadOnlyCollection<string>? sessionMcpNames,
         string? nativeCodexConfigPath = null,
-        Func<IReadOnlyList<string>>? enumerateWindowsPipes = null)
+        Func<IReadOnlyList<string>>? enumerateWindowsPipes = null,
+        CodexBrowserAccessHost? codexBrowserAccessHost = null)
     {
         if (servers is null || servers.Count == 0) return [];
         if (sessionMcpNames is null)
         {
-            var hasDynamic = servers.Any(static s => s?.Env is { Count: > 0 } env
-                && env.Keys.Any(static k => string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase)));
+            var hasDynamic = servers.Any(s => s is not null && (
+                (s.Env is { Count: > 0 } env
+                    && env.Keys.Any(static k => string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase)))
+                || (codexBrowserAccessHost is not null && IsCodexNodeReplServer(s))));
             if (!hasDynamic)
             {
                 return servers;
@@ -169,7 +205,7 @@ public sealed class McpConfigInjector(
             {
                 if (s is null) continue;
                 var clone = CloneAcpMcpServerConfig(s, s.Enabled);
-                RefreshDynamicMcpEnv(clone, nativeCodexConfigPath, enumerateWindowsPipes);
+                RefreshDynamicMcpEnv(clone, nativeCodexConfigPath, enumerateWindowsPipes, codexBrowserAccessHost);
                 refreshed.Add(clone);
             }
             return refreshed;
@@ -183,7 +219,7 @@ public sealed class McpConfigInjector(
             if (s is null || string.IsNullOrWhiteSpace(s.Name)) continue;
             if (!allowlist.Contains(BotCatalog.NormalizeMcpServerName(s.Name))) continue;
             var clone = CloneAcpMcpServerConfig(s, enabled: true);
-            RefreshDynamicMcpEnv(clone, nativeCodexConfigPath, enumerateWindowsPipes);
+            RefreshDynamicMcpEnv(clone, nativeCodexConfigPath, enumerateWindowsPipes, codexBrowserAccessHost);
             filtered.Add(clone);
         }
         return filtered;

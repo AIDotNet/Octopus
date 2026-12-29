@@ -89,6 +89,11 @@ public interface ISignalHub : IDisposable
     /// </summary>
     string RegisterAccount(string agentId, string directory, string? label) => RegisterAccount(agentId, directory);
 
+    /// <summary>
+    /// Removes an account directory from the hub (for example, when a managed account is deleted or orphaned).
+    /// </summary>
+    bool UnregisterAccount(string agentId, string directory) => false;
+
     SignalHubStatistics Statistics { get; }
 }
 

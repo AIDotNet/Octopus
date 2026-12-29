@@ -1,0 +1,521 @@
+@using global::AwAUI.Platform
+@using global::AwAUI.Svg
+@using NativeTextArea = global::AwAUI.UI.TextArea
+@using global::Octopus.App.AgentGui
+@using global::Octopus.App.Appearance
+@using global::Octopus.App.Appearance.Overlays
+@using global::Octopus.App.Composition
+@using global::Octopus.Core.Bots
+@using global::Octopus.Core.Settings
+@using global::Octopus.Plugins.Customizations
+@using global::Octopus.Storage
+
+@{
+    var modeLabel = SelectedAgent?.DisplayName ?? SelectedMode?.Label ?? L(AppLangResourceKind.AgentGuiModeLabel);
+    var permissionLabel = L(PermissionLabel(PermissionMode));
+    var hint = UseModifierToSend
+        ? AwBotUiHelpers.Format(AppLangResourceKind.SettingsComposerSendModEnterOption, AwComposerState.ModEnterKeyLabel)
+        : L(AppLangResourceKind.SettingsComposerSendEnterOption);
+    var canSend = !IsSending && !string.IsNullOrWhiteSpace(Draft);
+    var fontSize = AwAgentChatTypographyRuntime.Current.FontSize;
+    var minHeight = AwComposerState.ComposerHeightForRows(AwComposerState.DefaultComposerRows, fontSize);
+    var choices = MentionChoices();
+    // A custom agent can prepend instructions that change the audience seen by the service.
+    var preview = AwBotGroupMentions.Preview(Draft, Members, SelectedAgent is null ? ReplyMode : null);
+}
+
+<div class="octo-group-composer-shell" data-slot="group-composer">
+    <div class="aw-composer-wrap">
+        @if (choices.Count > 0)
+        {
+            <div class="octo-group-mention-picker" data-slot="group-mention-picker" @ref="_picker">
+                @for (var i = 0; i < choices.Count; i++)
+                {
+                    var member = choices[i];
+                    var selected = i == _mentionIndex;
+                    <div @key="@(member?.Id ?? "@everyone")"
+                         class="@(selected ? "aw-mention-row selected" : "aw-mention-row")"
+                         data-action="@(member is null ? "mention-everyone" : "mention-member")"
+                         data-member-id="@member?.Id"
+                         aria-selected="@(selected ? "true" : "false")"
+                         @onclick="@(() => ChooseMention(member))">
+                        @if (member is null)
+                        {
+                            <Icon Document="@ArcIcons.Users" Size="16px" />
+                            <text>@L(AppLangResourceKind.BotGroupComposerEveryone)</text>
+                        }
+                        else
+                        {
+                            <AwBotAvatarView BotId="@member.Id" Name="@member.Name" Slug="@member.Slug"
+                                             Color="@member.Color" Icon="@member.Icon" Image="@member.Image"
+                                             Size="16" CornerRadius="4" />
+                            <text class="octo-group-choice-label">@BotGroupMentionParser.FormatMention(member.Name)</text>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @if (preview.Hint is not null)
+        {
+            <text class="octo-group-reply-hint" data-slot="group-reply-hint" title="@preview.Hint">@preview.Hint</text>
+        }
+        <div @key="@("group-card")" class="aw-composer-card octo-group-composer-card" data-slot="group-composer-card" @ref="_card">
+            <AwThemeInputGlowOverlay @key="@("composer-glow")"
+                                     CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                     IsAgentWorking="@IsWorking" />
+            <AwThemeSnowOverlay @key="@("composer-snow")"
+                                CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                IsAgentWorking="@IsWorking" />
+            <AwPluginOverlayLayer @key="@("composer-plugin-overlay")"
+                                  IsComposerHost="true"
+                                  CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                  IsAgentWorking="@IsWorking" />
+            <div class="aw-composer-input-host" @onkeydown="HandleKeyDown">
+                <div class="aw-composer-input-grow" data-slot="group-composer-input"
+                     style="@($"max-height: {AwComposerState.ComposerHeightForRows(8, fontSize)}px;")">
+                    <NativeTextArea Ref="@_editor"
+                                    Value="@Draft"
+                                    Placeholder="@L(AppLangResourceKind.BotGroupComposerPlaceholder)"
+                                    HighlightSpans="@preview.Highlights"
+                                    Style="@($"min-height: {minHeight}px; width: 100%;")"
+                                    OnInput="HandleInput"
+                                    OnSelectionChange="HandleSelectionChanged" />
+                </div>
+            </div>
+            <div class="aw-composer-toolbar" data-slot="group-composer-toolbar">
+                <div class="aw-composer-toolbar-left">
+                    @if (Members.Count > 0)
+                    {
+                        @IconButton("toggle-mention-picker", choices.Count > 0 ? "aw-composer-icon-btn open" : "aw-composer-icon-btn",
+                                    ArcIcons.AtSign, L(AppLangResourceKind.BotGroupComposerMentionTip), ToggleMentions)
+                    }
+                    <AwA.Arc.Popover Open="@(Menu == "mode")" OpenChanged="@(open => ChangeMenu("mode", open))">
+                        <PopoverTrigger>
+                            <span class="@(Menu == "mode" ? "aw-composer-chip open" : "aw-composer-chip")"
+                                  data-slot="bot-group-agent-trigger" title="@modeLabel" aria-label="@modeLabel">
+                                <Icon Document="@ArcIcons.Layers" Size="12px" />
+                                @if (_layout != ComposerLayout.Tight)
+                                {
+                                    <text class="octo-group-mode-label">@modeLabel</text>
+                                }
+                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                            </span>
+                        </PopoverTrigger>
+                        <PopoverContent Class="@("aw-composer-popover-content")" Side="global::AwAUI.Controls.Primitives.Side.Top">
+                            <div class="octo-group-option-list" data-slot="bot-group-agent-popover">
+                                <text class="octo-group-option-heading">@L(AppLangResourceKind.AgentGuiModeLabel)</text>
+                                @foreach (var mode in Modes)
+                                {
+                                    var selected = SelectedMode?.Id == mode.Id;
+                                    <AwA.Arc.Tooltip @key="@mode.Id" Content="@L(mode.Description)">
+                                        <div class="@(selected ? "aw-mention-row selected" : "aw-mention-row")"
+                                             data-slot="bot-group-unified-mode-choice" data-choice-id="@mode.Id"
+                                             title="@L(mode.Description)" @onclick="@(() => SelectMode(mode))">
+                                            <text class="octo-group-choice-label">@mode.Label</text>
+                                            <text class="octo-group-option-hint">@L(PermissionLabel(mode.Permission))</text>
+                                            @if (selected)
+                                            {
+                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                            }
+                                        </div>
+                                    </AwA.Arc.Tooltip>
+                                }
+                                @if (CustomAgents.Count > 0)
+                                {
+                                    <text class="octo-group-option-heading">@L(AppLangResourceKind.AgentGuiCustomAgentsLabel)</text>
+                                    @foreach (var agent in CustomAgents)
+                                    {
+                                        var selected = SelectedAgent?.Name == agent.Name;
+                                        var description = string.IsNullOrWhiteSpace(agent.Description) ? null : agent.Description;
+                                        <AwA.Arc.Tooltip @key="@agent.Name" Content="@description">
+                                            <div class="@(selected ? "aw-mention-row selected" : "aw-mention-row")"
+                                                 data-slot="bot-group-custom-agent-item" data-agent-id="@agent.Name"
+                                                 title="@description" @onclick="@(() => SelectAgent(agent))">
+                                                <text class="octo-group-choice-label">@agent.DisplayName</text>
+                                                @if (selected)
+                                                {
+                                                    <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                }
+                                            </div>
+                                        </AwA.Arc.Tooltip>
+                                    }
+                                }
+                            </div>
+                        </PopoverContent>
+                    </AwA.Arc.Popover>
+                    @if (CanSetPermission)
+                    {
+                        <AwA.Arc.Popover Open="@(Menu == "permission")" OpenChanged="@(open => ChangeMenu("permission", open))">
+                            <PopoverTrigger>
+                                <span class="@(Menu == "permission" ? "aw-composer-chip open" : "aw-composer-chip")"
+                                      data-slot="group-permission-trigger" title="@permissionLabel" aria-label="@permissionLabel">
+                                    <Icon Document="@ArcIcons.Shield" Size="12px" />
+                                    @if (_layout is ComposerLayout.Full or ComposerLayout.Regular)
+                                    {
+                                        <text>@permissionLabel</text>
+                                    }
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                </span>
+                            </PopoverTrigger>
+                            <PopoverContent Class="@("aw-composer-popover-content")" Side="global::AwAUI.Controls.Primitives.Side.Top">
+                                <div class="octo-group-option-list" data-slot="group-permission-menu">
+                                    <text class="octo-group-option-heading">@L(AppLangResourceKind.BotSettingsPermission)</text>
+                                    @foreach (var option in Permissions)
+                                    {
+                                        var selected = (PermissionMode ?? "") == option;
+                                        <div @key="@option" class="@(selected ? "aw-mention-row selected" : "aw-mention-row")"
+                                             data-slot="group-permission-choice" data-permission="@option"
+                                             @onclick="@(() => SelectPermission(option))">
+                                            <text class="octo-group-choice-label">@L(PermissionLabel(option))</text>
+                                            @if (selected)
+                                            {
+                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </PopoverContent>
+                        </AwA.Arc.Popover>
+                    }
+                </div>
+                @if (_layout == ComposerLayout.Full)
+                {
+                    <text class="aw-composer-inline-hint" data-slot="group-composer-hint">@hint</text>
+                }
+                <div class="aw-composer-toolbar-right">
+                    @if (IsWorking)
+                    {
+                        @IconButton("group-stop-active", "aw-composer-icon-btn octo-group-stop", AwBotIcons.StopSquare,
+                                    L(AppLangResourceKind.BotGroupRoomStopAll), OnStop)
+                    }
+                    @IconButton("group-send", canSend ? "aw-composer-send-btn" : "aw-composer-send-btn disabled",
+                                ArcIcons.ArrowUp, L(AppLangResourceKind.AgentGuiSend), Submit, canSend, preview.Hint ?? hint)
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AwGroupDraft? DraftState { get; set; }
+    public AwBotGroupPanelActions? PanelActions { get; set; }
+    public IReadOnlyList<BotDefinition> Members { get; set; } = [];
+    public IReadOnlyList<DiscoveredCustomization> CustomAgents { get; set; } = [];
+    public BotGroupReplyMode? ReplyMode { get; set; }
+    public string? PermissionMode { get; set; }
+    public bool CanSetPermission { get; set; }
+    public bool IsWorking { get; set; }
+    public Action<string>? OnSetPermission { get; set; }
+    public Action? OnStop { get; set; }
+    public Func<string, DiscoveredCustomization?, Task>? OnSendAsync { get; set; }
+    public Action<string>? OnSendFailed { get; set; }
+
+    private enum ComposerLayout { Full, Regular, Compact, Tight }
+
+    private sealed record ModeOption(string Id, AppLangResourceKind Name, AppLangResourceKind Description, string Permission)
+    {
+        public string Label => L(Name);
+    }
+
+    private static readonly ModeOption[] Modes =
+    [
+        new(AwUnifiedModeCatalog.AskId, AppLangResourceKind.GroupModeAsk, AppLangResourceKind.GroupModeAskTip, BotGroupPermissionModes.Ask),
+        new(AwUnifiedModeCatalog.PlanId, AppLangResourceKind.GroupModePlan, AppLangResourceKind.GroupModePlanTip, BotGroupPermissionModes.ReadOnly),
+        new(AwUnifiedModeCatalog.MultitaskId, AppLangResourceKind.GroupModeMultitask,
+            AppLangResourceKind.GroupModeMultitaskTip, BotGroupPermissionModes.Auto),
+        new(AwUnifiedModeCatalog.DebugId, AppLangResourceKind.GroupModeDebug,
+            AppLangResourceKind.GroupModeDebugTip, BotGroupPermissionModes.AcceptEdits),
+    ];
+
+    private static readonly string[] Permissions =
+    [
+        "", BotGroupPermissionModes.ReadOnly, BotGroupPermissionModes.Ask, BotGroupPermissionModes.AcceptEdits, BotGroupPermissionModes.Auto,
+    ];
+
+    private static AppLangResourceKind PermissionLabel(string? mode) => mode switch
+    {
+        BotGroupPermissionModes.Ask => AppLangResourceKind.BotSettingsPermissionAsk,
+        BotGroupPermissionModes.ReadOnly => AppLangResourceKind.BotSettingsPermissionReadOnly,
+        BotGroupPermissionModes.AcceptEdits => AppLangResourceKind.PermissionAcceptEdits,
+        BotGroupPermissionModes.Auto => AppLangResourceKind.BotSettingsPermissionAuto,
+        _ => AppLangResourceKind.PermissionDefault,
+    };
+
+    [State]
+    private string _draft = "";
+
+    [State]
+    private string _menu = "";
+
+    [State]
+    private bool _isSending;
+
+    private readonly Ref<Element> _editor = new();
+    private readonly Ref<Element> _picker = new();
+    private readonly Ref<Element> _card = new();
+    private ComposerLayout _layout;
+    private int _mentionIndex;
+    private string? _query;
+    private ModeOption? SelectedMode { get; set; }
+    private DiscoveredCustomization? SelectedAgent { get; set; }
+
+    private static string L(AppLangResourceKind key) => AppLangResources.Get(key);
+
+    private static Node IconButton(string action, string css, SvgDocument icon, string label, Action? click,
+        bool enabled = true, string? hint = null) =>
+        new global::AwAUI.UI.Button
+        {
+            Key = action,
+            Class = css,
+            Disabled = !enabled,
+            Attributes = { ["data-action"] = action, ["title"] = hint ?? label, ["aria-label"] = label },
+            Children = [new Icon { Document = icon, Size = "14px" }],
+            OnClick = _ => click?.Invoke(),
+        };
+
+    private static bool UseModifierToSend => AwAppHost.IsInitialized
+        && ComposerSendShortcuts.Normalize(AwAppHost.TryGetExisting<ISettingsStore>()?.Current.ComposerSendShortcut)
+            == ComposerSendShortcuts.ModEnter;
+
+    protected override void OnMount()
+    {
+        Draft = DraftState?.Text ?? "";
+        AwAgentGuiStyles.EnsureRegistered();
+        AwBotsStyles.EnsureRegistered();
+        Root?.LayoutCompleted += FitToolbar;
+        Root?.Input.PreviewPointerDown += DismissOutsideMentionPicker;
+        PanelActions?.MentionRequested += ChooseMention;
+        PanelActions?.FocusRequested += RestoreFocus;
+    }
+
+    protected override void OnUnmount()
+    {
+        Root?.LayoutCompleted -= FitToolbar;
+        Root?.Input.PreviewPointerDown -= DismissOutsideMentionPicker;
+        PanelActions?.MentionRequested -= ChooseMention;
+        PanelActions?.FocusRequested -= RestoreFocus;
+    }
+
+    private void DismissOutsideMentionPicker(global::AwAUI.UI.PointerEvent e)
+    {
+        if (Menu != "mention") return;
+        for (var element = e.Target; element is not null; element = element.Parent)
+        {
+            if (element == _picker.Current || element == _card.Current) return;
+        }
+
+        Menu = "";
+    }
+
+    private void FitToolbar(UIRoot root)
+    {
+        if (_card.Current is not { } card) return;
+        var layout = card.BoundingRect.Width switch
+        {
+            >= 605 => ComposerLayout.Full,
+            >= 435 => ComposerLayout.Regular,
+            >= 338 => ComposerLayout.Compact,
+            _ => ComposerLayout.Tight,
+        };
+        if (_layout == layout) return;
+        _layout = layout;
+        Invalidate();
+    }
+
+    private void ChangeMenu(string menu, bool open)
+    {
+        if (open || Menu == menu) Menu = open ? menu : "";
+    }
+
+    private void SelectMode(ModeOption mode)
+    {
+        SelectedAgent = null;
+        SelectedMode = mode;
+        Menu = "";
+        if (CanSetPermission) OnSetPermission?.Invoke(mode.Permission);
+    }
+
+    private void SelectAgent(DiscoveredCustomization agent)
+    {
+        SelectedAgent = SelectedAgent?.Name == agent.Name ? null : agent;
+        SelectedMode = null;
+        Menu = "";
+    }
+
+    private void SelectPermission(string permission)
+    {
+        if (SelectedMode?.Permission != permission) SelectedMode = null;
+        Menu = "";
+        OnSetPermission?.Invoke(permission);
+    }
+
+    private void HandleInput(global::AwAUI.UI.InputEvent e)
+    {
+        Draft = e.Value ?? "";
+        DraftState?.Text = Draft;
+        var caret = _editor.Current is InputElement input ? input.SelectionEnd : Draft.Length;
+        UpdateQuery(caret);
+    }
+
+    private void HandleSelectionChanged(TextSelectionEvent e)
+    {
+        if (Menu != "mention") return;
+        if (e.SelectionStart == e.SelectionEnd) UpdateQuery(e.SelectionEnd);
+        else Menu = "";
+    }
+
+    private void UpdateQuery(int caret)
+    {
+        caret = Math.Clamp(caret, 0, Draft.Length);
+        var start = AwBotGroupMentions.QueryStart(Draft, caret);
+        var query = start >= 0 ? Draft.AsSpan(start + 1, caret - start - 1).TrimStart("@＠").ToString() : null;
+        if (Menu == "mention" && _query != query) Invalidate();
+        _query = query;
+        _mentionIndex = 0;
+        Menu = _query is null ? "" : "mention";
+    }
+
+    private IReadOnlyList<BotDefinition?> MentionChoices()
+    {
+        if (Menu != "mention" || Members.Count == 0) return [];
+        var query = _query ?? "";
+        var matches = new List<BotDefinition?>();
+        foreach (var member in Members)
+        {
+            if (member.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) matches.Add(member);
+        }
+
+        // Keep @everyone explicit. The first default keyboard choice is an individual member.
+        if (AwBotGroupMentions.Everyone.StartsWith(query, StringComparison.OrdinalIgnoreCase)) matches.Add(null);
+        return matches;
+    }
+
+    private void ToggleMentions()
+    {
+        var open = MentionChoices().Count == 0;
+        _query = null;
+        _mentionIndex = 0;
+        Menu = open ? "mention" : "";
+        if (open) Invalidate();
+        if (_editor.Current is InputElement input) input.Focus();
+    }
+
+    private void ChooseMention(BotDefinition? member)
+    {
+        if (_editor.Current is not InputElement input) return;
+        var (text, caret) = AwBotGroupMentions.Insert(Draft, input.SelectionStart, input.SelectionEnd, member?.Name ?? AwBotGroupMentions.Everyone);
+        Menu = "";
+        Draft = text;
+        DraftState?.Text = Draft;
+        FocusAt(caret);
+    }
+
+    private void RestoreFocus()
+    {
+        if (_editor.Current is InputElement input) input.Focus();
+    }
+
+    private void FocusAt(int caret)
+    {
+        Root?.RequestAfterLayout(() =>
+        {
+            if (_editor.Current is not InputElement { IsAttached: true } input) return;
+            input.Focus();
+            var position = Math.Min(caret, input.Value.Length);
+            input.SetSelectionRange(position, position);
+        });
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.IsComposing) return;
+        var enter = e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumpadEnter || e.Key == "Enter";
+        var plain = (e.Modifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0;
+        if (plain && MentionChoices() is { Count: > 0 } choices)
+        {
+            if (e.PhysicalKey == PhysicalKey.Escape)
+            {
+                Menu = "";
+            }
+            else if (e.PhysicalKey is PhysicalKey.ArrowDown or PhysicalKey.ArrowUp)
+            {
+                var delta = e.PhysicalKey == PhysicalKey.ArrowDown ? 1 : -1;
+                _mentionIndex = (_mentionIndex + delta + choices.Count) % choices.Count;
+                Invalidate();
+                if (_picker.Current is { } list && list.Children.ElementAtOrDefault(_mentionIndex) is { } row)
+                {
+                    _ = list.ScrollController?.ScrollIntoView(row);
+                }
+            }
+            else if (enter || e.PhysicalKey == PhysicalKey.Tab)
+            {
+                ChooseMention(choices[Math.Min(_mentionIndex, choices.Count - 1)]);
+            }
+            else
+            {
+                return;
+            }
+
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+
+        if (!enter) return;
+        var modEnter = (e.HasPrimaryModifier || (e.Modifiers & KeyModifiers.Control) != 0)
+            && (e.Modifiers & (KeyModifiers.Shift | KeyModifiers.Alt)) == 0;
+        if (!(UseModifierToSend ? modEnter : plain)) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        Submit();
+    }
+
+    private void Submit()
+    {
+        if (IsSending || string.IsNullOrWhiteSpace(Draft) || OnSendAsync is null) return;
+        Menu = "";
+        IsSending = true;
+        _ = SubmitAsync(Draft, OnSendAsync);
+    }
+
+    private async Task SubmitAsync(string draft, Func<string, DiscoveredCustomization?, Task> send)
+    {
+        var dispatcher = Root?.Host?.Dispatcher;
+        string? error = null;
+        try
+        {
+            await send(draft.Trim(), SelectedAgent).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            error = ex.Message;
+        }
+
+        if (dispatcher is not null && !dispatcher.CheckAccess()) dispatcher.Post(Complete);
+        else Complete();
+
+        void Complete()
+        {
+            if (error is null && DraftState?.Text == draft) DraftState.Text = "";
+            if (!IsMounted) return;
+            IsSending = false;
+            if (error is not null)
+            {
+                if (ReplyMode is not null && SelectedAgent is null)
+                {
+                    var named = Members.Select(static b => new BotGroupNamedMember(b.Id, b.Name)).ToArray();
+                    var audience = BotGroupMentionParser.ResolveAudience(draft.Trim(), ReplyMode, named);
+                    error = AwBotGroupMentions.ErrorMessage(audience.Error) ?? error;
+                }
+
+                OnSendFailed?.Invoke(error);
+                return;
+            }
+
+            // A slow send can finish after the next edit. Only clear the submitted draft.
+            if (Draft != draft) return;
+            Draft = "";
+            FocusAt(0);
+        }
+    }
+}

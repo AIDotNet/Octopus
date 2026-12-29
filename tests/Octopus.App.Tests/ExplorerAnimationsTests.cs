@@ -450,6 +450,8 @@ public sealed partial class ExplorerAnimationsTests
             new AwTabContentHandle(item.Id, item.Kind, new Div { Children = { new Text(item.Title) } }));
         using var dockA = new AwProjectDockController(new Project { Id = "p-a", Name = "A", Path = "/a" }, registry);
         using var dockB = new AwProjectDockController(new Project { Id = "p-b", Name = "B", Path = "/b" }, registry);
+        // Keep the empty project's recurring mascot timer out of the workspace switch clock.
+        _ = dockB.OpenItem(new ProjectItem { Id = "file-b", Kind = ProjectItemKind.File, Title = "B.txt" });
         using var botDock = new AwBotDockController("bot-1", "Bot", "/bot", registry);
 
         AwWorkspaceView? workspaceView = null;

@@ -574,14 +574,9 @@
                                 @* Toolbar row: '+' menu (keyboard toggle in voice mode), model/effort + permission icon cluster, then Stop / Send. *@
                                 <div data-name="ComposerToolbarRow" class="g" style="grid-column: 1; grid-row: 2; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 4px;">
                                     <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
-                                        @if (!voice.IsVoiceMode)
+                                        @if (!voice.IsVoiceMode && Vm.CanOpenPlusMenu)
                                         {
-                                            <div class="p">
-                                                @if (Vm.CanOpenPlusMenu)
-                                                {
-                                                    <MIconButton Icon="@ArcIcons.Plus" Name="AttachButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationPlusMenu)" OnClick="@Run(Vm.OpenAttachPickerCommand)" Disabled="@(!Vm.IsPlusButtonEnabled || Off(Vm.OpenAttachPickerCommand))" />
-                                                }
-                                            </div>
+                                            <MIconButton Icon="@ArcIcons.Plus" Name="AttachButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationPlusMenu)" OnClick="@Run(Vm.OpenAttachPickerCommand)" Disabled="@(!Vm.IsPlusButtonEnabled || Off(Vm.OpenAttachPickerCommand))" />
                                         }
                                         @if (voice.IsVoiceMode)
                                         {
@@ -631,14 +626,9 @@
                                         {
                                             <MIconButton Icon="@ArcIcons.Square" Variant="MVariant.Tinted" Name="StopButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationStop)" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)" />
                                         }
-                                        @if (!voice.IsVoiceMode)
+                                        @if (!voice.IsVoiceMode && Vm.ShowComposerSend)
                                         {
-                                            <div class="p">
-                                                @if (Vm.ShowComposerSend)
-                                                {
-                                                    <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
-                                                }
-                                            </div>
+                                            <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
                                         }
                                     </div>
                                 </div>
@@ -924,7 +914,7 @@
                         </div>
                     }
                     @* Collaboration / permission mode switcher (wrapping pill chips so all labels stay untruncated) *@
-                    @if (Vm.ShowEffortAndModeInSheet && composer.HasModes)
+                    @if (Vm.ShowEffortAndModeInSheet && Vm.HasEffectivePermissions)
                     {
                         <div class="v" style="gap: 6px;">
                             <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationMode)</text>

@@ -11,6 +11,7 @@ using Octopus.App.Activity;
 using Octopus.App.Appearance;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
+using Octopus.App.Files;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Runtime;
@@ -171,6 +172,7 @@ public sealed class OctopusAwApplication : Application
         ArcTerminalControls.Register();
         ArcTheme.Register();
         OctopusThemeStyles.Register();
+        AwCodeEditorLanguages.EnsureRegistered();
 
         if (_useLiveHost)
         {

@@ -4,7 +4,7 @@
 
 # Octopus
 
-**Open-Source Agentic Development Environment (ADE) & Native AI Coding Workbench**
+**Source-Available Agentic Development Environment (ADE) & Native AI Coding Workbench**
 
 Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), Bots, IM channels, files, Git worktrees, multi-backend sandboxes, SSH tunnels, cloud desktops, and remote devices — built natively with .NET 11, **AwAUI**, and NativeAOT, protected with end-to-end encryption.
 
@@ -13,7 +13,7 @@ Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![AwAUI](https://img.shields.io/badge/AwAUI-0.3-0EA5E9?style=flat-square)](https://awaui.com/)
 [![AwAUI.Arc](https://img.shields.io/badge/AwAUI.Arc-0.3-38BDF8?style=flat-square)](https://awaui.com/)
@@ -26,7 +26,7 @@ Organize terminals, 64 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 
 ## Why an ADE (Agentic Development Environment)?
 
-Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **ACP Visual GUI ⇄ PTY Terminal** switching (51 ACP-capable agents), **multi-agent collaboration & Fleet Workbench**, **persistent Bots & 9 IM channels**, **Git Worktree & 6-backend sandbox isolation**, **standalone CLI/daemon**, and **end-to-end encrypted mobile & cloud desktop control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is a source-available, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **64 built-in agents**, seamless **ACP Visual GUI ⇄ PTY Terminal** switching (51 ACP-capable agents), **multi-agent collaboration & Fleet Workbench**, **persistent Bots & 9 IM channels**, **Git Worktree & 6-backend sandbox isolation**, **standalone CLI/daemon**, and **end-to-end encrypted mobile & cloud desktop control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 64 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 
@@ -134,6 +134,9 @@ The gateway stays available in the tray. If you quit, managed clients need Octop
 
 ### Bots, IM Channels & Scheduled Automation
 - **Persistent Bots & Bot Groups**: Create long-lived Bots with `SOUL.md` / `MEMORY.md`, per-bot agent, provider & default model overrides, authorized project roots, multi-bot group coordination, cross-host delegation with audit logs, and an embedded **Cloud Desktop** tab for cloud bots (including browser login handoff).
+  - Type `@Name` or `@everyone` to preview who will reply. Choose **Details** beside a reply to inspect the request, response, file changes and available tool calls, or browse the same member session. Each topic keeps its own draft.
+  - Bots can delegate with `/handoff @Name task description` on its own line or directly ask a member to start a numbered task, such as `@Coder JOB-2 please start testing`. By default, ordinary mentions don't start work in new or existing groups. Enable **Automatically invite mentioned bots** to invite members who haven't yet participated in the request.
+  - In **Coordinator-led** mode, start with one recipient. After each batch of delegated tasks succeeds, the coordinator reviews the results and can assign the next task to the same member or summarize the work. Broadcasts skip this review. **Parallel as needed** allows delegation without a review. **Independent review** limits replies to the bots you address or the default recipients.
 - **9 Built-in IM Channel Bridges**: Connect Bots directly to **Feishu / Lark** (CardKit 2.0 streaming), **DingTalk** (Stream Mode AI Card), **WeCom Intelligent Bot**, **WeChat ClawBot**, **QQ Bot**, **Telegram**, **Discord**, **Slack** (Socket Mode & Block Kit approvals), or a **Local Bridge** (`ws://127.0.0.1`) for custom Node/Python/Go adapters.
 - **Project Scheduled Tasks**: Schedule recurring agent jobs per project (`ProjectScheduler` / `octopus schedule`) with run history, pause/resume controls, and usage budget circuit breakers.
 
@@ -345,7 +348,7 @@ Scan the QR code below to join the Octopus WeChat group:
 
 ## License
 
-Octopus is open-source software licensed under the [MIT License](LICENSE).
+Octopus is source-available software licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`).
 
 ---
 

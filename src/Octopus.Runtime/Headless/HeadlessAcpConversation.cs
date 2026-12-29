@@ -1132,7 +1132,9 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         CancellationToken connectToken;
         lock (_gate)
         {
-            if (_disposed || _connectTask is not null)
+            // A concurrent attach or scheduled prompt may have finished connecting since
+            // the caller checked under the lock. A second resume would contend for the writer.
+            if (_disposed || _connectTask is not null || _session is { IsConnected: true })
             {
                 return;
             }
@@ -3623,7 +3625,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             if (seen.Add(cfg.Name)) list.Add(cfg);
         }
-        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames);
+        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames,
+            _mcpInjector.NativeCodexConfigPath,
+            codexBrowserAccessHost: _mcpInjector.CodexBrowserAccessHost);
         foreach (var cfg in legacyAcpServers)
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))

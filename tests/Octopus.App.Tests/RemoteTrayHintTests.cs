@@ -9,6 +9,38 @@ namespace Octopus.App.Tests;
 
 public sealed class RemoteTrayHintTests
 {
+    [Theory]
+    [InlineData(520, "en-US")]
+    [InlineData(520, "zh-CN")]
+    [InlineData(872, "zh-CN")]
+    public void RemoteAccessPage_aligns_host_and_relay_fields(int width, string language)
+    {
+        using var session = AwTestApp.Fresh();
+        var previousLanguage = AppLangResources.CurrentLanguage;
+        try
+        {
+            AppLangResources.SetLanguage(language);
+            var page = new AwRemoteAccessPageView { Settings = session.Settings };
+            using var handle = session.MountNode(page, new Size(width, 900));
+            session.PumpFrames(3);
+
+            var root = handle.Root.RootElement;
+            var key = Assert.IsAssignableFrom<Element>(FindBySlot(root, "remote-access-key")).GetBoundingRect();
+            Assert.True(key.Width > 0);
+            Assert.InRange(key.X, 0f, width - key.Width);
+            foreach (var slot in new[] { "remote-device-name", "remote-relay-url" })
+            {
+                var field = Assert.IsAssignableFrom<Element>(FindBySlot(root, slot)).GetBoundingRect();
+                Assert.Equal(key.X, field.X, 1);
+                Assert.Equal(key.Width, field.Width, 1);
+            }
+        }
+        finally
+        {
+            AppLangResources.TrySetLanguage(previousLanguage);
+        }
+    }
+
     [Fact]
     public void RemoteAccessPage_shows_tray_hint_when_lan_or_relay_enabled_and_close_action_is_not_minimize_to_tray()
     {

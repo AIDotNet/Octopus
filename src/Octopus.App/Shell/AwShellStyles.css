@@ -162,6 +162,246 @@
     flex-shrink: 0;
 }
 
+.octo-bot-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 56px;
+    min-height: 56px;
+    flex-shrink: 0;
+    gap: 6px;
+    padding: 0 10px;
+    background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+    border-bottom: 0;
+}
+
+.layout-split .rail-only .octo-bot-bar {
+    background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+}
+
+/* Keep the identity on the chat's center line even when the two sets of controls differ in width. */
+.octo-bot-bar-wing {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1 1 0px;
+    min-width: 0;
+    height: 100%;
+}
+
+.octo-bot-bar-wing.end {
+    justify-content: flex-end;
+}
+
+.octo-bot-bar-controls,
+.octo-bot-bar-pair,
+.octo-bot-bar-identity {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    gap: 4px;
+}
+
+.octo-bot-bar-controls {
+    height: 100%;
+    flex-shrink: 0;
+}
+
+.octo-bot-bar-identity {
+    flex-shrink: 0;
+}
+
+.octo-bot-bar-avatar,
+.octo-bot-bar-icon,
+.octo-bot-bar-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    padding: 0;
+    border-width: 0;
+    border-radius: 8px;
+}
+
+.octo-bot-bar-avatar {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background-color: var(--arc-surface-raised);
+    border: 1px solid var(--arc-border-subtle);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.octo-bot-bar-avatar:hover {
+    border-color: var(--arc-accent);
+}
+
+.octo-bot-bar-status {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    border: 2px solid var(--arc-background);
+    background-color: var(--arc-success);
+    pointer-events: none;
+}
+
+.octo-bot-bar-status.paused { background-color: var(--arc-text-muted); }
+.octo-bot-bar-status.remote { background-color: var(--arc-accent); }
+
+.octo-bot-bar-status.running {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background-color: var(--arc-background);
+    color: var(--arc-foreground);
+}
+
+.octo-bot-bar.narrow {
+    gap: 3px;
+    padding: 0 6px;
+}
+
+.octo-bot-bar.tight,
+.octo-bot-bar.tight .octo-bot-bar-controls {
+    gap: 0;
+    padding: 0;
+}
+
+.octo-bot-bar.tight .octo-bot-bar-wing {
+    flex: 1 0 auto;
+}
+
+.octo-bot-bar.tight .octo-bot-bar-avatar {
+    width: 28px;
+    height: 28px;
+}
+
+.octo-bot-bar.tight .octo-bot-bar-icon {
+    width: 24px;
+}
+
+.octo-bot-bar-section,
+.octo-bot-bar-item-label {
+    color: var(--arc-foreground);
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-bot-bar-pair {
+    gap: 0;
+    padding: 2px 3px;
+    border-radius: 17px;
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-bot-bar-icon {
+    width: 30px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 14px;
+}
+
+.octo-bot-bar-pair-divider {
+    width: 1px;
+    height: 14px;
+    background-color: var(--arc-border);
+    margin: 0 2px;
+}
+
+.octo-bot-bar-icon:hover,
+.octo-bot-bar-icon.open,
+.octo-bot-bar-item:hover,
+.octo-bot-bar-item:focus-visible {
+    color: var(--arc-foreground);
+    background-color: color-mix(in srgb, var(--arc-foreground) 7%, transparent);
+}
+
+.octo-bot-bar-popup {
+    padding: 6px;
+    width: 254px;
+    border-radius: 14px;
+}
+
+.octo-bot-bar-list {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+    max-height: min(440px, calc(100vh - 90px));
+    overflow-y: auto;
+}
+
+.octo-bot-bar-section {
+    padding: 6px 9px 4px;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+.octo-bot-bar-item {
+    flex-direction: row;
+    justify-content: flex-start;
+    flex-shrink: 0;
+    min-height: 32px;
+    padding: 4px 9px 4px 6px;
+    gap: 8px;
+}
+
+.octo-bot-bar-item-label {
+    flex: 1;
+    font-size: 12.5px;
+}
+
+.octo-bot-bar-item-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    flex-shrink: 0;
+}
+
+.octo-bot-bar-item.selected {
+    color: var(--arc-accent);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-bot-bar-divider {
+    height: 1px;
+    flex-shrink: 0;
+    margin: 4px 7px;
+    background-color: var(--arc-border-subtle);
+}
+
+/* Keep the real dock and agent controls mounted so showing tools preserves the active conversation. */
+.octo-bot-focus .octopus-workspace-host.single-bot-chat .octopus-dock-strip,
+.octo-bot-focus .aw-agent-header {
+    display: none;
+}
+
+/* Keep the expanded tools row compact below the avatar. */
+.octo-bot-tools .aw-agent-header.inset {
+    padding: 3px 12px;
+    min-height: 36px;
+    height: 36px;
+}
+
+.octo-bot-tools .aw-agent-header.inset .aw-inset-header-name {
+    display: none;
+}
+
 .octopus-collapsed-capsule {
     display: inline-flex;
     flex-direction: row;
@@ -348,6 +588,12 @@
     flex-shrink: 0;
 }
 
+/* The split rail already pads its first button by 10px below the macOS window controls. */
+.layout-split .octopus-sidebar-lead {
+    height: 30px;
+    min-height: 30px;
+}
+
 .octopus-sidebar-body {
     display: flex;
     flex-direction: row;
@@ -355,6 +601,23 @@
     min-height: 0;
     min-width: 0;
     overflow: hidden;
+}
+
+.octopus-primary-viewport {
+    display: flex;
+    flex-direction: row;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.layout-split .octopus-primary-viewport {
+    justify-content: flex-end;
+}
+
+.layout-split .octopus-primary-viewport.closing {
+    pointer-events: none;
 }
 
 .octopus-primary-panel-slot {
@@ -1131,6 +1394,134 @@
     flex: 1;
     width: 100%;
     height: 100%;
+}
+
+.octopus-empty-project {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 16px;
+    font-size: var(--arc-type-base);
+    overflow-y: auto;
+    container-type: inline-size;
+}
+
+.octopus-empty-project-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+    margin: auto 0;
+}
+
+.octopus-empty-project-title {
+    margin: 8px 0 20px;
+    text-align: center;
+    font-size: var(--arc-type-lg);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octopus-empty-project-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+}
+
+.octopus-empty-project-actions .arc-btn {
+    min-width: 112px;
+    max-width: 100%;
+    min-height: 38px;
+    padding: 8px 16px;
+    border-radius: 9px;
+    font-size: var(--arc-type-base);
+    white-space: normal;
+}
+
+/* A split pane can be narrow even on a wide display. Allow for larger UI fonts too. */
+@container (max-width: 400px) or (max-width: 28em) {
+    .octopus-empty-project-actions {
+        flex-direction: column;
+        max-width: 240px;
+    }
+}
+
+.octopus-empty-project-content [data-action="empty-star-github"] {
+    --octopus-star-gold: #f7ad20;
+    margin-top: 18px;
+    min-height: 32px;
+    padding: 6px 14px;
+    border: 1px solid color-mix(in srgb, var(--octopus-star-gold) 25%, var(--arc-border-subtle));
+    border-radius: 999px;
+    background-color: color-mix(in srgb, var(--octopus-star-gold) 7%, var(--arc-background));
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-sm);
+    font-weight: 600;
+}
+
+.octopus-empty-project-content [data-action="empty-star-github"] svg {
+    color: #ba7304;
+    width: 15px;
+    height: 15px;
+}
+
+[data-arc-theme="dark"] .octopus-empty-project-content [data-action="empty-star-github"] svg {
+    color: #ffc556;
+}
+
+.octopus-empty-project-content [data-action="empty-star-github"]:hover,
+.octopus-empty-project-content [data-action="empty-star-github"]:focus-visible {
+    background-color: color-mix(in srgb, var(--octopus-star-gold) 16%, var(--arc-background));
+    border-color: color-mix(in srgb, var(--octopus-star-gold) 58%, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+@keyframes octopus-empty-glint {
+    from { transform: translateX(-90%); }
+    to { transform: translateX(90%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    /* Keep the moving light behind the label and inside the rounded button. */
+    .octopus-empty-project-content .arc-btn {
+        overflow: hidden;
+        --octopus-action-tint: rgba(140, 164, 193, 0.15);
+        --octopus-action-glint: rgba(255, 255, 255, 0.78);
+    }
+
+    .octopus-empty-project-content .arc-btn > span {
+        position: relative;
+    }
+
+    [data-arc-theme="light"] .octopus-empty-project-actions .arc-btn[data-variant="primary"],
+    [data-arc-theme="dark"] .octopus-empty-project-actions .arc-btn[data-variant="secondary"] {
+        --octopus-action-tint: rgba(177, 204, 240, 0.08);
+        --octopus-action-glint: rgba(255, 255, 255, 0.19);
+    }
+
+    .octopus-empty-project-content .arc-btn[data-action="empty-star-github"] {
+        --octopus-action-tint: rgba(255, 181, 38, 0.24);
+        --octopus-action-glint: rgba(255, 244, 196, 0.92);
+    }
+
+    [data-arc-theme="dark"] .octopus-empty-project-content .arc-btn[data-action="empty-star-github"] {
+        --octopus-action-glint: rgba(255, 212, 103, 0.34);
+    }
+
+    [data-arc-motion="full"] .octopus-empty-project-content .arc-btn:hover::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(112deg, transparent 18%, var(--octopus-action-tint) 38%,
+            var(--octopus-action-glint) 50%, var(--octopus-action-tint) 62%, transparent 82%);
+        animation: octopus-empty-glint 560ms cubic-bezier(0.26, 0.16, 0.42, 0.94) both;
+    }
 }
 
 /* ---- Plugin Top-Row Indicator Strip ---- */
@@ -2297,6 +2688,57 @@
     height: 34px;
     min-height: 34px;
     flex-shrink: 0;
+}
+
+/* Continue the sidebar material behind all three native buttons, even when the project list is closed. */
+.layout-split .rail-only .octopus-dock-strip,
+.layout-split .rail-only .fl-topbar,
+.layout-split .rail-only .octo-mp-topbar,
+.layout-split .rail-only .octopus-explorer-tabbar {
+    background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+    border-bottom-color: var(--arc-border-subtle);
+}
+
+.layout-split .octopus-dock-tab.active {
+    border-color: transparent;
+    background-color: var(--arc-surface-muted);
+}
+
+.layout-split .rail-only .octopus-dock-tab.active {
+    background-color: var(--arc-surface-raised);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.layout-split .octopus-quick-jump-btn {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--arc-foreground) 5%, transparent);
+}
+
+.layout-split .octopus-quick-jump-btn:hover {
+    background-color: var(--arc-border-subtle);
+}
+
+.layout-split .octopus-quick-jump-kbd {
+    border: 0;
+    padding: 0 2px;
+}
+
+.octopus-navigation-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.octopus-navigation-title {
+    font-size: var(--arc-type-sm, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .octopus-inset-top-leading {

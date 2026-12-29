@@ -18,6 +18,7 @@ public sealed partial class ProviderMaterializer
     public const string RpiExtensionsDirEnv = "RPI_EXTENSIONS_DIR";
     public const string ClaudeAutoModeServerEnvName = "CLAUDE_CODE_AUTO_MODE_SERVER";
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    private static readonly Lock[] OverlayLocks = [.. Enumerable.Range(0, 32).Select(static _ => new Lock())];
 
     private readonly IAppPaths _paths;
     private readonly string _home;
@@ -51,9 +52,9 @@ public sealed partial class ProviderMaterializer
             ? provider.BaseUrl.Trim().TrimEnd('/')
             : baseUrlOverride.Trim().TrimEnd('/');
         var dirKey = SanitizeKey(dirKeyOverride ?? provider.Id);
-        if (dirKeyOverride is null && !string.IsNullOrWhiteSpace(selectedModelId)
-            && cap.Strategy is ProviderMaterializeStrategies.CodexHomeOverlay or ProviderMaterializeStrategies.KimiHomeOverlay
-                or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay)
+        var modelHome = cap.Strategy is ProviderMaterializeStrategies.CodexHomeOverlay or ProviderMaterializeStrategies.KimiHomeOverlay
+            or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay;
+        if (modelHome && dirKeyOverride is null && !string.IsNullOrWhiteSpace(selectedModelId))
         {
             // Keep the original home (including history) for the default model. These clients also read the
             // selection from disk after launch, so a different model must not replace a live session's config.
@@ -70,7 +71,17 @@ public sealed partial class ProviderMaterializer
             }
         }
 
-        return cap.Strategy switch
+        if (!modelHome) return MaterializeOverlay();
+
+        // Concurrent launches share a model home. Windows can reject competing atomic replacements of the same file.
+        // Keep multi-file writes together without retaining a lock for every model ever launched.
+        var index = (uint)StringComparer.OrdinalIgnoreCase.GetHashCode(dirKey) % (uint)OverlayLocks.Length;
+        lock (OverlayLocks[index])
+        {
+            return MaterializeOverlay();
+        }
+
+        ProviderMaterialization MaterializeOverlay() => cap.Strategy switch
         {
             ProviderMaterializeStrategies.CodexHomeOverlay =>
                 MaterializeCodexHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey, officialOpenAi),

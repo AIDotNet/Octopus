@@ -1,10 +1,10 @@
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
+using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
-using Octopus.App.Common;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
@@ -361,7 +361,7 @@ public sealed partial class AwWorkbenchRuntime
             tabView.OnOpenSettings = WrapLeaveFleet(tabView.OnOpenSettings);
             tabView.OnOpenCollab = WrapLeaveFleet(tabView.OnOpenCollab);
             tabView.OnOpenPlan = WrapLeaveFleet(tabView.OnOpenPlan);
-            tabView.OnOpenImpactedFileDiff = WrapLeaveFleet(tabView.OnOpenImpactedFileDiff);
+            tabView.OnOpenWorkingChanges = WrapLeaveFleet(tabView.OnOpenWorkingChanges);
             tabView.OnOpenImpactedFilePath = WrapLeaveFleet(tabView.OnOpenImpactedFilePath);
             tabView.OnFocusTaskOwner = WrapLeaveFleet(tabView.OnFocusTaskOwner);
             tabView.OnSelectSubagent = WrapLeaveFleet(tabView.OnSelectSubagent);

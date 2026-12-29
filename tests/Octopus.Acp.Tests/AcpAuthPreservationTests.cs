@@ -289,7 +289,8 @@ public class AcpAuthPreservationTests
             await exitedBeforeStart.WaitAsync(TimeSpan.FromSeconds(2), ct);
         }
 
-        try { http.Stop(); } catch { }
+        // Close fully so Dispose does not unregister the same prefix again on macOS.
+        http.Close();
         try { await serverTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
     }
 
@@ -498,7 +499,7 @@ public class AcpAuthPreservationTests
             await exitedBeforeStart.WaitAsync(TimeSpan.FromSeconds(2), ct);
         }
 
-        try { http.Stop(); } catch { }
+        http.Close();
         try { await serverTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
     }
 
@@ -540,7 +541,7 @@ public class AcpAuthPreservationTests
             Assert.Equal(1, Volatile.Read(ref connectionCount));
         }
 
-        try { http.Stop(); } catch { }
+        http.Close();
         try { await serverTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
     }
 

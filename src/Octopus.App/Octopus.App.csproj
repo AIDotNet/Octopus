@@ -90,6 +90,7 @@
         <PackageReference Include="AwAUI.Arc.Dock" />
         <PackageReference Include="AwAUI.Arc.Charts" />
         <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.Highlighting" />
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
         <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
@@ -160,6 +161,8 @@
                           LogicalName="Octopus.App.Assets.ConnectorIcons.connector-icons.json" />
         <EmbeddedResource Include="Assets/Icon/*.png"
                           LogicalName="Octopus.App.Assets.Icon.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Assets/Grammars/*.json"
+                          LogicalName="Octopus.App.Assets.Grammars.%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>

@@ -106,6 +106,13 @@ function agentTab(row, s, t) {
     children.push(ui.text(row.busy ? t('正在查询…', 'Checking…') : t('等待数据…', 'Waiting for data…'), { variant: 'caption', color: 'muted' }));
   }
   if (row.error) children.push(ui.text(t(`查询失败：${row.error}`, `Query failed: ${row.error}`), { variant: 'caption', color: 'danger' }));
+  for (const err of row.errors ?? []) {
+    const showLabel = (withData.length + row.waiting.length + (row.errors?.length ?? 0) > 1) && err.label;
+    const prefix = showLabel
+      ? t(`查询失败（${err.label}）：`, `Query failed (${err.label}): `)
+      : t('查询失败：', 'Query failed: ');
+    children.push(ui.text(`${prefix}${err.message}`, { variant: 'caption', color: 'danger' }));
+  }
   return children;
 }
 
@@ -126,6 +133,7 @@ function accountBlock(entry, several, row, s, t) {
     children.push(factRow(t('余额', 'Credits'), snapshot.credits.unlimited ? t('不限', 'Unlimited') : String(snapshot.credits.balance ?? '—'), undefined, s));
   }
   if (snapshot?.unavailable && (snapshot.windows ?? []).length === 0) children.push(hintRow(snapshot.unavailable, t));
+  if (entry.error) children.push(ui.text(t(`查询失败：${entry.error}`, `Query failed: ${entry.error}`), { variant: 'caption', color: 'danger' }));
   return ui.column({ gap: s.rowGap, key: account || '_' }, children);
 }
 

@@ -27,6 +27,10 @@
                                  OnBodyReady="RegisterCollabMarkdown"
                                  OnBodySelectionChanged="@(() => HandleMarkdownSelectionChanged(CollabMarkdownId))" />
         }
+        else if (Item.SystemTrigger is { } systemTrigger)
+        {
+            <AwSystemTriggerRow Item="@Item" Envelope="@systemTrigger" />
+        }
         else if (Item.Kind == AwTimelineItemKind.User)
         {
             <div class="aw-user-turn">
@@ -618,6 +622,16 @@
                                     }
                                 </div>
                             }
+                        </div>
+                    }
+                    else if (segment is AwNoticeSegment notice)
+                    {
+                        <div @key="@notice.Id" class="aw-system-divider-wrap">
+                            <div class="aw-system-divider-rule"></div>
+                            <div class="aw-agent-switch-pill" data-slot="timeline-system-message">
+                                <text>@notice.Text</text>
+                            </div>
+                            <div class="aw-system-divider-rule"></div>
                         </div>
                     }
                     else if (segment is AwMarkdownSegment markdown && markdown.HasContent)

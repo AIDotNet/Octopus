@@ -487,6 +487,11 @@ public sealed class AgentAccountService : IAgentAccountService
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(target.Directory))
+        {
+            _signals?.UnregisterAccount(definition.Id, target.Directory);
+        }
+
         if (deleteManagedFiles
             && target.Origin == AccountOrigin.Managed
             && !string.IsNullOrWhiteSpace(target.Directory)

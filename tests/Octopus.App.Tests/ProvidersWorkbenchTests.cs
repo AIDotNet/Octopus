@@ -1,8 +1,11 @@
 using System.Text;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Providers.Subscription;
+using Octopus.App.Localization;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Providers;
 using Octopus.Core.Agents;
@@ -789,6 +792,274 @@ public sealed class ProvidersWorkbenchTests
         var addBtn = FindByAttr(handle.Root.RootElement, "data-action", "provider-test-add-model");
         Assert.NotNull(addBtn);
         Assert.Null(addedModel);
+    }
+
+    [Theory]
+    [InlineData(1040, true)]
+    [InlineData(840, false)]
+    public void Codex_subscription_preset_opens_accounts_tab_and_renders_multi_account_cards(int width, bool sideBySide)
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+        using var subService = new ProviderSubscriptionService(providerStore, secretStore);
+        using var providerService = new ModelProviderService(providerStore, secretStore, subscriptionFactory: () => subService);
+
+        var page = new AwProvidersPageView
+        {
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            ModelProviderService = providerService,
+            SubscriptionService = subService,
+        };
+
+        using var handle = session.MountNode(page, new Size(width, 720));
+        session.PumpFrames(2);
+
+        var codexPreset = ProviderPresets.All.First(static p => p.Id == "openai-codex-subscription");
+        var created = page.AddFromPreset(codexPreset);
+        session.PumpFrames(3);
+
+        Assert.True(created.IsCodexSubscription);
+        Assert.Single(created.GetEnabledEndpoints(), static e => e.Protocol == ProviderProtocol.OpenAIResponses);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-tab-accounts"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-subscription-accounts"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "sub-empty-accounts"));
+
+        var statusBefore = FindBySlot(handle.Root.RootElement, "provider-detail-status");
+        Assert.NotNull(statusBefore);
+        Assert.Equal("nokey", statusBefore!.GetAttribute("data-status"));
+
+        // Populate two active subscription accounts and verify multi-account cards and status update.
+        var now = DateTimeOffset.UtcNow;
+        providerStore.Update(doc =>
+        {
+            var p = doc.Providers.First(x => x.Id == created.Id);
+            p.Subscription!.Accounts.Add(new ProviderSubscriptionAccount
+            {
+                Id = "acc-1",
+                DisplayName = "alice@example.com",
+                Email = "alice@example.com",
+                Plan = "pro",
+                Status = SubscriptionAccountStatus.Active,
+                Enabled = true,
+                IsCurrent = true,
+                SortOrder = 0,
+                Quota = new ProviderQuotaSnapshot
+                {
+                    FetchedAtUtc = now,
+                    Session = new ProviderQuotaWindow { UsedPercent = 25, WindowMinutes = 10080, ResetsAtUtc = now.AddDays(4) },
+                    Weekly = new ProviderQuotaWindow { UsedPercent = 12, WindowMinutes = 300, ResetsAtUtc = now.AddHours(3) },
+                },
+            });
+            p.Subscription.Accounts.Add(new ProviderSubscriptionAccount
+            {
+                Id = "acc-2",
+                DisplayName = "team@example.com",
+                Email = "team@example.com",
+                Plan = "team",
+                Status = SubscriptionAccountStatus.Active,
+                Enabled = true,
+                SortOrder = 1,
+            });
+        });
+
+        page.ReloadProviders();
+        session.PumpFrames(3);
+
+        var statusAfter = FindBySlot(handle.Root.RootElement, "provider-detail-status");
+        Assert.NotNull(statusAfter);
+        Assert.Equal("idle", statusAfter!.GetAttribute("data-status"));
+        var card = FindByAttr(handle.Root.RootElement, "data-account-id", "acc-1");
+        Assert.NotNull(card);
+        var secondCard = FindByAttr(handle.Root.RootElement, "data-account-id", "acc-2");
+        Assert.NotNull(secondCard);
+        var first = card.GetBoundingRect();
+        var second = secondCard.GetBoundingRect();
+        Assert.True(first.Width > 0);
+        if (sideBySide)
+        {
+            Assert.Equal(first.Top, second.Top);
+            Assert.True(second.Left >= first.Right);
+        }
+        else
+        {
+            Assert.Equal(first.Left, second.Left);
+            Assert.True(second.Top >= first.Bottom);
+        }
+
+        var more = FindByAttr(card, "data-action", "sub-account-more");
+        Assert.NotNull(more);
+        Assert.NotNull(FindBySlot(card, "sub-current"));
+        Assert.NotNull(FindByAttr(card, "data-tone", "Success"));
+        Assert.Null(FindBySlot(card, "sub-quota-empty"));
+        Assert.NotNull(FindBySlot(secondCard, "sub-quota-empty"));
+        Assert.Null(FindBySlot(secondCard, "arc-progress"));
+        var quotaText = CollectText(card);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaDays, 7), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, 75), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaHours, 5), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, 88), quotaText, StringComparison.Ordinal);
+        var refreshToken = AwSettingsText.Bi("刷新令牌", "Refresh Token");
+        Assert.DoesNotContain(refreshToken, quotaText, StringComparison.Ordinal);
+
+        handle.Click(more);
+        session.PumpFrames(3);
+        Assert.Contains(refreshToken, CollectText(handle.Root.RootElement), StringComparison.Ordinal);
+        Assert.Equal(first, card.GetBoundingRect());
+        Assert.Equal(second, secondCard.GetBoundingRect());
+
+        // Duplicating a subscription provider keeps OAuthSubscription config without cloning accounts.
+        var duplicate = AwProvidersWorkbenchLogic.DuplicateProvider(providerStore.Current.Providers[0], providerStore.Current.Providers, isChinese: false);
+        Assert.True(duplicate.IsCodexSubscription);
+        Assert.Empty(duplicate.Subscription!.Accounts);
+    }
+
+    [Fact]
+    public void Subscription_cards_move_the_current_marker_and_keep_low_quota_warnings_on_their_account()
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetTheme("dark");
+        AwSettingsStyles.EnsureRegistered();
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex",
+            AuthKind = ProviderAuthKind.OAuthSubscription,
+            Subscription = new ProviderSubscriptionConfig
+            {
+                Accounts =
+                [
+                    new ProviderSubscriptionAccount { Id = "a", DisplayName = "Personal", IsCurrent = true },
+                    new ProviderSubscriptionAccount
+                    {
+                        Id = "b",
+                        DisplayName = "Team",
+                        Quota = new ProviderQuotaSnapshot
+                        {
+                            Session = new ProviderQuotaWindow { UsedPercent = 80, WindowMinutes = 300 },
+                            Weekly = new ProviderQuotaWindow { UsedPercent = 95, WindowMinutes = 10080 },
+                        },
+                    },
+                ],
+            },
+        };
+        var store = new InMemoryProviderStore(new ProvidersDocument { Providers = [provider] });
+        using var service = new ProviderSubscriptionService(store, new MemorySecretStore());
+        using var handle = session.MountNode(new AwProviderSubscriptionAccountsView
+        {
+            Provider = provider,
+            Subscriptions = service,
+        }, new Size(692, 650));
+
+        var current = handle.FindByAttribute("data-account-id", "a");
+        Assert.NotNull(FindBySlot(current, "sub-current"));
+        handle.ClickAttribute("data-action", "sub-activate");
+        session.PumpFrames(3);
+
+        var personal = handle.FindByAttribute("data-account-id", "a");
+        var team = handle.FindByAttribute("data-account-id", "b");
+        Assert.NotNull(FindByAttr(personal, "data-action", "sub-activate"));
+        Assert.Null(FindBySlot(personal, "sub-current"));
+        Assert.NotNull(FindBySlot(team, "sub-current"));
+        Assert.NotNull(FindByAttr(team, "data-tone", "Warning"));
+        Assert.NotNull(FindByAttr(team, "data-tone", "Danger"));
+    }
+
+    [Fact]
+    public void Batch_import_previews_in_a_dialog_and_clears_input_when_dismissed()
+    {
+        using var session = AwTestApp.Fresh();
+        AwSettingsStyles.EnsureRegistered();
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex",
+            AuthKind = ProviderAuthKind.OAuthSubscription,
+            Subscription = new ProviderSubscriptionConfig
+            {
+                Accounts = [new ProviderSubscriptionAccount { Id = "a", DisplayName = "Personal", IsCurrent = true }],
+            },
+        };
+        var store = new InMemoryProviderStore(new ProvidersDocument { Providers = [provider] });
+        using var service = new ProviderSubscriptionService(store, new MemorySecretStore(), home: session.Paths.Home);
+        using var handle = session.MountNode(new AwProviderSubscriptionAccountsView
+        {
+            Provider = provider,
+            Subscriptions = service,
+        }, new Size(692, 550));
+        var root = handle.Root.RootElement;
+        var card = handle.FindByAttribute("data-account-id", "a");
+        Assert.NotNull(card);
+        var before = card.GetBoundingRect();
+        Assert.Null(FindBySlot(root, "sub-batch-import-dialog"));
+
+        handle.ClickAttribute("data-action", "sub-batch-import");
+        session.PumpFrames(4);
+        var dialog = handle.FindByAttribute("data-slot", "arc-dialog-content");
+        Assert.NotNull(FindBySlot(dialog, "sub-batch-import-dialog"));
+        Assert.NotNull(handle.FindByAttribute("data-action", "sub-confirm-batch-import")?.GetAttribute("data-disabled"));
+        Assert.True(FindBySlot(dialog, "arc-textarea")?.Focus());
+        handle.Root.Input.DispatchTextInput(string.Join("\n", Enumerable.Repeat("{}", 14)));
+        session.PumpFrames(2);
+        Assert.True(handle.FindByAttribute("data-action", "sub-preview-import")?.Focus());
+        handle.Window.TypeKey(PhysicalKey.Enter, KeyModifiers.None);
+        session.PumpFrames(4);
+
+        var result = FindBySlot(dialog, "sub-import-result");
+        Assert.NotNull(result);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersImportPreviewResult, 0, 0, 14), CollectText(result), StringComparison.Ordinal);
+        var submit = handle.FindByAttribute("data-action", "sub-confirm-batch-import");
+        Assert.NotNull(submit);
+        Assert.NotNull(submit.GetAttribute("data-disabled"));
+        Assert.True(result.GetBoundingClientRect().Bottom <= submit.GetBoundingClientRect().Top);
+        Assert.Single(service.ListAccounts(provider.Id));
+        Assert.Equal(before, card.GetBoundingRect());
+
+        Assert.True(FindBySlot(dialog, "arc-input-control")?.Focus());
+        handle.Root.Input.DispatchTextInput("http://proxy.invalid");
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(dialog, "sub-import-result"));
+
+        handle.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        Assert.True(session.PumpUntil(() => FindBySlot(root, "sub-batch-import-dialog") is null));
+        // The dialog body unmounts before its closing overlay stops intercepting pointer input.
+        session.PumpFrames(16);
+        handle.ClickAttribute("data-action", "sub-batch-import");
+        Assert.True(session.PumpUntil(() => FindBySlot(root, "sub-batch-import-dialog") is not null));
+        Assert.Null(FindBySlot(root, "sub-import-result"));
+        Assert.NotNull(handle.FindByAttribute("data-action", "sub-preview-import")?.GetAttribute("data-disabled"));
+    }
+
+    [Fact]
+    public void Local_import_opens_an_empty_picker_in_a_dialog_and_can_be_cancelled()
+    {
+        using var session = AwTestApp.Fresh();
+        AwSettingsStyles.EnsureRegistered();
+        var previousHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+        try
+        {
+            Environment.SetEnvironmentVariable("CODEX_HOME", session.Paths.Home);
+            using var service = new ProviderSubscriptionService(new InMemoryProviderStore(), new MemorySecretStore(), home: session.Paths.Home);
+            using var handle = session.MountNode(new AwProviderSubscriptionImportDialog
+            {
+                ProviderId = "codex",
+                Local = true,
+                Subscriptions = service,
+            }, new Size(500, 450));
+            handle.ClickAttribute("data-action", "sub-import-local");
+            session.PumpFrames(4);
+
+            var dialog = handle.FindByAttribute("data-slot", "arc-dialog-content");
+            Assert.NotNull(FindBySlot(dialog, "sub-local-import-dialog"));
+            Assert.Null(FindBySlot(dialog, "arc-textarea"));
+            Assert.NotNull(handle.FindByAttribute("data-action", "sub-confirm-local-import")?.GetAttribute("data-disabled"));
+            Assert.True(handle.FindByAttribute("data-action", "sub-cancel-import")?.Focus());
+            handle.Window.TypeKey(PhysicalKey.Enter, KeyModifiers.None);
+            Assert.True(session.PumpUntil(() => FindBySlot(handle.Root.RootElement, "sub-local-import-dialog") is null));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CODEX_HOME", previousHome);
+        }
     }
 
     private sealed class StubLoginEnvironment : ILoginEnvironment

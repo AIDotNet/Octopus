@@ -855,53 +855,69 @@
     width: 100%;
 }
 
-/* Exact ExplorerTabGroup icon-only inactive / icon+label active pill strip (07b & 07c PNGs) */
-.octo-right-tab-group {
-    display: inline-flex;
+.octo-bots-right-top.octo-group-top {
+    padding: 0 4px 0 0;
+    gap: 0;
+}
+
+/* Reserve the actual caption width first, even when the panel is resized independently of the window. */
+.octo-group-tab-space {
+    display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 8px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border-subtle);
+    flex: 1;
+    min-width: 0;
+    height: 100%;
 }
 
-.octo-right-tab-btn {
-    display: inline-flex;
+.octo-group-tabs {
+    display: flex;
     flex-direction: row;
     align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 24px;
-    padding: 0 7px;
-    border-radius: 6px;
-    background-color: transparent;
-    color: var(--arc-text-muted);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background-color 140ms ease, color 140ms ease;
-}
-
-.octo-right-tab-btn:hover {
-    color: var(--arc-foreground);
-}
-
-.octo-right-tab-btn.active {
-    background-color: var(--arc-surface-muted);
-    color: var(--arc-foreground);
-    font-weight: 600;
-    padding: 0 9px;
-}
-
-.octo-right-tab-label-hidden {
-    display: inline-block;
-    width: 0;
-    height: 0;
+    min-width: 0;
+    margin: 0 4px 0 8px;
     overflow: hidden;
-    opacity: 0;
+}
+
+.octo-group-tab-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 100%;
+    flex-shrink: 0;
+}
+
+.octo-group-tabs.dense .octopus-explorer-tab-btn,
+.octo-group-tabs.compact .octopus-explorer-tab-btn {
+    padding: 0 4px;
+}
+
+.octo-group-tabs .octopus-explorer-tab-count {
+    min-width: 7px;
+    text-align: center;
+}
+
+.octo-group-tabs.compact .octopus-explorer-tab-label-clip,
+.octo-group-tabs.tight .octopus-explorer-tab-label-clip,
+.octo-group-tabs.tight .octopus-explorer-tab-count {
+    display: none;
+}
+
+.octo-group-tabs.tight {
+    margin: 0 1px 0 2px;
+}
+
+.octo-group-tabs.tight .octopus-explorer-tab-btn {
+    min-width: 20px;
+    padding: 0;
+}
+
+.octo-group-tabs.tight .octopus-explorer-tab-track {
+    padding: 2px 1px;
+}
+
+.octo-group-tabs.tight .octopus-explorer-tab-inner {
+    gap: 1px;
 }
 
 .octo-bots-right-scroll {
@@ -1063,6 +1079,12 @@
 
 .octo-bot-group-row:last-child {
     border-bottom-width: 0;
+}
+
+.octo-bot-group-row.octo-group-setting {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
 }
 
 .octo-bot-group-row.clickable {
@@ -1277,38 +1299,177 @@
 }
 
 .octo-group-composer-shell {
-    padding: 0 14px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    padding: 0 16px 16px;
     flex-shrink: 0;
+    min-width: 0;
 }
 
 .octo-group-composer-card {
-    display: flex;
     position: relative;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px 8px 12px;
-    border-radius: var(--octopus-theme-composer-corner-radius, 10px);
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border);
+    min-width: 0;
 }
 
-.octo-group-composer-card input,
-.octo-group-composer-card .arc-input {
-    background-color: transparent;
-    border-width: 0;
-    box-shadow: none;
+.octo-group-composer-card .aw-composer-toolbar-left {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
 }
 
-.octo-group-reply-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px 9px;
-    border-radius: 6px;
-    background-color: var(--octopus-warning-tint-background, #2D2410);
-    border: 1px solid var(--octopus-warning-tint-border, #5C4716);
-    color: var(--arc-warning, #F5B82E);
+.octo-group-reply-hint {
     font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    padding: 4px 8px 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-group-approval-dock {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    max-height: 180px;
+    overflow-y: auto;
+    padding: 8px 16px;
+}
+
+.octo-group-result {
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+
+.octo-group-message {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 880px;
+    min-width: 0;
+    align-self: center;
+    gap: 6px;
+}
+
+.octo-group-turn {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 6px;
+    padding: 9px 4px 14px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.octo-group-turn.delegated {
+    margin-left: 16px;
+    padding: 3px 10px;
+    border-left: 2px solid var(--arc-border);
+    border-bottom: none;
+}
+
+.octo-group-speaker {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-group-meta {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-group-details-action {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    min-height: 32px;
+    flex-shrink: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    color: var(--arc-text-secondary);
+    font-size: 12px;
+    background-color: var(--arc-surface);
+}
+
+.octo-group-details-action:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.octo-group-detail-text {
+    font-size: 12px;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
+.octo-group-composer-card .aw-composer-inline-hint {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+}
+
+.octo-group-composer-card .aw-composer-icon-btn.open {
+    color: var(--arc-foreground);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-group-composer-card .octo-group-stop:hover {
+    color: var(--arc-danger);
+    background-color: var(--octopus-danger-tint-background);
+}
+
+.octo-group-mode-label {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.octo-group-option-list {
+    display: flex;
+    flex-direction: column;
+    width: 236px;
+    max-height: 300px;
+    overflow-y: auto;
+    gap: 2px;
+    padding: 6px;
+}
+
+.octo-group-option-heading {
+    font-size: 11px;
     font-weight: 500;
+    color: var(--arc-text-muted);
+    padding: 3px 8px;
+}
+
+.octo-group-option-list .aw-mention-row {
+    width: 224px;
+    min-width: 0;
+    flex-shrink: 0;
+}
+
+.octo-group-choice-label {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 500;
+}
+
+.octo-group-option-hint {
+    font-size: 11px;
+    color: var(--arc-text-muted);
 }
 
 .octo-group-member-card {
@@ -1351,6 +1512,14 @@
 }
 
 /* ==================== Calendar & Catalog (07f PNG) ==================== */
+.octopus-navigation-page .octo-bots-right-panel {
+    max-width: 34%;
+}
+
+.octopus-navigation-page .octo-calendar-grid {
+    overflow-x: auto;
+}
+
 .octo-calendar-grid {
     display: flex;
     flex-direction: column;
@@ -1443,6 +1612,102 @@
     overflow-x: hidden;
     overflow-y: auto;
     box-sizing: border-box;
+}
+
+.octo-bot-role-row {
+    display: flex;
+    flex-direction: row;
+    gap: 5px;
+    width: 100%;
+}
+
+.octo-bot-role,
+.octo-bot-app-chip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 7px;
+    background-color: var(--arc-surface);
+    color: var(--arc-text-secondary);
+    font-size: 11.5px;
+    cursor: pointer;
+}
+
+.octo-bot-role {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    padding: 5px 2px;
+    gap: 1px;
+}
+
+.octo-bot-role > text {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    max-width: 100%;
+}
+
+.octo-bot-app-chip {
+    flex-direction: row;
+    padding: 4px 6px;
+}
+
+.octo-bot-role:hover,
+.octo-bot-app-chip:hover {
+    border-color: var(--arc-border);
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-bot-role.active,
+.octo-bot-app-chip.active {
+    border-color: var(--arc-accent);
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octo-starter-error {
+    flex: 1;
+    color: var(--arc-danger);
+    font-size: 11.5px;
+}
+
+.octo-new-bot-dialog .octo-bot-starter-setup {
+    gap: 7px;
+    padding: 10px 14px;
+}
+
+.octo-bot-starter-summary {
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-bot-starter-summary > text {
+    min-width: 0;
+    max-width: 48%;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+
+.octo-new-bot-dialog {
+    overflow: hidden;
+}
+
+.octo-new-bot-dialog > .octo-bot-form-body {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 6px 2px 2px;
+}
+
+.octo-new-bot-dialog > .octo-bot-form-body > *,
+.octo-new-bot-dialog > .octo-bot-form-header,
+.octo-new-bot-dialog > .octo-bot-form-footer {
+    flex-shrink: 0;
 }
 
 .octo-bot-dialog-card.compact {
@@ -1969,16 +2234,29 @@
 }
 
 .octo-group-mention-picker {
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    z-index: 4;
     display: flex;
     flex-direction: column;
+    width: 280px;
+    max-width: 100%;
+    max-height: 180px;
+    overflow-y: auto;
     gap: 2px;
     padding: 4px;
     margin-bottom: 6px;
-    border-radius: 8px;
+    border-radius: 10px;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border);
-    max-height: 180px;
-    overflow-y: auto;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+}
+
+.octo-group-mention-picker .aw-mention-row {
+    justify-content: flex-start;
+    flex-shrink: 0;
+    font-size: var(--arc-type-xs, 12px);
 }
 
 .octo-schedule-runs-log {

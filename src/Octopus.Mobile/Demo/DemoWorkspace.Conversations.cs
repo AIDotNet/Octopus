@@ -366,6 +366,7 @@ public sealed partial class DemoWorkspace
             {
                 case ConversationOptionKind.Model: _composer.Model = value; break;
                 case ConversationOptionKind.Mode: _composer.Mode = value; break;
+                case ConversationOptionKind.Permission: _composer.Permission = value; break;
                 default: _composer.Effort = value; break;
             }
             Send(new AcpUpdateMessage { Composer = _composer });

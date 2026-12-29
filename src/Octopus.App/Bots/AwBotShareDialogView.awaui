@@ -228,8 +228,7 @@
         var soulLines = string.IsNullOrWhiteSpace(payload.SoulMarkdown)
             ? 0
             : payload.SoulMarkdown.Split('\n').Count(static l => !string.IsNullOrWhiteSpace(l));
-        var schedules = bot.Schedules.Count + (bot.LookAroundEnabled ? 1 : 0) + (bot.TidyUpMemoryEnabled ? 1 : 0);
-        return new BotShareBundle(payload, uri, json, findings, soulLines, 0, schedules, payload.Connectors.Count, HasMemory: false);
+        return new BotShareBundle(payload, uri, json, findings, soulLines, 0, payload.Connectors.Count, HasMemory: false);
     }
 
     private void HandleCopyShareLink(BotShareBundle? current)

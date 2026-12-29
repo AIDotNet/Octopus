@@ -14,6 +14,24 @@ namespace Octopus.Mobile.Tests;
 public class MobileLoginTests
 {
     [Fact]
+    public void Email_code_field_accepts_typing_and_paste_with_separators()
+    {
+        using var phone = new Phone(signedIn: false);
+        var welcome = phone.Model<WelcomeViewModel>();
+        phone.Screen.Tap("EmailInput");
+        phone.Screen.Type("demo@example.com");
+        phone.Screen.Tap("SendCodeButton");
+        Assert.True(Phone.Until(() => phone.Screen.Find("CodeInput") is not null));
+
+        phone.Screen.Tap("CodeInput");
+        phone.Screen.Type("0");
+        Assert.Equal("0", welcome.Code);
+        phone.Screen.Type("12 345");
+        Assert.Equal("012345", welcome.Code);
+        Assert.True(Phone.Until(() => phone.Account.IsSignedIn));
+    }
+
+    [Fact]
     public async Task Login_ui_follows_server_config_and_only_shows_apple_on_ios()
     {
         var prevApple = MobileHost.SupportsAppleSignIn;

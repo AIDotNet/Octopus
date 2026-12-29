@@ -11,7 +11,8 @@ Built-in authentic product brand icons (`connector-icons.json`) for the Bot Conn
 - `dingtalk`: Ant Design Icons (`ant-design:dingtalk`, MIT)
 - `depot`: official symbol from Depot's brand assets (https://depot.dev/about/brand-assets)
 - `context7`: `upstash/context7` (`public/context7-icon-green.svg`, MIT)
-- `feishu`, `tencentdocs`, `amap`, `baidumap`, `tencentmap`, `luckin`: crafted official-style multi-path 24x24 SVGs using standard `M/L/C/Z` path geometry for NativeAOT-safe Avalonia rendering
+- `feishu`, `tencentdocs`, `amap`, `baidumap`, `tencentmap`: crafted official-style multi-path 24x24 SVGs using standard `M/L/C/Z` path geometry for NativeAOT-safe Avalonia rendering
+- `luckin`: deer mark vectorized from the [official Luckin AI platform logo](https://open01.luckincoffeecdn.com/order-mcp-site/assets/luckin-logo-eBRUsw8m.png).
 
 ## Format
 

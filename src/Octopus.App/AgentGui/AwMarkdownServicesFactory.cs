@@ -1,5 +1,6 @@
 using AwA.Arc;
 using Octopus.App.Common;
+using Octopus.App.Files;
 using Octopus.Core.Settings;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
@@ -38,30 +39,38 @@ public static class AwMarkdownServicesFactory
     public static MarkdownServices SharedTimeline => s_sharedTimelineServices ??= CreateTimeline();
 
     /// <summary>Creates a fresh <see cref="MarkdownServices"/> configured with Octopus's standard plugin suite.</summary>
-    public static MarkdownServices Create() => new()
+    public static MarkdownServices Create()
     {
-        Plugins = new IMarkdownPlugin[]
+        AwCodeEditorLanguages.EnsureRegistered();
+        return new()
         {
-            new MarkdownHighlightPlugin(),
-            new MermaidPlugin(),
-            new RaTeXPlugin(),
-        },
-        ContextMenu = true,
-        Images = AwMarkdownImages.Local,
-    };
+            Plugins = new IMarkdownPlugin[]
+            {
+                new MarkdownHighlightPlugin(),
+                new MermaidPlugin(),
+                new RaTeXPlugin(),
+            },
+            ContextMenu = true,
+            Images = AwMarkdownImages.Local,
+        };
+    }
 
     /// <summary>Creates timeline <see cref="MarkdownServices"/> with StreamMark's built-in context menu disabled.</summary>
-    public static MarkdownServices CreateTimeline() => new()
+    public static MarkdownServices CreateTimeline()
     {
-        Plugins = new IMarkdownPlugin[]
+        AwCodeEditorLanguages.EnsureRegistered();
+        return new()
         {
-            new MarkdownHighlightPlugin(),
-            new MermaidPlugin(),
-            new RaTeXPlugin(),
-        },
-        ContextMenu = false,
-        Images = AwMarkdownImages.Local,
-    };
+            Plugins = new IMarkdownPlugin[]
+            {
+                new MarkdownHighlightPlugin(),
+                new MermaidPlugin(),
+                new RaTeXPlugin(),
+            },
+            ContextMenu = false,
+            Images = AwMarkdownImages.Local,
+        };
+    }
 
     /// <summary>Creates a streaming <see cref="MarkdownStream"/> with smooth pacing and optional tail fade-in.</summary>
     public static MarkdownStream CreateStream(
