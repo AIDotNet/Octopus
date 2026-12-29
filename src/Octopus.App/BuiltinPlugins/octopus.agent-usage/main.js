@@ -60,7 +60,7 @@ export async function activate(ctx) {
   await loadApi();
   const list = await agents.list();
   for (const a of list) {
-    if (AGENTS.includes(a.id)) state.set(a.id, { name: a.name, installed: a.installed, snapshots: new Map() });
+    if (AGENTS.includes(a.id)) state.set(a.id, { name: a.name, installed: a.installed, snapshots: new Map(), errors: new Map() });
   }
 
   for (const id of AGENTS) {
@@ -261,17 +261,50 @@ async function refreshCodex({ force = false } = {}) {
   if (!permissions.has('agents.probes.codex.rateLimits')) return;
   const accounts = await allAccounts('codex');
   const keys = accounts.length > 0 ? accounts.map(a => a.key) : [undefined];
+  const activeKeys = new Set(keys.map(k => k ?? ''));
+  const entry = state.get('codex');
+  if (!entry) return;
+  for (const existingKey of [...entry.errors.keys()]) {
+    if (!activeKeys.has(existingKey)) entry.errors.delete(existingKey);
+  }
+  let authRequiredAccount;
   for (const key of keys) {
-    if (!force && isFresh('codex', key ?? '', CODEX_FRESH)) continue;
+    const accountKey = key ?? '';
+    if (!force && isFresh('codex', accountKey, CODEX_FRESH)) continue;
     const result = await agents.runProbe('codex', 'rateLimits', key ? { account: key } : {});
-    const entry = state.get('codex');
     if (result.ok) {
+      const resolvedKey = result.account ?? accountKey;
+      entry.errors.delete(accountKey);
+      entry.errors.delete(resolvedKey);
       entry.error = undefined;
-      publish('codex', result.account ?? key ?? '', adapters.codexFromRateLimits(result.data, result.account), result.completedAt);
+      publish('codex', resolvedKey, adapters.codexFromRateLimits(result.data, result.account), result.completedAt);
     } else {
-      entry.error = result.message ?? result.error;
+      const message = result.message ?? result.error;
+      if (adapters.isCodexAuthRequiredError(message)) {
+        entry.errors.delete(accountKey);
+        if (keys.length === 1) {
+          publish('codex', accountKey, adapters.codexNotSignedIn(accountKey || undefined));
+        } else {
+          authRequiredAccount ??= accountKey;
+        }
+      } else {
+        entry.errors.set(accountKey, message);
+      }
       refreshViews();
     }
+  }
+  if (authRequiredAccount !== undefined && entry.snapshots.size === 0 && entry.errors.size === 0) {
+    publish('codex', authRequiredAccount, adapters.codexNotSignedIn(authRequiredAccount || undefined));
+  }
+  if (entry.snapshots.size > 1) {
+    let dropped = false;
+    for (const [k, v] of [...entry.snapshots.entries()]) {
+      if (v.snapshot?.retry && v.snapshot?.unavailable?.reason === 'loginHasNoQuota' && (v.snapshot.windows ?? []).length === 0) {
+        entry.snapshots.delete(k);
+        dropped = true;
+      }
+    }
+    if (dropped) refreshViews();
   }
 }
 
@@ -306,16 +339,25 @@ async function refreshCopilot({ force = false } = {}) {
   if (!state.get('copilot')?.installed || !permissions.has('agents.probes.copilot.quota')) return;
   const accounts = await allAccounts('copilot');
   const keys = accounts.length > 0 ? accounts.map(a => a.key) : [undefined];
+  const activeKeys = new Set(keys.map(k => k ?? ''));
+  const entry = state.get('copilot');
+  if (!entry) return;
+  for (const existingKey of [...entry.errors.keys()]) {
+    if (!activeKeys.has(existingKey)) entry.errors.delete(existingKey);
+  }
   for (const key of keys) {
-    if (!force && isFresh('copilot', key ?? '', COPILOT_FRESH)) continue;
+    const accountKey = key ?? '';
+    if (!force && isFresh('copilot', accountKey, COPILOT_FRESH)) continue;
     const result = await agents.runProbe('copilot', 'quota', key ? { account: key } : {});
-    const entry = state.get('copilot');
     if (result.ok) {
+      const resolvedKey = result.account ?? accountKey;
+      entry.errors.delete(accountKey);
+      entry.errors.delete(resolvedKey);
       entry.error = undefined;
-      publish('copilot', result.account ?? key ?? '', adapters.copilotFromQuota(result.data, result.account ?? key), result.completedAt);
+      publish('copilot', resolvedKey, adapters.copilotFromQuota(result.data, result.account ?? key), result.completedAt);
     } else {
-      entry.error = result.message ?? result.error;
-      if (!entry.snapshots.has(key ?? '')) publish('copilot', key ?? '', adapters.copilotUnavailable(key ?? ''));
+      entry.errors.set(accountKey, result.message ?? result.error);
+      if (!entry.snapshots.has(accountKey)) publish('copilot', accountKey, adapters.copilotUnavailable(accountKey));
       else refreshViews();
     }
   }
@@ -858,13 +900,23 @@ function agentRows() {
     const labels = new Map(accounts.map(a => [a.key, a.label]));
     const byName = (a, b) => (labels.get(a.account) ?? a.account).localeCompare(labels.get(b.account) ?? b.account);
     const snapshots = [...entry.snapshots.entries()]
-      .map(([account, value]) => ({ account, ...value, snapshot: withoutPassed(value.snapshot), label: labels.get(account) }))
+      .map(([account, value]) => ({
+        account,
+        ...value,
+        snapshot: withoutPassed(value.snapshot),
+        label: labels.get(account),
+        error: entry.errors?.get(account),
+      }))
+      .sort(byName);
+    const errors = [...(entry.errors?.entries() ?? [])]
+      .filter(([account]) => !entry.snapshots.has(account))
+      .map(([account, message]) => ({ account, label: labels.get(account), message }))
       .sort(byName);
     // Claude reports only while one of its sessions runs: accounts that have not yet are named, with what to do.
     const waiting = id === 'claude' && claudeSource() !== 'command'
       ? accounts.filter(a => !entry.snapshots.has(a.key) && !signedOut.has(a.key)).map(a => ({ account: a.key, label: a.label })).sort(byName)
       : [];
-    rows.push({ id, name: entry.name, snapshots, waiting, error: entry.error, busy: !!entry.busy });
+    rows.push({ id, name: entry.name, snapshots, waiting, error: entry.error, errors, busy: !!entry.busy });
   }
   return rows;
 }

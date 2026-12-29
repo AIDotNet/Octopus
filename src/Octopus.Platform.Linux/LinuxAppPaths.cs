@@ -43,5 +43,7 @@ public sealed class LinuxAppPaths : IAppPaths
 
     public string CacheDirectory => Directory.CreateDirectory(_cache).FullName;
 
+    public string? LegacyDataDirectory => _legacyData;
+
     private static string? Absolute(string? path) => !string.IsNullOrEmpty(path) && Path.IsPathRooted(path) ? path : null;
 }
