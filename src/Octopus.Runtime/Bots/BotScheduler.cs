@@ -706,6 +706,18 @@ public sealed class BotScheduler : IDisposable
             if (item is null || updated is null) return (false, "The chat no longer exists.");
             var project = _bots.GetBackingProject(updated);
             var host = _tabs();
+            if (host is not null)
+            {
+                // A closed tab may still be draining its process. An open desktop tab owns a
+                // separate transport, even when its last turn has already finished.
+                await host.WaitForReleaseAsync(item.Id).ConfigureAwait(true);
+                var sessionId = string.IsNullOrWhiteSpace(item.AcpSessionId) ? item.Launch?.SessionId : item.AcpSessionId;
+                var handoff = await host.TryReleaseIdleDesktopSessionAsync(item.Id, sessionId).ConfigureAwait(true);
+                if (handoff == SessionHandoffResult.Busy)
+                {
+                    return (false, "The desktop chat is connecting or running a turn. This scheduled run was skipped.");
+                }
+            }
             var target = host?.GetOrCreateConversationTarget(project, item);
             if (target is not null)
             {

@@ -39,6 +39,25 @@ public sealed class HeadlessAcpTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task Scheduled_prompts_reuse_the_attached_cloud_conversation()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        using var signal = new SemaphoreSlim(0);
+        var item = await CreateGuiItemAsync(fixture, "initial chat");
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: 1 }, signal);
+        var writer = fixture.SessionFactory.LastSession;
+        var conversation = fixture.Conversations.Find(item.Id);
+        Assert.NotNull(conversation);
+        foreach (var opId in new[] { "sched_custom", "sched_look_around" })
+        {
+            Assert.True(await conversation.DeliverPromptAsync("Check CI", null, opId, null, TestContext.Current.CancellationToken));
+        }
+        await WaitUntilAsync(() => writer is { CompletedPromptCount: 3 }, signal);
+        Assert.Same(writer, fixture.SessionFactory.LastSession);
+    }
+
+    [Fact]
     public void BuildHello_advertises_acp_gui_v2_history_inbox_and_upload_capabilities()
     {
         var hello = HeadlessHostRuntime.BuildHello();

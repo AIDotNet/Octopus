@@ -27,6 +27,30 @@ public sealed class BotSchedulerAutoCompactTests
         Assert.Equal(expected, BotScheduler.IsContextLimitError(error));
     }
 
+    [Theory]
+    [InlineData(BotScheduleKinds.Custom, SessionHandoffResult.Released)]
+    [InlineData(BotScheduleKinds.LookAround, SessionHandoffResult.Released)]
+    [InlineData(BotScheduleKinds.Custom, SessionHandoffResult.Busy)]
+    public async Task Schedule_waits_for_writer_handoff_before_opening_chat(string kind, SessionHandoffResult result)
+    {
+        using var harness = new Harness();
+        var bot = harness.CreateBot(false, 80);
+        var schedule = harness.AddDueSchedule(bot.Id, "Check CI", kind);
+        var release = new TaskCompletionSource<SessionHandoffResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Host.Handoff = release.Task;
+
+        var run = harness.Scheduler.RunNowAsync(bot.Id, schedule.Id);
+        Assert.Equal(bot.HomeChatId, harness.Host.RequestedItem);
+        Assert.False(harness.Host.Opened);
+        release.SetResult(result);
+        Assert.Equal(result == SessionHandoffResult.Released, await run);
+        await harness.Scheduler.WaitForActiveRunsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(result == SessionHandoffResult.Released, harness.Host.Opened);
+        Assert.Equal(result == SessionHandoffResult.Released ? 1 : 0, harness.Target.DeliveredPrompts.Count);
+        Assert.Equal(result == SessionHandoffResult.Released ? BotScheduleRunStatus.Sent : BotScheduleRunStatus.Failed,
+            harness.GetLastRun(bot.Id, schedule.Id).Status);
+    }
+
     [Fact]
     public async Task Scheduled_patrol_proactively_compacts_when_usage_crosses_threshold()
     {
@@ -164,6 +188,8 @@ public sealed class BotSchedulerAutoCompactTests
         public FakeConversationTarget Target { get; } = new();
         public BotScheduler Scheduler { get; }
 
+        public FakeSessionHost Host { get; }
+
         public Harness()
         {
             var store = new InMemoryBotStore();
@@ -171,8 +197,8 @@ public sealed class BotSchedulerAutoCompactTests
             var paths = new TempPaths(_dir.FullName);
             var home = new BotHomeManager(new BotRootOptions(Path.Combine(_dir.FullName, "bots")));
             _bots = new BotService(store, new AgentCatalog(paths), new EmptyScanner(), settings, new PathComparer(false), home);
-            var host = new FakeSessionHost(Target);
-            Scheduler = new BotScheduler(_bots, () => host, TimeProvider.System);
+            Host = new FakeSessionHost(Target);
+            Scheduler = new BotScheduler(_bots, () => Host, TimeProvider.System);
         }
 
         public BotDefinition CreateBot(bool autoCompactEnabled, int thresholdPercent)
@@ -188,13 +214,16 @@ public sealed class BotSchedulerAutoCompactTests
             return _bots.Bots.First(b => b.Id == bot.Id);
         }
 
-        public BotSchedule AddDueSchedule(string botId, string prompt)
+        public BotSchedule AddDueSchedule(string botId, string prompt, string kind = BotScheduleKinds.Custom)
         {
             var now = DateTimeOffset.UtcNow;
             var created = Scheduler.Create(botId, prompt, cron: null, runAt: now.AddMinutes(5), title: prompt);
+            var home = _bots.Bots.First(b => b.Id == botId).HomeChatId;
             _bots.MutateSchedules(botId, list =>
             {
                 var target = list.First(s => s.Id == created.Id);
+                target.Kind = kind;
+                target.ChatId = kind == BotScheduleKinds.Custom ? home : null;
                 target.NextRunAt = now.AddSeconds(-5);
                 return true;
             });
@@ -218,7 +247,22 @@ public sealed class BotSchedulerAutoCompactTests
     private sealed class FakeSessionHost(IAgentConversationTarget target) : IRuntimeSessionHost
     {
         public Func<Task>? CaptureForRelease(string itemId) => null;
-        public IAgentConversationTarget? GetOrCreateConversationTarget(Project project, ProjectItem item) => target;
+        public Task<SessionHandoffResult> Handoff { get; set; } = Task.FromResult(SessionHandoffResult.NotHeld);
+        public string? RequestedItem { get; private set; }
+        public bool Opened { get; private set; }
+
+        public Task<SessionHandoffResult> TryReleaseIdleDesktopSessionAsync(
+            string itemId, string? acpSessionId = null, CancellationToken cancellationToken = default)
+        {
+            RequestedItem = itemId;
+            return Handoff;
+        }
+
+        public IAgentConversationTarget GetOrCreateConversationTarget(Project project, ProjectItem item)
+        {
+            Opened = true;
+            return target;
+        }
         public IAgentConversationTarget? FindConversationTarget(string itemId) => target;
     }
 
