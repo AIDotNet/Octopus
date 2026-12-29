@@ -366,6 +366,21 @@ public sealed class MainActivity : AwAUIAndroidActivity
         }
     }
 
+    public override bool DispatchKeyEvent(global::Android.Views.KeyEvent? e)
+    {
+        // Some numeric keyboards send key events instead of commitText. AwAUI 0.3.29
+        // skips text dispatch for those events while an input client is attached.
+        if (e is { Action: global::Android.Views.KeyEventActions.Down, IsCtrlPressed: false, IsAltPressed: false, IsMetaPressed: false }
+            && _window?.TextInput?.Client is { Options.InputMode: TextInputMode.Numeric, Options.IsReadOnly: false } client
+            && e.UnicodeChar is >= '0' and <= '9' and var digit)
+        {
+            client.Commit(((char)digit).ToString());
+            return true;
+        }
+
+        return base.DispatchKeyEvent(e);
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);

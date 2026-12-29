@@ -140,8 +140,8 @@
                             </Tap>
                         </div>
                     </div>
-                    @* 6-digit OTP input *@
-                    <MTextField Value="@Vm.Code" ValueChanged="@(text => Vm.Code = text)" Placeholder="@L(MobileLangResourceKind.LoginCodePlaceholder)" Disabled="@(!(Vm.CanInteract))" InputMode="numeric" MaxLength="6" Name="CodeInput" Class="otpCode" Label="@L(MobileLangResourceKind.LoginCodeTitle)" />
+                    @* The view model filters separators before limiting the code to six digits. *@
+                    <MTextField Value="@Vm.Code" ValueChanged="@(text => Vm.Code = text)" Placeholder="@L(MobileLangResourceKind.LoginCodePlaceholder)" Disabled="@(!(Vm.CanInteract))" InputMode="numeric" Name="CodeInput" Class="@(Vm.Code.Length == 0 ? null : "otpCode")" Label="@L(MobileLangResourceKind.LoginCodeTitle)" />
                     <MButton Text="@Vm.VerifyButtonText" Name="VerifyCodeButton" OnClick="@Run(Vm.VerifyCodeCommand)" Disabled="@Off(Vm.VerifyCodeCommand)" />
                     <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
                         @if (Vm.HasNotice)
