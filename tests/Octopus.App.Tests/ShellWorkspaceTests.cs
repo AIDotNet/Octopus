@@ -752,15 +752,23 @@ public sealed partial class ShellWorkspaceTests
             // Body content below the 40px top row hits Client
             Assert.Equal(WindowHitTestKind.Client, window.NonClientHitTest!(new Point(640f, 200f)));
 
-            // On borderless Windows/Linux, 8-edge resize grips are mounted in the shell tree
+            // Only macOS reserves space for native traffic lights. Windows also uses ExtendClientArea for Aero Snap.
             if (window.Decorations == WindowDecorations.None)
             {
                 Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-resize-edge", nameof(WindowResizeEdge.SouthEast)));
             }
-            else
+            else if (chrome.CaptionStyle == WindowCaptionStyle.MacOS)
             {
                 Assert.True(chrome.LeftTrafficLightInset >= 72.0);
                 Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-slot", "octopus-traffic-inset"));
+            }
+            else
+            {
+                Assert.Equal(WindowDecorations.ExtendClientArea, window.Decorations);
+                Assert.Equal(0.0, chrome.LeftTrafficLightInset);
+                Assert.Null(FindByAttr(ctx.MainHost.Root.RootElement, "data-slot", "octopus-traffic-inset"));
+                Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-slot", "octopus-win-captions"));
+                Assert.Equal(WindowHitTestKind.ResizeNorthWest, window.NonClientHitTest(new Point(2f, 2f)));
             }
         });
         Assert.Equal(0, exitCode);
