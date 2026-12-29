@@ -112,7 +112,8 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         ISettingsStore settings,
         RelayAccess? relay = null,
         IModelProviderService? providers = null,
-        ICoWorkProviderBridge? cowork = null)
+        ICoWorkProviderBridge? cowork = null,
+        ProviderGateway? gateway = null)
         : base(
             identity.GetAsync,
             () => new PairedPeerStore(Path.Combine(identity.Folder, "hosts.json")),
@@ -124,7 +125,7 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         _settings = settings;
         if (providers is not null)
         {
-            LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+            LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork, gateway), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
         }
     }
 
@@ -325,7 +326,8 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
 
     private sealed class LocalProviderTunnelResolver(
         IModelProviderService providers,
-        ICoWorkProviderBridge? cowork) : ILlmTunnelProviderResolver
+        ICoWorkProviderBridge? cowork,
+        ProviderGateway? gateway = null) : ILlmTunnelProviderResolver
     {
         public async Task<ResolvedTunnelUpstream?> ResolveUpstreamAsync(string providerId, CancellationToken cancellationToken = default)
         {
@@ -337,7 +339,18 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
 
             string baseUrl;
             string secret;
-            if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
+            if (provider.IsOAuthSubscription)
+            {
+                if (gateway is null)
+                {
+                    return null;
+                }
+
+                // Route OAuth subscriptions through the local ProviderGateway so remote hosts benefit from
+                // multi-account scheduling, token refresh, and failover while real OAuth tokens never leave this device.
+                (baseUrl, secret) = gateway.EnsureTunnelEndpoint(provider);
+            }
+            else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
             {
                 if (cowork is null)
                 {

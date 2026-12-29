@@ -1223,7 +1223,7 @@
                 var upsertList = new List<HostProviderUpsertMessage>();
                 foreach (var p in providers)
                 {
-                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id))
+                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id) || p.IsOAuthSubscription)
                     {
                         continue;
                     }

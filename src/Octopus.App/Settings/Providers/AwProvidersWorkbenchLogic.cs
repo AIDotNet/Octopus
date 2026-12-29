@@ -61,6 +61,8 @@ public static class AwProvidersWorkbenchLogic
             Id = source.Id,
             Name = source.Name,
             ModelVendor = string.IsNullOrWhiteSpace(source.ModelVendor) ? null : source.ModelVendor.Trim().ToLowerInvariant(),
+            AuthKind = source.AuthKind,
+            Subscription = source.Subscription?.Clone(),
             Protocol = source.Protocol,
             BaseUrl = source.BaseUrl,
             Endpoints = source.GetEffectiveEndpoints().Select(static ep => new ProviderProtocolEndpoint
@@ -254,6 +256,8 @@ public static class AwProvidersWorkbenchLogic
         copy.Source = null;
         copy.CreatedAt = DateTimeOffset.UtcNow;
         copy.Enabled = true;
+        // Never copy account bindings without secrets when duplicating a subscription provider.
+        copy.Subscription?.Accounts = [];
         copy.SyncLegacyFieldsFromEndpoints();
         return copy;
     }
@@ -325,7 +329,8 @@ public static class AwProvidersWorkbenchLogic
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        if (CoWorkProviderIds.IsCoWorkProvider(record.Id)
+        if (record.IsOAuthSubscription
+            || CoWorkProviderIds.IsCoWorkProvider(record.Id)
             || TeamProviderIds.IsTeamProvider(record.Id))
         {
             return false;
@@ -359,7 +364,17 @@ public static class AwProvidersWorkbenchLogic
             return ProviderHealthStatus.Disabled;
         }
 
-        if (RequiresApiKey(record) && !hasSecret)
+        if (record.IsOAuthSubscription)
+        {
+            var accounts = record.Subscription?.Accounts;
+            var hasActive = accounts is { Count: > 0 }
+                && accounts.Any(static a => a.Enabled && a.Status == SubscriptionAccountStatus.Active);
+            if (!hasActive)
+            {
+                return ProviderHealthStatus.MissingKey;
+            }
+        }
+        else if (RequiresApiKey(record) && !hasSecret)
         {
             return ProviderHealthStatus.MissingKey;
         }
@@ -692,7 +707,9 @@ public static class AwProvidersWorkbenchLogic
             return "claude";
         }
 
-        if (s.Contains("openai", StringComparison.Ordinal))
+        if (s.Contains("openai", StringComparison.Ordinal)
+            || s.Contains("chatgpt", StringComparison.Ordinal)
+            || s.Contains("codex", StringComparison.Ordinal))
         {
             return "openai";
         }

@@ -1,3 +1,4 @@
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Core.Agents;
 
 namespace Octopus.Agents.Providers;
@@ -15,10 +16,47 @@ public static class ProviderPresets
         ["custom"] = "custom-gateway",
         ["custom-anthropic"] = "custom-gateway",
         ["custom-openai-responses"] = "custom-gateway",
+        ["openai-subscription"] = "openai-codex-subscription",
+        ["codex-subscription"] = "openai-codex-subscription",
     };
 
     public static IReadOnlyList<ProviderPreset> All { get; } =
     [
+        new(
+            Id: "openai-codex-subscription",
+            Name: "ChatGPT Subscription (Codex)",
+            NameZh: "ChatGPT 订阅（Codex）",
+            Protocol: ProviderProtocol.OpenAIResponses,
+            BaseUrl: CodexSubscriptionProtocol.BackendBaseUrl,
+            AuthEnvPreference: null,
+            DefaultModels:
+            [
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], ContextWindow = 272_000 },
+                new ManagedModelSpec { Id = "gpt-6.2-astra", DisplayName = "GPT-6.2 Astra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 272_000 },
+                new ManagedModelSpec { Id = "gpt-6.2-sol", DisplayName = "GPT-6.2 Sol", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 500_000 },
+                new ManagedModelSpec { Id = "gpt-6.1-terra", DisplayName = "GPT-6.1 Terra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 500_000 },
+                new ManagedModelSpec { Id = "gpt-6.1-sol", DisplayName = "GPT-6.1 Sol", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 500_000 },
+                new ManagedModelSpec { Id = "gpt-6-astra", DisplayName = "GPT-6 Astra", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 272_000 },
+                new ManagedModelSpec { Id = "gpt-6-sol", DisplayName = "GPT-6 Sol", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"], ContextWindow = 272_000 },
+                new ManagedModelSpec { Id = "gpt-6-luna", DisplayName = "GPT-6 Luna", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 272_000 },
+                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 272_000 },
+            ],
+            Category: ProviderPresetCategory.Subscription,
+            Badge: "CX",
+            AccentHex: "#10a37f",
+            Description: "Sign in with one or more ChatGPT Plus/Pro/Team subscriptions via Codex OAuth with automatic token refresh, multi-account failover, and quota scheduling.",
+            DescriptionZh: "通过 Codex OAuth 登录一个或多个 ChatGPT Plus/Pro/Team 订阅账号，支持自动刷新令牌、多号故障转移、额度感知调度与重置卡。",
+            IsFeatured: true,
+            RequiresApiKey: false,
+            KeyPlaceholder: "",
+            DocsUrl: "https://chatgpt.com/codex",
+            Endpoints:
+            [
+                new(ProviderProtocol.OpenAIResponses, CodexSubscriptionProtocol.BackendBaseUrl),
+            ],
+            AuthKind: ProviderAuthKind.OAuthSubscription,
+            SubscriptionKind: ProviderSubscriptionKinds.OpenAICodex,
+            ModelVendor: "openai"),
         new(
             Id: "deepseek-anthropic",
             Name: "DeepSeek",
@@ -483,6 +521,15 @@ public static class ProviderPresets
         {
             Id = "",
             Name = preferChinese ? preset.NameZh : preset.Name,
+            ModelVendor = preset.ModelVendor,
+            AuthKind = preset.AuthKind,
+            Subscription = preset.AuthKind == ProviderAuthKind.OAuthSubscription
+                ? new ProviderSubscriptionConfig
+                {
+                    Kind = preset.SubscriptionKind ?? ProviderSubscriptionKinds.OpenAICodex,
+                    SwitchMode = ProviderSubscriptionSwitchModes.Failover,
+                }
+                : null,
             Protocol = preset.Protocol,
             BaseUrl = preset.BaseUrl,
             Endpoints = endpoints,

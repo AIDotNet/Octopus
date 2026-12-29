@@ -143,6 +143,10 @@
                         </text>
                     </div>
                     <div class="octo-prov-proto-row">
+                        @if (captured.AuthKind == ProviderAuthKind.OAuthSubscription)
+                        {
+                            <span class="octo-prov-proto-chip active">@AwSettingsText.Bi("OAuth 订阅 · 多号", "OAuth · Multi-Account")</span>
+                        }
                         @foreach (var ep in endpoints)
                         {
                             <span @key="@($"{captured.Id}-{ep.Protocol}")"
@@ -207,6 +211,7 @@
     private IReadOnlyList<SegmentedOption> CategoryOptions =>
     [
         new("all", AwSettingsText.Bi("全部", "All")),
+        new("subscription", AwSettingsText.Bi("订阅", "Subscription")),
         new("official", AwSettingsText.Bi("官方", "Official")),
         new("domestic", AwSettingsText.Bi("国内主力", "Domestic")),
         new("gateway", AwSettingsText.Bi("聚合网关", "Gateways")),
@@ -224,6 +229,7 @@
             {
                 var catMatch = SelectedCategory switch
                 {
+                    "subscription" => preset.Category == ProviderPresetCategory.Subscription,
                     "official" => preset.Category == ProviderPresetCategory.Official,
                     "domestic" => preset.Category == ProviderPresetCategory.Domestic,
                     "gateway" => preset.Category == ProviderPresetCategory.Gateway,

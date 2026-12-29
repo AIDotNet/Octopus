@@ -97,7 +97,7 @@ internal static class HostProviderSettingsHelper
                             !CoWorkProviderIds.IsCoWorkProvider(p.Id)
                             && string.Equals(p.Name, incoming.Name.Trim(), StringComparison.OrdinalIgnoreCase));
 
-                if (existing is not null && IsTeamProvider(existing))
+                if (existing is not null && (IsTeamProvider(existing) || existing.IsOAuthSubscription))
                 {
                     continue;
                 }

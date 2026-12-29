@@ -3,6 +3,7 @@ using AwAUI;
 using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Providers;
 using Octopus.Core.Agents;
@@ -789,6 +790,89 @@ public sealed class ProvidersWorkbenchTests
         var addBtn = FindByAttr(handle.Root.RootElement, "data-action", "provider-test-add-model");
         Assert.NotNull(addBtn);
         Assert.Null(addedModel);
+    }
+
+    [Fact]
+    public void Codex_subscription_preset_opens_accounts_tab_and_renders_multi_account_cards()
+    {
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+        using var subService = new ProviderSubscriptionService(providerStore, secretStore);
+        using var providerService = new ModelProviderService(providerStore, secretStore, subscriptionFactory: () => subService);
+
+        var page = new AwProvidersPageView
+        {
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            ModelProviderService = providerService,
+            SubscriptionService = subService,
+        };
+
+        using var handle = session.MountNode(page, new Size(1040, 720));
+        session.PumpFrames(2);
+
+        var codexPreset = ProviderPresets.All.First(static p => p.Id == "openai-codex-subscription");
+        var created = page.AddFromPreset(codexPreset);
+        session.PumpFrames(3);
+
+        Assert.True(created.IsCodexSubscription);
+        Assert.Single(created.GetEnabledEndpoints(), static e => e.Protocol == ProviderProtocol.OpenAIResponses);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-tab-accounts"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-subscription-accounts"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "sub-empty-accounts"));
+
+        var statusBefore = FindBySlot(handle.Root.RootElement, "provider-detail-status");
+        Assert.NotNull(statusBefore);
+        Assert.Equal("nokey", statusBefore!.GetAttribute("data-status"));
+
+        // Populate two active subscription accounts and verify multi-account cards and status update.
+        var now = DateTimeOffset.UtcNow;
+        providerStore.Update(doc =>
+        {
+            var p = doc.Providers.First(x => x.Id == created.Id);
+            p.Subscription!.Accounts.Add(new ProviderSubscriptionAccount
+            {
+                Id = "acc-1",
+                DisplayName = "alice@example.com",
+                Email = "alice@example.com",
+                Plan = "pro",
+                Status = SubscriptionAccountStatus.Active,
+                Enabled = true,
+                IsCurrent = true,
+                SortOrder = 0,
+                Quota = new ProviderQuotaSnapshot
+                {
+                    FetchedAtUtc = now,
+                    Session = new ProviderQuotaWindow { UsedPercent = 25, ResetsAtUtc = now.AddHours(3) },
+                    Weekly = new ProviderQuotaWindow { UsedPercent = 12, ResetsAtUtc = now.AddDays(4) },
+                },
+            });
+            p.Subscription.Accounts.Add(new ProviderSubscriptionAccount
+            {
+                Id = "acc-2",
+                DisplayName = "team@example.com",
+                Email = "team@example.com",
+                Plan = "team",
+                Status = SubscriptionAccountStatus.Active,
+                Enabled = true,
+                SortOrder = 1,
+            });
+        });
+
+        page.ReloadProviders();
+        session.PumpFrames(3);
+
+        var statusAfter = FindBySlot(handle.Root.RootElement, "provider-detail-status");
+        Assert.NotNull(statusAfter);
+        Assert.Equal("idle", statusAfter!.GetAttribute("data-status"));
+        Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-account-id", "acc-1"));
+        Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-account-id", "acc-2"));
+
+        // Duplicating a subscription provider keeps OAuthSubscription config without cloning accounts.
+        var duplicate = AwProvidersWorkbenchLogic.DuplicateProvider(providerStore.Current.Providers[0], providerStore.Current.Providers, isChinese: false);
+        Assert.True(duplicate.IsCodexSubscription);
+        Assert.Empty(duplicate.Subscription!.Accounts);
     }
 
     private sealed class StubLoginEnvironment : ILoginEnvironment

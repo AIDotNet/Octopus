@@ -4,6 +4,7 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Mcp;
 using Octopus.Agents.Probes;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
 using Octopus.Core.Usage;
@@ -76,16 +77,25 @@ public static class AgentsServiceCollectionExtensions
         services.TryAddSingleton<ISecretStore, NoSecretStore>();
         services.AddSingleton<ProviderMaterializer>(sp => new ProviderMaterializer(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<CodexNativeConfigWatcher>(sp => new CodexNativeConfigWatcher(sp.GetRequiredService<ProviderMaterializer>()));
+        services.AddSingleton<IProviderSubscriptionService>(sp => new ProviderSubscriptionService(
+            sp.GetRequiredService<IProviderStore>(),
+            sp.GetRequiredService<ISecretStore>(),
+            scanner: sp.GetService<IAgentScanner>(),
+            catalog: sp.GetService<IAgentCatalog>(),
+            agentAccounts: sp.GetService<IAgentAccountService>(),
+            timeProvider: sp.GetService<TimeProvider>()));
         services.AddSingleton<IModelProviderService>(sp => new ModelProviderService(
             sp.GetRequiredService<IProviderStore>(),
             sp.GetRequiredService<ISecretStore>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
-            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>()));
         services.AddSingleton<ILocalInferenceScanner, LocalInferenceScanner>();
         services.AddSingleton<IProviderDiagnosticsService>(sp => new ProviderDiagnosticsService(
             sp.GetRequiredService<IModelProviderService>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
-            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>()));
         services.AddSingleton<IInlineAiClient>(sp => new InlineAiClient(
             sp.GetRequiredService<IModelProviderService>(),
             budgetGuard: sp.GetService<IUsageBudgetGuard>(),
@@ -93,7 +103,9 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ProviderGateway>(sp => new ProviderGateway(
             sp.GetRequiredService<IModelProviderService>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
-            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>(),
+            timeProvider: sp.GetService<TimeProvider>()));
         services.AddSingleton<AgentTakeoverService>();
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),

@@ -2,6 +2,7 @@
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Engine
 @using global::Octopus.Agents.Providers
+@using global::Octopus.Agents.Providers.Subscription
 @using Octopus.App.Common
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Remote
@@ -163,8 +164,12 @@
                                     <div class="octo-prov-proto-row">
                                         <div class="@($"octo-prov-stat {itemToken}")" data-slot="provider-status" data-status="@itemToken">
                                             <div class="octo-prov-stat-dot" />
-                                            <text>@StatusLabel(itemStatus, itemProbe)</text>
+                                            <text>@StatusLabel(itemStatus, itemProbe, item.IsOAuthSubscription)</text>
                                         </div>
+                                        @if (item.IsOAuthSubscription)
+                                        {
+                                            <span class="octo-prov-proto-chip active">@AwSettingsText.Bi("订阅", "Sub")</span>
+                                        }
                                         @foreach (var ep in itemEndpoints.Take(3))
                                         {
                                             <span @key="@($"{capturedId}-ep-{ep.Protocol}")" class="octo-prov-proto-chip">@ProviderProtocolNames.ShortLabel(ep.Protocol)</span>
@@ -525,8 +530,12 @@
                         <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
                             <div class="@($"octo-prov-stat {detailToken}")" data-slot="provider-detail-status" data-status="@detailToken">
                                 <div class="octo-prov-stat-dot" />
-                                <text>@StatusLabel(status, probe)</text>
+                                <text>@StatusLabel(status, probe, selected.IsOAuthSubscription)</text>
                             </div>
+                            @if (selected.IsOAuthSubscription)
+                            {
+                                <span class="octo-prov-proto-chip active">@AwSettingsText.Bi("OAuth 订阅", "OAuth Subscription")</span>
+                            }
                             @foreach (var ep in selected.GetEnabledEndpoints())
                             {
                                 <span @key="@($"hd-ep-{ep.Protocol}")" class="octo-prov-proto-chip">@ProviderProtocolNames.DisplayLabel(ep.Protocol)</span>
@@ -587,12 +596,15 @@
                                                 <text>@AwSettingsText.Bi("复制提供商副本", "Duplicate Provider")</text>
                                             </div>
                                         }
-                                        <div class="octo-prov-menu-item"
-                                             data-action="provider-share"
-                                             @onclick="@(() => { IsHeaderMenuOpen = false; CopyShareUriForRecord(selected); })">
-                                            <Icon Document="@ArcIcons.Share2" Size="13px" />
-                                            <text>@AwSettingsText.Bi("复制分享链接 (OPIP)", "Copy Share Link (OPIP)")</text>
-                                        </div>
+                                        @if (!selected.IsOAuthSubscription)
+                                        {
+                                            <div class="octo-prov-menu-item"
+                                                 data-action="provider-share"
+                                                 @onclick="@(() => { IsHeaderMenuOpen = false; CopyShareUriForRecord(selected); })">
+                                                <Icon Document="@ArcIcons.Share2" Size="13px" />
+                                                <text>@AwSettingsText.Bi("复制分享链接 (OPIP)", "Copy Share Link (OPIP)")</text>
+                                            </div>
+                                        }
                                         <div class="octo-prov-menu-sep" />
                                         <div class="octo-prov-menu-item danger"
                                              data-action="provider-delete"
@@ -612,8 +624,19 @@
                     </div>
                 </div>
 
-                <!-- 3-Tab Detail Navigation (Connection & Protocols / Agent Hosting / Models) -->
+                <!-- Detail Navigation Tabs -->
                 <div class="octo-prov-tabs" data-slot="provider-detail-tabs">
+                    @if (selected.IsOAuthSubscription)
+                    {
+                        var subAccs = selected.Subscription?.Accounts ?? [];
+                        var subUsable = subAccs.Count(a => a.IsUsable(DateTimeOffset.UtcNow));
+                        <div class="@(DetailTab == "accounts" ? "octo-prov-tab active" : "octo-prov-tab")"
+                             data-slot="provider-tab-accounts"
+                             @onclick="@(() => DetailTab = "accounts")">
+                            <text>@AwSettingsText.Bi("订阅账号", "Accounts")</text>
+                            <span class="octo-prov-tab-badge">@($"{subUsable}/{subAccs.Count}")</span>
+                        </div>
+                    }
                     <div class="@(DetailTab == "connection" ? "octo-prov-tab active" : "octo-prov-tab")"
                          data-slot="provider-tab-connection"
                          @onclick="@(() => DetailTab = "connection")">
@@ -649,7 +672,9 @@
                 {
                     <div style="margin: 8px 0;" data-slot="provider-status-alert">
                         <AwA.Arc.Alert Tone="AlertTone.Warning"
-                                       Title="@AwSettingsText.Bi("还差一步：粘贴 API Key 后即可使用（同一份 Key 供该提供商所有协议共享）。", "One step left: paste your API key — shared across all protocols for this provider.")" />
+                                       Title="@(selected.IsOAuthSubscription
+                                           ? AwSettingsText.Bi("还差一步：在「订阅账号」标签页登录或导入至少一个 ChatGPT（Codex）订阅账号后即可使用。", "One step left: sign in or import at least one ChatGPT (Codex) subscription account in the Accounts tab.")
+                                           : AwSettingsText.Bi("还差一步：粘贴 API Key 后即可使用（同一份 Key 供该提供商所有协议共享）。", "One step left: paste your API key — shared across all protocols for this provider."))" />
                     </div>
                 }
 
@@ -677,6 +702,18 @@
                         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissToast())">
                             <Icon Document="@ArcIcons.X" Size="12px" />
                         </AwA.Arc.Button>
+                    </div>
+                }
+
+                <!-- TAB 0: Subscription Multi-Account Pool (OAuth Subscription Providers) -->
+                @if (selected.IsOAuthSubscription && DetailTab == "accounts")
+                {
+                    <div @key="@($"tab-{selected.Id}-accounts")" class="octo-prov-tab-panel" style="padding-top: 8px;">
+                        <AwProviderSubscriptionAccountsView Provider="@selected"
+                                                            Subscriptions="@EffectiveSubscriptions"
+                                                            OnToast="@(msg => ShowToast(msg))"
+                                                            OnError="@(err => ErrorBanner = err)"
+                                                            OnAccountsChanged="@(() => ReloadProviders())" />
                     </div>
                 }
 
@@ -714,11 +751,24 @@
                         </div>
 
                         <div class="octo-prov-field-row">
-                            <text class="octo-prov-field-label">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
+                            <text class="octo-prov-field-label">@(selected.IsOAuthSubscription ? AwSettingsText.Bi("订阅认证", "Subscription Auth") : AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel))</text>
                             <div class="octo-prov-field-control"
-                                 @onfocusout="@(() => CommitApiKey(selected.Id, runProbe: true))"
-                                 @onkeydown="@(e => OnApiKeyFieldKeyDown(e, selected.Id))">
-                                @if (isManaged)
+                                 @onfocusout="@(() => { if (!selected.IsOAuthSubscription) CommitApiKey(selected.Id, runProbe: true); })"
+                                 @onkeydown="@(e => { if (!selected.IsOAuthSubscription) OnApiKeyFieldKeyDown(e, selected.Id); })">
+                                @if (selected.IsOAuthSubscription)
+                                {
+                                    var subTotal = selected.Subscription?.Accounts.Count ?? 0;
+                                    var subUsableCount = selected.Subscription?.Accounts.Count(a => a.IsUsable(DateTimeOffset.UtcNow)) ?? 0;
+                                    <text class="octo-settings-row-desc" style="flex: 1; min-width: 0;">
+                                        @AwSettingsText.Bi($"已配置 {subTotal} 个订阅账号（可用 {subUsableCount}），通过 Codex OAuth 自动刷新与多号调度。", $"{subTotal} subscription account(s) configured ({subUsableCount} usable) with OAuth refresh and multi-account scheduling.")
+                                    </text>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => DetailTab = "accounts")">
+                                        <span>@AwSettingsText.Bi("管理订阅账号 →", "Manage Accounts →")</span>
+                                    </AwA.Arc.Button>
+                                }
+                                else if (isManaged)
                                 {
                                     <text class="octo-settings-row-desc">@AwSettingsText.Bi("由托管网关自动签发，无需手动填写 Key", "Managed automatically by gateway — no manual key required")</text>
                                 }
@@ -763,15 +813,32 @@
                                 }
                             </div>
                         </div>
+
+                        @if (selected.IsCodexSubscription)
+                        {
+                            <div class="octo-prov-field-row">
+                                <text class="octo-prov-field-label">@AwSettingsText.Bi("Codex 客户端版本", "Codex Client Version")</text>
+                                <div class="octo-prov-field-control"
+                                     @onfocusout="@(() => CommitCodexClientVersion(selected.Id))"
+                                     @onkeydown="@(e => OnCodexClientVersionKeyDown(e, selected.Id))">
+                                    <div class="octo-prov-field-grow">
+                                        <AwA.Arc.Input Value="@EditCodexClientVersion"
+                                                       ValueChanged="@(v => EditCodexClientVersion = v)"
+                                                       Placeholder="@AwSettingsText.Bi($"留空自动使用最新版（当前：{EffectiveSubscriptions?.ResolveCodexClientVersion(null) ?? CodexSubscriptionProtocol.BaselineClientVersion}）", $"Blank = auto latest ({EffectiveSubscriptions?.ResolveCodexClientVersion(null) ?? CodexSubscriptionProtocol.BaselineClientVersion})")"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                            </div>
+                        }
                     </div>
 
                     <!-- Multi-Protocol Endpoints Management -->
                     <div class="octo-prov-section" data-slot="provider-section-protocols">
                         <div class="octo-prov-section-hd">
                             <text class="octo-prov-section-title">@AwSettingsText.Bi("支持的协议端点", "Protocol Endpoints")</text>
-                            <text class="octo-settings-row-desc">@AwSettingsText.Bi("同一提供商可开启多个协议，智能体将自动匹配兼容端点。", "Enable multiple protocols under one provider; agents match automatically.")</text>
+                            <text class="octo-settings-row-desc">@(selected.IsCodexSubscription ? AwSettingsText.Bi("ChatGPT（Codex）订阅原生暴露 OpenAI Responses 协议端点。", "ChatGPT (Codex) subscription natively exposes OpenAI Responses.") : AwSettingsText.Bi("同一提供商可开启多个协议，智能体将自动匹配兼容端点。", "Enable multiple protocols under one provider; agents match automatically."))</text>
                             <div style="flex: 1;" />
-                            @if (!isManaged && AvailableProtocolsToAdd(selected).Count > 0)
+                            @if (!isManaged && !selected.IsCodexSubscription && AvailableProtocolsToAdd(selected).Count > 0)
                             {
                                 <div style="width: 170px;">
                                     <AwA.Arc.Select Value="@AddProtocolSelection"
@@ -1530,6 +1597,7 @@
     public IProviderStore? ProviderStore { get; set; }
     public ISecretStore? SecretStore { get; set; }
     public IModelProviderService? ModelProviderService { get; set; }
+    public IProviderSubscriptionService? SubscriptionService { get; set; }
     public IProviderDiagnosticsService? DiagnosticsService { get; set; }
     public ILocalInferenceScanner? LocalInferenceScanner { get; set; }
     public AgentTakeoverService? Takeovers { get; set; }
@@ -1603,6 +1671,9 @@
 
     [State]
     private string _editApiKey = "";
+
+    [State]
+    private string _editCodexClientVersion = "";
 
     [State]
     private string _editModelVendor = "";
@@ -1687,6 +1758,7 @@
     private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
     private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
     private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+    private IProviderSubscriptionService? EffectiveSubscriptions => AwSettingsServices.Resolve(SubscriptionService);
     private IProviderDiagnosticsService? EffectiveDiagnostics => AwSettingsServices.Resolve(DiagnosticsService);
     private ILocalInferenceScanner? EffectiveLocalScanner => AwSettingsServices.Resolve(LocalInferenceScanner);
     private CoWorkIntegrationService? EffectiveCoWork => AwSettingsServices.Resolve(CoWorkService);
@@ -1699,7 +1771,7 @@
     private bool CanTestAnyProvider => _records.Any(r =>
         r.Enabled
         && GetProbe(r.Id)?.Kind != ProviderHealthStatus.Testing
-        && (!AwProvidersWorkbenchLogic.RequiresApiKey(r) || HasSecret(r.Id)));
+        && AwProvidersWorkbenchLogic.ComputeStatus(r, GetProbe(r.Id), HasSecret(r.Id)) != ProviderHealthStatus.MissingKey);
 
     private static IReadOnlyList<ProviderPreset> StarterPresets { get; } =
         [.. ProviderPresets.All.Where(static p => p.Category != ProviderPresetCategory.Custom).Take(10)];
@@ -1813,11 +1885,11 @@
         }
     }
 
-    private static string StatusLabel(ProviderHealthStatus status, ProviderProbeState? probe) => status switch
+    private static string StatusLabel(ProviderHealthStatus status, ProviderProbeState? probe, bool isOAuthSubscription = false) => status switch
     {
         ProviderHealthStatus.Testing => AwSettingsText.Bi("检测中", "Testing"),
         ProviderHealthStatus.Disabled => AwSettingsText.Bi("已停用", "Disabled"),
-        ProviderHealthStatus.MissingKey => AwSettingsText.Bi("缺少 Key", "Missing Key"),
+        ProviderHealthStatus.MissingKey => isOAuthSubscription ? AwSettingsText.Bi("需登录账号", "Sign in") : AwSettingsText.Bi("缺少 Key", "Missing Key"),
         ProviderHealthStatus.Ok => $"{probe?.LatencyMs ?? 0} ms",
         ProviderHealthStatus.Failed => AwSettingsText.Bi("连接失败", "Failed"),
         _ => AwSettingsText.Bi("未测试", "Not tested"),
@@ -1914,6 +1986,15 @@
 
         if (ResolveSelectedRecord() is { } record)
         {
+            if (record.IsOAuthSubscription && !record.HasEnabledSubscriptionAccount && DetailTab == "connection")
+            {
+                DetailTab = "accounts";
+            }
+            else if (!record.IsOAuthSubscription && DetailTab == "accounts")
+            {
+                DetailTab = "connection";
+            }
+
             SyncDraftsFromRecord(record, force: true);
         }
 
@@ -2092,7 +2173,7 @@
         IsAddDialogOpen = false;
         SearchQuery = "";
         SelectedProviderId = created.Id;
-        DetailTab = "connection";
+        DetailTab = created.IsOAuthSubscription ? "accounts" : "connection";
         IsDrilledIn = true;
         SyncDraftsFromRecord(created, force: true);
         ShowToast(AwSettingsText.Bi($"已添加「{created.Name}」。", $"Added '{created.Name}'."));
@@ -2138,7 +2219,7 @@
         IsAddDialogOpen = false;
         SearchQuery = "";
         SelectedProviderId = created.Id;
-        DetailTab = "connection";
+        DetailTab = created.IsOAuthSubscription ? "accounts" : "connection";
         IsDrilledIn = true;
         SyncDraftsFromRecord(created, force: true);
         ShowToast(AwSettingsText.Bi($"已添加「{created.Name}」。", $"Added '{created.Name}'."));
@@ -3069,7 +3150,7 @@
         foreach (var record in _records.ToList())
         {
             if (!record.Enabled) continue;
-            if (AwProvidersWorkbenchLogic.RequiresApiKey(record) && !HasSecret(record.Id)) continue;
+            if (AwProvidersWorkbenchLogic.ComputeStatus(record, GetProbe(record.Id), HasSecret(record.Id)) == ProviderHealthStatus.MissingKey) continue;
             if (GetProbe(record.Id)?.Kind == ProviderHealthStatus.Testing) continue;
             _ = RunProviderTestAsync(record.Id, overrideKey: null);
         }
@@ -3178,6 +3259,7 @@
         _draftSyncedForId = record.Id;
         EditName = record.Name;
         EditModelVendor = record.ModelVendor ?? "";
+        EditCodexClientVersion = record.Subscription?.ClientVersionOverride ?? "";
         EditHeadersText = AwProvidersWorkbenchLogic.FormatHeadersText(record.Headers);
         foreach (var ep in record.GetEffectiveEndpoints())
         {
@@ -3345,6 +3427,30 @@
             cur = cur.Parent;
         }
         return false;
+    }
+
+    private void CommitCodexClientVersion(string providerId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        try
+        {
+            var raw = EditCodexClientVersion.Trim();
+            svc.SetClientVersionOverride(providerId, string.IsNullOrEmpty(raw) ? null : raw);
+            ErrorBanner = "";
+            ReloadProviders();
+        }
+        catch (ArgumentException ex)
+        {
+            ErrorBanner = ex.Message;
+        }
+    }
+
+    private void OnCodexClientVersionKeyDown(KeyEvent e, string providerId)
+    {
+        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            CommitCodexClientVersion(providerId);
+        }
     }
 
     private void CommitConnectionEdits(string providerId)

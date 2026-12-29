@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Core.Agents;
 
 namespace Octopus.Agents.Providers;
@@ -41,6 +42,7 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
     private readonly HttpClient? _httpClient;
     private readonly Func<ICoWorkProviderBridge?>? _coworkAccessor;
     private readonly Func<ITeamProviderBridge?>? _teamBridgeAccessor;
+    private readonly Func<IProviderSubscriptionService?>? _subscriptionAccessor;
 
     public ProviderDiagnosticsService(
         IModelProviderService providers,
@@ -48,12 +50,14 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
         ICoWorkProviderBridge? cowork = null,
         Func<ICoWorkProviderBridge?>? coworkFactory = null,
         ITeamProviderBridge? teamBridge = null,
-        Func<ITeamProviderBridge?>? teamBridgeFactory = null)
+        Func<ITeamProviderBridge?>? teamBridgeFactory = null,
+        Func<IProviderSubscriptionService?>? subscriptionFactory = null)
     {
         _providers = providers;
         _httpClient = httpClient;
         _coworkAccessor = coworkFactory ?? (cowork is null ? null : () => cowork);
         _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
+        _subscriptionAccessor = subscriptionFactory;
     }
 
     public async Task<ProviderDiagnosticOutcome> TestModelAsync(
@@ -78,8 +82,18 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
             projected.BaseUrl = request.OverrideBaseUrl.Trim().TrimEnd('/');
         }
 
-        string? apiKey;
-        if (request.OverrideApiKey is null && TeamProviderIds.TryParse(request.Provider.Id, out var teamId, out _))
+        string? apiKey = null;
+        using var subscriptionCreds = request.OverrideApiKey is null && request.Provider.IsCodexSubscription
+            ? await TryResolveSubscriptionCredentialsAsync(projected, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (request.OverrideApiKey is null && request.Provider.IsCodexSubscription)
+        {
+            if (subscriptionCreds is null)
+            {
+                return FailureOutcome(request, "No active Codex subscription account is available; sign in or import an account first.");
+            }
+        }
+        else if (request.OverrideApiKey is null && TeamProviderIds.TryParse(request.Provider.Id, out var teamId, out _))
         {
             var bridge = _teamBridgeAccessor?.Invoke();
             if (bridge is null)
@@ -120,19 +134,35 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
             return FailureOutcome(request, "Invalid Base URL (must start with http:// or https://).");
         }
 
-        var targetUrl = BuildInferenceUrl(request.Protocol, baseUri, modelId, request.Stream);
+        var effectiveStream = subscriptionCreds is not null || request.Stream;
+        var targetUrl = BuildInferenceUrl(request.Protocol, baseUri, modelId, effectiveStream);
         var sanitizedUrl = SanitizeUrl(targetUrl);
-        var requestBody = BuildRequestBodyJson(request.Protocol, modelId, prompt, maxTokens, request.Stream);
+        var requestBody = BuildRequestBodyJson(request.Protocol, modelId, prompt, maxTokens, effectiveStream);
+        if (subscriptionCreds is not null && request.Protocol == ProviderProtocol.OpenAIResponses)
+        {
+            var shaped = CodexGatewayShaping.ShapeResponsesRequestBody(Encoding.UTF8.GetBytes(requestBody));
+            requestBody = Encoding.UTF8.GetString(shaped.Body);
+        }
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, targetUrl)
         {
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
         };
-        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(request.Stream ? "text/event-stream" : "application/json"));
-        ProviderRoute.Authenticate(httpRequest, projected, apiKey);
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(effectiveStream ? "text/event-stream" : "application/json"));
+        if (subscriptionCreds is not null)
+        {
+            CodexGatewayShaping.ApplyCodexRequestHeaders(httpRequest, subscriptionCreds, stream: effectiveStream);
+        }
+        else
+        {
+            ProviderRoute.Authenticate(httpRequest, projected, apiKey);
+        }
 
         var sanitizedReqHeaders = CollectSanitizedRequestHeaders(httpRequest);
-        var client = _httpClient ?? (baseUri.IsLoopback ? SharedLoopbackHttp.Value : SharedRemoteHttp.Value);
+        using var ownedProxyClient = _httpClient is null && !string.IsNullOrWhiteSpace(subscriptionCreds?.HttpProxy)
+            ? CodexSubscriptionProtocol.CreateHttpClient(subscriptionCreds.HttpProxy, Timeout.InfiniteTimeSpan)
+            : null;
+        var client = _httpClient ?? ownedProxyClient ?? (baseUri.IsLoopback ? SharedLoopbackHttp.Value : SharedRemoteHttp.Value);
 
         onProgress?.Invoke(new ProviderDiagnosticProgress("connecting", null, null, null, null, null, "", "", "", null));
 
@@ -154,7 +184,30 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
 
         try
         {
-            using var response = await client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token).ConfigureAwait(false);
+            using var firstResponse = await client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token).ConfigureAwait(false);
+            HttpResponseMessage? retryResponse = null;
+            if (firstResponse.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                && subscriptionCreds is { CanRefresh: true }
+                && _subscriptionAccessor?.Invoke() is { } subSvc)
+            {
+                try
+                {
+                    var refreshed = await subSvc.RefreshAfterUnauthorizedAsync(projected, subscriptionCreds.AccountId, linkedCts.Token).ConfigureAwait(false);
+                    using var retryReq = new HttpRequestMessage(HttpMethod.Post, targetUrl)
+                    {
+                        Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
+                    };
+                    retryReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(effectiveStream ? "text/event-stream" : "application/json"));
+                    CodexGatewayShaping.ApplyCodexRequestHeaders(retryReq, refreshed, stream: effectiveStream);
+                    retryResponse = await client.SendAsync(retryReq, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (SubscriptionAuthException)
+                {
+                }
+            }
+
+            using var ownedRetry = retryResponse;
+            var response = ownedRetry ?? firstResponse;
             var headersTs = Stopwatch.GetTimestamp();
             httpResponseMs = ElapsedMs(startTs, headersTs);
             statusCode = (int)response.StatusCode;
@@ -174,7 +227,7 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
                 "",
                 contentType));
 
-            var isEventStream = request.Stream
+            var isEventStream = effectiveStream
                 && (string.Equals(contentType, "text/event-stream", StringComparison.OrdinalIgnoreCase)
                     || (response.IsSuccessStatusCode && string.IsNullOrWhiteSpace(contentType)));
 
@@ -1074,6 +1127,26 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
         else
         {
             raw.Append(text);
+        }
+    }
+
+    private async Task<ResolvedSubscriptionCredentials?> TryResolveSubscriptionCredentialsAsync(
+        ModelProviderRecord provider,
+        CancellationToken cancellationToken)
+    {
+        var subscriptions = _subscriptionAccessor?.Invoke();
+        if (subscriptions is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await subscriptions.ResolveCredentialsAsync(provider, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (SubscriptionAuthException)
+        {
+            return null;
         }
     }
 

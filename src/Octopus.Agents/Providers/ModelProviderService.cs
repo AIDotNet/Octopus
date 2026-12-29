@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Storage;
@@ -38,6 +39,7 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
     private readonly HttpClient? _httpClient;
     private readonly Func<ICoWorkProviderBridge?>? _coworkAccessor;
     private readonly Func<ITeamProviderBridge?>? _teamBridgeAccessor;
+    private readonly Func<IProviderSubscriptionService?>? _subscriptionAccessor;
     private int _migrating;
     private readonly SemaphoreSlim _credentialGate = new(1, 1);
 
@@ -48,13 +50,15 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         ICoWorkProviderBridge? cowork = null,
         Func<ICoWorkProviderBridge?>? coworkFactory = null,
         ITeamProviderBridge? teamBridge = null,
-        Func<ITeamProviderBridge?>? teamBridgeFactory = null)
+        Func<ITeamProviderBridge?>? teamBridgeFactory = null,
+        Func<IProviderSubscriptionService?>? subscriptionFactory = null)
     {
         _store = store;
         _secrets = secrets;
         _httpClient = httpClient;
         _coworkAccessor = coworkFactory ?? (cowork is null ? null : () => cowork);
         _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
+        _subscriptionAccessor = subscriptionFactory;
         _store.Changed += OnStoreChanged;
         EnsureMigrationsApplied();
     }
@@ -291,6 +295,7 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
 
     private ICoWorkProviderBridge? Cowork => _coworkAccessor?.Invoke();
     private ITeamProviderBridge? TeamBridge => _teamBridgeAccessor?.Invoke();
+    private IProviderSubscriptionService? Subscriptions => _subscriptionAccessor?.Invoke();
 
     public event EventHandler? Changed;
 
@@ -416,6 +421,13 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
                 if (idx >= 0)
                 {
                     copy.CreatedAt = doc.Providers[idx].CreatedAt;
+                    // ProviderSubscriptionService owns all account-pool mutations (token refresh, failover, cooldown,
+                    // quota); always keep stored accounts authoritative so stale UI clones never clobber live state.
+                    if (copy.IsOAuthSubscription && doc.Providers[idx].Subscription is { } existingSub)
+                    {
+                        copy.Subscription ??= existingSub.Clone();
+                        copy.Subscription.Accounts = [.. existingSub.Accounts.Select(static a => a.Clone())];
+                    }
                     doc.Providers[idx] = copy;
                 }
                 else
@@ -436,6 +448,11 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
     {
         if (string.IsNullOrWhiteSpace(providerId)) return;
         var trimmed = providerId.Trim();
+        if (Subscriptions is { } subscriptions)
+        {
+            await subscriptions.RemoveAllSecretsForProviderAsync(trimmed, cancellationToken).ConfigureAwait(false);
+        }
+
         if (_secrets.IsAvailable)
         {
             await _secrets.DeleteAsync(SecretServiceName, trimmed, cancellationToken).ConfigureAwait(false);
@@ -465,6 +482,11 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
 
     public async Task<bool> HasSecretAsync(string providerId, CancellationToken cancellationToken = default)
     {
+        if (Find(providerId) is { IsOAuthSubscription: true } && Subscriptions is { } subscriptions)
+        {
+            return await subscriptions.HasUsableOrEnabledAccountAsync(providerId, cancellationToken).ConfigureAwait(false);
+        }
+
         var value = await ReadSecretAsync(providerId, cancellationToken).ConfigureAwait(false);
         return !string.IsNullOrEmpty(value);
     }
@@ -492,6 +514,13 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         try
         {
             var effective = record.WithProtocolView(record.GetEnabledEndpoints().FirstOrDefault()?.Protocol ?? record.Protocol);
+            if (record.IsCodexSubscription && overrideApiKey is null)
+            {
+                var (subOk, subModels, subError) = await QueryCodexSubscriptionModelsAsync(effective, cancellationToken).ConfigureAwait(false);
+                sw.Stop();
+                return new ProviderTestResult(subOk, (int)sw.ElapsedMilliseconds, subError, subOk ? subModels.Count : null);
+            }
+
             string? apiKey;
             if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol))
             {
@@ -574,6 +603,17 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         foreach (var endpoint in ordered)
         {
             var effective = record.WithProtocolView(endpoint.Protocol);
+            if (record.IsCodexSubscription && overrideApiKey is null)
+            {
+                var (subOk, subModels, _) = await QueryCodexSubscriptionModelsAsync(effective, cancellationToken).ConfigureAwait(false);
+                if (subOk && subModels.Count > 0)
+                {
+                    return subModels;
+                }
+
+                continue;
+            }
+
             string? apiKey;
             if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out _))
             {
@@ -644,6 +684,98 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         if (string.IsNullOrWhiteSpace(presetId)) return;
         var trimmed = presetId.Trim();
         _store.Update(doc => doc.PinnedPresets.RemoveAll(p => string.Equals(p.Id, trimmed, StringComparison.Ordinal)));
+    }
+
+    private async Task<(bool Ok, IReadOnlyList<ManagedModelSpec> Models, string? Error)> QueryCodexSubscriptionModelsAsync(
+        ModelProviderRecord record,
+        CancellationToken cancellationToken)
+    {
+        if (Subscriptions is not { } subscriptions)
+        {
+            return (false, [], "Subscription service is unavailable.");
+        }
+
+        ResolvedSubscriptionCredentials creds;
+        try
+        {
+            creds = await subscriptions.ResolveCredentialsAsync(record, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (SubscriptionAuthException ex)
+        {
+            return (false, [], ex.Message);
+        }
+
+        using (creds)
+        {
+            var baseUrl = ProviderRoute.BaseUrl(record);
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) || baseUri.Scheme is not ("http" or "https"))
+            {
+                return (false, [], "Invalid Base URL (must start with http:// or https://).");
+            }
+
+            var url = $"{baseUrl.TrimEnd('/')}/models?client_version={Uri.EscapeDataString(creds.ClientVersion)}";
+            var currentCreds = creds;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                HttpClient? ownedClient = null;
+                try
+                {
+                    var client = _httpClient;
+                    if (client is null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(currentCreds.HttpProxy))
+                        {
+                            ownedClient = CodexSubscriptionProtocol.CreateHttpClient(currentCreds.HttpProxy, RequestTimeout);
+                            client = ownedClient;
+                        }
+                        else
+                        {
+                            client = baseUri.IsLoopback ? SharedLoopbackHttp.Value : SharedRemoteHttp.Value;
+                        }
+                    }
+
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    CodexGatewayShaping.ApplyCodexRequestHeaders(req, currentCreds, stream: false);
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    cts.CancelAfter(RequestTimeout);
+                    using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+
+                    if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized && attempt == 0 && currentCreds.CanRefresh)
+                    {
+                        currentCreds = await subscriptions.RefreshAfterUnauthorizedAsync(record, currentCreds.AccountId, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        return (false, [], $"HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase})");
+                    }
+
+                    var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                    var models = ParseModels(record.Protocol, body);
+                    return (true, models, null);
+                }
+                catch (SubscriptionAuthException ex)
+                {
+                    return (false, [], ex.Message);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+                {
+                    return (false, [], ex.Message);
+                }
+                finally
+                {
+                    ownedClient?.Dispose();
+                }
+            }
+
+            return (false, [], "Unable to reach Codex subscription models endpoint.");
+        }
     }
 
     private async Task<(bool Ok, IReadOnlyList<ManagedModelSpec> Models, string? Error)> QueryModelsEndpointAsync(
@@ -859,6 +991,8 @@ public sealed class ModelProviderService : IModelProviderService, IDisposable
         Id = p.Id,
         Name = p.Name,
         ModelVendor = string.IsNullOrWhiteSpace(p.ModelVendor) ? null : p.ModelVendor.Trim().ToLowerInvariant(),
+        AuthKind = p.AuthKind,
+        Subscription = p.Subscription?.Clone(),
         Protocol = p.Protocol,
         BaseUrl = p.BaseUrl,
         Endpoints = p.Endpoints.Select(static ep => new ProviderProtocolEndpoint

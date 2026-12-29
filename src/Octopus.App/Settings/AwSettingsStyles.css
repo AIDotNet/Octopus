@@ -3149,3 +3149,142 @@
 .octo-mcp-workbench.narrow .octo-mcp-detail-body {
     padding: 16px 14px 32px 14px;
 }
+
+/* OAuth Subscription Multi-Account Workbench */
+.octo-sub-pool-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+}
+
+.octo-sub-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    background-color: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.octo-sub-chip:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.octo-sub-chip.active {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octo-sub-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+}
+
+.octo-sub-device-code {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border);
+    font-family: var(--arc-font-mono, monospace);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}
+
+.octo-sub-local-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    cursor: pointer;
+}
+
+.octo-sub-local-row:hover {
+    border-color: var(--arc-border);
+}
+
+.octo-sub-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 28px 18px;
+    border-radius: 8px;
+    border: 1px dashed var(--arc-border);
+    background-color: var(--arc-surface);
+}
+
+.octo-sub-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    transition: border-color 120ms ease, opacity 140ms ease;
+}
+
+.octo-sub-card:hover {
+    border-color: var(--arc-border);
+}
+
+.octo-sub-card.off {
+    opacity: 0.62;
+}
+
+.octo-sub-quota-grid {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding-top: 2px;
+}
+
+.octo-sub-bar-track {
+    height: 6px;
+    width: 100%;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    overflow: hidden;
+}
+
+.octo-sub-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--arc-accent, #10a37f);
+}
+
+.octo-sub-bar-fill.warn {
+    background-color: var(--arc-warning, #f59e0b);
+}
+
+.octo-sub-bar-fill.danger {
+    background-color: var(--arc-danger, #ef4444);
+}

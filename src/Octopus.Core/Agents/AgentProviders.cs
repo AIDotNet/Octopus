@@ -210,6 +210,10 @@ public sealed class ModelProviderRecord
     public string Name { get; set; } = "";
     /// <summary>Explicit upstream model vendor when the provider record itself declares one; a wire protocol alone is not vendor evidence.</summary>
     public string? ModelVendor { get; set; }
+    /// <summary>Authentication scheme: static API key (default) or multi-account OAuth subscription.</summary>
+    public ProviderAuthKind AuthKind { get; set; } = ProviderAuthKind.ApiKey;
+    /// <summary>Non-secret subscription configuration and account pool metadata when <see cref="AuthKind"/> is <see cref="ProviderAuthKind.OAuthSubscription"/>.</summary>
+    public ProviderSubscriptionConfig? Subscription { get; set; }
     public ProviderProtocol Protocol { get; set; } = ProviderProtocol.Anthropic;
     public string BaseUrl { get; set; } = "";
     /// <summary>
@@ -235,6 +239,18 @@ public sealed class ModelProviderRecord
     public List<ManagedModelSpec> Models { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ModelsSyncedAt { get; set; }
+
+    [JsonIgnore]
+    public bool IsOAuthSubscription => AuthKind == ProviderAuthKind.OAuthSubscription;
+
+    [JsonIgnore]
+    public bool IsCodexSubscription => IsOAuthSubscription && ProviderSubscriptionKinds.IsOpenAICodex(Subscription?.Kind);
+
+    [JsonIgnore]
+    public bool HasEnabledSubscriptionAccount => Subscription?.Accounts.Any(static a => a.Enabled) == true;
+
+    public bool HasUsableSubscriptionAccount(DateTimeOffset now) =>
+        Subscription?.Accounts.Any(a => a.IsUsable(now)) == true;
 
     /// <summary>Returns all configured endpoints, falling back to the legacy single <see cref="Protocol"/>/<see cref="BaseUrl"/> pair.</summary>
     public IReadOnlyList<ProviderProtocolEndpoint> GetEffectiveEndpoints()
@@ -358,6 +374,8 @@ public sealed class ModelProviderRecord
             Id = Id,
             Name = Name,
             ModelVendor = ModelVendor,
+            AuthKind = AuthKind,
+            Subscription = Subscription?.Clone(),
             Protocol = protocol,
             BaseUrl = ep is not null ? ep.BaseUrl : BaseUrl,
             Endpoints = ep is not null
@@ -468,7 +486,7 @@ public sealed class PinnedLaunchPreset
 /// <summary>The content of <c>&lt;DataDirectory&gt;/providers.json</c>. Contains zero API keys or secrets.</summary>
 public sealed class ProvidersDocument
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public int Version { get; set; } = 1;
     public List<ModelProviderRecord> Providers { get; set; } = [];
