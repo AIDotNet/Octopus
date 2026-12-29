@@ -378,6 +378,43 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
+    public void MentionPicker_compact_row_follows_dialect_flag_and_never_duplicates_native_compact()
+    {
+        using var session = AwTestApp.Fresh();
+        var picker = new AwMentionPickerState();
+
+        // Without the dialect flag there is no synthetic /compact row.
+        picker.OpenSlashCommands("compact");
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
+
+        // Dialects that rewrite /compact (Qwen/Hermes) offer the row even though the native command is withheld.
+        picker.OffersCompactCommand = true;
+        picker.OpenSlashCommands("compact");
+        var row = Assert.Single(picker.DisplayRows, r => r.Title == "/compact");
+        Assert.Equal("/compact", row.Source?.InsertText);
+        Assert.False(row.Source?.IsBuiltIn ?? true);
+
+        // A native /compact advertised by the agent itself is not duplicated.
+        picker.AllItems.Add(new AwMentionRow("cmd-compact", "/compact", "/compact", AwMentionCategory.Commands, Subtitle: "Native compact"));
+        picker.OpenSlashCommands("compact");
+        Assert.Single(picker.DisplayRows, r => r.Title == "/compact");
+    }
+
+    [Fact]
+    public void MentionPicker_commands_revision_bumps_on_flag_changes_and_command_announcements()
+    {
+        var picker = new AwMentionPickerState();
+        var initial = picker.CommandsRevision;
+        picker.OffersCompactCommand = true;
+        Assert.True(picker.CommandsRevision > initial);
+        var afterFlag = picker.CommandsRevision;
+        picker.OffersCompactCommand = true;
+        Assert.Equal(afterFlag, picker.CommandsRevision);
+        picker.NotifySlashCommandsChanged();
+        Assert.True(picker.CommandsRevision > afterFlag);
+    }
+
+    [Fact]
     public void AgentComposerView_handles_mentions_attachments_custom_agents_sliders_voice_and_send()
     {
         using var session = AwTestApp.Fresh();

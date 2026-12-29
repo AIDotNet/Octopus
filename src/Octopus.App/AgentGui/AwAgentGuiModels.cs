@@ -3197,6 +3197,7 @@ public sealed partial class AwMentionPickerState : ObservableObject
 
     public void NotifySlashCommandsChanged()
     {
+        CommandsRevision++;
         if (Mode == AwMentionPickerMode.SlashCommand)
         {
             NotifyDerivedProperties();
@@ -3205,6 +3206,26 @@ public sealed partial class AwMentionPickerState : ObservableObject
 
     /// <summary>Off where the agent runs on another computer.</summary>
     public bool OffersSkills { get; set; } = true;
+
+    private bool _offersCompactCommand;
+
+    /// <summary>
+    /// True when the dialect rewrites /compact to the agent's native compression command
+    /// (e.g. Qwen's /compress), which is withheld from the command list.
+    /// </summary>
+    public bool OffersCompactCommand
+    {
+        get => _offersCompactCommand;
+        set
+        {
+            if (_offersCompactCommand == value) return;
+            _offersCompactCommand = value;
+            CommandsRevision++;
+        }
+    }
+
+    /// <summary>Bumps whenever the command rows or their flags change, so hosts can cache the wire list.</summary>
+    public int CommandsRevision { get; private set; }
 
     private IEnumerable<AwMentionRow> GetBuiltInSlashCommandRows()
     {
@@ -3215,6 +3236,16 @@ public sealed partial class AwMentionPickerState : ObservableObject
             Category: AwMentionCategory.Commands,
             Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
             IsBuiltIn: true);
+        if (OffersCompactCommand
+            && !AllItems.Any(r => r.Category == AwMentionCategory.Commands && string.Equals(r.Title, "/compact", StringComparison.OrdinalIgnoreCase)))
+        {
+            yield return new AwMentionRow(
+                Id: "builtin-compact",
+                Title: "/compact",
+                InsertText: "/compact",
+                Category: AwMentionCategory.Commands,
+                Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCompactDescription));
+        }
         if (OffersSkills)
         {
             foreach (var skill in AwBuiltinSkills.All)

@@ -2595,6 +2595,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.Composer.AgentName = snapshot.AgentName;
         }
 
+        if (agentChanged)
+        {
+            ClearRemoteCommands(session.Composer.MentionPicker);
+        }
+
         ApplyAcpStateString(remoteState, snapshot.ItemId, snapshot.State, snapshot.StatusDetail, snapshot.ErrorText);
 
         // One commit for the whole history: the timeline then jumps straight to the bottom instead of
@@ -2699,6 +2704,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.Composer.AgentName = update.AgentName;
         }
 
+        if (agentChanged)
+        {
+            ClearRemoteCommands(session.Composer.MentionPicker);
+        }
+
         if (update.State is not null || update.StatusDetail is not null || update.ErrorText is not null)
         {
             ApplyAcpStateString(sessionEntry.State, update.ItemId, update.State, update.StatusDetail, update.ErrorText);
@@ -2761,6 +2771,24 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             && !string.Equals(update.State, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase))
         {
             session.Composer.EnginePicker.IsLoadingModels = false;
+        }
+    }
+
+    private static void ClearRemoteCommands(AwMentionPickerState picker)
+    {
+        var removed = false;
+        for (var i = picker.AllItems.Count - 1; i >= 0; i--)
+        {
+            if (picker.AllItems[i].Category == AwMentionCategory.Commands)
+            {
+                picker.AllItems.RemoveAt(i);
+                removed = true;
+            }
+        }
+
+        if (removed)
+        {
+            picker.NotifySlashCommandsChanged();
         }
     }
 

@@ -355,7 +355,8 @@ public class AwConversationAdapter : IDisposable
                 return;
             }
 
-            if (!IsRunningAgent(agentId))
+            var agentChanged = !IsRunningAgent(agentId);
+            if (agentChanged)
             {
                 _liveModels = [];
             }
@@ -364,9 +365,32 @@ public class AwConversationAdapter : IDisposable
             State.Composer.AgentId = agentId;
             State.Composer.EnginePicker.SelectedEngineId = agentId;
             RefreshEngines();
+            if (agentChanged)
+            {
+                ClearCommands();
+            }
         }
 
         ApplyAgentName(agentName);
+    }
+
+    private void ClearCommands()
+    {
+        var picker = State.Composer.MentionPicker;
+        var removed = false;
+        for (var i = picker.AllItems.Count - 1; i >= 0; i--)
+        {
+            if (picker.AllItems[i].Category == AwMentionCategory.Commands)
+            {
+                picker.AllItems.RemoveAt(i);
+                removed = true;
+            }
+        }
+
+        if (removed)
+        {
+            picker.NotifySlashCommandsChanged();
+        }
     }
 
     private void ApplyAgentName(string? agentName)

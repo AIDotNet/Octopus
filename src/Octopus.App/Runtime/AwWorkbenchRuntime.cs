@@ -9,6 +9,7 @@ using System.Threading.Channels;
 using AwA.Arc;
 using AwA.Arc.Dock;
 using AwAUI.UI;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
@@ -8703,6 +8704,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         };
 
         state.Composer.ShowUnifiedModes = true;
+        state.Composer.MentionPicker.OffersCompactCommand =
+            AcpDialectRegistry.Shared.Resolve(definition?.Acp?.Dialect).CompactCommand is { Length: > 0 };
         PopulateAgentCatalogEngines(state, definition, item);
         PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);

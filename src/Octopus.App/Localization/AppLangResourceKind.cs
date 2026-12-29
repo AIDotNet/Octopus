@@ -1709,6 +1709,7 @@ public enum AppLangResourceKind
     AgentGuiSideQuest,
     AgentGuiSessionHistory,
     AgentGuiSlashSessionsDescription,
+    AgentGuiSlashCompactDescription,
     AgentGuiSessionHistoryEmpty,
     AgentGuiSessionDelete,
     AgentGuiSessionSwitch,

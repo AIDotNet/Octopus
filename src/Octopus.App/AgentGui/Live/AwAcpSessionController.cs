@@ -2885,15 +2885,22 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 wirePrompt = _collabBridge.AppendMentionContext(ItemId, wirePrompt, mentions, linkSessions: true);
             }
 
-            var editedContextPreamble = Interlocked.Exchange(ref _pendingEditedContextPreamble, null);
-            if (!string.IsNullOrWhiteSpace(editedContextPreamble))
+            // Agents recognize slash commands only at the start of the prompt, so a command (e.g. /compact) must not get
+            // any context block prepended; the pending blocks stay staged for the next regular prompt.
+            var isCommandPrompt = AwAgentTurnBridge.IsAgentSlashCommandPrompt(visibleText);
+            string? editedContextPreamble = null;
+            if (!isCommandPrompt)
             {
-                wirePrompt = editedContextPreamble + "\n\n" + wirePrompt;
+                editedContextPreamble = Interlocked.Exchange(ref _pendingEditedContextPreamble, null);
+                if (!string.IsNullOrWhiteSpace(editedContextPreamble))
+                {
+                    wirePrompt = editedContextPreamble + "\n\n" + wirePrompt;
+                }
             }
 
             // A compaction arriving during this prompt must survive acknowledgement of the previous reminder.
-            var reminder = Volatile.Read(ref _memoryReminder);
-            var handoffContext = PendingHandoffContext;
+            var reminder = isCommandPrompt ? null : Volatile.Read(ref _memoryReminder);
+            var handoffContext = isCommandPrompt ? null : PendingHandoffContext;
             if (reminder is not null && handoffContext is null && editedContextPreamble is null)
             {
                 RunOnUi(() => _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks));
@@ -2906,7 +2913,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 wirePrompt = handoffContext + "\n\n" + wirePrompt;
             }
 
-            if (pendingAgentPrompt is not null)
+            if (!isCommandPrompt && pendingAgentPrompt is not null)
             {
                 wirePrompt = pendingAgentPrompt.Text + "\n\n" + wirePrompt;
             }
@@ -2964,7 +2971,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             {
                 if (Interlocked.Exchange(ref promptWrittenConfirmed, 1) == 0)
                 {
-                    pendingAgentPrompt?.ConfirmWritten();
+                    if (!isCommandPrompt) pendingAgentPrompt?.ConfirmWritten();
                     if (!string.IsNullOrWhiteSpace(handoffContext))
                     {
                         Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);

@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Octopus.Acp.Client;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Sessions;
@@ -481,7 +482,11 @@ public sealed class AwAgentTurnBridge : IDisposable
     public event EventHandler<AwCustomConfigOption>? CustomConfigOptionChanged;
 
     /// <summary>Attaches catalog metadata so ACP permission/mode folding matches the agent definition.</summary>
-    public void SetAgentDefinition(AgentDefinition? definition) => _agentDefinition = definition;
+    public void SetAgentDefinition(AgentDefinition? definition)
+    {
+        _agentDefinition = definition;
+        RunOnUiSync(UpdateCompactCommandFlagOnUi);
+    }
 
     /// <summary>
     /// Optional provider of all candidate user/team/legacy MCP servers eligible for this session before per-session
@@ -538,6 +543,20 @@ public sealed class AwAgentTurnBridge : IDisposable
             _lastSessionModes = null;
             _lastSessionModels = null;
             _lastConfigOptions = [];
+            var commandPicker = _state.Composer.MentionPicker;
+            var removedCommands = false;
+            for (var i = commandPicker.AllItems.Count - 1; i >= 0; i--)
+            {
+                if (commandPicker.AllItems[i].Category == AwMentionCategory.Commands)
+                {
+                    commandPicker.AllItems.RemoveAt(i);
+                    removedCommands = true;
+                }
+            }
+            if (removedCommands)
+            {
+                commandPicker.NotifySlashCommandsChanged();
+            }
             if (_state.Messages.Count == 0)
             {
                 _impactedFileDetails.Clear();
@@ -5768,6 +5787,15 @@ public sealed class AwAgentTurnBridge : IDisposable
         return $"{tokens.ToString(CultureInfo.InvariantCulture)} tok";
     }
 
+    private void UpdateCompactCommandFlagOnUi()
+    {
+        var picker = _state.Composer.MentionPicker;
+        var offers = AcpDialectRegistry.Shared.Resolve(_agentDefinition?.Acp?.Dialect).CompactCommand is { Length: > 0 };
+        if (picker.OffersCompactCommand == offers) return;
+        picker.OffersCompactCommand = offers;
+        picker.NotifySlashCommandsChanged();
+    }
+
     private void ApplyCommandsOnUi(IReadOnlyList<AcpAvailableCommand> commands)
     {
         for (var i = _state.Composer.MentionPicker.AllItems.Count - 1; i >= 0; i--)
@@ -5793,6 +5821,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Category: AwMentionCategory.Commands,
                 Subtitle: cmd.Description));
         }
+
+        _state.Composer.MentionPicker.NotifySlashCommandsChanged();
     }
 
     private bool HasActiveRootTurnOnUi() =>
@@ -7104,16 +7134,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         && (string.Equals(name, "octopus-collab", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("octopus-bot", StringComparison.OrdinalIgnoreCase));
 
-    internal static bool IsAgentSlashCommandPrompt(string? prompt)
-    {
-        if (string.IsNullOrWhiteSpace(prompt))
-        {
-            return false;
-        }
-
-        var span = prompt.AsSpan().TrimStart();
-        return span.Length >= 2 && span[0] == '/' && !char.IsWhiteSpace(span[1]);
-    }
+    internal static bool IsAgentSlashCommandPrompt(string? prompt) => AcpProtocolParser.IsSlashCommandPrompt(prompt);
 
     internal static string FormatErrorStatusText(string? rawError)
     {
