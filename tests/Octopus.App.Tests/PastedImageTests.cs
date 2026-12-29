@@ -315,12 +315,17 @@ public sealed class PastedImageTests
         Assert.Single(state.Attachments);
         Assert.Equal(string.Empty, state.InputText);
 
-        // Mixed file + real text copy (e.g. IM client): keep both the file attachment and the text.
+        // Include the previous path to check that a repeated file is deduplicated without losing the new image or text.
+        var secondPath = Path.Combine(session.Paths.Root, "detail.png");
+        File.WriteAllBytes(secondPath, Png(16, 16));
+        Assert.True(await clipboard.SetFilesAsync([file, HeadlessStorageFile.FromTempPath(secondPath)]));
         clipboard.Text = "这段报错怎么修";
         mounted.Window.TypeKey(PhysicalKey.KeyV, pasteMod);
         session.PumpFrames(2);
 
-        Assert.Equal(2, state.Attachments.Count);
+        Assert.Collection(state.Attachments,
+            first => Assert.Equal(imagePath, first.FullPath),
+            second => Assert.Equal(secondPath, second.FullPath));
         Assert.Equal("这段报错怎么修", state.InputText);
     }
 

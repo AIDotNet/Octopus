@@ -125,6 +125,7 @@ public sealed class UpdateRestartShutdownTests
             {
                 services.Replace(ServiceDescriptor.Singleton<IAppPaths>(paths));
                 services.Replace(ServiceDescriptor.Singleton(new UserHome(paths.Home)));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(paths)));
                 services.Replace(ServiceDescriptor.Singleton<IUpdateService>(updater));
                 services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(transportFactory));
             };

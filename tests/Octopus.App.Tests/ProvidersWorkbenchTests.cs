@@ -5,6 +5,7 @@ using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Agents.Providers.Subscription;
+using Octopus.App.Localization;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Providers;
 using Octopus.Core.Agents;
@@ -895,15 +896,16 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(FindBySlot(secondCard, "sub-quota-empty"));
         Assert.Null(FindBySlot(secondCard, "arc-progress"));
         var quotaText = CollectText(card);
-        Assert.Contains("7d quota", quotaText, StringComparison.Ordinal);
-        Assert.Contains("75% left", quotaText, StringComparison.Ordinal);
-        Assert.Contains("5h quota", quotaText, StringComparison.Ordinal);
-        Assert.Contains("88% left", quotaText, StringComparison.Ordinal);
-        Assert.DoesNotContain("Refresh Token", quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaDays, 7), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, 75), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaHours, 5), quotaText, StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, 88), quotaText, StringComparison.Ordinal);
+        var refreshToken = AwSettingsText.Bi("刷新令牌", "Refresh Token");
+        Assert.DoesNotContain(refreshToken, quotaText, StringComparison.Ordinal);
 
         handle.Click(more);
         session.PumpFrames(3);
-        Assert.Contains("Refresh Token", CollectText(handle.Root.RootElement), StringComparison.Ordinal);
+        Assert.Contains(refreshToken, CollectText(handle.Root.RootElement), StringComparison.Ordinal);
         Assert.Equal(first, card.GetBoundingRect());
         Assert.Equal(second, secondCard.GetBoundingRect());
 
@@ -1004,7 +1006,7 @@ public sealed class ProvidersWorkbenchTests
 
         var result = FindBySlot(dialog, "sub-import-result");
         Assert.NotNull(result);
-        Assert.Contains("14 failed", CollectText(result), StringComparison.Ordinal);
+        Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersImportPreviewResult, 0, 0, 14), CollectText(result), StringComparison.Ordinal);
         var submit = handle.FindByAttribute("data-action", "sub-confirm-batch-import");
         Assert.NotNull(submit);
         Assert.NotNull(submit.GetAttribute("data-disabled"));
