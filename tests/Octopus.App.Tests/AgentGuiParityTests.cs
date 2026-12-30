@@ -1415,6 +1415,45 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void Composer_running_stop_button_spinner_uses_button_foreground_even_when_host_hidden()
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetTheme("light");
+
+        var state = new AwComposerState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            IsTurnActive = true,
+        };
+
+        // IsHostVisible = false used to strip the inner spinner and leave a solid, iconless circle.
+        var view = new AwAgentComposerView { State = state, IsHostVisible = false };
+        using var mounted = session.MountNode(view, new Size(880, 220));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        var sendBtn = FindByAttr(root, "data-slot", "composer-send-btn");
+        Assert.NotNull(sendBtn);
+        Assert.Contains("can-stop", sendBtn!.Classes);
+
+        var loadingRing = FindByAttr(sendBtn, "data-slot", "composer-send-loading-ring");
+        Assert.NotNull(loadingRing);
+        Assert.Null(FindByAttr(loadingRing!, "data-slot", "arc-progress-ring-host"));
+
+        var spinner = FindByAttr(loadingRing, "data-slot", "arc-spinner");
+        Assert.NotNull(spinner);
+
+        var buttonStyle = sendBtn.ComputedStyle;
+        var spinnerStyle = spinner!.ComputedStyle;
+        Assert.NotNull(buttonStyle);
+        Assert.NotNull(spinnerStyle);
+        // ProgressRing used ArcThemeManager Accent/track tokens instead of the inverted button foreground.
+        Assert.Equal(buttonStyle.Color.ToString(), spinnerStyle.Color.ToString());
+        Assert.NotEqual(buttonStyle.BackgroundColor.ToString(), spinnerStyle.Color.ToString());
+    }
+
+    [Fact]
     public void ActivityTray_renders_header_spinner_ratio_badge_and_hairline_progress_bar_for_workflow_tasks()
     {
         using var session = AwTestApp.Fresh();

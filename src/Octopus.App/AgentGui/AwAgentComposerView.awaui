@@ -740,13 +740,10 @@
                             @if (State.ShowComposerLoading)
                             {
                                 <span class="aw-send-loading-ring" data-slot="composer-send-loading-ring">
-                                    @if (EffectiveHostVisible)
-                                    {
-                                        <ProgressRing Indeterminate="true" Size="13f" />
-                                    }
+                                    <ArcSpinner Class="@("aw-send-spinner-icon")" />
                                 </span>
                                 <span class="aw-send-stop-icon" data-slot="composer-send-stop-icon">
-                                    <Icon Document="@ArcIcons.Square" Size="10px" />
+                                    <Icon Document="@ArcIcons.Square" Size="11px" />
                                 </span>
                             }
                             else
