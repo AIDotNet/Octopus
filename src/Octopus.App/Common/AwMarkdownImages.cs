@@ -5,7 +5,7 @@ using StreamMark.AwAUI.Images;
 namespace Octopus.App.Common;
 
 /// <summary>
-/// Local pictures in Markdown. StreamMark reads no file unless it is below an allowed folder, so views of local
+/// Local files in Markdown. StreamMark reads no picture unless it is below an allowed folder, so views of local
 /// content register the folder they belong to. The temp folders are always allowed: agents put screenshots there.
 /// </summary>
 public static class AwMarkdownImages
@@ -13,6 +13,18 @@ public static class AwMarkdownImages
     private const int MaxSymlinkHops = 40;
     private static readonly Lock Gate = new();
     private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> RemoteServices = new();
+    private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> LocalTimelineServices = new();
+    private static readonly LinkPolicy LocalTimelineLinks = LinkPolicy.Default with
+    {
+        // StreamMark treats a drive letter as a scheme. Accept drive paths like D:/dir/file, but keep x:// URLs blocked.
+        Override = static (url, decision) => decision == LinkDecision.Block
+            && url is [var drive, ':', '/' or '\\', not ('/' or '\\'), ..]
+            && char.IsAsciiLetter(drive)
+            && Path.IsPathFullyQualified(url)
+                ? LinkDecision.Allow
+                : decision,
+    };
+
     private static readonly StringComparison DefaultPathComparison =
         OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
     private static readonly StringComparer DefaultPathComparer =
@@ -54,20 +66,29 @@ public static class AwMarkdownImages
     /// that happens to have that path here.
     /// </summary>
     public static MarkdownServices ForRemoteContent(MarkdownServices services) =>
-        RemoteServices.GetValue(services, static source => new MarkdownServices
+        RemoteServices.GetValue(services, static source => WithPolicies(source, MarkdownServices.Default.Images,
+            ReferenceEquals(source.Links, LocalTimelineLinks) ? LinkPolicy.Default : source.Links));
+
+    internal static MarkdownServices ForLocalTimeline(MarkdownServices services) =>
+        ReferenceEquals(services.Links, LinkPolicy.Default) && Path.DirectorySeparatorChar == '\\'
+            ? LocalTimelineServices.GetValue(services, static source => WithPolicies(source, source.Images, LocalTimelineLinks))
+            : services;
+
+    private static MarkdownServices WithPolicies(MarkdownServices source, ImagePipeline images, LinkPolicy links) =>
+        new()
         {
             Plugins = source.Plugins,
             Math = source.Math,
             Highlighter = source.Highlighter,
             Diagrams = source.Diagrams,
             HtmlColors = source.HtmlColors,
-            Links = source.Links,
+            Links = links,
             Sources = source.Sources,
             ContextMenu = source.ContextMenu,
             MenuText = source.MenuText,
             CodeBlocks = source.CodeBlocks,
-            Images = MarkdownServices.Default.Images,
-        });
+            Images = images,
+        };
 
     internal static string? NormalizeDirectoryPath(string? directory)
     {

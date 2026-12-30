@@ -21,7 +21,7 @@
                                  Envelope="@collab"
                                  OnOpenSession="@OnOpenPeerSession"
                                  OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)"
-                                 Services="@(collab.FromDevice is null ? EffectiveServices : AwMarkdownImages.ForRemoteContent(EffectiveServices))"
+                                 Services="@EffectiveServices"
                                  ImageBaseUri="@(collab.FromDevice is null ? MarkdownImageBase : null)"
                                  OnLinkClicked="HandleMarkdownLinkClicked"
                                  OnBodyReady="RegisterCollabMarkdown"
@@ -1392,7 +1392,9 @@
         get
         {
             var services = Services ?? AwMarkdownServicesFactory.SharedTimeline;
-            return EffectiveLocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
+            return EffectiveLocalPathActionsEnabled && Item.Collab?.FromDevice is null
+                ? AwMarkdownImages.ForLocalTimeline(services)
+                : AwMarkdownImages.ForRemoteContent(services);
         }
     }
 
