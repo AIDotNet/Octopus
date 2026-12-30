@@ -4,12 +4,18 @@ using System.Text;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
+using Octopus.App.Runtime;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Remote;
 using Octopus.App.Sidebar;
 using Octopus.Platform;
+using Octopus.Plugins.Security;
 using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
@@ -783,6 +789,143 @@ public sealed class RemoteDeviceStatusTests
         Assert.Null(FindByAttr(root, "data-slot", "device-popover-signout"));
         Assert.NotNull(FindByAttr(root, "data-slot", "device-manage-remote-btn"));
         Assert.NotNull(FindByAttr(root, "data-slot", "device-manage-ssh-btn"));
+    }
+
+    [Fact]
+    public void DeviceOrdering_OnlineFirst_orders_reachable_hosts_stably()
+    {
+        AwDeviceEntry Device(string id, AwDeviceKind kind, AwDeviceConnectionStatus status) =>
+            new(id, id, string.Empty, kind, status);
+
+        var ordered = AwDeviceOrdering.OnlineFirst(
+            [
+                Device("off-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+                Device("conn-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                Device("on-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                Device("ssh-1", AwDeviceKind.Ssh, AwDeviceConnectionStatus.SshReady),
+                Device("off-2", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Offline),
+                Device("on-2", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Online),
+                Device("conn-2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+            ]).Select(static d => d.Id).ToList();
+
+        Assert.Equal(["on-1", "ssh-1", "on-2", "conn-1", "conn-2", "off-1", "off-2"], ordered);
+    }
+
+    [Fact]
+    public void DeviceSwitcher_lists_online_remote_hosts_before_connecting_and_offline()
+    {
+        using var session = AwTestApp.Fresh();
+        var sidebarState = new AwSidebarState();
+        sidebarState.SetDevices(
+            [
+                new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("surface", "Surface", "ws://192.168.1.2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("macbook", "MacBook", "ws://192.168.1.3", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("mac-mini", "MacMini", "ws://192.168.1.4", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("old-pc", "Old PC", "ws://192.168.1.5", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+            ],
+            activeDeviceId: "mac-mini");
+
+        using var handle = session.MountNode(new AwDeviceSwitcherView { State = sidebarState }, new Size(380, 520));
+        session.PumpFrames(2);
+
+        Assert.Equal(
+            ["local", "mac-mini", "surface", "macbook", "old-pc"],
+            CollectAttrValues(handle.Root.RootElement, "data-device-row"));
+
+        // When another host finishes connecting, it moves up into the online group without disturbing peers.
+        sidebarState.SetDevices(
+            [
+                new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("surface", "Surface", "ws://192.168.1.2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("macbook", "MacBook", "ws://192.168.1.3", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("mac-mini", "MacMini", "ws://192.168.1.4", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("old-pc", "Old PC", "ws://192.168.1.5", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+            ],
+            activeDeviceId: "mac-mini");
+        session.PumpFrames(2);
+
+        Assert.Equal(
+            ["local", "surface", "mac-mini", "macbook", "old-pc"],
+            CollectAttrValues(handle.Root.RootElement, "data-device-row"));
+    }
+
+    [Fact]
+    public void NewProjectLocations_list_online_remote_hosts_right_after_local()
+    {
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        try
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+                services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+            };
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            runtime.SidebarState.SetDevices(
+                [
+                    new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                    new AwDeviceEntry("surface", "Surface", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                    new AwDeviceEntry("macbook", "MacBook", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                    new AwDeviceEntry("mac-mini", "MacMini", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                    new AwDeviceEntry("off-cloud", "Cloud", string.Empty, AwDeviceKind.Cloud, AwDeviceConnectionStatus.Offline),
+                ],
+                activeDeviceId: "mac-mini");
+
+            var locations = runtime.BuildNewProjectLocations();
+            Assert.Equal("local", locations[0].Value);
+            Assert.Equal(
+                ["local", "octopus:mac-mini", "octopus:surface", "octopus:macbook", "octopus:off-cloud"],
+                locations.Select(static l => l.Value).ToList());
+
+            var dialog = new AwNewProjectDialogView
+            {
+                Locations = locations,
+                InitialLocation = "octopus:mac-mini",
+            };
+            using var handle = session.MountNode(dialog, new Size(640, 560));
+            session.PumpFrames(2);
+
+            Assert.Equal(
+                locations.Select(static l => l.Value).ToList(),
+                CollectAttrValues(handle.Root.RootElement, "data-dialog-location"));
+            Assert.Equal("octopus:mac-mini", dialog.CurrentLocation);
+            var selectedChip = FindByAttr(handle.Root.RootElement, "data-dialog-location", "octopus:mac-mini");
+            Assert.NotNull(selectedChip);
+            Assert.Equal("true", selectedChip!.GetAttribute("data-selected"));
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+        }
+    }
+
+    private static List<string> CollectAttrValues(Element root, string name)
+    {
+        var values = new List<string>();
+        CollectAttrValuesCore(root, name, values);
+        return values;
+    }
+
+    private static void CollectAttrValuesCore(Element element, string name, List<string> values)
+    {
+        if (element.GetAttribute(name) is { Length: > 0 } value)
+        {
+            values.Add(value);
+        }
+
+        foreach (var child in element.ElementChildren)
+        {
+            CollectAttrValuesCore(child, name, values);
+        }
     }
 
     private sealed class StubWalletService(

@@ -115,7 +115,7 @@ public sealed partial class AwWorkbenchRuntime
         {
             new(string.Empty, AppLangResources.Get(AppLangResourceKind.SessionDeviceLocal), string.Empty, AwDeviceKind.Local),
         };
-        foreach (var device in SidebarState.Devices)
+        foreach (var device in AwDeviceOrdering.OnlineFirst(SidebarState.Devices))
         {
             if (device.Kind is not (AwDeviceKind.Remote or AwDeviceKind.Cloud))
             {
