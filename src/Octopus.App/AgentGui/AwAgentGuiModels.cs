@@ -3070,6 +3070,11 @@ public sealed partial class AwMentionPickerState : ObservableObject
                     slashRows.AddRange(pluginCommands.Where(r => MatchesQuery(r, q)));
                 }
 
+                if (GetSynthesizedCompactCommandRow() is { } synthesizedCompact && MatchesQuery(synthesizedCompact, q))
+                {
+                    slashRows.Add(synthesizedCompact);
+                }
+
                 slashRows.AddRange(AllItems.Where(r => r.Category == AwMentionCategory.Commands && MatchesQuery(r, q)));
                 return slashRows;
             }
@@ -3295,6 +3300,8 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
     }
 
+    internal event Action? SlashCommandsChanged;
+
     public void NotifySlashCommandsChanged()
     {
         CommandsRevision++;
@@ -3303,6 +3310,8 @@ public sealed partial class AwMentionPickerState : ObservableObject
             RecalculateSlashSelectionAfterCommandsChange();
             NotifyDerivedProperties();
         }
+
+        SlashCommandsChanged?.Invoke();
     }
 
     private void RecalculateSlashSelectionAfterCommandsChange()
@@ -3443,9 +3452,13 @@ public sealed partial class AwMentionPickerState : ObservableObject
         get => _offersCompactCommand;
         set
         {
-            if (_offersCompactCommand == value) return;
+            if (_offersCompactCommand == value)
+            {
+                return;
+            }
+
             _offersCompactCommand = value;
-            CommandsRevision++;
+            NotifySlashCommandsChanged();
         }
     }
 
@@ -3464,16 +3477,6 @@ public sealed partial class AwMentionPickerState : ObservableObject
                 Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
                 IsBuiltIn: true);
         }
-        if (OffersCompactCommand
-            && !AllItems.Any(r => r.Category == AwMentionCategory.Commands && string.Equals(r.Title, "/compact", StringComparison.OrdinalIgnoreCase)))
-        {
-            yield return new AwMentionRow(
-                Id: "builtin-compact",
-                Title: "/compact",
-                InsertText: "/compact",
-                Category: AwMentionCategory.Commands,
-                Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCompactDescription));
-        }
         if (OffersSkills)
         {
             foreach (var skill in AwBuiltinSkills.All)
@@ -3488,6 +3491,30 @@ public sealed partial class AwMentionPickerState : ObservableObject
                     SkillName: skill);
             }
         }
+    }
+
+    private AwMentionRow? GetSynthesizedCompactCommandRow()
+    {
+        if (!OffersCompactCommand)
+        {
+            return null;
+        }
+
+        foreach (var item in AllItems)
+        {
+            if (item.Category == AwMentionCategory.Commands
+                && string.Equals(item.Title.Trim(), "/compact", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+
+        return new AwMentionRow(
+            Id: "compact",
+            Title: "/compact",
+            InsertText: "/compact",
+            Category: AwMentionCategory.Commands,
+            Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCompactDescription));
     }
 
     private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
@@ -3510,6 +3537,11 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
 
         var agentRows = new List<AwMentionDisplayRow>();
+        if (GetSynthesizedCompactCommandRow() is { } synthesizedCompact && MatchesQuery(synthesizedCompact, query))
+        {
+            agentRows.Add(CreateSlashCommandDisplayRow("cmd:compact", synthesizedCompact));
+        }
+
         foreach (var item in AllItems)
         {
             if (item.Category == AwMentionCategory.Commands && MatchesQuery(item, query))

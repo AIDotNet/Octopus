@@ -5791,9 +5791,13 @@ public sealed class AwAgentTurnBridge : IDisposable
     {
         var picker = _state.Composer.MentionPicker;
         var offers = AcpDialectRegistry.Shared.Resolve(_agentDefinition?.Acp?.Dialect).CompactCommand is { Length: > 0 };
-        if (picker.OffersCompactCommand == offers) return;
+        if (picker.OffersCompactCommand == offers)
+        {
+            return;
+        }
+
         picker.OffersCompactCommand = offers;
-        picker.NotifySlashCommandsChanged();
+        RemoteMirrorChanged?.Invoke();
     }
 
     private void ApplyCommandsOnUi(IReadOnlyList<AcpAvailableCommand> commands)
@@ -5823,6 +5827,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         _state.Composer.MentionPicker.NotifySlashCommandsChanged();
+        RemoteMirrorChanged?.Invoke();
     }
 
     private bool HasActiveRootTurnOnUi() =>

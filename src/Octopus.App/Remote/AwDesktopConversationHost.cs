@@ -1371,7 +1371,7 @@ public sealed class AwDesktopConversationHost(
         {
             if (commands.Count >= AcpLimits.ComposerCommands) break;
             if (row.Category != AwMentionCategory.Commands) continue;
-            var name = row.Title.TrimStart('/');
+            var name = NormalizeCommandName(row.Title);
             if (string.IsNullOrWhiteSpace(name) || IsCompactName(name)) continue;
             commands.Add(new AcpSlashCommandMessage
             {
@@ -1388,7 +1388,7 @@ public sealed class AwDesktopConversationHost(
     {
         foreach (var row in picker.AllItems)
         {
-            if (row.Category == AwMentionCategory.Commands && IsCompactName(row.Title.TrimStart('/')))
+            if (row.Category == AwMentionCategory.Commands && IsCompactName(NormalizeCommandName(row.Title)))
             {
                 return row;
             }
@@ -1396,6 +1396,9 @@ public sealed class AwDesktopConversationHost(
 
         return null;
     }
+
+    private static string NormalizeCommandName(string title) =>
+        title.Trim().TrimStart('/').Trim();
 
     private static bool IsCompactName(string name) =>
         string.Equals(name.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
@@ -1646,6 +1649,8 @@ public sealed class AwDesktopConversationHost(
             state.Composer.EffortLabels.CollectionChanged += OnAnyCollectionChanged;
             state.Composer.CustomConfigOptions.CollectionChanged += OnAnyCollectionChanged;
             state.Composer.EnginePicker.Models.CollectionChanged += OnAnyCollectionChanged;
+            state.Composer.MentionPicker.AllItems.CollectionChanged += OnMentionItemsChanged;
+            state.Composer.MentionPicker.SlashCommandsChanged += OnSlashCommandsChanged;
             state.QueuedPrompts.PropertyChanged += OnAnyChanged;
             state.QueuedPrompts.QueuedPrompts.CollectionChanged += OnAnyCollectionChanged;
             state.ActivityTray.PropertyChanged += OnAnyChanged;
@@ -1678,6 +1683,8 @@ public sealed class AwDesktopConversationHost(
             state.Composer.EffortLabels.CollectionChanged -= OnAnyCollectionChanged;
             state.Composer.CustomConfigOptions.CollectionChanged -= OnAnyCollectionChanged;
             state.Composer.EnginePicker.Models.CollectionChanged -= OnAnyCollectionChanged;
+            state.Composer.MentionPicker.AllItems.CollectionChanged -= OnMentionItemsChanged;
+            state.Composer.MentionPicker.SlashCommandsChanged -= OnSlashCommandsChanged;
             state.QueuedPrompts.PropertyChanged -= OnAnyChanged;
             state.QueuedPrompts.QueuedPrompts.CollectionChanged -= OnAnyCollectionChanged;
             state.ActivityTray.PropertyChanged -= OnAnyChanged;
@@ -1835,6 +1842,60 @@ public sealed class AwDesktopConversationHost(
         private void OnAnyChanged(object? sender, PropertyChangedEventArgs e) => ScheduleFlush();
 
         private void OnAnyCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleFlush();
+
+        private void OnMentionItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (_disposed || !AffectsCommands(e))
+            {
+                return;
+            }
+
+            _cachedCommandsRevision = -1;
+            ScheduleFlush();
+        }
+
+        private void OnSlashCommandsChanged()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _cachedCommandsRevision = -1;
+            ScheduleFlush();
+        }
+
+        private static bool AffectsCommands(NotifyCollectionChangedEventArgs e)
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                return true;
+            }
+
+            if (e.NewItems is not null)
+            {
+                foreach (var item in e.NewItems)
+                {
+                    if (item is AwMentionRow { Category: AwMentionCategory.Commands })
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (e.OldItems is not null)
+            {
+                foreach (var item in e.OldItems)
+                {
+                    if (item is AwMentionRow { Category: AwMentionCategory.Commands })
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
 
         private void OnAnyEvent(object? sender, EventArgs e) => ScheduleFlush();
 

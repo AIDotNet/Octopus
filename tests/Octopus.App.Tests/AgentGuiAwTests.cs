@@ -387,12 +387,25 @@ public sealed partial class AgentGuiAwTests
         picker.OpenSlashCommands("compact");
         Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
 
-        // Dialects that rewrite /compact (Qwen/Hermes) offer the row even though the native command is withheld.
+        // Dialects that rewrite /compact (Qwen/Hermes) offer the row even though the native command is withheld,
+        // and toggling the flag refreshes an already-open slash picker immediately.
         picker.OffersCompactCommand = true;
-        picker.OpenSlashCommands("compact");
         var row = Assert.Single(picker.DisplayRows, r => r.Title == "/compact");
+        Assert.Equal("cmd:compact", row.Key);
         Assert.Equal("/compact", row.Source?.InsertText);
         Assert.False(row.Source?.IsBuiltIn ?? true);
+
+        // Synthesized /compact keeps Agent command rank above plugin commands of the same name.
+        picker.PluginSlashCommandsProvider = () => [new AwMentionRow(
+            "plugin:compact",
+            "/compact",
+            "/compact",
+            AwMentionCategory.Commands,
+            Subtitle: "Plugin compact",
+            PluginSlashCommandId: "demo.composer.compact")];
+        picker.OpenSlashCommands("compact");
+        Assert.Equal("cmd:compact", picker.SelectedDisplayRow?.Key);
+        picker.PluginSlashCommandsProvider = null;
 
         // A native /compact advertised by the agent itself is not duplicated.
         picker.AllItems.Add(new AwMentionRow("cmd-compact", "/compact", "/compact", AwMentionCategory.Commands, Subtitle: "Native compact"));
@@ -429,7 +442,12 @@ public sealed partial class AgentGuiAwTests
                 PluginSlashCommandId: "demo.composer.template")],
         };
         picker.AllItems.Add(new AwMentionRow("cmd-review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
-        picker.AllItems.Add(new AwMentionRow("cmd-fast", "/compress-fast", "/compress-fast ", AwMentionCategory.Commands, Subtitle: "Fast compression"));
+        picker.AllItems.Add(new AwMentionRow(
+            "cmd-fast",
+            "/compress-fast",
+            "/compress-fast ",
+            AwMentionCategory.Commands,
+            Subtitle: "Fast compression"));
         picker.OpenSlashCommands(string.Empty);
 
         var rows = picker.DisplayRows.ToList();
@@ -444,9 +462,9 @@ public sealed partial class AgentGuiAwTests
         var agentIndex = rows.IndexOf(sections[1]);
         var octopusRows = rows.Take(agentIndex).Where(static r => r.IsSuggestion).ToList();
         var agentRows = rows.Skip(agentIndex + 1).Where(static r => r.IsSuggestion).ToList();
-        Assert.Contains(octopusRows, static r => r.Title == "/compact");
+        Assert.DoesNotContain(octopusRows, static r => r.Title == "/compact");
         Assert.Contains(octopusRows, static r => r.Title == "/tmpl");
-        Assert.Equal(["/review", "/compress-fast"], agentRows.Select(static r => r.Title).ToArray());
+        Assert.Equal(["/compact", "/review", "/compress-fast"], agentRows.Select(static r => r.Title).ToArray());
         Assert.Equal(octopusRows.Count.ToString(), sections[0].CountText);
         Assert.Equal(agentRows.Count.ToString(), sections[1].CountText);
 
@@ -568,14 +586,24 @@ public sealed partial class AgentGuiAwTests
                 Subtitle: "Review template",
                 PluginSlashCommandId: "demo.composer.template")],
         };
-        substring.AllItems.Add(new AwMentionRow("cmd-code-review", "/code-review", "/code-review ", AwMentionCategory.Commands, Subtitle: "Code review"));
+        substring.AllItems.Add(new AwMentionRow(
+            "cmd-code-review",
+            "/code-review",
+            "/code-review ",
+            AwMentionCategory.Commands,
+            Subtitle: "Code review"));
         substring.OpenSlashCommands("review");
         Assert.Equal("cmd-code-review", substring.GetSelectedRow()?.Id);
 
         // Name substring beats a description-only match even when both commands come from the same source.
         var sameSource = new AwMentionPickerState();
         sameSource.AllItems.Add(new AwMentionRow("cmd-other", "/other", "/other ", AwMentionCategory.Commands, Subtitle: "Review changes"));
-        sameSource.AllItems.Add(new AwMentionRow("cmd-code-review", "/code-review", "/code-review ", AwMentionCategory.Commands, Subtitle: "Code review"));
+        sameSource.AllItems.Add(new AwMentionRow(
+            "cmd-code-review",
+            "/code-review",
+            "/code-review ",
+            AwMentionCategory.Commands,
+            Subtitle: "Code review"));
         sameSource.OpenSlashCommands("review");
         Assert.Equal("cmd-code-review", sameSource.GetSelectedRow()?.Id);
     }
@@ -624,7 +652,16 @@ public sealed partial class AgentGuiAwTests
         IReadOnlyList<AwMentionRow> Rows()
         {
             calls++;
-            return [new AwMentionRow("plugin:template", "/tmpl", "/tmpl", AwMentionCategory.Commands, Subtitle: "Template", PluginSlashCommandId: "p")];
+            return
+            [
+                new AwMentionRow(
+                    "plugin:template",
+                    "/tmpl",
+                    "/tmpl",
+                    AwMentionCategory.Commands,
+                    Subtitle: "Template",
+                    PluginSlashCommandId: "p"),
+            ];
         }
 
         var picker = new AwMentionPickerState { PluginSlashCommandsProvider = Rows };

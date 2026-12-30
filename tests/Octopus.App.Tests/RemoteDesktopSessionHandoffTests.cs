@@ -567,6 +567,101 @@ public sealed class RemoteDesktopSessionHandoffTests
     }
 
     [Fact]
+    public async Task Desktop_mirror_pushes_composer_commands_when_picker_items_or_compact_flag_change()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline)
+        {
+            DefaultSessionId = "codex-thread-commands",
+        };
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var projectDir = Path.Combine(env.Root, "desktop-commands-repo");
+            Directory.CreateDirectory(projectDir);
+            await runtime.AddProjectAsync(projectDir, "Desktop Commands Repo", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("codex", projectDir);
+            Assert.NotNull(pane);
+            var controller = runtime.FindAgentSession(pane!.Id)!;
+            WaitUntil(() => controller.IsConnected, ct);
+
+            var workspace = AwAppHost.Get<IHostWorkspaceRuntime>();
+            var updates = new ConcurrentQueue<AcpUpdateMessage>();
+            using var attached = await workspace.AttachConversationAsync(pane.Id, updates.Enqueue);
+            Assert.Null(attached.Snapshot.Composer?.Commands);
+
+            controller.State.Composer.MentionPicker.OffersCompactCommand = true;
+            WaitUntil(
+                () => updates.Any(static u => u.Composer?.Commands?.Any(static c => c.Name == "compact") == true),
+                ct);
+
+            controller.State.Composer.MentionPicker.AllItems.Add(new AwMentionRow(
+                "cmd:review",
+                " /review ",
+                "/review ",
+                AwMentionCategory.Commands,
+                Subtitle: "Review code"));
+            WaitUntil(
+                () => updates.Any(static u => u.Composer?.Commands?.Any(static c => c.Name == "review") == true),
+                ct);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Headless_conversation_includes_synthesized_compact_before_session_connects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHandoffEnv();
+        var writerLock = new SingleWriterLockRegistry();
+        var timeline = new ConcurrentQueue<string>();
+        var desktopFactory = new SingleWriterDesktopTransportFactory(writerLock, timeline);
+        var headlessFactory = new SingleWriterHeadlessSessionFactory(writerLock, timeline);
+
+        try
+        {
+            env.Configure(headlessFactory, desktopFactory);
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var projectDir = Path.Combine(env.Root, "headless-qwen-repo");
+            Directory.CreateDirectory(projectDir);
+            var project = await runtime.AddProjectAsync(projectDir, "Headless Qwen Repo", activate: true, ct);
+
+            var headlessManager = AwAppHost.Get<HeadlessAcpManager>();
+            var item = new ProjectItem
+            {
+                Id = "item-qwen-before-connect",
+                Title = "Qwen Code",
+                AgentId = "qwen",
+                Surface = AgentSurface.Gui,
+            };
+            var conversation = headlessManager.GetOrCreate(project, item, installation: null, static _ => false);
+
+            // Attach builds the initial snapshot before EnsureConnectStarted assigns _session.
+            using var attachment = conversation.Attach(_ => { });
+            var commands = Assert.IsType<List<AcpSlashCommandMessage>>(attachment.Snapshot.Composer?.Commands);
+            Assert.Contains(commands, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
+    }
+
+    [Fact]
     public async Task Disposing_desktop_tab_while_remote_is_attached_signals_resync_and_allows_headless_reattach()
     {
         var ct = TestContext.Current.CancellationToken;

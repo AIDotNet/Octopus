@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Octopus.Remote.Protocol;
@@ -943,7 +943,10 @@ public static class AcpLimits
     public const int PromptSuggestionChars = 1000;
 }
 
-/// <summary>Keeps a composer command list inside <see cref="AcpLimits.ComposerCommandsUtf8Bytes"/>, dropping from the tail so the first slot (the unified /compact row) survives.</summary>
+/// <summary>
+/// Keeps a composer command list inside <see cref="AcpLimits.ComposerCommandsUtf8Bytes"/>, dropping from the tail
+/// so the first slot (the unified /compact row) survives.
+/// </summary>
 public static class AcpComposerCommandBudget
 {
     private const int PerCommandJsonOverheadBytes = 64;

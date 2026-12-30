@@ -1106,7 +1106,7 @@ public sealed class LiveAcpSessionTests
     public void Desktop_host_composer_commands_materialize_compact_and_forward_agent_commands()
     {
         var picker = new AwMentionPickerState { OffersCompactCommand = true };
-        picker.AllItems.Add(new AwMentionRow("cmd:review", "/review", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        picker.AllItems.Add(new AwMentionRow("cmd:review", " /review ", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
         picker.AllItems.Add(new AwMentionRow("sess-1", "Session", "@s", AwMentionCategory.Sessions));
 
         var commands = AwDesktopConversationHost.BuildComposerCommands(picker);
@@ -1117,7 +1117,7 @@ public sealed class LiveAcpSessionTests
         Assert.DoesNotContain(list, static c => c.Name == "s");
 
         // A native /compact row already in the picker suppresses the synthesized one.
-        picker.AllItems.Add(new AwMentionRow("cmd:compact", "/compact", "/compact ", AwMentionCategory.Commands, Subtitle: "Native compact"));
+        picker.AllItems.Add(new AwMentionRow("cmd:compact", " /compact ", "/compact ", AwMentionCategory.Commands, Subtitle: "Native compact"));
         var deduped = Assert.IsType<List<AcpSlashCommandMessage>>(AwDesktopConversationHost.BuildComposerCommands(picker));
         Assert.Single(deduped, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
 

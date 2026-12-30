@@ -3136,7 +3136,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             composer.CustomOptions = customList;
         }
 
-        composer.Commands = BuildComposerCommands(_availableCommands, _session?.Dialect);
+        var dialect = _session?.Dialect ?? AcpDialectRegistry.Shared.Resolve(_definition.Acp?.Dialect);
+        composer.Commands = BuildComposerCommands(_availableCommands, dialect);
 
         if (!string.IsNullOrEmpty(_promptSuggestion))
         {

@@ -51,6 +51,10 @@ public class AcpDialectsTests
     {
         Assert.True(AcpProtocolParser.IsSlashCommandPrompt("/compact"));
         Assert.True(AcpProtocolParser.IsSlashCommandPrompt("  /review please"));
+        Assert.True(AcpProtocolParser.IsSlashCommandPrompt("/review /src/Program.cs"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/src/Program.cs fix this"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/etc/hosts check"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("//comment"));
         Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/ x"));
         Assert.False(AcpProtocolParser.IsSlashCommandPrompt("<session_handoff>\n/compact"));
         Assert.False(AcpProtocolParser.IsSlashCommandPrompt("hello"));

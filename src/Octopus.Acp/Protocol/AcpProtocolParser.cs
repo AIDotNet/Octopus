@@ -2667,7 +2667,26 @@ public static partial class AcpProtocolParser
         }
 
         var span = prompt.AsSpan().TrimStart();
-        return span.Length >= 2 && span[0] == '/' && !char.IsWhiteSpace(span[1]);
+        if (span.Length < 2 || span[0] != '/' || char.IsWhiteSpace(span[1]))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (char.IsWhiteSpace(c))
+            {
+                break;
+            }
+
+            if (c == '/')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static List<AcpAvailableCommand> ParseAvailableCommands(JsonElement arr, IAcpDialect dialect)
