@@ -225,7 +225,21 @@ internal sealed class AwSubagentTracker : IDisposable
 
     public void InterruptRunning()
     {
-        foreach (var item in Items.Where(static i => i.IsRunning).ToList())
+        var running = Items.Where(static i => i.IsRunning).ToList();
+        if (running.Count == 0)
+        {
+            return;
+        }
+
+        _generation++;
+        _finalizeOnNextPoll = false;
+        _unmatchedSpawns.Clear();
+        if (ReadsAntigravityTranscripts && !string.IsNullOrWhiteSpace(_parentTranscriptPath))
+        {
+            _parentTranscriptOffset = Math.Max(_parentTranscriptOffset, AgySubagentTranscript.CurrentLength(_parentTranscriptPath));
+        }
+
+        foreach (var item in running)
         {
             Stop(item.Id);
         }
@@ -268,6 +282,26 @@ internal sealed class AwSubagentTracker : IDisposable
         }
     }
 
+    /// <summary>
+    /// Settles active subagents when a turn finishes. Cancelled or errored turns — and Antigravity turns whose final
+    /// assistant notice reports quota exhaustion — interrupt still-running subagents because no completion event will
+    /// follow; normal turns let asynchronous children keep running while checking for missing Antigravity transcripts.
+    /// </summary>
+    public void SettleTurn(string? stopReason, bool hasError, string? finalAssistantText)
+    {
+        if (hasError
+            || string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(stopReason, "canceled", StringComparison.OrdinalIgnoreCase)
+            || (ReadsAntigravityTranscripts && AntigravityQuotaNotice.IsMatch(finalAssistantText)))
+        {
+            InterruptRunning();
+            return;
+        }
+
+        OnTurnEnded();
+    }
+
     private void HandleLaunch(AcpToolCallUpdate update)
     {
         var id = Find(update.ToolCallId)
@@ -290,7 +324,9 @@ internal sealed class AwSubagentTracker : IDisposable
 
         Change(id, item => item.ApplyLaunch(update, Now));
         ApplyStatuses(update);
-        if (ReadsAntigravityTranscripts && Get(id) is { RunsAsynchronously: true, ConversationId: null } && _unmatchedSpawns.TryDequeue(out var spawn))
+        if (ReadsAntigravityTranscripts
+            && Get(id) is { IsRunning: true, RunsAsynchronously: true, ConversationId: null }
+            && _unmatchedSpawns.TryDequeue(out var spawn))
         {
             BindSpawn(id, spawn);
         }
@@ -581,7 +617,7 @@ internal sealed class AwSubagentTracker : IDisposable
                 _parentTranscriptOffset = parent.ToOffset;
                 foreach (var spawn in parent.Spawns.Where(s => Find(s.ConversationId) is null))
                 {
-                    if (Items.FirstOrDefault(static i => i is { RunsAsynchronously: true, ConversationId: null }) is { } waiting)
+                    if (Items.FirstOrDefault(static i => i is { IsRunning: true, RunsAsynchronously: true, ConversationId: null }) is { } waiting)
                     {
                         BindSpawn(waiting.Id, spawn);
                     }
@@ -593,7 +629,8 @@ internal sealed class AwSubagentTracker : IDisposable
             }
 
             children.AddRange(Items
-                .Where(static i => i is { RunsAsynchronously: true, TranscriptPath: not null } && (i.IsRunning || i.TranscriptOffset == 0))
+                .Where(static i => i is { RunsAsynchronously: true, TranscriptPath: not null }
+                    && (i.IsRunning || (!i.IsInterrupted && i.TranscriptOffset == 0)))
                 .Select(static i => (i.Id, i.TranscriptPath!, i.TranscriptOffset)));
         }).ConfigureAwait(false);
 
@@ -610,7 +647,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
             foreach (var (id, delta) in progress)
             {
-                Change(id, item => ApplyProgress(item, delta));
+                Change(id, item => item.IsInterrupted ? item : ApplyProgress(item, delta));
             }
 
             foreach (var message in parent?.Messages ?? [])
@@ -656,7 +693,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
         next = next.SettleOldestSteps(delta.CompletedResults, failed: false).SettleOldestSteps(delta.FailedResults, failed: true);
         // Its result can reach the parent before its own steps were read.
-        return next.IsRunning ? next : next.SettleOldestSteps(next.Steps.Count, next.IsFailed);
+        return next.IsRunning ? next : next.SettleOldestSteps(next.Steps.Count, failed: !next.IsDone);
     }
 
     private void BindSpawn(string id, AgySubagentSpawn spawn)

@@ -1528,7 +1528,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
-            SettleAntigravitySubagentsOnUi(activeAssistant, result?.StopReason);
+            SettleSubagentsOnUi(activeAssistant, result?.StopReason);
             _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             if (result?.Usage is { } usage)
@@ -3862,33 +3862,38 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
-    private void SettleAntigravitySubagentsOnUi(AwTimelineMessageItem? assistant, string? stopReason)
+    private void SettleSubagentsOnUi(AwTimelineMessageItem? assistant, string? stopReason) =>
+        _subagents.SettleTurn(
+            stopReason,
+            hasError: !string.IsNullOrWhiteSpace(_turnErrorMessage),
+            finalAssistantText: ExtractFinalAssistantMarkdown(assistant));
+
+    private static string? ExtractFinalAssistantMarkdown(AwTimelineMessageItem? message)
     {
-        // Antigravity can send the quota warning as final assistant prose followed by a normal end_turn.
-        // A regular end_turn still allows asynchronous children to finish through their transcripts.
-        if (!_subagents.ReadsAntigravityTranscripts)
+        if (message is null)
         {
-            return;
+            return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(_turnErrorMessage)
-            || string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
-            || IsQuotaWarning(assistant))
+        for (var i = message.Segments.Count - 1; i >= 0; i--)
         {
-            _subagents.InterruptRunning();
-            return;
+            if (message.Segments[i] is AwMarkdownSegment markdown)
+            {
+                if (!string.IsNullOrWhiteSpace(markdown.Text))
+                {
+                    return markdown.Text;
+                }
+
+                continue;
+            }
+
+            if (message.Segments[i] is AwWorkClusterSegment { StepCount: > 0 })
+            {
+                return null;
+            }
         }
 
-        _subagents.OnTurnEnded();
-
-        static bool IsQuotaWarning(AwTimelineMessageItem? message)
-        {
-            var text = message?.Segments.LastOrDefault() is AwMarkdownSegment markdown ? markdown.Text : message?.MarkdownText;
-            var body = text.AsSpan().TrimEnd();
-            var lastLine = body[(body.LastIndexOf('\n') + 1)..].TrimStart().TrimStart("⚠️").TrimStart();
-            return lastLine.StartsWith("Individual quota reached.", StringComparison.OrdinalIgnoreCase);
-        }
+        return string.IsNullOrWhiteSpace(message.MarkdownText) ? null : message.MarkdownText;
     }
 
     private void HandleSessionStateOnUi(AcpSessionStateEvent stateEvt)
@@ -3928,9 +3933,9 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         var activeAssistant = _activeAssistantItem;
         CloseLingeringAssistantOnUi();
-        if (wasAutonomousTurnActive)
+        if (wasAutonomousTurnActive || wasBusy)
         {
-            SettleAntigravitySubagentsOnUi(activeAssistant, stateEvt.StopReason);
+            SettleSubagentsOnUi(activeAssistant, stateEvt.StopReason);
         }
 
         if (Telemetry?.CompleteTurn(usage: null) is { } idleSnapshot)
@@ -4026,7 +4031,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             && !HasActiveRootTurnOnUi())
         {
             _hasSettledTurn = true;
+            var activeAssistant = _activeAssistantItem;
             CloseLingeringAssistantOnUi();
+            var taskStopReason = update.State switch
+            {
+                "failed" => "error",
+                "stopped" => "cancelled",
+                _ => "end_turn",
+            };
+            SettleSubagentsOnUi(activeAssistant, taskStopReason);
             if (Telemetry?.CompleteTurn(usage: null) is { } taskSnapshot)
             {
                 ApplyTelemetrySnapshotOnUi(taskSnapshot);

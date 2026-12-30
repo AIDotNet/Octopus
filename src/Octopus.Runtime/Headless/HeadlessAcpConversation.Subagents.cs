@@ -23,6 +23,8 @@ public sealed partial class HeadlessAcpConversation
     private bool _subagentReportPending;
     private bool _subagentsDisposed;
 
+    internal AwSubagentTracker Subagents => _subagentTracker;
+
     /// <summary>
     /// Marks one subagent as stopped. ACP cannot stop a single subagent, so as in a local tab this settles the row and
     /// leaves the work to the agent.
@@ -114,6 +116,14 @@ public sealed partial class HeadlessAcpConversation
             {
                 _subagentTracker.OnTurnEnded();
             }
+        }
+    }
+
+    private void SettleSubagentTurn(string? stopReason, bool hasError, string? finalAssistantText)
+    {
+        lock (_subagentGate)
+        {
+            _subagentTracker.SettleTurn(stopReason, hasError, finalAssistantText);
         }
     }
 
