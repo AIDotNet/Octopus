@@ -834,6 +834,8 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         File.WriteAllText(Path.Combine(_repo, "src", "app.txt"), "base\n");
         File.WriteAllText(Path.Combine(_repo, "secret", "key.txt"), "secret\n");
         Git(_repo, "init", "-q", "-b", "main");
+        Git(_repo, "config", "user.name", "Tester");
+        Git(_repo, "config", "user.email", "t@example.com");
         Git(_repo, "add", ".");
         Git(_repo, "commit", "-q", "-m", "initial");
         return Git(_repo, "rev-parse", "HEAD");

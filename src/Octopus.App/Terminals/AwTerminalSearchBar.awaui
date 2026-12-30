@@ -21,27 +21,33 @@
         </div>
     }
     <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPrevious)">
-        <ArcButton Variant="ButtonVariant.Ghost"
-                Size="ControlSize.Small"
-                Disabled="@(!CanNavigate)"
-                OnClick="HandlePreviousClick">
-            <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
-        </ArcButton>
+        <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPrevious)">
+            <ArcButton Variant="ButtonVariant.Ghost"
+                    Size="ControlSize.Small"
+                    Disabled="@(!CanNavigate)"
+                    OnClick="HandlePreviousClick">
+                <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
+            </ArcButton>
+        </span>
     </AwA.Arc.Tooltip>
     <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchNext)">
-        <ArcButton Variant="ButtonVariant.Ghost"
-                Size="ControlSize.Small"
-                Disabled="@(!CanNavigate)"
-                OnClick="HandleNextClick">
-            <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
-        </ArcButton>
+        <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchNext)">
+            <ArcButton Variant="ButtonVariant.Ghost"
+                    Size="ControlSize.Small"
+                    Disabled="@(!CanNavigate)"
+                    OnClick="HandleNextClick">
+                <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
+            </ArcButton>
+        </span>
     </AwA.Arc.Tooltip>
     <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchClose)">
-        <ArcButton Variant="ButtonVariant.Ghost"
-                Size="ControlSize.Small"
-                OnClick="HandleCloseClick">
-            <Icon Document="@ArcIcons.X" Size="14px" />
-        </ArcButton>
+        <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchClose)">
+            <ArcButton Variant="ButtonVariant.Ghost"
+                    Size="ControlSize.Small"
+                    OnClick="HandleCloseClick">
+                <Icon Document="@ArcIcons.X" Size="14px" />
+            </ArcButton>
+        </span>
     </AwA.Arc.Tooltip>
 </div>
 

@@ -421,6 +421,7 @@ public sealed class AntigravityQuotaSubagentTests
     {
         private TaskCompletionSource? _paused;
         private TaskCompletionSource? _resume;
+        private int _pauseArmed;
 
         public IList<AwSubagentActivityItem> Items { get; } = [];
 
@@ -430,12 +431,14 @@ public sealed class AntigravityQuotaSubagentTests
 
         public void PauseNextInvoke()
         {
-            _resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _resume, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Volatile.Write(ref _paused, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Volatile.Write(ref _pauseArmed, 1);
         }
 
         public Task WaitUntilInvokePausedAsync(CancellationToken ct) =>
-            (_paused ?? throw new InvalidOperationException("PauseNextInvoke was not called.")).Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            (Volatile.Read(ref _paused) ?? throw new InvalidOperationException("PauseNextInvoke was not called."))
+                .Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         public void ResumePausedInvoke() => Interlocked.Exchange(ref _resume, null)?.TrySetResult();
 
@@ -451,12 +454,15 @@ public sealed class AntigravityQuotaSubagentTests
 
         public async Task InvokeAsync(Action action)
         {
-            var paused = Interlocked.Exchange(ref _paused, null);
-            var resume = Volatile.Read(ref _resume);
-            if (paused is not null && resume is not null)
+            if (Interlocked.Exchange(ref _pauseArmed, 0) == 1)
             {
-                paused.TrySetResult();
-                await resume.Task.ConfigureAwait(false);
+                var paused = Volatile.Read(ref _paused);
+                var resume = Volatile.Read(ref _resume);
+                if (paused is not null && resume is not null)
+                {
+                    paused.TrySetResult();
+                    await resume.Task.ConfigureAwait(false);
+                }
             }
 
             action();

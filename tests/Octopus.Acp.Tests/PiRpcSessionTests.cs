@@ -1246,11 +1246,11 @@ public sealed class PiRpcSessionTests
         Assert.False(string.IsNullOrWhiteSpace(nodePath));
 
         using var tempFolder = new TempFolder();
-        var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.mjs");
+        var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.cjs");
         var capturePath = Path.Combine(tempFolder.Path, "argv.json");
         var script = $$"""
-            import fs from "node:fs";
-            import readline from "node:readline";
+            const fs = require("node:fs");
+            const readline = require("node:readline");
             fs.writeFileSync({{JsonValue.Create(capturePath)!.ToJsonString()}}, JSON.stringify({ args: process.argv.slice(2) }));
             const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
             rl.on("line", () => { /* hang forever on every request */ });
@@ -1262,7 +1262,7 @@ public sealed class PiRpcSessionTests
             mockScriptPath,
             tempFolder.Path,
             // Allow slow Windows CI runners enough time for node.exe to launch and record argv.json before timing out.
-            initTimeout: TimeSpan.FromSeconds(2));
+            initTimeout: TimeSpan.FromSeconds(4));
 
         var callbacks = new AcpSessionCallbacks
         {
