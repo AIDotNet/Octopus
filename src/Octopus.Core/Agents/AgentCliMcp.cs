@@ -42,9 +42,12 @@ public static class AgentCliMcpModes
     /// <summary>A private JSON file passed with Copilot CLI's <c>--additional-mcp-config @&lt;path&gt;</c>.</summary>
     public const string CopilotConfig = "copilotConfig";
 
+    /// <summary>A private Pi extension script passed with <c>--extension</c> calling <c>pi.registerMcpServer()</c>.</summary>
+    public const string PiExtension = "piExtension";
+
     /// <summary>Declared so an unsupported route can explain itself; never injected.</summary>
     public const string Unsupported = "unsupported";
 
     public static bool IsSupported(string? mode) =>
-        mode is ClaudeConfig or CodexConfig or CursorPlugin or CopilotConfig;
+        mode is ClaudeConfig or CodexConfig or CursorPlugin or CopilotConfig or PiExtension;
 }

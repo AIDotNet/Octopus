@@ -36,9 +36,17 @@
     },
     "extraArgs": true
   },
+  "cliMcp": {
+    "mode": "piExtension",
+    "minVersion": "0.99.0",
+    "note": "Pi >= 0.99.0 supports built-in MCP and pi.registerMcpServer() via --extension without writing ~/.pi/agent/mcp.json."
+  },
   "acp": {
-    "mode": "adapter",
+    "mode": "native",
+    "transport": "pi-rpc",
+    "args": ["--mode", "rpc"],
     "dialect": "generic",
+    "minVersion": "0.99.0",
     "env": {
       "PI_SKIP_VERSION_CHECK": "1"
     },
