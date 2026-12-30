@@ -9,6 +9,7 @@ using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Sessions;
+using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
@@ -486,6 +487,63 @@ public class ConversationTests
         vm.SelectOptionCommand.Execute(new ConversationOptionChoice(ConversationOptionKind.Effort, "low"));
         Assert.True(Phone.Until(() => vm.Composer.Effort == "low"));
         Assert.Equal("低", vm.Composer.EffortLabel);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void New_session_sheet_keeps_gui_choice_when_agents_refresh(bool defaultGui)
+    {
+        using var phone = new Phone();
+        var mac = phone.Workspace.Hosts[0];
+        var agent = mac.Agents[0] with { DefaultGui = defaultGui };
+        mac.Agents = [agent];
+        phone.Shell.ShowHost(mac);
+        Phone.Settle();
+        var host = phone.Model<HostViewModel>();
+        host.OpenNewSessionCommand.Execute(null);
+        Phone.Settle();
+        var sheet = host.NewSession;
+        Assert.Equal(defaultGui, sheet.LaunchAsGui);
+        phone.Screen.Tap("LaunchAsGuiSwitch");
+        Phone.Settle();
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+
+        var changes = 0;
+        sheet.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(sheet.LaunchAsGui)) changes++;
+        };
+        var before = mac.Agents;
+        mac.Agents = [agent with { Name = "Renamed" }];
+        sheet.ApplyRefreshedAgents(before);
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+
+        before = mac.Agents;
+        mac.Agents = [agent with { Id = "another" }, agent];
+        sheet.ApplyRefreshedAgents(before);
+        Phone.Settle();
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+        Assert.Equal(agent.Id, sheet.KindItems[sheet.SelectedKind].AgentId);
+        Assert.Equal(0, changes);
+        var toggle = phone.Screen.Get("LaunchAsGuiSwitch");
+        Assert.Equal(!defaultGui, toggle.HasClass("on"));
+        Assert.Equal(defaultGui ? "false" : "true", toggle.GetAttribute("aria-checked"));
+        Assert.Equal(defaultGui ? "启动" : "以 GUI 启动", sheet.StartButtonText);
+        sheet.CreateCommand.Execute(null);
+        Assert.True(Phone.Until(() => defaultGui ? phone.Shell.Top is TerminalPage : phone.Shell.Top is ConversationPage));
+
+        phone.Shell.Back();
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
+        host.OpenNewSessionCommand.Execute(null);
+        sheet.SelectedKind = 1;
+        Assert.Equal(defaultGui, sheet.LaunchAsGui);
+
+        before = mac.Agents;
+        mac.Agents = [before[0], agent with { SupportsAcp = false }];
+        sheet.ApplyRefreshedAgents(before);
+        Assert.False(sheet.CanLaunchAsGui);
+        Assert.False(sheet.LaunchAsGui);
     }
 
     [Fact]

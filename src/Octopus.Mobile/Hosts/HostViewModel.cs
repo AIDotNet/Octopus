@@ -1666,6 +1666,7 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> Efforts { get; } = [];
     [ObservableProperty] public partial int SelectedEffort { get; set; }
     [ObservableProperty] public partial string Prompt { get; set; } = "";
+    private string? _guiAgentId;
     [ObservableProperty] public partial bool LaunchAsGui { get; set; }
     [ObservableProperty] public partial bool IsModelMenuOpen { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
@@ -1762,13 +1763,17 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         var beforeAgents = _host.Agents.ToList();
         await _workspace.RefreshAgentsAsync(_host, rescan: true);
         if (!IsOpen) return;
+        ApplyRefreshedAgents(beforeAgents);
+    }
+
+    internal void ApplyRefreshedAgents(IReadOnlyList<AgentOption> beforeAgents)
+    {
         var afterAgents = _host.Agents;
         if (Octopus.Mobile.Remote.RemoteWorkspace.AgentOptionsEqual(beforeAgents, afterAgents)) return;
 
-        var selectedAgentId = Agent?.Id;
-        var terminalWasSelected = SelectedKind >= beforeAgents.Count;
+        // The host already has the new list, but the selected index still refers to the displayed items.
+        var selectedAgentId = KindItems.ElementAtOrDefault(SelectedKind)?.AgentId;
         var previousChoice = SelectedModelChoice;
-        SelectedKind = -1;
         Kinds.Clear();
         KindItems.Clear();
         foreach (var agent in _host.Agents)
@@ -1779,30 +1784,14 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         var refreshTerminalLabel = MobileLangResources.Get(MobileLangResourceKind.Terminal);
         Kinds.Add(refreshTerminalLabel);
         KindItems.Add(new NewSessionKindItem(null, refreshTerminalLabel));
-        if (terminalWasSelected)
+        var index = KindItems.ToList().FindIndex(item => item.AgentId == selectedAgentId);
+        var nextKind = Math.Max(0, index);
+        if (SelectedKind == nextKind) ReadAgent();
+        else SelectedKind = nextKind;
+
+        if (index >= 0 && previousChoice is not null && ModelChoices.Contains(previousChoice))
         {
-            SelectedKind = _host.Agents.Count;
-        }
-        else if (selectedAgentId is not null)
-        {
-            var found = -1;
-            for (var i = 0; i < _host.Agents.Count; i++)
-            {
-                if (string.Equals(_host.Agents[i].Id, selectedAgentId, StringComparison.Ordinal))
-                {
-                    found = i;
-                    break;
-                }
-            }
-            SelectedKind = found >= 0 ? found : 0;
-            if (previousChoice is not null && ModelChoices.Contains(previousChoice))
-            {
-                ApplySelectedModelChoice(previousChoice);
-            }
-        }
-        else
-        {
-            SelectedKind = 0;
+            ApplySelectedModelChoice(previousChoice);
         }
     }
 
@@ -2249,7 +2238,12 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         SelectedModel = null;
         ApplyActiveModels();
         SelectedEffort = Efforts.Count == 0 ? -1 : Efforts.Count - 1;
-        LaunchAsGui = CanLaunchAsGui && agent?.DefaultGui == true;
+        // Keep the user's choice across rescans, including when the agent moves to another index.
+        if (!CanLaunchAsGui || _guiAgentId != agent?.Id)
+        {
+            _guiAgentId = CanLaunchAsGui ? agent?.Id : null;
+            LaunchAsGui = _guiAgentId is not null && agent?.DefaultGui == true;
+        }
         OnPropertyChanged(nameof(IsAgent));
         OnPropertyChanged(nameof(ShowCloudProvider));
         OnPropertyChanged(nameof(CloudProviderText));
