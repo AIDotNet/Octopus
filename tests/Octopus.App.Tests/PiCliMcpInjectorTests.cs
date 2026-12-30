@@ -74,6 +74,7 @@ public sealed class PiCliMcpInjectorTests
         Assert.Contains("\"direct\"", scriptText, StringComparison.Ordinal);
         Assert.Contains("octopus-collab", scriptText, StringComparison.Ordinal);
         Assert.Contains("function escapeConfigValue(value)", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Symbol.for(\"octopus.collab.piExtension.", scriptText, StringComparison.Ordinal);
 
         plan.Lease!.Dispose();
         Assert.False(File.Exists(extPath));
@@ -240,10 +241,10 @@ public sealed class PiCliMcpInjectorTests
             Assert.NotNull(pane);
 
             var created = Assert.Single(project.Items);
-            Assert.Equal(ProjectItemKind.Agent, created.Kind);
+            Assert.Equal(ProjectItemKind.Terminal, created.Kind);
             Assert.Equal("pi", created.AgentId);
             Assert.Equal(AgentSurface.Terminal, created.Surface);
-            Assert.Null(created.RunCommand);
+            Assert.False(string.IsNullOrWhiteSpace(created.RunCommand));
 
             var termView = Assert.IsType<AwTerminalTabView>(pane!.Content);
             Assert.NotNull(termView.State.LaunchSpec);

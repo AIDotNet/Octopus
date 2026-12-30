@@ -761,12 +761,20 @@ public sealed class PiRpcSessionTests
         using var tempFolder = new TempFolder();
         var editPath = Path.Combine(tempFolder.Path, "sample.txt");
         var writePath = Path.Combine(tempFolder.Path, "created.txt");
+        var editGatePath = Path.Combine(tempFolder.Path, "edit-snapshotted.gate");
+        var writeGatePath = Path.Combine(tempFolder.Path, "write-snapshotted.gate");
         await File.WriteAllTextAsync(editPath, "line1\nold-value\nline3\n", ct);
 
         var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.mjs");
         var script = CommonMockPreamble(Path.Combine(tempFolder.Path, "cmds.json")) + $$"""
             const editAbs = {{JsonValue.Create(editPath)!.ToJsonString()}};
             const writeAbs = {{JsonValue.Create(writePath)!.ToJsonString()}};
+            const editGate = {{JsonValue.Create(editGatePath)!.ToJsonString()}};
+            const writeGate = {{JsonValue.Create(writeGatePath)!.ToJsonString()}};
+            const waitForGate = (gatePath, cb) => {
+              if (fs.existsSync(gatePath)) { cb(); return; }
+              setTimeout(() => waitForGate(gatePath, cb), 5);
+            };
             const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
             rl.on("line", (line) => {
               if (!line.trim()) return;
@@ -780,19 +788,23 @@ public sealed class PiRpcSessionTests
                 case "prompt":
                   respond(msg, { disposition: "started" });
                   emit({ type: "tool_execution_start", toolCallId: "e1", toolName: "edit", args: { path: "sample.txt", edits: [{ oldText: "old-value", newText: "new-value" }] } });
-                  fs.writeFileSync(editAbs, "line1\nnew-value\nline3\n");
-                  emit({
-                    type: "tool_execution_end",
-                    toolCallId: "e1",
-                    toolName: "edit",
-                    isError: false,
-                    result: { content: [{ type: "text", text: "ok" }], details: { firstChangedLine: 2, patch: "@@ -1,3 +1,3 @@\n line1\n-old-value\n+new-value\n line3" } },
+                  waitForGate(editGate, () => {
+                    fs.writeFileSync(editAbs, "line1\nnew-value\nline3\n");
+                    emit({
+                      type: "tool_execution_end",
+                      toolCallId: "e1",
+                      toolName: "edit",
+                      isError: false,
+                      result: { content: [{ type: "text", text: "ok" }], details: { firstChangedLine: 2, patch: "@@ -1,3 +1,3 @@\n line1\n-old-value\n+new-value\n line3" } },
+                    });
+                    emit({ type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "created.txt", content: "brand new\n" } });
+                    waitForGate(writeGate, () => {
+                      fs.writeFileSync(writeAbs, "brand new\n");
+                      emit({ type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false, result: { content: [{ type: "text", text: "wrote" }] } });
+                      emit({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+                      emit({ type: "agent_settled", aborted: false });
+                    });
                   });
-                  emit({ type: "tool_execution_start", toolCallId: "w1", toolName: "write", args: { path: "created.txt", content: "brand new\n" } });
-                  fs.writeFileSync(writeAbs, "brand new\n");
-                  emit({ type: "tool_execution_end", toolCallId: "w1", toolName: "write", isError: false, result: { content: [{ type: "text", text: "wrote" }] } });
-                  emit({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
-                  emit({ type: "agent_settled", aborted: false });
                   break;
               }
             });
@@ -806,6 +818,11 @@ public sealed class PiRpcSessionTests
             new AcpSessionCallbacks());
         session.EventReceived += evt =>
         {
+            if (evt is AcpToolCallEvent { IsToolCallUpdate: false } startEvt)
+            {
+                if (startEvt.Update.ToolCallId == "e1") File.WriteAllText(editGatePath, "ok");
+                else if (startEvt.Update.ToolCallId == "w1") File.WriteAllText(writeGatePath, "ok");
+            }
             if (evt is AcpToolCallEvent { IsToolCallUpdate: true } tc) lock (updates) updates.Add(tc.Update);
         };
         await session.StartAsync(tempFolder.Path, cancellationToken: ct);
@@ -1335,6 +1352,136 @@ public sealed class PiRpcSessionTests
         var sessionIdx = argv.IndexOf("--session");
         Assert.True(sessionIdx >= 0);
         Assert.Equal(targetFile, argv[sessionIdx + 1]);
+    }
+
+    [Fact]
+    public async Task WaitForIdleAsync_blocks_after_cancellation_until_agent_settled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nodePath = FindExecutable("node");
+        Assert.False(string.IsNullOrWhiteSpace(nodePath));
+
+        using var tempFolder = new TempFolder();
+        var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.mjs");
+        var script = CommonMockPreamble(Path.Combine(tempFolder.Path, "cmds.json")) + """
+            let abortTimer = null;
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on("line", (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              switch (msg.type) {
+                case "get_state": respond(msg, { sessionId: "idle-sess", thinkingLevel: "off" }); break;
+                case "get_available_models": respond(msg, { models: [] }); break;
+                case "get_available_thinking_levels": respond(msg, { levels: ["off"] }); break;
+                case "get_commands": respond(msg, { commands: [] }); break;
+                case "get_session_stats": respond(msg, {}); break;
+                case "prompt": respond(msg, { disposition: "started" }); break;
+                case "abort":
+                  respond(msg, {});
+                  clearTimeout(abortTimer);
+                  abortTimer = setTimeout(() => emit({ type: "agent_settled", aborted: true }), 300);
+                  break;
+              }
+            });
+            """ + CommonMockHelpers();
+        await File.WriteAllTextAsync(mockScriptPath, script, ct);
+
+        await using var session = new PiRpcSession(
+            CreateMockPlan(nodePath!, mockScriptPath, tempFolder.Path),
+            GenericAcpDialect.Instance,
+            new AcpSessionCallbacks());
+        await session.StartAsync(tempFolder.Path, cancellationToken: ct);
+        Assert.True(session.WaitForIdleAsync(ct).IsCompletedSuccessfully);
+
+        using var turnCts = new CancellationTokenSource();
+        var turnTask = session.PromptAsync("slow-turn", cancellationToken: turnCts.Token);
+        await WaitForConditionAsync(() => session.IsAwaitingIdle, ct);
+        turnCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => turnTask);
+        Assert.True(session.IsAwaitingIdle);
+
+        var waitTask = session.WaitForIdleAsync(ct);
+        Assert.False(waitTask.IsCompleted);
+        await waitTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(session.IsAwaitingIdle);
+        Assert.True(session.WaitForIdleAsync(ct).IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task StartAsync_rejects_concurrent_start_without_spawning_duplicate_process()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nodePath = FindExecutable("node");
+        Assert.False(string.IsNullOrWhiteSpace(nodePath));
+
+        using var tempFolder = new TempFolder();
+        var spawnCountPath = Path.Combine(tempFolder.Path, "spawns.txt");
+        var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.mjs");
+        var script = CommonMockPreamble(Path.Combine(tempFolder.Path, "cmds.json")) + $$"""
+            fs.appendFileSync({{JsonValue.Create(spawnCountPath)!.ToJsonString()}}, "1\n");
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on("line", (line) => {
+              if (!line.trim()) return;
+              const msg = JSON.parse(line);
+              switch (msg.type) {
+                case "get_state":
+                  setTimeout(() => respond(msg, { sessionId: "concurrent-sess", thinkingLevel: "off" }), 200);
+                  break;
+                case "get_available_models": respond(msg, { models: [] }); break;
+                case "get_available_thinking_levels": respond(msg, { levels: ["off"] }); break;
+                case "get_commands": respond(msg, { commands: [] }); break;
+                case "get_session_stats": respond(msg, {}); break;
+              }
+            });
+            """ + CommonMockHelpers();
+        await File.WriteAllTextAsync(mockScriptPath, script, ct);
+
+        await using var session = new PiRpcSession(
+            CreateMockPlan(nodePath!, mockScriptPath, tempFolder.Path),
+            GenericAcpDialect.Instance,
+            new AcpSessionCallbacks());
+
+        var firstStart = session.StartAsync(tempFolder.Path, cancellationToken: ct);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => session.StartAsync(tempFolder.Path, cancellationToken: ct));
+        Assert.Contains("already starting", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        var started = await firstStart;
+        Assert.Equal("concurrent-sess", started.SessionId);
+        var spawnLines = (await File.ReadAllLinesAsync(spawnCountPath, ct)).Where(static l => !string.IsNullOrWhiteSpace(l)).ToList();
+        Assert.Single(spawnLines);
+    }
+
+    [Fact]
+    public async Task StartAsync_rethrows_caller_cancellation_without_wrapping_when_stderr_present()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var nodePath = FindExecutable("node");
+        Assert.False(string.IsNullOrWhiteSpace(nodePath));
+
+        using var tempFolder = new TempFolder();
+        var mockScriptPath = Path.Combine(tempFolder.Path, "mock-pi.mjs");
+        var script = """
+            import readline from "node:readline";
+            process.stderr.write("diagnostic startup notice on stderr\n");
+            const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+            rl.on("line", () => { /* hang until cancelled */ });
+            """.Replace("\r\n", "\n", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(mockScriptPath, script, ct);
+
+        using var callerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var session = new PiRpcSession(
+            CreateMockPlan(nodePath!, mockScriptPath, tempFolder.Path, initTimeout: TimeSpan.FromSeconds(10)),
+            GenericAcpDialect.Instance,
+            new AcpSessionCallbacks());
+
+        var startTask = session.StartAsync(tempFolder.Path, cancellationToken: callerCts.Token);
+        await WaitForConditionAsync(
+            () => session.GetStderrSnapshot().Contains("diagnostic startup notice", StringComparison.Ordinal),
+            ct);
+        callerCts.Cancel();
+
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask);
+        Assert.IsNotType<AcpException>(ex);
     }
 
     private static AcpLaunchPlan CreateMockPlan(

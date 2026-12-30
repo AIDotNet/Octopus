@@ -41,7 +41,12 @@ internal static class PiRpcMcpConfig
                 : server.Transport.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(rawName))
             {
-                report.Add(new AcpMcpAttachmentStatus("(unnamed)", requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing MCP server name."));
+                report.Add(new AcpMcpAttachmentStatus(
+                    "(unnamed)",
+                    requested,
+                    null,
+                    AcpMcpAttachmentState.SkippedInvalidConfig,
+                    "Missing MCP server name."));
                 continue;
             }
 
@@ -85,7 +90,12 @@ internal static class PiRpcMcpConfig
             {
                 if (!IsValidHttpUrl(server.Url))
                 {
-                    report.Add(new AcpMcpAttachmentStatus(rawName, requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing HTTP MCP server URL."));
+                    report.Add(new AcpMcpAttachmentStatus(
+                        rawName,
+                        requested,
+                        null,
+                        AcpMcpAttachmentState.SkippedInvalidConfig,
+                        "Missing HTTP MCP server URL."));
                     continue;
                 }
                 registeredName = ReserveUniqueName(BaseNameFor(rawName), usedNamespaces, out var wasRenamed);
@@ -118,7 +128,12 @@ internal static class PiRpcMcpConfig
             {
                 if (string.IsNullOrWhiteSpace(server.Command))
                 {
-                    report.Add(new AcpMcpAttachmentStatus(rawName, requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing stdio command."));
+                    report.Add(new AcpMcpAttachmentStatus(
+                        rawName,
+                        requested,
+                        null,
+                        AcpMcpAttachmentState.SkippedInvalidConfig,
+                        "Missing stdio command."));
                     continue;
                 }
                 registeredName = ReserveUniqueName(BaseNameFor(rawName), usedNamespaces, out var wasRenamed);
@@ -165,9 +180,10 @@ internal static class PiRpcMcpConfig
 
     internal static string GenerateExtensionScript()
     {
+        var cacheKeyJson = JsonValue.Create($"octopus.piRpc.mcpServers.{Guid.NewGuid():N}")!.ToJsonString();
         var envKeyJson = JsonValue.Create(McpServersEnvVariable)!.ToJsonString();
         return $$"""
-            const CACHE_KEY = Symbol.for("octopus.piRpc.mcpServers");
+            const CACHE_KEY = Symbol.for({{cacheKeyJson}});
             const ENV_KEY = {{envKeyJson}};
 
             function readMcpServers() {

@@ -60,6 +60,7 @@ public sealed partial class PiRpcSession : IAcpSession
     private List<AcpAvailableCommand> _availableCommands = [];
     private List<AcpMcpAttachmentStatus> _mcpAttachments = [];
     private PiActiveTurn? _activeTurn;
+    private bool _starting;
     private bool _started;
     private bool _disposed;
 
@@ -119,6 +120,16 @@ public sealed partial class PiRpcSession : IAcpSession
         }
     }
 
+    public Task WaitForIdleAsync(CancellationToken cancellationToken = default)
+    {
+        Task? settled;
+        lock (_stateGate)
+        {
+            settled = _activeTurn is { Settled.Task.IsCompleted: false } active ? active.Settled.Task : null;
+        }
+        return settled is not null ? settled.WaitAsync(cancellationToken) : Task.CompletedTask;
+    }
+
     public Task ProcessExited => _processExited.Task;
     public string? SessionId { get { lock (_stateGate) return _sessionId; } }
     public AcpInitializeResult? Initialized { get { lock (_stateGate) return _initialized; } }
@@ -150,7 +161,15 @@ public sealed partial class PiRpcSession : IAcpSession
         lock (_stateGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_starting)
+            {
+                throw new InvalidOperationException("Pi RPC session is already starting.");
+            }
             alreadyStarted = _started;
+            if (!alreadyStarted)
+            {
+                _starting = true;
+            }
         }
         if (alreadyStarted)
         {
@@ -161,29 +180,31 @@ public sealed partial class PiRpcSession : IAcpSession
             throw new InvalidOperationException("Pi RPC session is already started.");
         }
 
-        var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
-        var resolvedMcp = AcpMcpCommandResolver.Resolve(
-            _callbacks.McpServers,
-            _locator,
-            _plan.Environment,
-            effectiveCwd,
-            AppendDiagnostic);
-
-        var (mcpPayloadJson, mcpReport) = BuildMcpPayload(resolvedMcp);
         PiRpcMcpConfig.PrivateExtensionArtifact? extArtifact = null;
-        if (!string.IsNullOrEmpty(mcpPayloadJson))
-        {
-            extArtifact = PiRpcMcpConfig.WritePrivateExtension();
-        }
-
-        var resumeRequested = !string.IsNullOrWhiteSpace(resumeSessionId);
-        var sessionArg = resumeRequested
-            ? PiRpcSessionStore.TryFindSessionFile(_plan, resumeSessionId!, effectiveCwd) ?? resumeSessionId
-            : null;
-        string? resumeFallbackReason = null;
-
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
+            var resolvedMcp = AcpMcpCommandResolver.Resolve(
+                _callbacks.McpServers,
+                _locator,
+                _plan.Environment,
+                effectiveCwd,
+                AppendDiagnostic);
+
+            var (mcpPayloadJson, mcpReport) = BuildMcpPayload(resolvedMcp);
+            if (!string.IsNullOrEmpty(mcpPayloadJson))
+            {
+                extArtifact = PiRpcMcpConfig.WritePrivateExtension();
+            }
+
+            var resumeRequested = !string.IsNullOrWhiteSpace(resumeSessionId);
+            var sessionArg = resumeRequested
+                ? PiRpcSessionStore.TryFindSessionFile(_plan, resumeSessionId!, effectiveCwd) ?? resumeSessionId
+                : null;
+            string? resumeFallbackReason = null;
+
             for (var attempt = 0; ; attempt++)
             {
                 try
@@ -219,6 +240,12 @@ public sealed partial class PiRpcSession : IAcpSession
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
         catch (AcpTimeoutException)
         {
             PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
@@ -241,6 +268,13 @@ public sealed partial class PiRpcSession : IAcpSession
                 throw new AcpException($"{ex.Message}\n{tail}", ex);
             }
             throw;
+        }
+        finally
+        {
+            lock (_stateGate)
+            {
+                _starting = false;
+            }
         }
     }
 
@@ -918,6 +952,7 @@ public sealed partial class PiRpcSession : IAcpSession
             _stderrLoopTask = null;
             _tempExtension = null;
             _activeTurn = null;
+            _starting = false;
             _started = false;
         }
 
@@ -933,8 +968,16 @@ public sealed partial class PiRpcSession : IAcpSession
 
         if (proc is not null)
         {
-            // Pi performs an orderly shutdown on stdin EOF.
-            try { proc.CloseStandardInput(); } catch { }
+            // Drain any in-flight writer briefly before closing stdin so Pi performs an orderly shutdown on EOF.
+            var acquired = await _writeLock.WaitAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+            try
+            {
+                try { proc.CloseStandardInput(); } catch { }
+            }
+            finally
+            {
+                if (acquired) _writeLock.Release();
+            }
             try
             {
                 if (!proc.HasExited)
@@ -972,7 +1015,8 @@ public sealed partial class PiRpcSession : IAcpSession
         }
 
         readerCts?.Dispose();
-        _writeLock.Dispose();
+        // Do not dispose _writeLock: in-flight writers may still unwind through finally { _writeLock.Release(); }.
+        // A SemaphoreSlim whose AvailableWaitHandle is never accessed holds no unmanaged OS handle.
         PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
         _processExited.TrySetResult();
     }
@@ -1016,6 +1060,10 @@ public sealed partial class PiRpcSession : IAcpSession
         if (!string.IsNullOrEmpty(mcpPayloadJson))
         {
             psi.Environment[McpServersEnvVariable] = mcpPayloadJson;
+        }
+        else
+        {
+            psi.Environment.Remove(McpServersEnvVariable);
         }
 
         return OwnedProcess.Start(psi);
@@ -1064,6 +1112,14 @@ public sealed partial class PiRpcSession : IAcpSession
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            lock (_stateGate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (!ReferenceEquals(_process, proc))
+                {
+                    throw new AcpConnectionClosedException("Pi RPC process is not running.");
+                }
+            }
             if (_callbacks.EnableWireLogging)
             {
                 _callbacks.OnWireLog?.Invoke($"--> {jsonLine}");
@@ -1546,6 +1602,7 @@ public sealed partial class PiRpcSession : IAcpSession
             turn = _activeTurn;
             _activeTurn = null;
         }
+        _toolTracker.Clear();
         if (turn is null) return;
 
         AcpUsage? usage = null;

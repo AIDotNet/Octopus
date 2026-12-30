@@ -551,6 +551,7 @@ public sealed class CollabCliMcpInjector(
             // Pi >= 0.99.0 loads session-only MCP servers via --extension and pi.registerMcpServer().
             // Read the bearer token once from process.env, cache it on a global Symbol so /reload keeps working,
             // and immediately delete process.env.OCTOPUS_COLLAB_TOKEN so bash tool subprocesses cannot read it.
+            var cacheKeyJson = JsonValue.Create($"octopus.collab.piExtension.{Guid.NewGuid():N}")!.ToJsonString();
             var commandJson = JsonValue.Create(forwarderPath)!.ToJsonString();
             var serverNameJson = JsonValue.Create(CollabMcpServer.ServerName)!.ToJsonString();
             var urlEnvJson = JsonValue.Create(CollabMcpServer.UrlEnvVariable)!.ToJsonString();
@@ -558,7 +559,7 @@ public sealed class CollabCliMcpInjector(
             var itemIdEnvJson = JsonValue.Create(CollabMcpServer.ItemIdEnvVariable)!.ToJsonString();
 
             var script = $$"""
-                const CACHE_KEY = Symbol.for("octopus.collab.piExtension");
+                const CACHE_KEY = Symbol.for({{cacheKeyJson}});
                 const SERVER_NAME = {{serverNameJson}};
                 const FORWARDER_COMMAND = {{commandJson}};
                 const URL_ENV = {{urlEnvJson}};

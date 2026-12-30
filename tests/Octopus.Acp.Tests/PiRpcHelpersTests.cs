@@ -119,10 +119,12 @@ public sealed class PiRpcHelpersTests
         Assert.Equal("$!whoami", headers.GetProperty("X-Cmd").GetString());
 
         var script = PiRpcMcpConfig.GenerateExtensionScript();
+        var secondScript = PiRpcMcpConfig.GenerateExtensionScript();
         Assert.Contains("try", script, StringComparison.Ordinal);
         Assert.Contains("catch (err)", script, StringComparison.Ordinal);
         Assert.Contains("delete process.env[ENV_KEY]", script, StringComparison.Ordinal);
-        Assert.Contains("Symbol.for(\"octopus.piRpc.mcpServers\")", script, StringComparison.Ordinal);
+        Assert.Contains("Symbol.for(\"octopus.piRpc.mcpServers.", script, StringComparison.Ordinal);
+        Assert.NotEqual(script, secondScript);
     }
 
     [Fact]

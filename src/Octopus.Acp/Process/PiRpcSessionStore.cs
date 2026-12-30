@@ -99,9 +99,8 @@ internal static class PiRpcSessionStore
         foreach (var file in EnumerateSessionFiles(root))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var info = ScanSessionFile(file, cancellationToken);
+            var info = ScanSessionFile(file, workingDirectory, cancellationToken);
             if (info is null) continue;
-            if (!string.IsNullOrWhiteSpace(workingDirectory) && !SamePath(info.Cwd, workingDirectory)) continue;
 
             if (byId.TryGetValue(info.SessionId, out var existing))
             {
@@ -201,7 +200,7 @@ internal static class PiRpcSessionStore
         return false;
     }
 
-    private static AcpSessionInfo? ScanSessionFile(string path, CancellationToken cancellationToken)
+    private static AcpSessionInfo? ScanSessionFile(string path, string? workingDirectory, CancellationToken cancellationToken)
     {
         try
         {
@@ -245,6 +244,10 @@ internal static class PiRpcSessionStore
                     if (type != "session" || string.IsNullOrWhiteSpace(Str(root, "id"))) return null;
                     sessionId = Str(root, "id")!.Trim();
                     cwd = Str(root, "cwd");
+                    if (!string.IsNullOrWhiteSpace(workingDirectory) && !SamePath(cwd, workingDirectory))
+                    {
+                        return null;
+                    }
                     createdAt = ParseTime(Str(root, "timestamp"));
                     continue;
                 }
@@ -447,7 +450,8 @@ internal static class PiRpcSessionStore
     private static DateTimeOffset? ParseTime(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var dto))
+        const DateTimeStyles styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
+        if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, styles, out var dto))
         {
             return dto;
         }
