@@ -63,14 +63,19 @@
 .octo-bots-sidebar {
     display: flex;
     flex-direction: column;
-    width: 244px;
-    min-width: 220px;
-    max-width: 268px;
-    flex-shrink: 0;
+    min-width: 0;
     min-height: 0;
     background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
     border-right: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
     position: relative;
+}
+
+/* Only the standalone workspace owns a sidebar width. Shell slots stretch their child
+   across the panel and reserve space above it for the inset back row. */
+.octo-bots-workspace > .octo-bots-sidebar {
+    width: 244px;
+    max-width: 38%;
+    flex-shrink: 0;
 }
 
 .octo-bots-sidebar-header {
@@ -110,11 +115,17 @@
     color: var(--arc-text-muted);
 }
 
+.octo-bots-action-row .octo-bot-primary-btn {
+    min-width: 80px;
+    padding: 0 4px;
+}
+
 .octo-bots-action-row {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 3px;
 }
 
 .octo-bots-calendar-row {
@@ -204,6 +215,7 @@
 }
 
 .octo-bots-host-pills {
+    flex-wrap: wrap;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -775,6 +787,33 @@
 }
 
 /* ==================== Center Area & Top Bar ==================== */
+/* Size the inspector against the available pane, not the window (which may
+   also contain a sidebar). Keep both panes reachable in compact layouts. */
+.octo-bots-split {
+    container-type: inline-size;
+    flex-wrap: wrap;
+}
+
+.octo-bots-split > .octo-bots-right-panel {
+    width: 316px;
+    flex-shrink: 0;
+}
+
+@container (max-width: 639px) {
+    .octo-bots-split > .octo-bots-center,
+    .octo-bots-split > .octo-bots-workspace-empty {
+        flex: 0 0 100%;
+        height: 60%;
+    }
+
+    .octo-bots-split > .octo-bots-right-panel {
+        width: 100%;
+        height: 40%;
+        border-left: none;
+        border-top: 1px solid var(--arc-border-subtle);
+    }
+}
+
 .octo-bots-center {
     display: flex;
     flex-direction: column;
@@ -798,7 +837,18 @@
     flex-shrink: 0;
 }
 
+.octo-bot-detail-name {
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .octo-bots-workspace-empty {
+    min-width: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -814,8 +864,7 @@
 .octo-bots-right-panel {
     display: flex;
     flex-direction: column;
-    width: 316px;
-    flex-shrink: 0;
+    min-width: 0;
     min-height: 0;
     background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
     border-left: 1px solid var(--octopus-theme-panel-border, var(--arc-border-subtle));
@@ -921,6 +970,8 @@
 }
 
 .octo-bots-right-scroll {
+    min-width: 0;
+    overflow-x: auto;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -1218,6 +1269,8 @@
 }
 
 .octo-bot-right-empty {
+    min-width: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1512,15 +1565,9 @@
 }
 
 /* ==================== Calendar & Catalog (07f PNG) ==================== */
-.octopus-navigation-page .octo-bots-right-panel {
-    max-width: 34%;
-}
-
-.octopus-navigation-page .octo-calendar-grid {
-    overflow-x: auto;
-}
-
 .octo-calendar-grid {
+    min-width: 0;
+    overflow-x: auto;
     display: flex;
     flex-direction: column;
     flex: 1;

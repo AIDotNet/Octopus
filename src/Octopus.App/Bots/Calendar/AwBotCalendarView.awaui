@@ -13,7 +13,8 @@
     var needsBot = OnCreateForBot is not null && effectiveBots.Count == 0;
 }
 
-<div class="octo-bots-workspace" data-slot="bot-calendar-view" data-view="@SelectedView" data-lang="@LangVersion" data-rev="@Revision">
+<div class="octo-bots-workspace octo-bots-split"
+     data-slot="bot-calendar-view" data-view="@SelectedView" data-lang="@LangVersion" data-rev="@Revision">
     <div class="octo-bots-center">
         <div class="octo-bots-topbar" data-slot="calendar-toolbar"
              style="height: auto; min-height: var(--octopus-top-row-height, 40px); flex-wrap: wrap; gap: 6px; padding: 3px 14px;">
@@ -22,7 +23,7 @@
                                       Options="@ViewOptions"
                                       Size="ControlSize.Small" />
 
-            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+            <div class="octo-row-inline" style="gap: 6px; min-width: 0; flex-wrap: wrap;">
                 <AwA.Arc.Select Value="@ScopeBotId"
                                 ValueChanged="@(v => ScopeBotId = v)"
                                 Options="@BuildScopeOptions(effectiveBots)"

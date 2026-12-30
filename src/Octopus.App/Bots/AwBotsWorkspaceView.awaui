@@ -131,7 +131,7 @@
         }
         else
         {
-            <div class="octo-bots-workspace" style="flex: 1; min-height: 0;">
+            <div class="octo-bots-workspace octo-bots-split" style="flex: 1; min-height: 0;">
                 <div class="octo-bots-workspace-empty" data-slot="bots-workspace-empty">
                     <div class="octo-bots-empty-hero-icon">
                         <Icon Document="@AwBotIcons.Bot" Size="24px" />

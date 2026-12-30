@@ -14,7 +14,8 @@
     var bot = EffectiveBot;
 }
 
-<div class="octo-bots-workspace" data-slot="bot-detail-view" data-bot-id="@(bot?.Id ?? "")" data-lang="@LangVersion" data-rev="@Revision">
+<div class="@(bot is not null && ShowRightPanel ? "octo-bots-workspace octo-bots-split" : "octo-bots-workspace")"
+     data-slot="bot-detail-view" data-bot-id="@(bot?.Id ?? "")" data-lang="@LangVersion" data-rev="@Revision">
     @if (bot is null)
     {
         <div class="octo-bots-workspace-empty" data-slot="bot-detail-empty">
@@ -31,7 +32,7 @@
     {
         <div class="octo-bots-center">
             <div class="octo-bots-topbar">
-                <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                <div class="octo-row-inline" style="gap: 8px; min-width: 0; flex: 1; overflow: hidden;">
                     <div class="octo-bot-avatar-wrap">
                         <AwBotAvatarView BotId="@bot.Id"
                                          Name="@bot.Name"
@@ -46,7 +47,7 @@
                     </div>
                     <div class="octo-col" style="gap: 1px; min-width: 0;">
                         <div class="octo-row-inline" style="gap: 6px;">
-                            <text style="font-size: 13.5px; font-weight: 600;">@bot.Name</text>
+                            <text class="octo-bot-detail-name">@bot.Name</text>
                             <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@bot.AgentId</AwA.Arc.Badge>
                             @if (AwBotUiHelpers.IsRemote(bot))
                             {
@@ -63,7 +64,7 @@
                         }
                     </div>
                 </div>
-                <div class="octo-row-inline" style="gap: 4px;">
+                <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
                     <div title="@AppLangResources.Get(AppLangResourceKind.BotSettingsShare)"
                          class="octo-bots-icon-btn" @onclick="@(() => OnShareRequested?.Invoke())">
                         <Icon Document="@ArcIcons.Share2" Size="14px" />

@@ -37,7 +37,8 @@
     var emptyTitle = AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle);
 }
 
-<div class="octo-bots-workspace" data-slot="bot-group-room" data-lang="@LangVersion" data-rev="@Revision">
+<div class="@(group is not null && ExternalPanel is null && ShowInspector ? "octo-bots-workspace octo-bots-split" : "octo-bots-workspace")"
+     data-slot="bot-group-room" data-lang="@LangVersion" data-rev="@Revision">
     @if (group is null)
     {
         <div class="octo-bots-workspace-empty" data-slot="bot-group-room-empty">
@@ -53,8 +54,8 @@
     else
     {
         <div class="octo-bots-center">
-            <div class="octo-bots-topbar">
-                <div class="octo-row-inline" style="gap: 8px; min-width: 0; flex: 1;">
+            <div class="octo-bots-topbar" style="height: auto; flex-wrap: wrap;">
+                <div class="octo-row-inline" style="gap: 8px; min-width: 0; flex: 1 1 260px; flex-wrap: wrap;">
                     <div class="octo-group-avatar-cluster">
                         @if (effectiveMembers.Count == 0)
                         {

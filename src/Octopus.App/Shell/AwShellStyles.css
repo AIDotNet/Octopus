@@ -631,10 +631,7 @@
 }
 
 .octopus-primary-panel-slot .octo-bots-sidebar {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    height: 100%;
+    flex: 1;
     border-right: none;
     background-color: transparent;
 }
