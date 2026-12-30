@@ -103,8 +103,11 @@ public sealed class CrossDeviceMobileRedesignTests
         Assert.Contains("Token的Mac", card.OriginText, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void HostPage_consolidates_delegated_worktree_chips_and_nests_children_under_parent()
+    [Theory]
+    [InlineData(2, "ungrouped")]
+    [InlineData(13, "grouped")]
+    [InlineData(13, "flat")]
+    public void HostPage_consolidates_delegated_worktree_chips_and_nests_children_under_parent(int childCount, string layout)
     {
         using var phone = new Phone();
         var host = phone.Workspace.Hosts[0];
@@ -123,11 +126,29 @@ public sealed class CrossDeviceMobileRedesignTests
         project.Sessions.Add(parent);
         project.Sessions.Add(child1);
         project.Sessions.Add(child2);
+        for (var i = 3; i <= childCount; i++)
+        {
+            project.Sessions.Add(new RemoteSession(project, $"s-c{i}", SessionKind.Agent, $"Worker {i}")
+            {
+                IsGui = true,
+                ParentItemId = parent.Id,
+                Activity = SessionActivity.Idle,
+            });
+        }
+        if (layout == "flat") host.ProjectGroups.Clear();
+        if (layout == "grouped") project.GroupId = Assert.Single(host.ProjectGroups).Id;
+        host.Projects.Clear();
         host.Projects.Add(project);
 
         phone.Shell.ShowHost(host);
         Phone.Settle();
         var hostVm = (HostViewModel)phone.Top<HostPage>().Model();
+        if (layout == "grouped")
+        {
+            var group = Assert.Single(hostVm.VisibleProjectGroups);
+            if (!group.IsExpanded) group.ToggleExpandedCommand.Execute(null);
+            Phone.Settle();
+        }
         var section = Assert.Single(hostVm.Sections, s => s.Project.Id == "p-collab");
 
         // WorkspaceTabs: All, Default, feat/ui, and ONE consolidated Delegated chip (not 2 separate collab/* tabs).
@@ -135,18 +156,32 @@ public sealed class CrossDeviceMobileRedesignTests
         Assert.Contains(section.WorkspaceTabs, t => t.Key == ProjectSectionViewModel.DelegatedWorkspaceKey);
         Assert.DoesNotContain(section.WorkspaceTabs, t => t.Key == "ws-d1" || t.Key == "ws-d2");
 
-        // All children idle -> parent starts collapsed with "↳ 2" toggle; tapping expands indented child rows.
+        // All children idle -> parent starts collapsed with a count toggle; tapping expands indented child rows.
         Assert.Single(section.DisplayedSessions);
         var parentRow = section.DisplayedSessions[0];
         Assert.Equal("s-parent", parentRow.Session.Id);
         Assert.True(parentRow.HasChildren);
-        Assert.Equal(2, parentRow.ChildCount);
+        Assert.Equal(childCount, parentRow.ChildCount);
 
-        parentRow.ToggleChildrenCommand.Execute(null);
-        Assert.Equal(3, section.DisplayedSessions.Count);
+        var toggle = Assert.Single(phone.Screen.Root.WithClass("childrenToggleBtn"), Screen.IsShown);
+        phone.Screen.Tap(toggle);
+        Phone.Settle();
+        Assert.Same(hostVm, phone.Top<HostPage>().Model());
+        Assert.Equal(childCount + 1, section.DisplayedSessions.Count);
         Assert.False(section.DisplayedSessions[0].IsChildRow);
-        Assert.True(section.DisplayedSessions[1].IsChildRow);
-        Assert.True(section.DisplayedSessions[2].IsChildRow);
+        Assert.All(section.DisplayedSessions.Skip(1), row => Assert.True(row.IsChildRow));
+        Assert.True(phone.Screen.Shows(child1.Title));
+
+        phone.Screen.Tap(Assert.Single(phone.Screen.Root.WithClass("childrenToggleBtn"), Screen.IsShown));
+        Phone.Settle();
+        Assert.Same(hostVm, phone.Top<HostPage>().Model());
+        Assert.Single(section.DisplayedSessions);
+        Assert.False(phone.Screen.Shows(child1.Title));
+
+        var title = phone.Screen.FindText(parent.Title);
+        Assert.NotNull(title);
+        phone.Screen.Tap(title);
+        Assert.True(Phone.Until(() => phone.Shell.Top is Conversations.ConversationPage));
     }
 
     [Fact]
