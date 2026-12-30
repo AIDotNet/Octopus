@@ -59,6 +59,8 @@ internal sealed class HostConnection : IAsyncDisposable
     private volatile bool _released;
     private volatile HelloMessage? _theirs;
     private volatile bool _supportsAcpV2;
+    private volatile bool _supportsGateway;
+    private ILlmGatewayPublisher? _gatewayPublisher;
     private volatile bool _showsAcpSubagents;
     private volatile TeamConnectionPrincipal? _principal;
 
@@ -195,6 +197,12 @@ internal sealed class HostConnection : IAsyncDisposable
             var shared = RemoteHello.Shared(_hello, theirs);
             _supportsAcpV2 = shared.Contains(RemoteMethods.CapabilityAcpV2);
             _showsAcpSubagents = shared.Contains(RemoteMethods.CapabilityAcpStopSubagent);
+            if (_teamAuthenticator is null && shared.Contains(RemoteMethods.CapabilityLlmGateway)
+                && shared.Contains(RemoteMethods.CapabilityLlmTunnel))
+            {
+                _gatewayPublisher = _workspace.LlmGateway;
+                _supportsGateway = true;
+            }
         });
         _connection.Handle(RemoteMethods.HostInfo, json.Nothing, json.HostInfoMessage, (_, _) => Task.FromResult(_workspace.Info));
         _connection.Handle(RemoteMethods.WorkspaceSync, json.WorkspaceSyncRequestMessage, json.WorkspaceSyncMessage,
@@ -257,7 +265,11 @@ internal sealed class HostConnection : IAsyncDisposable
             }
             else
             {
-                PrepareTunnelProvider(request.TunnelProvider);
+                if (_supportsGateway && request.Kind == ItemKinds.Agent)
+                {
+                    request.GatewayDeviceId = Peer.DeviceId;
+                }
+                PrepareTunnelProvider(request.TunnelProvider, request.AgentId);
             }
 
             try
@@ -283,6 +295,29 @@ internal sealed class HostConnection : IAsyncDisposable
                 throw;
             }
         });
+        _connection.On(RemoteMethods.LlmGatewayChanged, json.Nothing, _ =>
+        {
+            // The controller announces its catalog only after the reverse RPC handlers are ready.
+            if (_supportsGateway && _llmProxy is not null)
+            {
+                _gatewayPublisher?.RegisterInbound(_connection, _llmProxy.BindGateway);
+            }
+        });
+        _connection.Handle(RemoteMethods.LlmGatewayList, json.Nothing, json.LlmGatewayListMessage,
+            (_, _) => Task.FromResult(RequireGateway().ListGateways(Peer.DeviceId)));
+        _connection.Handle(RemoteMethods.LlmGatewayOpen, json.LlmGatewayOpenMessage, json.LlmTunnelProviderMessage,
+            (request, _) => Task.FromResult(RequireGateway().OpenGateway(Peer.DeviceId, request.AgentId)
+                ?? throw new RemoteException(RemoteMethods.NotAllowed, "The agent gateway is unavailable.")));
+        _connection.Handle(RemoteMethods.LlmProxyOpen, json.LlmProxyOpenMessage, json.LlmProxyOpenResultMessage, (request, ct) =>
+        {
+            if ((request.Channel & RemoteLlmLoopbackProxy.ClientGatewayBit) == 0)
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Expected a client gateway channel.");
+            }
+            return RequireGateway().ForwardAsync(_connection, request, ct);
+        });
+        _connection.On(RemoteMethods.LlmProxyCancel, json.LlmProxyCancelMessage, request =>
+            _gatewayPublisher?.Cancel(_connection, request.Channel));
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
         {
             _llmProxy?.RebindGrants(_connection.Peer.DeviceId, _connection, request.GrantTokens);
@@ -499,6 +534,7 @@ internal sealed class HostConnection : IAsyncDisposable
             _workspaceNotifyTimer = null;
         }
         _llmProxy?.OnConnectionClosed(_connection);
+        _gatewayPublisher?.Disconnect(_connection);
         _workspace.Changed -= OnWorkspaceChanged;
         _workspace.AgentCatalogChanged -= OnAgentCatalogChanged;
         _workspace.ItemChanged -= OnItemChanged;
@@ -866,7 +902,19 @@ internal sealed class HostConnection : IAsyncDisposable
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.BotChatCreate, json.CreateBotChatMessage, json.BotChatMessage,
-            (request, _) => _workspace.CreateBotChatAsync(request));
+            (request, _) =>
+            {
+                if (_supportsGateway)
+                {
+                    request.GatewayDeviceId = Peer.DeviceId;
+                    PrepareTunnelProvider(request.TunnelProvider, request.AgentId);
+                }
+                else
+                {
+                    request.TunnelProvider = null;
+                }
+                return _workspace.CreateBotChatAsync(request);
+            });
         _connection.Handle(RemoteMethods.BotChatOpen, json.BotChatRefMessage, json.BotChatMessage,
             (request, _) => _workspace.OpenBotChatAsync(request.BotId, request.ChatId));
         _connection.Handle(RemoteMethods.BotChatClose, json.BotChatRefMessage, json.Nothing, async (request, _) =>
@@ -1034,7 +1082,15 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.HostSettingsGet, json.Nothing, json.HostSettingsSnapshotMessage,
             (_, ct) => _workspace.GetHostSettingsAsync(ct));
         _connection.Handle(RemoteMethods.HostSettingsUpdate, json.UpdateHostSettingsMessage, json.HostSettingsSnapshotMessage,
-            (request, ct) => _workspace.UpdateHostSettingsAsync(request, ct));
+            (request, ct) =>
+            {
+                if (request.GatewayPreference is { } preference
+                    && (!_supportsGateway || (preference != "auto" && preference != Peer.DeviceId)))
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, "A peer can only offer its own gateway or restore automatic selection.");
+                }
+                return _workspace.UpdateHostSettingsAsync(request, ct);
+            });
         _connection.Handle(RemoteMethods.HostCleanupRun, json.Nothing, json.CleanupRunResultMessage,
             (_, ct) => _workspace.RunWorkspaceCleanupAsync(ct));
         _connection.Handle(RemoteMethods.HostConfigUploadStream, json.ConfigUploadStreamMessage, json.Nothing,
@@ -1047,11 +1103,26 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => ApplyConfigImportAsync(request, ct));
     }
 
-    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel)
+    private ILlmGatewayPublisher RequireGateway() => _supportsGateway && _gatewayPublisher is { } publisher
+        ? publisher
+        : throw new RemoteException(RemoteMethods.NotAllowed, "Gateway access is unavailable.");
+
+    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel, string? agentId = null)
     {
-        if (tunnel is not null && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        if (tunnel is null) return;
+        if (tunnel.GatewayAgentId is { } gatewayAgent)
         {
-            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
+            if (!_supportsGateway || string.IsNullOrWhiteSpace(gatewayAgent) || (agentId is not null && gatewayAgent != agentId)
+                || string.IsNullOrWhiteSpace(tunnel.GrantToken) || _llmProxy is null)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "Invalid gateway for this agent.");
+            }
+            _llmProxy.BindGateway(tunnel, _connection);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        {
+            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, Peer.DeviceId, _connection);
         }
     }
 
@@ -1718,7 +1789,14 @@ internal sealed class HostConnection : IAsyncDisposable
         if (_teamAuthenticator is not null && _principal is null) return;
         if ((header.Channel & RemoteLlmLoopbackProxy.HostChannelBit) != 0)
         {
-            _llmProxy?.OnFrame(header, payload);
+            if (_supportsGateway && (header.Channel & RemoteLlmLoopbackProxy.ClientGatewayBit) != 0)
+            {
+                _gatewayPublisher?.Receive(_connection, header, payload);
+            }
+            else
+            {
+                _llmProxy?.OnFrame(_connection, header, payload);
+            }
             return;
         }
         switch (header.Type)

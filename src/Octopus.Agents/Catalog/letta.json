@@ -25,5 +25,18 @@
       "continueLatest": ["--continue"]
     },
     "extraArgs": true
+  },
+  "providerSupport": {
+    "protocols": ["openaiChat"],
+    "strategy": "env",
+    "terminalOnly": true,
+    "baseUrlEnv": "OPENAI_COMPATIBLE_BASE_URL",
+    "apiKeyEnv": "OPENAI_COMPATIBLE_API_KEY",
+    "modelPrefix": "openai-compatible/",
+    "isolateConfigDirEnv": "LETTA_CONFIG_DIR",
+    "protocolExtraEnv": {
+      "openaiChat": { "LETTA_LOCAL_BACKEND_EXPERIMENTAL": "1" }
+    },
+    "unsetEnv": ["LETTA_API_KEY", "LETTA_BASE_URL", "LETTA_API_URL", "LETTA_LOCAL_BACKEND_DIR", "LETTA_HOME"]
   }
 }

@@ -348,6 +348,10 @@ public static class RemoteMethods
     public const string CapabilityBotGroups = "bot.groups";
     /// <summary>Both sides support encrypted reverse LLM API proxy tunneling (<c>llm/proxy/*</c>).</summary>
     public const string CapabilityLlmTunnel = "llm.tunnel";
+    public const string CapabilityLlmGateway = "llm.gateway.v1";
+    public const string LlmGatewayList = "llm/gateway/list";
+    public const string LlmGatewayOpen = "llm/gateway/open";
+    public const string LlmGatewayChanged = "llm/gateway/changed";
     /// <summary>The host exposes cross-session unresolved ACP approval cards (<see cref="AcpPendingApprovals"/>).</summary>
     public const string CapabilityAcpInbox = "acp.inbox";
     /// <summary>The host exposes multi-agent usage &amp; quota snapshots (<see cref="UsageSummary"/>).</summary>
@@ -919,6 +923,15 @@ public sealed class ItemListMessage
 
 public sealed class CreateItemMessage
 {
+    public CreateItemMessage WithTunnel(LlmTunnelProviderMessage tunnel)
+    {
+        var copy = (CreateItemMessage)MemberwiseClone();
+        copy.TunnelProvider = tunnel;
+        return copy;
+    }
+
+    [JsonIgnore]
+    public string? GatewayDeviceId { get; set; }
     public string ProjectId { get; set; } = "";
     public string Kind { get; set; } = ItemKinds.Terminal;
     public string? AgentId { get; set; }

@@ -101,12 +101,19 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 
 ### Model providers and agent takeover
 
-Add a provider and enable its models in **Settings → Model providers**. The two modes work together:
+Add a subscription or API provider and enable models in **Settings → Model providers**. Open **Octopus Unified Gateway** to order providers for each agent. Failover is limited to providers that support the requested model and protocol. Enforced team policies take priority. Explicit session, bot, project and account choices override the device default.
 
-- **Session only:** choose a compatible provider in the launcher or a conversation. Octopus uses process overrides or isolated configuration, leaving the native settings alone. Explicit sessions override project settings, which override takeover. Enforced team policy always wins.
-- **Take over:** choose an agent on the provider page. This edits its native settings, so launches outside Octopus also use the new default. Switch from the other provider’s page or restore the original settings. Restore skips fields changed outside Octopus. Upgrading or importing a provider never opts you in.
+See the [agent compatibility review (Chinese)](docs/agent-gateway-compatibility.zh-CN.md) for protocols, edition requirements and limitations across 32 additional clients.
 
-**Following the default is different from picking a provider.** If you switch takeover from A to B, external clients and sessions following the default move to B. Sessions and projects explicitly set to A stay on A. Closing one session does not end takeover. Restoring native settings revokes the takeover credentials: reconnect following sessions or restart the external CLI. Explicit sessions keep working.
+**Use a subscription on A to run Codex on B**
+
+1. On A, select Codex and OpenAI Responses. Put the subscription first, add any backup providers, and enable gateway routing for Octopus sessions.
+2. Allow encrypted tunnel access for each provider you want to share. Share the agent route with paired devices and select B. B can see available gateways in its agent settings. A handles model requests and keeps the upstream credentials. Code and tools run on B.
+3. Leave B on **Automatic** with no source selected to inherit A’s gateway for new tasks dispatched by A. To use A when B starts tasks independently, select **Set as default** for B on A’s gateway page. You can also apply this to all eligible online devices. Clearing a default preserves sharing permissions.
+
+Both devices need gateway support. If only A connects to B, keep that connection open. If B has also paired with A, B can connect independently while A is online. If a fixed gateway is unavailable, reconnect, check sharing permissions or select another source. After the gateway process restarts, you may need to restart an existing client.
+
+For **external terminals**, select **Write native settings** separately. Regular sessions use process overrides or isolated configuration. Reapply native settings after changing the provider order. Restoring native settings leaves independently edited fields alone.
 
 When the protocol stays the same, existing HTTP streams finish on the original provider and new requests go to the new one. Persistent sockets must reconnect. Restart the client to load new defaults if the protocol changes or the new provider does not support the current model.
 

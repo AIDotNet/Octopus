@@ -25,7 +25,11 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
 
         // Executable: the profile's command (may carry arguments), else the detected file name, else the first name.
         string executable;
-        if (!string.IsNullOrWhiteSpace(profile.Command))
+        if (request.AccountEnvironment is ManagedClientEnvironment { ValidatedExecutable: { } validated })
+        {
+            executable = validated;
+        }
+        else if (!string.IsNullOrWhiteSpace(profile.Command))
         {
             var parts = _shell.Split(profile.Command);
             if (parts.Count > 0)

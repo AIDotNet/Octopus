@@ -28,7 +28,8 @@ public sealed class EngineCatalogTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
     }
 
-    private EngineCatalog Create() => new(
+    private EngineCatalog Create(
+        AgentGatewayService? gateway = null, Func<string, string, IReadOnlyList<ManagedModelSpec>>? gatewayModels = null) => new(
         Builtins.All,
         new FakeScanner(_installed),
         () => _settings,
@@ -36,7 +37,9 @@ public sealed class EngineCatalogTests : IDisposable
         new AgentCommandCompiler(new TestShellBuilder()),
         _discovery,
         def => _accounts.TryGetValue(def.Id, out var list) ? list : [],
-        isTeamProviderEnforced: _ => _teamEnforced);
+        isTeamProviderEnforced: _ => _teamEnforced,
+        agentGateway: gateway,
+        gatewayModels: gatewayModels);
 
     private static EngineContext Session(string current = "claude", params string[] used) =>
         new(EngineMode.Session, CurrentAgentId: current, SessionAgentIds: new HashSet<string>(used, StringComparer.OrdinalIgnoreCase));
@@ -62,6 +65,47 @@ public sealed class EngineCatalogTests : IDisposable
         Label = label,
         Origin = isDefault ? AccountOrigin.Default : AccountOrigin.Managed,
     };
+
+    [Fact]
+    public async Task Terminal_only_gateway_is_offered_for_launch_but_not_for_acp_switching()
+    {
+        var definition = Builtins.Get("muse");
+        var provider = await AddProviderAsync("local", ProviderProtocol.OpenAIResponses, true, new ManagedModelSpec { Id = "gateway-model" });
+        using var gateway = new ProviderGateway(_providers);
+        using var service = new AgentGatewayService(_providers, gateway, new DirPaths(_dir));
+        service.Save(new AgentGatewayPolicy(definition.Id, true, ProviderProtocol.OpenAIResponses, [provider.Id]));
+        var engines = Create(service);
+        Assert.Contains(engines.ListBackends(definition, new EngineContext(EngineMode.Launch)), b => AgentBackendRefs.IsPool(b.BackendRef));
+        Assert.DoesNotContain(engines.ListBackends(definition, Session("muse")), b => b.Kind != EngineBackendKind.Account);
+        Assert.DoesNotContain(engines.ListModels(definition, null, Session("muse")), m => m.Id == "gateway-model");
+    }
+
+    [Fact]
+    public async Task Gateway_catalog_lists_only_offered_models_for_the_selected_source()
+    {
+        var definition = Builtins.Get("claude");
+        var provider = await AddProviderAsync("local", ProviderProtocol.Anthropic, true, new ManagedModelSpec { Id = "shared-local" });
+        using var gateway = new ProviderGateway(_providers);
+        using var service = new AgentGatewayService(_providers, gateway, new DirPaths(_dir));
+        service.Save(new AgentGatewayPolicy(definition.Id, true, ProviderProtocol.Anthropic, [provider.Id]));
+        var engines = Create(service, (device, agent) =>
+            device == "other" && agent == definition.Id ? [new ManagedModelSpec { Id = "shared-remote" }] : []);
+        Assert.Contains(engines.ListBackends(definition, Session()), b => AgentBackendRefs.IsPool(b.BackendRef));
+        Assert.Equal("shared-local", Assert.Single(engines.ListModels(definition, null, Session())).Id);
+        service.SetPreference("other");
+        Assert.Contains(engines.ListBackends(definition, Session()), b => b.BackendRef == AgentBackendRefs.Tunnel("other"));
+        var models = await engines.DiscoverModelsAsync(definition, null, Session(), false, TestContext.Current.CancellationToken);
+        Assert.Equal("shared-remote", Assert.Single(models).Id);
+        Assert.Equal(0, _discovery.Calls);
+        Assert.Equal("shared-local", Assert.Single(engines.ListModels(definition, AgentBackendRefs.PoolBackendRef, Session())).Id);
+        service.SetPreference("local");
+        var pinned = Session() with { GatewayDeviceId = "other" };
+        Assert.Equal("shared-remote", Assert.Single(engines.ListModels(definition, null, pinned)).Id);
+        Assert.Equal("shared-remote", Assert.Single(engines.ListModels(definition, AgentBackendRefs.Tunnel("other"), Session())).Id);
+        Assert.Contains(engines.ListBackends(definition, pinned), b => b.BackendRef == AgentBackendRefs.Tunnel("other"));
+        _teamEnforced = true;
+        Assert.Empty(engines.ListBackends(definition, Session()));
+    }
 
     [Fact]
     public void Session_lists_only_installed_enabled_acp_agents_current_first()

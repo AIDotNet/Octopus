@@ -17,6 +17,11 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat", "anthropic"],
+    "strategy": "harnConfigOverlay",
+    "unsetEnv": ["HARN_HOST_PROVIDERS_CONFIG", "LOCAL_LLM_BASE_URL", "LOCAL_LLM_MODEL"]
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

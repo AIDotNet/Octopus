@@ -42,6 +42,11 @@
     "prompt": { "mode": "positional" },
     "extraArgs": true
   },
+  "providerSupport": {
+    "protocols": ["openaiResponses"],
+    "strategy": "museConfigOverlay",
+    "terminalOnly": true
+  },
   "acp": {
     "mode": "native",
     "args": [

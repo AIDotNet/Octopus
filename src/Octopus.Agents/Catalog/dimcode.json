@@ -17,6 +17,15 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"],
+    "strategy": "dimConfigOverlay",
+    "unsetEnv": [
+      "DIMCODE_STATE_DIR", "DIMCODE_PROVIDER_ADAPTER", "DIMCODE_MODEL",
+      "DIMCODE_OPENAI_BASE_URL", "DIMCODE_ANTHROPIC_BASE_URL", "DIMCODE_GEMINI_BASE_URL",
+      "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"
+    ]
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

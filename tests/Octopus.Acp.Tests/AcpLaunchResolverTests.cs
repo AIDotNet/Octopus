@@ -96,6 +96,46 @@ public class AcpLaunchResolverTests
         return stdout;
     }
 
+    [Theory]
+    [InlineData("droid", "droid")]
+    [InlineData("crow", "crow-cli")]
+    public async Task Gateway_settings_reach_the_native_or_adapter_acp_subcommand(string agentId, string executable)
+    {
+        using var paths = new TempAppPaths();
+        var ct = TestContext.Current.CancellationToken;
+        var agent = new Octopus.Agents.AgentCatalog(paths).Find(agentId);
+        Assert.NotNull(agent);
+        var materializer = new ProviderMaterializer(paths, paths.DataDirectory);
+        var gateway = new RemoteTunnelProviderSpec
+        {
+            GrantToken = "test-only",
+            Protocol = ProviderProtocol.OpenAIChat,
+            Models = [new() { Id = "first" }, new() { Id = "chosen" }],
+        };
+        var config = materializer.MaterializeTunnel(agent, gateway, "http://127.0.0.1:45111/v1", "chosen");
+        var locator = new FakeLocator(new() { [executable] = Path.Combine(paths.DataDirectory, executable) });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), appPaths: paths);
+        var plan = await resolver.ResolveAsync(agent, null, new AgentSettings(), paths.DataDirectory, PermissionModes.Default,
+            accountEnv: config.Environment, unsetEnv: config.UnsetEnvironment, extraArgs: config.ExtraArgs,
+            initialModelId: config.ModelPrefix + "chosen", cancellationToken: ct);
+
+        Assert.Equal("oct-tunnel-test-only", plan.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        Assert.DoesNotContain("oct-tunnel-test-only", plan.Arguments);
+        if (agentId == "crow")
+        {
+            var directory = plan.Environment["CROW_CONFIG_DIR"];
+            Assert.Equal(["acp", "--config-dir", directory], plan.Arguments);
+            Assert.True(File.Exists(Path.Combine(directory, "config.yaml")));
+        }
+        else
+        {
+            Assert.NotNull(config.ExtraArgs);
+            var settingsFile = config.ExtraArgs[1];
+            Assert.Equal(["exec", "--output-format", "acp", "--settings", settingsFile, "--model", "custom:octopus-chosen"], plan.Arguments);
+            Assert.True(File.Exists(settingsFile));
+        }
+    }
+
     [Fact]
     public async Task Resolves_native_acp_with_env_and_grok_full_access_insertion()
     {

@@ -49,6 +49,8 @@ public sealed class EngineCatalog : IEngineCatalog
     private readonly Func<AgentSettings> _settings;
     private readonly IModelProviderService _providers;
     private readonly AgentTakeoverService? _takeovers;
+    private readonly AgentGatewayService? _agentGateway;
+    private readonly Func<string, string, IReadOnlyList<ManagedModelSpec>>? _gatewayModels;
     private readonly IAgentCommandCompiler _compiler;
     private readonly IModelDiscovery? _discovery;
     private readonly Func<AgentDefinition, IReadOnlyList<AgentAccountRecord>>? _accounts;
@@ -72,13 +74,17 @@ public sealed class EngineCatalog : IEngineCatalog
         Func<AgentDefinition, IReadOnlyList<AgentAccountRecord>>? accounts = null,
         Func<AgentDefinition, AgentInstallation?, AgentSettings, bool>? canRunInSession = null,
         Func<Octopus.Core.Projects.Project?, bool>? isTeamProviderEnforced = null,
-        AgentTakeoverService? takeovers = null)
+        AgentTakeoverService? takeovers = null,
+        AgentGatewayService? agentGateway = null,
+        Func<string, string, IReadOnlyList<ManagedModelSpec>>? gatewayModels = null)
     {
         _catalog = catalog;
         _scanner = scanner;
         _settings = settings;
         _providers = providers;
         _takeovers = takeovers;
+        _agentGateway = agentGateway;
+        _gatewayModels = gatewayModels;
         _compiler = compiler;
         _discovery = discovery;
         _accounts = accounts;
@@ -154,12 +160,29 @@ public sealed class EngineCatalog : IEngineCatalog
             return [];
         }
 
-        var providers = definition.SupportsManagedProviders
+        var terminalOnly = context.Mode == EngineMode.Session && definition.ProviderSupport?.TerminalOnly == true;
+        var providers = definition.SupportsManagedProviders && !terminalOnly
             ? _providers.ListCompatibleProviders(definition, requireRemoteTunnel: context.IsRemoteHost)
             : [];
         var accounts = !context.IsRemoteHost && definition.Accounts is not null && _accounts is not null ? _accounts(definition) : [];
         var backends = EngineRules.BuildBackends(accounts, providers, context.IsRemoteHost);
-        if (context.IsRemoteHost || _takeovers?.Find(definition.Id) is not { } binding) return backends;
+        if (context.IsRemoteHost || terminalOnly) return backends;
+        if (_takeovers?.Find(definition.Id) is not { } binding)
+        {
+            if (_agentGateway is null || !definition.SupportsManagedProviders) return backends;
+            var options = backends.ToList();
+            if (_agentGateway.Find(definition.Id) is { Enabled: true } policy && _agentGateway.Models(definition.Id).Count > 0)
+            {
+                options.Add(new EngineBackend(AgentBackendRefs.PoolBackendRef, "Octopus Gateway",
+                    ProviderProtocolNames.DisplayLabel(policy.Protocol), EngineBackendKind.Provider));
+            }
+            var preference = GatewayPreference(definition, context);
+            if (preference is not ("native" or "auto" or "local") && _gatewayModels?.Invoke(preference, definition.Id).Count > 0)
+            {
+                options.Add(new EngineBackend(AgentBackendRefs.Tunnel(preference), "Octopus Gateway", null, EngineBackendKind.Tunnel));
+            }
+            return options;
+        }
         var result = backends.Where(b => b.Kind != EngineBackendKind.Account || (b.BackendRef.Length > 0
             && b.BackendRef != AgentBackendRefs.Account(AgentAccountRecord.DefaultId))).ToList();
         var reference = AgentBackendRefs.Provider(binding.ProviderId);
@@ -173,7 +196,7 @@ public sealed class EngineCatalog : IEngineCatalog
 
     public IReadOnlyList<EngineModel> ListModels(AgentDefinition definition, string? backendRef, EngineContext context)
     {
-        if (FindProvider(backendRef) is { } provider)
+        if (FindProvider(definition, backendRef, context) is { } provider)
         {
             return EngineRules.ProviderModels(provider);
         }
@@ -190,7 +213,7 @@ public sealed class EngineCatalog : IEngineCatalog
         var known = ListModels(definition, backendRef, context);
         if (_discovery is null
             || context.IsRemoteHost
-            || FindProvider(backendRef) is not null
+            || FindProvider(definition, backendRef, context) is not null
             || definition.Capabilities.Model?.Discover is not { } discover)
         {
             return known;
@@ -239,7 +262,8 @@ public sealed class EngineCatalog : IEngineCatalog
             return [];
         }
 
-        var options = EngineRules.NarrowEfforts(_compiler.EffortOptionsFor(definition, modelId), FindProvider(backendRef), modelId);
+        var options = EngineRules.NarrowEfforts(
+            _compiler.EffortOptionsFor(definition, modelId), FindProvider(definition, backendRef, context), modelId);
         return [.. options.Select(o => new EngineEffort(o.Id, o.LabelFor(context.Language)))];
     }
 
@@ -318,8 +342,35 @@ public sealed class EngineCatalog : IEngineCatalog
     private static EngineModel ToModel(AgentOption option, string? language) =>
         new(option.Id, option.LabelFor(language), option.NoteFor(language), null);
 
-    private ModelProviderRecord? FindProvider(string? backendRef)
+    private string GatewayPreference(AgentDefinition definition, EngineContext context) =>
+        SameId(definition.Id, context.CurrentAgentId) && !string.IsNullOrWhiteSpace(context.GatewayDeviceId)
+            ? context.GatewayDeviceId
+            : _agentGateway?.Preference ?? "auto";
+
+    private ModelProviderRecord? FindProvider(AgentDefinition definition, string? backendRef, EngineContext context)
     {
+        if (context.Mode == EngineMode.Session && definition.ProviderSupport?.TerminalOnly == true) return null;
+        if (_agentGateway is not null && definition.SupportsManagedProviders && !context.IsRemoteHost
+            && _takeovers?.Find(definition.Id) is null && _isTeamProviderEnforced?.Invoke(context.Project) != true)
+        {
+            var preference = GatewayPreference(definition, context);
+            var useDefault = backendRef is null && (preference == context.GatewayDeviceId
+                || !AgentGatewayService.HasExplicitBackend(definition, _settings().ProfileOf(definition.Id), context.Project));
+            if ((AgentBackendRefs.IsPool(backendRef) || (useDefault && preference is "auto" or "local"))
+                && _agentGateway.Find(definition.Id) is { Enabled: true } policy)
+            {
+                return new ModelProviderRecord { Name = "Octopus Gateway", Protocol = policy.Protocol, Models = _agentGateway.Models(definition.Id) };
+            }
+            var deviceId = AgentBackendRefs.TryParseTunnel(backendRef, out var device) ? device : useDefault ? preference : null;
+            if (deviceId is not (null or "auto" or "local" or "native"))
+            {
+                var models = _gatewayModels?.Invoke(deviceId, definition.Id) ?? [];
+                if (deviceId == preference || models.Count > 0)
+                {
+                    return new ModelProviderRecord { Name = "Octopus Gateway", Models = [.. models] };
+                }
+            }
+        }
         if (!AgentBackendRefs.TryParseProvider(backendRef, out var id) && !AgentBackendRefs.TryParseTunnel(backendRef, out id))
         {
             return null;

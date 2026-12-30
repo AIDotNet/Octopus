@@ -356,8 +356,10 @@ public sealed class CodexSubscriptionTests : IDisposable
         Assert.Equal("OK", collapsedJson["output_text"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task ProviderGateway_forwards_codex_headers_fails_over_on_429_and_collapses_non_stream()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProviderGateway_forwards_codex_headers_fails_over_on_429_and_collapses_non_stream(bool shared)
     {
         var ct = TestContext.Current.CancellationToken;
         var provider = await CreateSavedCodexProviderAsync(ct);
@@ -411,14 +413,18 @@ public sealed class CodexSubscriptionTests : IDisposable
 
         using var providerService = new ModelProviderService(_store, _secrets, httpClient: upstreamHttp, subscriptionFactory: () => subService);
         using var gateway = new ProviderGateway(providerService, subscriptionFactory: () => subService, httpClient: upstreamHttp);
-        using var lease = gateway.Open(provider.WithProtocolView(ProviderProtocol.OpenAIResponses));
+        using var service = new AgentGatewayService(providerService, gateway, _paths);
+        service.Save(new AgentGatewayPolicy("codex", true, ProviderProtocol.OpenAIResponses, [provider.Id], true, ["b"]));
+        var endpoint = shared ? service.OpenRemote("codex", "b") : null;
+        if (shared) Assert.NotNull(endpoint);
+        using var lease = endpoint?.Lease ?? gateway.Open(provider.WithProtocolView(ProviderProtocol.OpenAIResponses));
 
         using var downstream = new HttpClient();
         using var req = new HttpRequestMessage(HttpMethod.Post, gateway.ClientUrl(ProviderProtocol.OpenAIResponses) + "/responses")
         {
             Content = new StringContent("""{"model":"gpt-6.3-astra","input":"ping","stream":false,"max_output_tokens":64}""", Encoding.UTF8, "application/json"),
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", lease.Token);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint?.LocalToken ?? Assert.IsType<ProviderSessionLease>(lease).Token);
 
         using var resp = await downstream.SendAsync(req, ct);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);

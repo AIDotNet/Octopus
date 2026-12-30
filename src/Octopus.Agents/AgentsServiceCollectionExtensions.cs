@@ -107,6 +107,7 @@ public static class AgentsServiceCollectionExtensions
             subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>(),
             timeProvider: sp.GetService<TimeProvider>()));
         services.AddSingleton<AgentTakeoverService>();
+        services.AddSingleton<AgentGatewayService>();
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),
             sp.GetRequiredService<ProviderMaterializer>(),
@@ -115,7 +116,10 @@ public static class AgentsServiceCollectionExtensions
             sp.GetService<ITeamProviderBridge>(),
             sp.GetService<Octopus.Core.Projects.ITeamConfigService>(),
             sp.GetRequiredService<ProviderGateway>(),
-            sp.GetRequiredService<AgentTakeoverService>()));
+            sp.GetRequiredService<AgentTakeoverService>(),
+            sp.GetRequiredService<AgentGatewayService>(),
+            () => sp.GetService<IRemoteAgentGateway>(),
+            new DevinModelValidator(sp.GetRequiredService<IProcessRunner>(), sp.GetService<IAgentScanner>())));
         services.AddSingleton<AgentKeySetupService>();
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),

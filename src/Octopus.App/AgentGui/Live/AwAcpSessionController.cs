@@ -1897,6 +1897,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             ?? (hasStartedOnce || selectedIsConfiguredDefault || managedProviderCatalogActive
                 ? selectedModelId
                 : null);
+        if (AccountEnvironment is ManagedClientEnvironment { DefaultModel: { Length: > 0 } routedModel }
+            && (AgentBackendRefs.IsPool(ConfiguredBackendRef) || AgentBackendRefs.TryParseTunnel(ConfiguredBackendRef, out _)))
+        {
+            rawInitialModelId = routedModel;
+        }
         var effectiveInitialModelId = ApplyModelPrefixIfNeeded(rawInitialModelId, ModelPrefix);
         var preserveCustomModel = userRequestedModelId is not null
             || selectedIsConfiguredDefault

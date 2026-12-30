@@ -16,7 +16,7 @@ public sealed partial class ProviderMaterializer
         string dirKey)
     {
         var isRpi = string.Equals(definition.Id, "rpi", StringComparison.OrdinalIgnoreCase);
-        var usesDollarPrefixedApiKeyEnv = isRpi || string.Equals(definition.Id, "pi", StringComparison.OrdinalIgnoreCase);
+        var usesDollarPrefixedApiKeyEnv = isRpi || definition.Id == "kimchi" || string.Equals(definition.Id, "pi", StringComparison.OrdinalIgnoreCase);
         // The config-directory env var points directly to the leaf agent directory (contains models.json directly).
         var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
         EnsurePrivateDirectory(isolatedDir);

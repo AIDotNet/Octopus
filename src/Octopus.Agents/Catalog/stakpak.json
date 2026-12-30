@@ -27,6 +27,12 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat", "anthropic", "gemini", "geminiOfficialKey"],
+    "strategy": "stakpakConfigOverlay",
+    "terminalOnly": true,
+    "unsetEnv": ["STAKPAK_API_KEY", "STAKPAK_API_ENDPOINT", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"]
+  },
   "acp": {
     "mode": "native",
     "args": ["acp"],

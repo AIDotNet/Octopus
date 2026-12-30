@@ -1,4 +1,5 @@
 @using global::System.Globalization
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Remote
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Mcp
@@ -156,6 +157,7 @@
                 }
                 else
                 {
+                    var gatewayReady = ResolveClient()?.SupportsLlmGateway == true;
                     @foreach (var agent in snap.Agents)
                     {
                         var captured = agent;
@@ -173,6 +175,12 @@
                                         <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
                                     }
                                 </div>
+                                @if (gatewayReady && HostId is { } host && _agentGateway?.Models(captured.Id, remote: true, deviceId: host).Count > 0)
+                                {
+                                    <text class="octo-settings-row-desc" data-slot="remote-agent-gateway">
+                                        @AppLangResources.Format(AppLangResourceKind.GatewaySources, AppLangResources.Get(AppLangResourceKind.GatewayTitle))
+                                    </text>
+                                }
                                 @if (!string.IsNullOrWhiteSpace(captured.DefaultModel))
                                 {
                                     <text class="octo-settings-mono">@($"model: {captured.DefaultModel}")</text>
@@ -824,9 +832,19 @@
         new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
     ];
 
+    private AgentGatewayService? _agentGateway;
+
+    private void OnGatewayChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted) Revision++;
+        });
+
     protected override void OnMount()
     {
         _mounted = true;
+        _agentGateway = AwSettingsServices.Resolve<AgentGatewayService>(null);
+        if (_agentGateway is not null) _agentGateway.Changed += OnGatewayChanged;
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
         if (EffectiveOnline && !string.IsNullOrWhiteSpace(HostId))
@@ -838,6 +856,7 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        if (_agentGateway is not null) _agentGateway.Changed -= OnGatewayChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
     }
 

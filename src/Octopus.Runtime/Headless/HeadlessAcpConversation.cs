@@ -1200,6 +1200,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 throw new InvalidOperationException("This agent's ACP mode does not use the managed provider. Start it in the terminal.");
             }
 
+            if (backend.Environment is ManagedClientEnvironment { DefaultModel: { Length: > 0 } routedModel }
+                && (AgentBackendRefs.IsPool(backend.BackendRef) || AgentBackendRefs.TryParseTunnel(backend.BackendRef, out _)))
+            {
+                initialModel = routedModel;
+            }
             var resolvedModel = !string.IsNullOrWhiteSpace(initialModel) && !string.IsNullOrWhiteSpace(backend.ModelPrefix)
                 && !initialModel.StartsWith(backend.ModelPrefix, StringComparison.OrdinalIgnoreCase)
                 ? backend.ModelPrefix + initialModel

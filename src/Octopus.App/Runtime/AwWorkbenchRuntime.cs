@@ -9545,7 +9545,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             isTeamProviderEnforced: teamConfig is null
                 ? null
                 : project => project is not null && teamConfig.ResolveEnforcedPolicy(project)?.EnforceTeamProvider == true,
-            takeovers: AwAppHost.TryGetExisting<AgentTakeoverService>());
+            takeovers: AwAppHost.TryGetExisting<AgentTakeoverService>(),
+            agentGateway: AwAppHost.TryGetExisting<AgentGatewayService>(),
+            gatewayModels: static (deviceId, agentId) => AwAppHost.TryGetExisting<RemoteClientRuntime>()?.GatewayModels(deviceId, agentId) ?? []);
 
         return _engineCatalog;
     }
@@ -9570,7 +9572,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             IsRemoteHost: isRemoteHost,
             CurrentAgentId: currentAgentId,
             SessionAgentIds: sessionAgentIds,
-            Language: AppLangResources.CurrentLanguage);
+            Language: AppLangResources.CurrentLanguage)
+        {
+            GatewayDeviceId = item?.Launch?.GatewayDeviceId,
+        };
     }
 
     private string? ResolveDefaultBackendRef(
@@ -9599,6 +9604,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             && TryMatchBackendRef(backends, remembered, out var matchedRemembered))
         {
             return matchedRemembered;
+        }
+
+        if (item?.Launch?.GatewayDeviceId is { } owner && string.Equals(item.AgentId, def.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return AgentBackendRefs.Tunnel(owner);
         }
 
         if (item?.Launch?.BackendRef is { } launchBackend
@@ -10839,14 +10849,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (definition is not null && AwAppHost.IsInitialized && AwAppHost.TryGet<IAgentBackendResolver>() is { } backendResolver)
         {
             var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+            var keepGateway = explicitBackendRef is null || item?.Launch?.GatewayDeviceId is not { } owner
+                || explicitBackendRef == AgentBackendRefs.Tunnel(owner);
             var launch = explicitBackendRef is not null || !string.IsNullOrWhiteSpace(modelId)
                 ? new AgentLaunchOptions
                 {
                     Model = !string.IsNullOrWhiteSpace(modelId) ? modelId : item?.Launch?.Model,
+                    ModelPinned = item?.Launch?.ModelPinned == true,
+                    BackendPinned = item?.Launch?.BackendPinned == true,
                     Effort = item?.Launch?.Effort,
                     Permission = item?.Launch?.Permission,
                     AccountId = item?.Launch?.AccountId,
                     BackendRef = explicitBackendRef ?? item?.Launch?.BackendRef,
+                    GatewayDeviceId = keepGateway ? item?.Launch?.GatewayDeviceId : null,
+                    TunnelProvider = keepGateway ? item?.Launch?.TunnelProvider : null,
+                    TunnelLoopbackBaseUrl = keepGateway ? item?.Launch?.TunnelLoopbackBaseUrl : null,
                     Surface = item?.Launch?.Surface ?? AgentSurface.Gui,
                 }
                 : item?.Launch;
@@ -10862,6 +10879,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     defaultModel: _settings.Current.Agents.DefaultModel).ConfigureAwait(false);
                 if (resolved.RequiresTerminal)
                 {
+                    resolved.Lease?.Dispose();
                     throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TakeoverTerminalOnly));
                 }
                 var badge = resolved.IsProvider || (resolved.Account is { IsDefaultOrigin: false })
@@ -11126,6 +11144,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 await ChangeProjectsAsync(() =>
                 {
+                    if (projectItem.Launch is { GatewayDeviceId: { } owner } routed && persistedBackendRef != AgentBackendRefs.Tunnel(owner))
+                    {
+                        routed.GatewayDeviceId = null;
+                        routed.TunnelProvider = null;
+                        routed.TunnelLoopbackBaseUrl = null;
+                    }
                     _projects.SetItemBackendRef(itemId, persistedBackendRef);
                     _projects.SetItemModel(itemId, preferredModel);
                 }).ConfigureAwait(false);
@@ -11134,6 +11158,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 _botBridge?.BotService.UpdateChatLaunch(itemId, chat =>
                 {
+                    if (chat.GatewayDeviceId is { } owner && persistedBackendRef != AgentBackendRefs.Tunnel(owner))
+                    {
+                        chat.GatewayDeviceId = null;
+                    }
                     chat.BackendRef = persistedBackendRef;
                     chat.Model = preferredModel;
                 });

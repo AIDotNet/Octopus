@@ -5,6 +5,7 @@ using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
@@ -21,6 +22,10 @@ namespace Octopus.Remote.Client;
 public sealed class RemoteHostClient : IAsyncDisposable
 {
     private readonly RemoteConnection _connection;
+    private readonly RemoteLlmLoopbackProxy _localGatewayProxy = new(clientInitiated: true);
+    internal RemoteLlmLoopbackProxy? SharedGatewayProxy { get; set; }
+    private RemoteLlmLoopbackProxy GatewayProxy => SharedGatewayProxy ?? _localGatewayProxy;
+    internal ILlmGatewayPublisher? GatewayPublisher { get; set; }
     private readonly ConcurrentDictionary<uint, RemoteTerminalConnection> _terminals = new();
     private readonly ConcurrentDictionary<uint, ClientStreamReader> _streamReaders = new();
     private readonly ConcurrentDictionary<uint, ClientStreamWindow> _streamWindows = new();
@@ -29,6 +34,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
     private readonly ConcurrentDictionary<RemoteHostClient, IAsyncDisposable> _desktopLanes = new();
     private FrozenSet<string> _sharedCapabilities = FrozenSet<string>.Empty;
     private CloudDesktopTransport? _desktopRoute;
+    private volatile IReadOnlyList<(string BotId, string AgentId, bool Pinned)> _botAgents = [];
     private int _nextChannel;
     private Task _streamsClosed = Task.CompletedTask;
 
@@ -58,7 +64,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
                 client._desktopRoute = route;
             }
             var json = RemoteJsonContext.Default;
-            client._connection.On(RemoteMethods.WorkspaceChanged, json.Nothing, _ => client.WorkspaceChanged?.Invoke());
+            client._connection.On(RemoteMethods.WorkspaceChanged, json.Nothing, _ =>
+            {
+                client._botAgents = [];
+                client.WorkspaceChanged?.Invoke();
+            });
             client._connection.On(RemoteMethods.AgentCatalogChanged, json.Nothing, _ =>
             {
                 if (client.SupportsAgentModelDiscovery) client.AgentCatalogChanged?.Invoke();
@@ -83,7 +93,14 @@ public sealed class RemoteHostClient : IAsyncDisposable
             {
                 if ((header.Channel & 0x8000_0000u) != 0)
                 {
-                    client.LlmTunnelFrameReceived?.Invoke(header, payload);
+                    if (client.SupportsLlmGateway && (header.Channel & RemoteLlmLoopbackProxy.ClientGatewayBit) != 0)
+                    {
+                        client.GatewayProxy.OnFrame(client.Connection, header, payload);
+                    }
+                    else
+                    {
+                        client.LlmTunnelFrameReceived?.Invoke(header, payload);
+                    }
                     return;
                 }
                 if (client._terminals.TryGetValue(header.Channel, out var terminal))
@@ -124,6 +141,8 @@ public sealed class RemoteHostClient : IAsyncDisposable
             client._connection.Start();
             client._streamsClosed = client._connection.Completion.ContinueWith(async _ =>
             {
+                client.GatewayProxy.OnConnectionClosed(client.Connection);
+                await client._localGatewayProxy.DisposeAsync().ConfigureAwait(false);
                 foreach (var terminal in client._terminals.Values) terminal.OnConnectionLost();
                 foreach (var reader in client._streamReaders.Values) reader.OnConnectionLost();
                 foreach (var lsp in client._lspStreams.Values) lsp.OnConnectionLost();
@@ -441,6 +460,46 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsLlmTunnel =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityLlmTunnel);
 
+    public bool SupportsLlmGateway => TeamAuth is null && SupportsLlmTunnel && _sharedCapabilities.Contains(RemoteMethods.CapabilityLlmGateway);
+
+    public async Task<IReadOnlyList<LlmTunnelProviderMessage>> ListLlmGatewaysAsync(CancellationToken cancellationToken = default) =>
+        (await ReadGatewayCatalogAsync(cancellationToken).ConfigureAwait(false)).Gateways;
+
+    public Task<LlmGatewayListMessage> ReadGatewayCatalogAsync(CancellationToken cancellationToken = default) =>
+        SupportsLlmGateway ? ReadGatewayCatalogAsync(Connection, cancellationToken) : Task.FromResult(new LlmGatewayListMessage());
+
+    internal static async Task<LlmGatewayListMessage> ReadGatewayCatalogAsync(RemoteConnection connection, CancellationToken cancellationToken)
+    {
+        var result = await connection.RequestAsync(RemoteMethods.LlmGatewayList, new Nothing(), RemoteJsonContext.Default.Nothing,
+            RemoteJsonContext.Default.LlmGatewayListMessage, cancellationToken).ConfigureAwait(false);
+        foreach (var gateway in result.Gateways)
+        {
+            gateway.GatewayDeviceId = connection.Peer.DeviceId;
+            gateway.GrantToken = "";
+        }
+        return result;
+    }
+
+    public Task<LlmTunnelProviderMessage> OpenLlmGatewayAsync(string agentId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsLlmGateway) throw new RemoteException(RemoteProtocol.MethodNotFound, "The remote gateway is unavailable.");
+        return OpenLlmGatewayAsync(Connection, GatewayProxy.BindGateway, agentId, cancellationToken);
+    }
+
+    internal static async Task<LlmTunnelProviderMessage> OpenLlmGatewayAsync(
+        RemoteConnection connection, Action<LlmTunnelProviderMessage, RemoteConnection> bind, string agentId, CancellationToken cancellationToken)
+    {
+        var json = RemoteJsonContext.Default;
+        var gateway = await connection.RequestAsync(RemoteMethods.LlmGatewayOpen, new LlmGatewayOpenMessage { AgentId = agentId },
+            json.LlmGatewayOpenMessage, json.LlmTunnelProviderMessage, cancellationToken).ConfigureAwait(false);
+        if (gateway.GatewayAgentId != agentId || string.IsNullOrWhiteSpace(gateway.GrantToken))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The requested gateway is unavailable.");
+        }
+        bind(gateway, connection);
+        return gateway;
+    }
+
     /// <summary>The host exposes global ACP inbox pending approvals (<see cref="RemoteMethods.AcpPendingApprovals"/>).</summary>
     public bool SupportsAcpInbox =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpInbox);
@@ -518,8 +577,17 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public async Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId, CancellationToken cancellationToken = default) =>
         (await CallAsync(RemoteMethods.ItemList, new ProjectRefMessage { ProjectId = projectId }, RemoteJsonContext.Default.ProjectRefMessage, RemoteJsonContext.Default.ItemListMessage, cancellationToken).ConfigureAwait(false)).Items;
 
-    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.ItemCreate, request, RemoteJsonContext.Default.CreateItemMessage, RemoteJsonContext.Default.ItemMessage, cancellationToken);
+    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request, CancellationToken cancellationToken = default)
+    {
+        if (SupportsLlmGateway && request is { Kind: ItemKinds.Agent, AgentId: { Length: > 0 } agentId, BackendRef: null, TunnelProvider: null }
+            && GatewayPublisher?.OpenGateway(Host.DeviceId, agentId) is { } gateway)
+        {
+            // Callers may reuse the same launch description for other devices. Grants must never travel with it.
+            request = request.WithTunnel(gateway);
+        }
+        return CallAsync(RemoteMethods.ItemCreate, request, RemoteJsonContext.Default.CreateItemMessage,
+            RemoteJsonContext.Default.ItemMessage, cancellationToken);
+    }
 
     public Task RemoveItemAsync(string itemId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ItemRemove, new ItemRefMessage { ItemId = itemId }, RemoteJsonContext.Default.ItemRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
@@ -649,8 +717,16 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     // ---- Bots (BotMessages.cs) ----
 
-    public async Task<IReadOnlyList<BotMessage>> ListBotsAsync(CancellationToken cancellationToken = default) =>
-        (await CallAsync(RemoteMethods.BotList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotListMessage, cancellationToken).ConfigureAwait(false)).Bots;
+    public async Task<IReadOnlyList<BotMessage>> ListBotsAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await CallAsync(RemoteMethods.BotList, new Nothing(), RemoteJsonContext.Default.Nothing,
+            RemoteJsonContext.Default.BotListMessage, cancellationToken).ConfigureAwait(false);
+        if (SupportsLlmGateway)
+        {
+            _botAgents = [.. result.Bots.Select(static bot => (bot.Id, bot.AgentId, !string.IsNullOrWhiteSpace(bot.BackendRef)))];
+        }
+        return result.Bots;
+    }
 
     public Task<ProjectIconMessage> GetBotAvatarAsync(string botId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotAvatar, new BotRefMessage { BotId = botId }, RemoteJsonContext.Default.BotRefMessage,
@@ -671,8 +747,32 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task DeleteBotAsync(string botId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotDelete, new BotRefMessage { BotId = botId }, RemoteJsonContext.Default.BotRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
-    public Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.BotChatCreate, request, RemoteJsonContext.Default.CreateBotChatMessage, RemoteJsonContext.Default.BotChatMessage, cancellationToken);
+    public async Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request, CancellationToken cancellationToken = default)
+    {
+        if (SupportsLlmGateway && request.TunnelProvider is null && GatewayPublisher is { } publisher
+            && publisher.ListGateways(Host.DeviceId).Gateways.Count > 0)
+        {
+            var bot = _botAgents.FirstOrDefault(b => b.BotId == request.BotId);
+            if (bot.BotId is null && string.IsNullOrWhiteSpace(request.AgentId))
+            {
+                var current = (await ListBotsAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(b => b.Id == request.BotId);
+                if (current is not null) bot = (current.Id, current.AgentId, !string.IsNullOrWhiteSpace(current.BackendRef));
+            }
+            var agentId = string.IsNullOrWhiteSpace(request.AgentId) ? bot.AgentId : request.AgentId;
+            if (!bot.Pinned && !string.IsNullOrWhiteSpace(agentId) && publisher.OpenGateway(Host.DeviceId, agentId) is { } gateway)
+            {
+                request = new CreateBotChatMessage
+                {
+                    BotId = request.BotId,
+                    AgentId = request.AgentId,
+                    Title = request.Title,
+                    TunnelProvider = gateway,
+                };
+            }
+        }
+        return await CallAsync(RemoteMethods.BotChatCreate, request, RemoteJsonContext.Default.CreateBotChatMessage,
+            RemoteJsonContext.Default.BotChatMessage, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<BotChatMessage> OpenBotChatAsync(string botId, string chatId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotChatOpen, new BotChatRefMessage { BotId = botId, ChatId = chatId }, RemoteJsonContext.Default.BotChatRefMessage, RemoteJsonContext.Default.BotChatMessage, cancellationToken);

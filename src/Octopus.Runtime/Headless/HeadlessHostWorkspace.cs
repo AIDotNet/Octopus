@@ -59,6 +59,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly HeadlessAcpManager _conversations;
     private readonly IShellResolver _shells;
     private readonly IModelProviderService? _providers;
+    private readonly AgentGatewayService? _gateways;
+    private readonly AgentTakeoverService? _takeovers;
+    public ILlmGatewayPublisher? LlmGateway => _groupPeers?.LlmProxy;
     private readonly IConfigBackupService? _configBackup;
     private readonly IProjectService? _projectService;
     private readonly IItemLaunchService? _launchService;
@@ -146,7 +149,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         BotChannelRuntime? channels = null,
         IBotChannelStore? channelStore = null,
         ICloudDesktopHostService? desktop = null,
-        CrossHostBotDelegationService? crossHostDelegation = null)
+        CrossHostBotDelegationService? crossHostDelegation = null,
+        AgentGatewayService? gateways = null,
+        AgentTakeoverService? takeovers = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -160,6 +165,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations = conversations;
         _shells = shells;
         _providers = providers;
+        _gateways = gateways;
+        _takeovers = takeovers;
         _configBackup = configBackup;
         _projectService = projectService;
         _launchService = launchService;
@@ -196,11 +203,14 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _activity?.Changed += OnDesktopActivityChanged;
         _conversations.SwitchableAgentsProvider = BuildSwitchableAgentsForConversation;
         _scanner.Changed += OnScannerChanged;
+        _gateways?.Changed += OnGatewayChanged;
         _bots?.Changed += OnBotsChanged;
         _channels?.StatusChanged += OnChannelStatusChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
         _subagents?.Changed += OnSubagentsChanged;
     }
+
+    private void OnGatewayChanged(object? sender, EventArgs e) => AgentCatalogChanged?.Invoke();
 
     private void OnScannerChanged(object? sender, EventArgs e)
     {
@@ -462,6 +472,13 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             catch { }
         }
 
+        if (isAgent && request.TunnelProvider?.GatewayAgentId is not null && _takeovers is { HasTakeovers: true })
+        {
+            if (!await _takeovers.StartAsync().ConfigureAwait(false))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "The local gateway is unavailable.");
+            }
+        }
         ProjectItem item;
         Project itemProject;
         lock (_projectsGate)
@@ -525,6 +542,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     },
                 };
                 ApplyTeamSessionProxy(item, teamProxy);
+                if (teamProxy is null && agent is not null && ResolveActiveEnforcedPolicy(project)?.EnforceTeamProvider != true)
+                {
+                    BindDispatchGateway(project, item, agent, request.GatewayDeviceId, request.TunnelProvider);
+                }
                 ApplyEnforcedAgentLaunchPolicy(project, item);
             }
             else
@@ -617,28 +638,54 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 continue;
             }
             var capabilities = def.Capabilities;
-            var models = _agentModels.GetModels(def, scan.Path ?? "", profile);
+            var gatewayModels = DefaultGatewayModels(def, profile, out var defaultBackend);
+            var availableModels = gatewayModels is null
+                ? _agentModels.GetModels(def, scan.Path ?? "", profile)
+                    .Select(static option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })
+                : gatewayModels.Select(static m => new AgentChoiceMessage { Id = m.Id, Label = m.EffectiveLabel });
             result.Add(new AgentMessage
             {
                 Id = def.Id,
                 Name = def.Name,
-                Models = [.. models.Select(static option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
-                DefaultModel = profile.Model,
+                Models = [.. availableModels],
+                DefaultModel = gatewayModels is { Count: > 0 } ? AgentBackendResolver.GatewayModel(gatewayModels, profile.Model) : profile.Model,
                 AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
                 EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
                 Efforts = [.. (capabilities.Effort?.Options ?? []).Select(static option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
                 TakesPrompt = capabilities.Prompt is not null,
                 IsDefault = string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
                 SupportsAcp = def.SupportsAcp,
-                DefaultSurface = def.SupportsAcp && AgentSurfaceResolver.Resolve(def, agents) == AgentSurface.Gui
+                DefaultSurface = def.SupportsAcp && (gatewayModels is null || def.ProviderSupport?.TerminalOnly != true)
+                    && AgentSurfaceResolver.Resolve(def, agents) == AgentSurface.Gui
                     ? ItemSurfaces.Gui
                     : ItemSurfaces.Terminal,
-                DefaultBackend = profile.DefaultBackend,
+                DefaultBackend = defaultBackend,
                 Providers = HostProviderSettingsHelper.BuildAgentProviders(_providers, def),
             });
         }
 
         return result;
+    }
+
+    private IReadOnlyList<ManagedModelSpec>? DefaultGatewayModels(AgentDefinition agent, AgentProfile profile, out string? backend)
+    {
+        backend = profile.DefaultBackend;
+        if (_gateways is null || !agent.SupportsManagedProviders || _takeovers?.Find(agent.Id) is not null
+            || AgentGatewayService.HasExplicitBackend(agent, profile) || ResolveActiveEnforcedPolicy()?.EnforceTeamProvider == true)
+        {
+            return null;
+        }
+
+        var preference = _gateways.Preference;
+        if (preference == "native") return null;
+        if (preference is not ("auto" or "local"))
+        {
+            backend = AgentBackendRefs.Tunnel(preference);
+            return _groupPeers?.GatewayModels(preference, agent.Id) ?? [];
+        }
+        if (preference == "auto" && _gateways.Find(agent.Id) is not { Enabled: true }) return null;
+        backend = AgentBackendRefs.PoolBackendRef;
+        return _gateways.Models(agent.Id);
     }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
@@ -1503,6 +1550,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 Permission = sourceChat?.Permission,
                 Fast = sourceChat?.Fast,
                 BackendRef = sourceChat?.BackendRef ?? ownerBot.BackendRef,
+                GatewayDeviceId = sourceChat?.GatewayDeviceId,
                 AccountId = sourceChat?.AccountId,
                 SessionId = sessionId,
             };
@@ -1541,6 +1589,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     Permission = sourceItem.Launch?.Permission,
                     Fast = sourceItem.Launch?.Fast,
                     BackendRef = sourceItem.Launch?.BackendRef,
+                    GatewayDeviceId = sourceItem.Launch?.GatewayDeviceId,
                     AccountId = sourceItem.Launch?.AccountId,
                     SessionId = sessionId,
                 },
@@ -1682,6 +1731,14 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public async Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.GatewayPreference is { } preference)
+        {
+            if (_gateways is null || string.IsNullOrWhiteSpace(preference))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "Gateway preferences are unavailable.");
+            }
+            _gateways.SetPreference(preference);
+        }
         _settings.Update(model =>
         {
             if (request.Theme is "system" or "light" or "dark") model.Appearance.Theme = request.Theme;
@@ -1906,6 +1963,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         var cfg = _settings.Current;
         var snapshot = new HostSettingsSnapshotMessage
         {
+            GatewayPreference = _gateways?.Preference,
             Theme = cfg.Appearance.Theme,
             Density = cfg.Appearance.Density,
             Language = cfg.Appearance.Language,
@@ -2073,6 +2131,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations.ActivityChanged -= OnConversationActivityChanged;
         _conversations.TitleChanged -= OnConversationTitleChanged;
         _scanner.Changed -= OnScannerChanged;
+        _gateways?.Changed -= OnGatewayChanged;
         _bots?.Changed -= OnBotsChanged;
         _channels?.StatusChanged -= OnChannelStatusChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;

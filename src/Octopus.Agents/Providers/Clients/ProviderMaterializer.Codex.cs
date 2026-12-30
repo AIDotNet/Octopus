@@ -176,6 +176,8 @@ public sealed partial class ProviderMaterializer
         sb.AppendLine($"env_key = \"{ProviderKeyEnvName}\"");
         sb.AppendLine($"wire_api = \"{wireApi}\"");
         sb.AppendLine("requires_openai_auth = false");
+        // Agent-scoped routing needs the requested model before it selects an upstream.
+        sb.AppendLine("supports_websockets = false");
         if (provider.Headers.Count > 0)
         {
             sb.AppendLine();

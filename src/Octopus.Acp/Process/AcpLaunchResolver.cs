@@ -269,7 +269,7 @@ public sealed class AcpLaunchResolver(
                     $"{definition.Name} {installation.Version} is below the minimum ACP version ({acp.MinVersion}). Please upgrade {definition.Name} or use Terminal mode.");
             }
             var (cmdExe, cmdPrefix) = SplitOverrideOrDefault(profile.Command, installation?.Path ?? definition.Detect?.Executables?.FirstOrDefault() ?? definition.Id);
-            executable = ResolveExecutablePath(cmdExe, searchPath);
+            executable = (accountEnv as ManagedClientEnvironment)?.ValidatedExecutable ?? ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
             args.AddRange(acp.Args);
             if (extraArgs is { Count: > 0 })
@@ -418,6 +418,12 @@ public sealed class AcpLaunchResolver(
             {
                 throw new InvalidOperationException(
                     $"No ACP adapter found for '{definition.Name}'. Install {adapter.Executables.FirstOrDefault() ?? adapter.NpxPackage ?? definition.Id} or enable local npm/npx runners in Settings.");
+            }
+
+            // Most adapters wrap a different executable and cannot consume the CLI's own provider flags.
+            if (extraArgs is { Count: > 0 } && definition.ProviderSupport?.Strategy == ProviderMaterializeStrategies.CrowConfigOverlay)
+            {
+                args.AddRange(extraArgs);
             }
 
             if (appliedCommandOverride && !string.IsNullOrWhiteSpace(overriddenNativeLabel))

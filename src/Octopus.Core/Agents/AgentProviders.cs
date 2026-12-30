@@ -52,7 +52,10 @@ public sealed class AgentProviderCapability
     /// <summary>Protocols this agent can talk to directly: <c>anthropic</c>, <c>openAIResponses</c>, <c>openAIChat</c>, <c>gemini</c>, <c>geminiOfficialKey</c>.</summary>
     public List<string> Protocols { get; set; } = [];
 
-    /// <summary>Materialization strategy: <c>env</c>, <c>codexHomeOverlay</c>, or <c>opencodeConfigOverlay</c>.</summary>
+    // Some CLI subcommands have a separate model stack that ignores terminal provider flags.
+    public bool TerminalOnly { get; set; }
+
+    /// <summary>How to apply a session-scoped provider to this client.</summary>
     public string Strategy { get; set; } = ProviderMaterializeStrategies.Env;
 
     /// <summary>For <c>env</c> strategy: environment variable holding the provider's base URL (e.g. <c>ANTHROPIC_BASE_URL</c>).</summary>
@@ -119,6 +122,19 @@ public static class ProviderMaterializeStrategies
     public const string VtCodeConfigOverlay = "vtcodeConfigOverlay";
     public const string MinimaxDataDirOverlay = "minimaxDataDirOverlay";
     public const string DeepSeekHarnessHomeOverlay = "deepseekHarnessHomeOverlay";
+    public const string MiMoConfigOverlay = "mimoConfigOverlay";
+    public const string MuseConfigOverlay = "museConfigOverlay";
+    public const string DroidConfigOverlay = "droidConfigOverlay";
+    public const string KiloConfigOverlay = "kiloConfigOverlay";
+    public const string JunieHomeOverlay = "junieHomeOverlay";
+    public const string KimchiAgentDirOverlay = "kimchiAgentDirOverlay";
+    public const string StakpakConfigOverlay = "stakpakConfigOverlay";
+    public const string HarnConfigOverlay = "harnConfigOverlay";
+    public const string CrowConfigOverlay = "crowConfigOverlay";
+    public const string MinionConfigOverlay = "minionConfigOverlay";
+    public const string DevinModelsOverlay = "devinModelsOverlay";
+    public const string DimConfigOverlay = "dimConfigOverlay";
+    public const string FastAgentConfigOverlay = "fastAgentConfigOverlay";
 }
 
 public static class ProviderProtocolNames

@@ -17,6 +17,13 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiResponses", "openaiChat", "anthropic", "gemini", "geminiOfficialKey"],
+    "strategy": "kimchiAgentDirOverlay",
+    "isolateConfigDirEnv": "KIMCHI_CODING_AGENT_DIR",
+    "modelPrefix": "octopus/",
+    "unsetEnv": ["KIMCHI_CODING_AGENT_DIR_DERIVED", "KIMCHI_API_KEY", "KIMCHI_LLM_ENDPOINT"]
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

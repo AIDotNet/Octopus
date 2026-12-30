@@ -6,6 +6,7 @@
 @using Octopus.Agents.Providers
 @using Octopus.App.AgentGui
 @using Octopus.App.Common
+@using Octopus.App.Remote
 @using Octopus.App.Services
 @using Octopus.App.Shell
 @using Octopus.Core.Agents
@@ -405,6 +406,10 @@
     private IModelProviderService? _providerService;
     private AgentTakeoverService? _takeovers;
     private AgentTakeoverService? _subscribedTakeovers;
+    private AgentGatewayService? _gateway;
+    private AgentGatewayService? _subscribedGateway;
+    private string? _gatewayBackendRef;
+    private ModelProviderRecord? _gatewayProvider;
     private IAgentBackendResolver? _backendResolver;
     private IAgentCommandCompiler? _commandCompiler;
     private IReadOnlyList<McpServerRecord>? _availableMcpServers;
@@ -513,6 +518,12 @@
     {
         get => _takeovers;
         set => SetDependency(ref _takeovers, value);
+    }
+
+    public AgentGatewayService? Gateway
+    {
+        get => _gateway;
+        set => SetDependency(ref _gateway, value);
     }
 
     public IAgentBackendResolver? BackendResolver
@@ -630,7 +641,7 @@
         get
         {
             EnsureSynced();
-            return _activeDefinition is null || _activeDefinition.Capabilities.Model is not null;
+            return _activeDefinition is null || _activeDefinition.Capabilities.Model is not null || ResolveActiveProvider() is not null;
         }
     }
 
@@ -679,8 +690,10 @@
         }
     }
 
-    private bool IsTerminalTakeover => SelectedBackend == FollowTakeover && _takeover is not null
-        && _activeDefinition?.ProviderTakeover?.TerminalOnly == true;
+    private bool IsTerminalTakeover => SelectedBackend == FollowTakeover
+        ? _takeover is not null && _activeDefinition?.ProviderTakeover?.TerminalOnly == true
+        : _activeDefinition?.ProviderSupport?.TerminalOnly == true
+            && (AgentBackendRefs.IsPool(SelectedBackend) || IsTunnelSelected || AgentBackendRefs.TryParseProvider(SelectedBackend, out _));
 
     private AppLangResourceKind TerminalTakeoverHint => IsTerminalTakeover
         ? AppLangResourceKind.TakeoverTerminalOnly : AppLangResourceKind.LaunchTerminalOnlyHint;
@@ -1028,6 +1041,8 @@
             _subscribedProviderStore.Changed += OnExternalStoreChanged;
         }
 
+        _subscribedGateway = AwSettingsServices.Resolve(_gateway);
+        _subscribedGateway?.Changed += OnTakeoversChanged;
         _subscribedTakeovers = AwSettingsServices.Resolve(_takeovers);
         if (_subscribedTakeovers is not null) _subscribedTakeovers.Changed += OnTakeoversChanged;
 
@@ -1046,6 +1061,8 @@
 
     private void UnsubscribeStores()
     {
+        _subscribedGateway?.Changed -= OnTakeoversChanged;
+        _subscribedGateway = null;
         if (_subscribedTakeovers is not null)
         {
             _subscribedTakeovers.Changed -= OnTakeoversChanged;
@@ -1154,6 +1171,7 @@
 
     private ModelProviderRecord? ResolveActiveProvider()
     {
+        if (SelectedBackend == _gatewayBackendRef) return _gatewayProvider;
         if (SelectedBackend == FollowTakeover && _takeover is { } managed) return EffectiveProviderService?.Find(managed.ProviderId);
         if (AgentBackendRefs.TryParseProvider(SelectedBackend, out var providerId)
             || AgentBackendRefs.TryParseTunnel(SelectedBackend, out providerId))
@@ -1234,7 +1252,31 @@
             _backendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), fullLabel));
         }
 
-        if (_compatibleProviders.Count >= 2 && _compatibleProviders.Any(static p => !TeamProviderIds.IsTeamProvider(p.Id)))
+        var preferredRef = ResolvePreferredBackendRef();
+        _gatewayBackendRef = null;
+        _gatewayProvider = null;
+        if (def is { SupportsManagedProviders: true } && _takeover is null && AwSettingsServices.Resolve(_gateway) is { } routes)
+        {
+            var title = AppLangResources.Get(AppLangResourceKind.GatewayTitle);
+            if (AgentBackendRefs.IsPool(preferredRef) && (routes.Preference == "local" || routes.Find(def.Id) is { Enabled: true }))
+            {
+                _gatewayBackendRef = preferredRef;
+                _gatewayProvider = new ModelProviderRecord { Name = title, Models = routes.Models(def.Id) };
+            }
+            else if (AgentBackendRefs.TryParseTunnel(preferredRef, out var owner) && owner == routes.Preference)
+            {
+                var models = AwSettingsServices.Resolve<RemoteClientRuntime>(null)?.GatewayModels(owner, def.Id) ?? [];
+                _gatewayBackendRef = preferredRef;
+                _gatewayProvider = new ModelProviderRecord { Name = title, Models = [.. models] };
+            }
+            if (_gatewayBackendRef is not null)
+            {
+                _backendOptions.Add(new SelectOption(_gatewayBackendRef, title));
+            }
+        }
+
+        if (!AgentBackendRefs.IsPool(_gatewayBackendRef) && _compatibleProviders.Count >= 2
+            && _compatibleProviders.Any(static p => !TeamProviderIds.IsTeamProvider(p.Id)))
         {
             _backendOptions.Add(new SelectOption(
                 AgentBackendRefs.PoolBackendRef,
@@ -1252,7 +1294,6 @@
             return;
         }
 
-        var preferredRef = ResolvePreferredBackendRef();
         if (_takeover is { } active
             && ((active.Mode == TakeoverMode.UnifiedGateway && AgentBackendRefs.IsPool(preferredRef))
                 || (active.Mode == TakeoverMode.SingleProvider && preferredRef == AgentBackendRefs.Provider(active.ProviderId)))
@@ -1327,7 +1368,7 @@
         var isUnifiedPoolSelected = AgentBackendRefs.IsPool(SelectedBackend)
             || (SelectedBackend == FollowTakeover && _takeover?.Mode == TakeoverMode.UnifiedGateway);
 
-        if (isUnifiedPoolSelected)
+        if (isUnifiedPoolSelected && SelectedBackend != _gatewayBackendRef)
         {
             _models.Add(new AwLauncherModelOption(
                 Id: "",

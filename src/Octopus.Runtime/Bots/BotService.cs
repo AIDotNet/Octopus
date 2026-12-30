@@ -689,6 +689,7 @@ public sealed class BotService : IBotService
             Fast = launch?.Fast,
             Permission = string.IsNullOrWhiteSpace(launch?.Permission) ? null : launch!.Permission.Trim(),
             AccountId = string.IsNullOrWhiteSpace(launch?.AccountId) ? null : launch!.AccountId.Trim(),
+            GatewayDeviceId = launch?.GatewayDeviceId,
             BackendRef = launch?.BackendRef is { } br && AgentBackendRefs.TryParseTunnel(br, out _) ? null : launch?.BackendRef,
             Env = launch?.Env is { Count: > 0 } launchEnv ? new Dictionary<string, string>(launchEnv, StringComparer.Ordinal) : null,
             AcpSessionId = surface == AgentSurface.Gui && !string.IsNullOrWhiteSpace(launch?.SessionId) ? launch!.SessionId.Trim() : null,
@@ -2688,6 +2689,7 @@ public sealed class BotService : IBotService
             || effectivePermission is not null
             || accountId is not null
             || backendRef is not null
+            || chat.GatewayDeviceId is not null
             || sessionId is not null
             || env is not null
             || chat.McpServers is not null;
@@ -2704,6 +2706,7 @@ public sealed class BotService : IBotService
         item.Launch.Permission = effectivePermission;
         item.Launch.AccountId = accountId;
         item.Launch.BackendRef = backendRef;
+        item.Launch.GatewayDeviceId = chat.GatewayDeviceId;
         item.Launch.McpServers = chat.McpServers is { } mcps ? [.. mcps] : null;
         if (sessionId is not null)
         {
@@ -2716,6 +2719,7 @@ public sealed class BotService : IBotService
         if (!hasPersistedFields
             && item.Launch.Surface is null
             && item.Launch.Env is null
+            && item.Launch.GatewayDeviceId is null
             && item.Launch.TunnelProvider is null
             && string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && !item.Launch.ModelPinned
@@ -2912,6 +2916,7 @@ public sealed class BotService : IBotService
             && item.Launch.BackendRef is null
             && item.Launch.Surface is null
             && item.Launch.Env is null
+            && item.Launch.GatewayDeviceId is null
             && item.Launch.TunnelProvider is null)
         {
             item.Launch = null;

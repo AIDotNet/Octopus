@@ -8,7 +8,9 @@ internal sealed record ProviderRoute(
     string ProviderId,
     ProviderProtocol Protocol,
     bool IsUnifiedPool = false,
-    IReadOnlyList<string>? AllowedProviderIds = null)
+    IReadOnlyList<string>? AllowedProviderIds = null,
+    string? AgentId = null,
+    string? RemoteDeviceId = null)
 {
     public static string BaseUrl(ModelProviderRecord record) => !string.IsNullOrWhiteSpace(record.BaseUrl)
         ? record.BaseUrl.Trim().TrimEnd('/')

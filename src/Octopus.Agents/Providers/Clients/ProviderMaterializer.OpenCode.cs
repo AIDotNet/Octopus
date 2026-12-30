@@ -15,6 +15,7 @@ public sealed partial class ProviderMaterializer
     {
         var npmPackage = OpenCodePackage(provider.Protocol);
         var models = ResolveEffectiveModels(provider, selectedModelId);
+        ValidateClientMetadata(provider, models);
 
         var optionsObj = new JsonObject
         {
@@ -64,6 +65,17 @@ public sealed partial class ProviderMaterializer
         var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
         var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
         return new ProviderMaterialization(env, unsets, prefix, null);
+    }
+
+    // OpenCode and its derivatives expand directives even inside labels and model IDs from remote catalogs.
+    private static void ValidateClientMetadata(ModelProviderRecord provider, List<ManagedModelSpec> models)
+    {
+        static bool HasDirective(string text) =>
+            text.Contains("{env:", StringComparison.OrdinalIgnoreCase) || text.Contains("{file:", StringComparison.OrdinalIgnoreCase);
+        if (HasDirective(provider.Name) || models.Exists(m => HasDirective(m.Id) || HasDirective(m.EffectiveLabel)))
+        {
+            throw new InvalidOperationException("Model metadata cannot contain configuration directives.");
+        }
     }
 
     // OpenCode can use a separate provider for title and summary requests, including parts of the prompt.
@@ -120,6 +132,14 @@ public sealed partial class ProviderMaterializer
             var overlayNode = JsonNode.Parse(overlayJson);
             if (baseNode is JsonObject bObj && overlayNode is JsonObject oObj)
             {
+                // A gateway allowlist must replace earlier routing settings, including user-provided headers and model overrides.
+                if (oObj["enabled_providers"] is JsonArray && oObj["provider"]?[OpenCodeProviderId] is JsonObject)
+                {
+                    bObj.Remove("enabled_providers");
+                    bObj.Remove("disabled_providers");
+                    bObj.Remove("provider");
+                    bObj.Remove("model_groups");
+                }
                 DeepMerge(bObj, oObj);
                 return bObj.ToJsonString();
             }

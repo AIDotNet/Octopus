@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Remote.Protocol;
 
 /// <summary>Snapshot of one Bot on a host, including its chats (active &amp; closed), connectors, and work items.</summary>
@@ -161,6 +163,9 @@ public sealed class UpdateBotMessage
 
 public sealed class CreateBotChatMessage
 {
+    [JsonIgnore]
+    public string? GatewayDeviceId { get; set; }
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
     public string BotId { get; set; } = "";
     public string? AgentId { get; set; }
     public string? Title { get; set; }

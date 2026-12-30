@@ -492,7 +492,8 @@
                                     }
                                     else
                                     {
-                                        @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(captured.Id) is not null)
+                                        @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(captured.Id) is not null
+                                            || AwSettingsServices.Resolve<AgentGatewayService>(null)?.Find(captured.Id) is { Enabled: true })
                                         {
                                             <span style="color: var(--arc-success); display: inline-flex;" title="@AwSettingsText.Bi("已由 Octopus 接管", "Managed by Octopus")">
                                                 <Icon Document="@ArcIcons.Zap" Size="11px" />
@@ -1198,11 +1199,10 @@
                                                     SupportsAcp="@selected.SupportsAcp"
                                                     AcpSummary="@selected.AcpSummary"
                                                     Settings="@EffectiveSettings"
-                                                    ProviderStore="@EffectiveProviderStore"
                                                     Catalog="@EffectiveCatalog"
                                                     AccountService="@EffectiveAccountService"
                                                     OnEditDefinition="@(() => OpenAgentEditor(selected))"
-                                                    OnOpenProviders="@(() => OnNavigateSection?.Invoke("providers"))"
+                                                    OnOpenProviders="@(() => OnManageGateway?.Invoke(selected.Id))"
                                                     OnProfileChanged="LoadAgents" />
                             }
                             else if (effectiveTab == "log")
@@ -1301,7 +1301,7 @@
     public IAgentCatalog? Catalog { get; set; }
     public IAccountStore? AccountStore { get; set; }
     public IAgentAccountService? AccountService { get; set; }
-    public IProviderStore? ProviderStore { get; set; }
+    public Action<string>? OnManageGateway { get; set; }
     public AgentCliUpdates? Updates { get; set; }
     public IAgentScanner? Scanner { get; set; }
     public IAgentDefinitionStore? DefinitionStore { get; set; }
@@ -1473,7 +1473,6 @@
     private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
     private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
     private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
-    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
     private IAgentScanner? EffectiveScanner => AwSettingsServices.Resolve(Scanner);
     private IAgentDefinitionStore? EffectiveDefinitionStore => AwSettingsServices.Resolve(DefinitionStore);
     private IAgentInstaller? EffectiveInstaller => AwSettingsServices.Resolve(Installer);

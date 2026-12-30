@@ -258,7 +258,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityWorkspaceSyncV2, RemoteMethods.CapabilityAcpResume, RemoteMethods.CapabilityBotGroupDelta, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
-            RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
+            RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel, RemoteMethods.CapabilityLlmGateway,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
             RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityBotChannels, RemoteMethods.CapabilityBotDelegation, RemoteMethods.CapabilityCrossHostBotGroups, RemoteMethods.CapabilityPeerReverse,

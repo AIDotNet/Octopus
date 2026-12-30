@@ -720,9 +720,15 @@ public sealed partial class HeadlessHostWorkspace
             isTeamProviderEnforced: proj =>
                 proj is not null
                 && !string.IsNullOrWhiteSpace(proj.TeamId)
-                && _teamConfig?.ResolveEnforcedPolicy(proj)?.EnforceTeamProvider == true);
+                && _teamConfig?.ResolveEnforcedPolicy(proj)?.EnforceTeamProvider == true,
+            takeovers: _takeovers,
+            agentGateway: _gateways,
+            gatewayModels: (deviceId, agentId) => _groupPeers?.GatewayModels(deviceId, agentId) ?? []);
 
-        var context = new EngineContext(EngineMode.Session, project, IsRemoteHost: false, CurrentAgentId: item.AgentId);
+        var context = new EngineContext(EngineMode.Session, project, IsRemoteHost: false, CurrentAgentId: item.AgentId)
+        {
+            GatewayDeviceId = item.Launch?.GatewayDeviceId,
+        };
         var currentAgentId = item.AgentId ?? "";
         var listed = engines.ListAgents(context);
         var result = new List<AcpSwitchableAgentMessage>(listed.Count);
@@ -842,12 +848,20 @@ public sealed partial class HeadlessHostWorkspace
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(request.ItemId);
+            if (item.AgentId != targetDef.Id && item.Launch is { GatewayDeviceId: not null } routed)
+            {
+                // A different agent must obtain its own authorized route from the pinned device.
+                routed.TunnelProvider = null;
+                routed.TunnelLoopbackBaseUrl = null;
+                if (!hasModel) routed.Model = null;
+            }
             item.AgentId = targetDef.Id;
             item.AcpSessionId = null;
             item.Launch ??= new AgentLaunchOptions();
             item.Launch.SessionId = null;
             if (request.ApplyBackend)
             {
+                item.Launch.GatewayDeviceId = null;
                 item.Launch.TunnelProvider = null;
                 item.Launch.TunnelLoopbackBaseUrl = null;
                 item.Launch.BackendRef = string.IsNullOrEmpty(nextBackendRef) ? null : nextBackendRef;
@@ -875,7 +889,11 @@ public sealed partial class HeadlessHostWorkspace
             chat.AgentId = targetDef.Id;
             if (hasModel) chat.Model = nextModel;
             if (hasEffort) chat.Effort = nextEffort;
-            if (request.ApplyBackend) chat.BackendRef = nextBackendRef;
+            if (request.ApplyBackend)
+            {
+                chat.GatewayDeviceId = null;
+                chat.BackendRef = nextBackendRef;
+            }
         });
 
         await SaveProjectsAsync().ConfigureAwait(false);

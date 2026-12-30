@@ -249,6 +249,7 @@ public sealed class TunnelRefMessage
 
 public sealed class HostSettingsSnapshotMessage
 {
+    public string? GatewayPreference { get; set; }
     // Host Identity & Runtime Info
     public string? DeviceName { get; set; }
     public string? AppVersion { get; set; }
@@ -426,6 +427,7 @@ public sealed class HostPluginSummaryMessage
 
 public sealed class UpdateHostSettingsMessage
 {
+    public string? GatewayPreference { get; set; }
     public string? DeviceName { get; set; }
     public string? Theme { get; set; }
     public string? Density { get; set; }

@@ -9,6 +9,12 @@ namespace Octopus.Remote.Protocol;
 /// </summary>
 public sealed class LlmTunnelProviderMessage
 {
+    public string? GatewayAgentId { get; set; }
+
+    // Trust only the authenticated peer, never a device identifier supplied inside a payload.
+    [JsonIgnore]
+    public string? GatewayDeviceId { get; set; }
+
     public string GrantToken { get; set; } = "";
     public string DisplayName { get; set; } = "";
     /// <summary>Protocol config name: <c>anthropic</c>, <c>openaiResponses</c>, <c>openaiChat</c>, <c>gemini</c>, <c>geminiOfficialKey</c>.</summary>
@@ -77,4 +83,29 @@ public sealed class LlmProxyRebindMessage
 public sealed class LlmProxyRevokeMessage
 {
     public string GrantToken { get; set; } = "";
+}
+
+public sealed class LlmGatewayListMessage
+{
+    public string? Preference { get; set; }
+    public List<LlmTunnelProviderMessage> Gateways { get; set; } = [];
+}
+
+public sealed class LlmGatewayOpenMessage
+{
+    public string AgentId { get; set; } = "";
+}
+
+/// <summary>Exposes the local gateway to authenticated peers without a dependency on the runtime or its secret store.</summary>
+public interface ILlmGatewayPublisher
+{
+    Func<string?>? GatewayPreference { get; set; }
+    LlmGatewayListMessage ListGateways(string deviceId);
+    LlmTunnelProviderMessage? OpenGateway(string deviceId, string agentId);
+    Task<LlmProxyOpenResultMessage> ForwardAsync(RemoteConnection connection, LlmProxyOpenMessage request, CancellationToken cancellationToken);
+    void Cancel(RemoteConnection connection, uint channel);
+    void Receive(RemoteConnection connection, FrameHeader header, ReadOnlyMemory<byte> payload);
+    void RegisterInbound(RemoteConnection connection, Action<LlmTunnelProviderMessage, RemoteConnection> bind);
+    void RemoteGatewayChanged();
+    void Disconnect(RemoteConnection connection);
 }

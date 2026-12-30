@@ -43,7 +43,10 @@ public sealed record EngineContext(
     bool IsRemoteHost = false,
     string? CurrentAgentId = null,
     IReadOnlySet<string>? SessionAgentIds = null,
-    string? Language = null);
+    string? Language = null)
+{
+    public string? GatewayDeviceId { get; init; }
+}
 
 public sealed record EngineAgent(
     string Id,

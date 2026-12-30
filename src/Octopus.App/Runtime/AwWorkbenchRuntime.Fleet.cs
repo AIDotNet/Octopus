@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using AwAUI.Platform;
+using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
@@ -9,9 +10,9 @@ using Octopus.App.Dialogs;
 using Octopus.App.Fleet;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
+using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.App.Sidebar;
-using Octopus.Agents;
 using Octopus.Core.Agents;
 using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
@@ -20,7 +21,6 @@ using Octopus.Platform;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Runtime;
 using Octopus.Remote.Protocol;
-using Octopus.App.Services;
 using Octopus.Ssh;
 
 namespace Octopus.App.Runtime;
@@ -432,6 +432,10 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         if (DeviceKeys.Parse(deviceKey) is (ProjectLocationKind.Remote, { } hostId)
             && FleetClients?.AgentsOf(hostId).FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.OrdinalIgnoreCase)) is { } remoteAgent)
         {
+            if (FleetClients?.DispatchModels(hostId, remoteAgent) is { Count: > 0 } shared)
+            {
+                return new FleetAgentModels([.. shared.Select(static m => new FleetModelOption(m.Id, m.EffectiveLabel))], shared[0].Id);
+            }
             var provider = !string.IsNullOrWhiteSpace(remoteAgent.DefaultBackend)
                 ? remoteAgent.Providers.FirstOrDefault(p => string.Equals(AgentBackendRefs.Provider(p.Id), remoteAgent.DefaultBackend, StringComparison.Ordinal))
                 : null;

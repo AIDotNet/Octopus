@@ -212,7 +212,7 @@
                                   Updates="@AgentUpdates"
                                   Catalog="@EffectiveAgentCatalog"
                                   AccountStore="@EffectiveAccountStore"
-                                  ProviderStore="@EffectiveProviderStore"
+                                  OnManageGateway="NavigateToGateway"
                                   InitialAgentId="@AgentsInitialAgentId"
                                   InitialDetailTab="@AgentsInitialTab"
                                   OnNavigateSection="SelectSection" />
@@ -263,6 +263,7 @@
                                                  SecretStore="@EffectiveSecretStore"
                                                  ModelProviderService="@EffectiveProviderService"
                                                  AgentCatalog="@EffectiveAgentCatalog"
+                                                 InitialGatewayAgentId="@_gatewayAgentId"
                                                  RefreshVersion="@ProvidersRevision"
                                                  OnImportDeepLinkRequested="HandleProviderImportRequested"
                                                  OnNavigateToAgent="@(aid => NavigateToAgent(aid, "cfg"))"
@@ -1083,10 +1084,19 @@
             if (!string.Equals(resolved, "providers", StringComparison.Ordinal))
             {
                 _innerEscapeHandler = null;
+                _gatewayAgentId = "";
             }
             SelectedKey = resolved;
             OnSectionChanged?.Invoke(resolved);
         }
+    }
+
+    private string _gatewayAgentId = "";
+
+    private void NavigateToGateway(string agentId)
+    {
+        _gatewayAgentId = agentId;
+        SelectSection("providers");
     }
 
     public void NavigateToAgent(string agentId, string tab = "cfg")

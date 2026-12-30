@@ -36,7 +36,9 @@ public sealed partial class ProviderMaterializer
             && !string.IsNullOrWhiteSpace(effectiveBaseUrl)
             && (provider.Protocol != ProviderProtocol.GeminiOfficialKey || effectiveBaseUrl.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase)))
         {
-            env[baseUrlEnv] = effectiveBaseUrl;
+            // Poolside's standalone client appends /v1 itself. Preserve any tunnel prefix.
+            env[baseUrlEnv] = definition.Id == "poolside" && effectiveBaseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
+                ? effectiveBaseUrl[..^3] : effectiveBaseUrl;
         }
 
         // API key env var selection (respect provider.AuthEnvPreference when the agent supports AltApiKeyEnv, e.g. Claude).

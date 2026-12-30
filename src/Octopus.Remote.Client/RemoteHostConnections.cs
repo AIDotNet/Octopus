@@ -96,6 +96,7 @@ public partial class RemoteHostConnections : IDisposable
 
     /// <summary>Optional controller-side reverse LLM API proxy handler attached automatically to every connected host.</summary>
     public RemoteLlmProxyHandler? LlmProxy { get; set; }
+    private readonly Octopus.Remote.Host.RemoteLlmLoopbackProxy _gatewayProxy = new(clientInitiated: true);
 
     private Task<IMessageTransport> DialAsync(Uri address, CancellationToken cancellationToken) =>
         DialAsync(address, false, cancellationToken);
@@ -961,6 +962,7 @@ public partial class RemoteHostConnections : IDisposable
         catch (ObjectDisposedException) { }
         finally { wake.Dispose(); }
         foreach (var client in clients) _ = client.DisposeAsync().AsTask();
+        _ = _gatewayProxy.DisposeAsync().AsTask();
     }
 
     private async Task<RemoteHostClient> ConnectCoreAsync(string hostId, Link link)
@@ -1189,6 +1191,11 @@ public partial class RemoteHostConnections : IDisposable
         client.AgentCatalogChanged += () => InvalidateAgents(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
         client.TeamAuthChanged += _ => StateChanged?.Invoke(hostId);
+        if (client.SupportsLlmGateway)
+        {
+            client.SharedGatewayProxy = _gatewayProxy;
+            _gatewayProxy.ReconnectClient(client.Connection);
+        }
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
         _ = RunRefreshAgentsAsync(hostId, client, rescan: false, initialGeneration, initialTcs);

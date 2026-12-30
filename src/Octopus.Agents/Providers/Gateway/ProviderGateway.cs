@@ -13,7 +13,7 @@ using Octopus.Core.Agents;
 namespace Octopus.Agents.Providers;
 
 /// <summary>Process-local model API only. Supports single-provider leases and unified multi-provider model routing.</summary>
-public sealed class ProviderGateway : IDisposable
+public sealed partial class ProviderGateway : IDisposable
 {
     private static readonly TimeSpan AuthRejectCooldown = TimeSpan.FromMinutes(10);
 
@@ -233,10 +233,13 @@ public sealed class ProviderGateway : IDisposable
         string? defaultProviderId = null,
         IReadOnlyList<string>? allowedProviderIds = null,
         string? parent = null,
-        string? sharedKey = null)
+        string? sharedKey = null,
+        string? agentId = null,
+        string? remoteDeviceId = null)
     {
         Start();
-        var route = new ProviderRoute(defaultProviderId ?? "", protocol, IsUnifiedPool: true, AllowedProviderIds: allowedProviderIds);
+        var route = new ProviderRoute(defaultProviderId ?? "", protocol, IsUnifiedPool: true, AllowedProviderIds: allowedProviderIds,
+            AgentId: agentId, RemoteDeviceId: remoteDeviceId);
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -348,6 +351,17 @@ public sealed class ProviderGateway : IDisposable
         }
     }
 
+    private IEnumerable<ModelProviderRecord> PoolProviders(ProviderRoute route)
+    {
+        var candidates = _providers.ListProviders()
+            .Where(p => p.Enabled && p.SupportsProtocol(route.Protocol) && route.AllowsProvider(p.Id) && !TeamProviderIds.IsTeamProvider(p.Id));
+        if (route.AllowedProviderIds is not { Count: > 0 } ordered) return candidates;
+
+        var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < ordered.Count; i++) order.TryAdd(ordered[i], i);
+        return candidates.OrderBy(p => order[p.Id]);
+    }
+
     /// <summary>Builds the aggregated enabled model catalog exposed by the unified local gateway for <paramref name="protocol"/>.</summary>
     internal List<ManagedModelSpec> BuildPoolModels(ProviderProtocol protocol, IReadOnlyList<string>? allowedProviderIds = null)
     {
@@ -355,18 +369,8 @@ public sealed class ProviderGateway : IDisposable
         var result = new List<ManagedModelSpec>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var provider in _providers.ListProviders())
+        foreach (var provider in PoolProviders(route))
         {
-            if (!provider.Enabled || !provider.SupportsProtocol(protocol) || !route.AllowsProvider(provider.Id))
-            {
-                continue;
-            }
-
-            if (TeamProviderIds.IsTeamProvider(provider.Id))
-            {
-                continue;
-            }
-
             var providerLabel = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name.Trim();
             foreach (var model in provider.Models)
             {
@@ -443,6 +447,12 @@ public sealed class ProviderGateway : IDisposable
 
             var rawPath = incoming.RawUrl?.Split('?')[0] ?? "";
 
+            // Muse resolves its catalog against the origin, ignoring the configured API path.
+            if (route.Protocol == ProviderProtocol.OpenAIResponses && incoming.HttpMethod == "GET" && rawPath == "/muse-code/models")
+            {
+                rawPath = "/v1/models";
+            }
+
             // Unified pool GET /models returns the aggregated catalog directly without hitting a single upstream.
             if (route.IsUnifiedPool
                 && !incoming.IsWebSocketRequest
@@ -468,6 +478,30 @@ public sealed class ProviderGateway : IDisposable
                     bodyDecompressed = true;
                 }
 
+                if (route.AgentId is not null)
+                {
+                    var targets = AgentTargets(route, rawPath, bufferedBody);
+                    for (var i = 0; i < targets.Count; i++)
+                    {
+                        var hasNext = i + 1 < targets.Count;
+                        try
+                        {
+                            if (await TryForwardAsync(context, route, targets[i], rawPath, bufferedBody, bodyDecompressed,
+                                hasNext, () => started = true, cancellationToken).ConfigureAwait(false))
+                            {
+                                return;
+                            }
+                        }
+                        catch (HttpRequestException e) when (hasNext && !started && !cancellationToken.IsCancellationRequested
+                            && e.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError)
+                        {
+                            // No upstream connection. The next matching provider can safely receive this request.
+                        }
+                    }
+                    await ErrorAsync(response, 403, "Model unavailable for this agent.", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
                 (resolvedProvider, bufferedBody, effectivePath) = ResolveUnifiedTarget(route, rawPath, bufferedBody);
             }
             else
@@ -481,135 +515,8 @@ public sealed class ProviderGateway : IDisposable
                 return;
             }
 
-            var projected = resolvedProvider.WithProtocolView(route.Protocol);
-            if (projected.IsCodexSubscription)
-            {
-                await HandleCodexSubscriptionAsync(
-                    context,
-                    route,
-                    projected,
-                    effectivePath,
-                    bufferedBody,
-                    bodyDecompressed,
-                    () => started = true,
-                    cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
-            string? key;
-            Uri? origin;
-
-            if (CoWorkProviderIds.IsCoWorkProvider(projected.Id))
-            {
-                var bridge = _coworkFactory?.Invoke();
-                var runtime = bridge is null ? null : await bridge.ResolveRuntimeEndpointAsync(route.Protocol, cancellationToken).ConfigureAwait(false);
-                if (runtime is null || !Uri.TryCreate(runtime.BaseUrl, UriKind.Absolute, out origin))
-                {
-                    await ErrorAsync(response, 503, "CoWork provider unavailable.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                projected.BaseUrl = runtime.BaseUrl;
-                key = runtime.LocalApiKey;
-            }
-            else if (TeamProviderIds.TryParse(projected.Id, out var teamId, out _))
-            {
-                var bridge = _teamBridgeFactory?.Invoke();
-                var runtime = bridge is null ? null : await bridge.ResolveRuntimeEndpointAsync(teamId, route.Protocol, cancellationToken).ConfigureAwait(false);
-                if (runtime is null || !Uri.TryCreate(runtime.BaseUrl, UriKind.Absolute, out origin))
-                {
-                    await ErrorAsync(response, 503, "Team provider unavailable.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                projected.BaseUrl = runtime.BaseUrl;
-                key = runtime.LocalApiKey;
-            }
-            else
-            {
-                if (!ProviderRoute.TryGetOrigin(projected, out origin) || origin is null || (origin.IsLoopback && origin.Port == Port))
-                {
-                    await ErrorAsync(response, 403, "Provider unavailable.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-
-                key = await _providers.ReadSecretAsync(projected.Id, cancellationToken).ConfigureAwait(false);
-                var latest = _providers.Find(projected.Id);
-                if (latest is not { Enabled: true } || !latest.SupportsProtocol(route.Protocol)
-                    || latest.WithProtocolView(route.Protocol).BaseUrl != projected.BaseUrl)
-                {
-                    await ErrorAsync(response, 503, "Provider changed. Retry this request.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                if (string.IsNullOrWhiteSpace(key) && !origin.IsLoopback)
-                {
-                    await ErrorAsync(response, 503, "Provider credential unavailable.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-            }
-
-            // Never forward a Gemini SDK's local ?key=, even when the client also sent a header.
-            var query = string.Join('&', incoming.QueryString.AllKeys.OfType<string>()
-                .Where(static keyName => keyName.ToLowerInvariant() is "alt" or "beta" or "page" or "limit" or "pagetoken" or "pagesize"
-                    or "before_id" or "after_id" or "api-version" or "client_version")
-                .Select(keyName => $"{Uri.EscapeDataString(keyName)}={Uri.EscapeDataString(incoming.QueryString[keyName] ?? "")}"));
-            var target = route.Target(origin, incoming.HttpMethod, effectivePath, query, incoming.IsWebSocketRequest);
-            if (target is null)
-            {
-                await ErrorAsync(response, 404, "Unsupported model API.", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
-            using var outbound = new HttpRequestMessage(new HttpMethod(incoming.HttpMethod), target);
-            if (bufferedBody is not null)
-            {
-                outbound.Content = new ByteArrayContent(bufferedBody);
-            }
-            else if (incoming.HasEntityBody)
-            {
-                outbound.Content = new StreamContent(incoming.InputStream);
-                if (incoming.ContentLength64 >= 0) outbound.Content.Headers.ContentLength = incoming.ContentLength64;
-            }
-            foreach (var name in incoming.Headers.AllKeys.OfType<string>())
-            {
-                if (ProviderRoute.Reserved(name)) continue;
-                if (bodyDecompressed && string.Equals(name, "Content-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!outbound.Headers.TryAddWithoutValidation(name, incoming.Headers[name]))
-                {
-                    outbound.Content?.Headers.TryAddWithoutValidation(name, incoming.Headers[name]);
-                }
-            }
-            ProviderRoute.Authenticate(outbound, projected, key);
-            if (incoming.IsWebSocketRequest)
-            {
-                using var upstream = new ClientWebSocket();
-                foreach (var header in outbound.Headers) upstream.Options.SetRequestHeader(header.Key, string.Join(", ", header.Value));
-                var socketUri = new UriBuilder(target) { Scheme = target.Scheme == "https" ? "wss" : "ws", Port = target.Port }.Uri;
-                await upstream.ConnectAsync(socketUri, _http, cancellationToken).ConfigureAwait(false);
-                using var downstream = (await context.AcceptWebSocketAsync(null).ConfigureAwait(false)).WebSocket;
-                started = true;
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                var send = PumpAsync(downstream, upstream, linked.Token);
-                var receive = PumpAsync(upstream, downstream, linked.Token);
-                await Task.WhenAny(send, receive).ConfigureAwait(false);
-                await linked.CancelAsync().ConfigureAwait(false);
-                await Task.WhenAll(send, receive).ConfigureAwait(false);
-                return;
-            }
-            using var result = await _http.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            response.StatusCode = (int)result.StatusCode;
-            foreach (var (name, values) in result.Headers.Concat(result.Content.Headers))
-            {
-                if (!ProviderRoute.Reserved(name)) response.Headers[name] = string.Join(", ", values);
-            }
-            if (result.Content.Headers.ContentLength is { } length) response.ContentLength64 = length;
-            else response.SendChunked = true;
-            await using var body = await result.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[16384];
-            while (await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false) is > 0 and var read)
-            {
-                started = true;
-                await response.OutputStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
+            _ = await TryForwardAsync(context, route, resolvedProvider, effectivePath, bufferedBody, bodyDecompressed,
+                false, () => started = true, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or HttpRequestException or HttpListenerException or ObjectDisposedException
             or System.Security.Cryptography.CryptographicException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
@@ -632,14 +539,157 @@ public sealed class ProviderGateway : IDisposable
         }
     }
 
+    private async Task<bool> TryForwardAsync(
+        HttpListenerContext context, ProviderRoute route, ModelProviderRecord resolvedProvider,
+        string effectivePath, byte[]? bufferedBody, bool bodyDecompressed, bool hasNext,
+        Action markStarted, CancellationToken cancellationToken)
+    {
+        var incoming = context.Request;
+        var response = context.Response;
+        var projected = resolvedProvider.WithProtocolView(route.Protocol);
+        if (projected.IsCodexSubscription)
+        {
+            return await HandleCodexSubscriptionAsync(
+                context,
+                route,
+                projected,
+                effectivePath,
+                bufferedBody,
+                bodyDecompressed,
+                hasNext,
+                markStarted,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        string? key;
+        Uri? origin;
+
+        if (CoWorkProviderIds.IsCoWorkProvider(projected.Id))
+        {
+            var bridge = _coworkFactory?.Invoke();
+            var runtime = bridge is null ? null : await bridge.ResolveRuntimeEndpointAsync(route.Protocol, cancellationToken).ConfigureAwait(false);
+            if (runtime is null || !Uri.TryCreate(runtime.BaseUrl, UriKind.Absolute, out origin))
+            {
+                if (hasNext) return false;
+                await ErrorAsync(response, 503, "CoWork provider unavailable.", cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            projected.BaseUrl = runtime.BaseUrl;
+            key = runtime.LocalApiKey;
+        }
+        else if (TeamProviderIds.TryParse(projected.Id, out var teamId, out _))
+        {
+            var bridge = _teamBridgeFactory?.Invoke();
+            var runtime = bridge is null ? null : await bridge.ResolveRuntimeEndpointAsync(teamId, route.Protocol, cancellationToken).ConfigureAwait(false);
+            if (runtime is null || !Uri.TryCreate(runtime.BaseUrl, UriKind.Absolute, out origin))
+            {
+                await ErrorAsync(response, 503, "Team provider unavailable.", cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            projected.BaseUrl = runtime.BaseUrl;
+            key = runtime.LocalApiKey;
+        }
+        else
+        {
+            if (!ProviderRoute.TryGetOrigin(projected, out origin) || origin is null || (origin.IsLoopback && origin.Port == Port))
+            {
+                if (hasNext) return false;
+                await ErrorAsync(response, 403, "Provider unavailable.", cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            key = await _providers.ReadSecretAsync(projected.Id, cancellationToken).ConfigureAwait(false);
+            var latest = _providers.Find(projected.Id);
+            if (latest is not { Enabled: true } || !latest.SupportsProtocol(route.Protocol)
+                || (route.RemoteDeviceId is not null && !latest.AllowRemoteTunnel)
+                || latest.WithProtocolView(route.Protocol).BaseUrl != projected.BaseUrl)
+            {
+                if (hasNext) return false;
+                await ErrorAsync(response, 503, "Provider changed. Retry this request.", cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            if (string.IsNullOrWhiteSpace(key) && !origin.IsLoopback)
+            {
+                if (hasNext) return false;
+                await ErrorAsync(response, 503, "Provider credential unavailable.", cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        // Never forward a Gemini SDK's local ?key=, even when the client also sent a header.
+        var query = string.Join('&', incoming.QueryString.AllKeys.OfType<string>()
+            .Where(static keyName => keyName.ToLowerInvariant() is "alt" or "beta" or "page" or "limit" or "pagetoken" or "pagesize"
+                or "before_id" or "after_id" or "api-version" or "client_version")
+            .Select(keyName => $"{Uri.EscapeDataString(keyName)}={Uri.EscapeDataString(incoming.QueryString[keyName] ?? "")}"));
+        var target = route.Target(origin, incoming.HttpMethod, effectivePath, query, incoming.IsWebSocketRequest);
+        if (target is null)
+        {
+            await ErrorAsync(response, 404, "Unsupported model API.", cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        using var outbound = new HttpRequestMessage(new HttpMethod(incoming.HttpMethod), target);
+        if (bufferedBody is not null)
+        {
+            outbound.Content = new ByteArrayContent(bufferedBody);
+        }
+        else if (incoming.HasEntityBody)
+        {
+            outbound.Content = new StreamContent(incoming.InputStream);
+            if (incoming.ContentLength64 >= 0) outbound.Content.Headers.ContentLength = incoming.ContentLength64;
+        }
+        foreach (var name in incoming.Headers.AllKeys.OfType<string>())
+        {
+            if (ProviderRoute.Reserved(name)) continue;
+            if (bodyDecompressed && string.Equals(name, "Content-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!outbound.Headers.TryAddWithoutValidation(name, incoming.Headers[name]))
+            {
+                outbound.Content?.Headers.TryAddWithoutValidation(name, incoming.Headers[name]);
+            }
+        }
+        ProviderRoute.Authenticate(outbound, projected, key);
+        if (incoming.IsWebSocketRequest)
+        {
+            using var upstream = new ClientWebSocket();
+            foreach (var header in outbound.Headers) upstream.Options.SetRequestHeader(header.Key, string.Join(", ", header.Value));
+            var socketUri = new UriBuilder(target) { Scheme = target.Scheme == "https" ? "wss" : "ws", Port = target.Port }.Uri;
+            await upstream.ConnectAsync(socketUri, _http, cancellationToken).ConfigureAwait(false);
+            using var downstream = (await context.AcceptWebSocketAsync(null).ConfigureAwait(false)).WebSocket;
+            markStarted();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var send = PumpAsync(downstream, upstream, linked.Token);
+            var receive = PumpAsync(upstream, downstream, linked.Token);
+            await Task.WhenAny(send, receive).ConfigureAwait(false);
+            await linked.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(send, receive).ConfigureAwait(false);
+            return true;
+        }
+        using var result = await _http.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (hasNext && Retryable(result.StatusCode)) return false;
+        response.StatusCode = (int)result.StatusCode;
+        foreach (var (name, values) in result.Headers.Concat(result.Content.Headers))
+        {
+            if (!ProviderRoute.Reserved(name)) response.Headers[name] = string.Join(", ", values);
+        }
+        if (result.Content.Headers.ContentLength is { } length) response.ContentLength64 = length;
+        else response.SendChunked = true;
+        await using var body = await result.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[16384];
+        while (await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false) is > 0 and var read)
+        {
+            markStarted();
+            await response.OutputStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return true;
+    }
+
     private (ModelProviderRecord? Provider, byte[]? RewrittenBody, string EffectivePath) ResolveUnifiedTarget(
         ProviderRoute route,
         string rawPath,
         byte[]? body)
     {
-        var eligible = _providers.ListProviders()
-            .Where(p => p.Enabled && p.SupportsProtocol(route.Protocol) && route.AllowsProvider(p.Id) && !TeamProviderIds.IsTeamProvider(p.Id))
-            .ToList();
+        var eligible = PoolProviders(route).ToList();
 
         if (eligible.Count == 0)
         {
@@ -757,7 +807,9 @@ public sealed class ProviderGateway : IDisposable
 
     private async Task WriteAggregatedModelsAsync(HttpListenerResponse response, ProviderRoute route, CancellationToken cancellationToken)
     {
-        var models = BuildPoolModels(route.Protocol, route.AllowedProviderIds);
+        var models = route.AgentId is null
+            ? BuildPoolModels(route.Protocol, route.AllowedProviderIds)
+            : BuildAgentModels(route.Protocol, route.AllowedProviderIds, route.RemoteDeviceId is not null);
         var buffer = new ArrayBufferWriter<byte>(512);
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -833,13 +885,14 @@ public sealed class ProviderGateway : IDisposable
         await response.OutputStream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task HandleCodexSubscriptionAsync(
+    private async Task<bool> HandleCodexSubscriptionAsync(
         HttpListenerContext context,
         ProviderRoute route,
         ModelProviderRecord projected,
         string effectivePath,
         byte[]? bufferedBody,
         bool bodyAlreadyDecompressed,
+        bool hasNext,
         Action markStarted,
         CancellationToken cancellationToken)
     {
@@ -849,14 +902,16 @@ public sealed class ProviderGateway : IDisposable
         var subscriptions = _subscriptionFactory?.Invoke();
         if (subscriptions is null)
         {
+            if (hasNext) return false;
             await ErrorAsync(response, 503, "Subscription service unavailable.", cancellationToken).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         if (!ProviderRoute.TryGetOrigin(projected, out var origin) || origin is null || (origin.IsLoopback && origin.Port == Port))
         {
+            if (hasNext) return false;
             await ErrorAsync(response, 403, "Provider unavailable.", cancellationToken).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var queryPairs = incoming.QueryString.AllKeys.OfType<string>()
@@ -878,7 +933,7 @@ public sealed class ProviderGateway : IDisposable
         if (target is null)
         {
             await ErrorAsync(response, 404, "Unsupported model API.", cancellationToken).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var isResponsesPost = !incoming.IsWebSocketRequest
@@ -946,7 +1001,7 @@ public sealed class ProviderGateway : IDisposable
                 }
 
                 await ErrorAsync(response, 401, ex.Message, cancellationToken).ConfigureAwait(false);
-                return;
+                return true;
             }
 
             using (creds)
@@ -965,7 +1020,7 @@ public sealed class ProviderGateway : IDisposable
                         cancellationToken).ConfigureAwait(false);
                     if (wsHandled)
                     {
-                        return;
+                        return true;
                     }
 
                     if (retryNext is { } nextWs)
@@ -975,7 +1030,7 @@ public sealed class ProviderGateway : IDisposable
                     }
 
                     await ErrorAsync(response, 502, "Failed to establish Codex WebSocket session.", cancellationToken).ConfigureAwait(false);
-                    return;
+                    return true;
                 }
 
                 var client = ResolveHttpClientForProxy(creds.HttpProxy);
@@ -1017,7 +1072,7 @@ public sealed class ProviderGateway : IDisposable
                             }
 
                             await ErrorAsync(response, 401, ex.Message, cancellationToken).ConfigureAwait(false);
-                            return;
+                            return true;
                         }
                     }
 
@@ -1061,6 +1116,8 @@ public sealed class ProviderGateway : IDisposable
                         }
                     }
 
+                    if (hasNext && Retryable(upstream.StatusCode)) return false;
+
                     // Collapse forced SSE stream back into a single JSON object if the downstream client wanted stream:false.
                     var responseContentType = upstream.Content.Headers.ContentType?.MediaType ?? "";
                     if (isResponsesPost
@@ -1073,7 +1130,7 @@ public sealed class ProviderGateway : IDisposable
                         if (collapsed is null)
                         {
                             await ErrorAsync(response, 502, "Upstream Codex stream ended without a completed response.", cancellationToken).ConfigureAwait(false);
-                            return;
+                            return true;
                         }
 
                         response.StatusCode = 200;
@@ -1082,7 +1139,7 @@ public sealed class ProviderGateway : IDisposable
                         markStarted();
                         await response.OutputStream.WriteAsync(collapsed, cancellationToken).ConfigureAwait(false);
                         await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                        return;
+                        return true;
                     }
 
                     response.StatusCode = (int)upstream.StatusCode;
@@ -1112,7 +1169,7 @@ public sealed class ProviderGateway : IDisposable
                         await response.OutputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
                     }
 
-                    return;
+                    return true;
                 }
                 finally
                 {
@@ -1328,11 +1385,18 @@ public sealed class ProviderGateway : IDisposable
 
 public sealed class ProviderSessionLease : IDisposable
 {
-    private readonly ProviderGateway _gateway;
+    private readonly ProviderGateway? _gateway;
+    private readonly IDisposable? _remoteLease;
     private readonly bool _isShared;
     private int _disposed;
     internal string Token { get; }
-    public string? CurrentProviderId => _gateway.CurrentProviderId(ProviderGateway.Fingerprint(Token));
+    public string? CurrentProviderId => _gateway?.CurrentProviderId(ProviderGateway.Fingerprint(Token));
+
+    internal ProviderSessionLease(IDisposable remoteLease)
+    {
+        _remoteLease = remoteLease;
+        Token = "";
+    }
 
     internal ProviderSessionLease(ProviderGateway gateway, string token, bool isShared = false)
     {
@@ -1344,7 +1408,7 @@ public sealed class ProviderSessionLease : IDisposable
     // Only identical process environments (apart from the credential) can be safely retargeted in place.
     public bool TrySwitchTo(ProviderSessionLease next, IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> after)
     {
-        if (!ReferenceEquals(_gateway, next._gateway) || before.Count != after.Count) return false;
+        if (_gateway is null || !ReferenceEquals(_gateway, next._gateway) || before.Count != after.Count) return false;
         foreach (var (name, value) in before)
         {
             if (!after.TryGetValue(name, out var replacement) || replacement != (value == Token ? next.Token : value)) return false;
@@ -1355,6 +1419,11 @@ public sealed class ProviderSessionLease : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_gateway is null)
+        {
+            _remoteLease?.Dispose();
+            return;
+        }
         var fp = ProviderGateway.Fingerprint(Token);
         if (_isShared) _gateway.Release(fp);
         else _gateway.Revoke(fp);

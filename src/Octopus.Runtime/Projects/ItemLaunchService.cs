@@ -213,6 +213,7 @@ public sealed class ItemLaunchService(
             Permission = effectivePermission,
             AccountId = item.Launch?.AccountId,
             BackendRef = item.Launch?.BackendRef,
+            GatewayDeviceId = item.Launch?.GatewayDeviceId,
             Prompt = restored ? null : item.Launch?.Prompt,
             Resume = continueLatest,
             SessionId = sessionId,
@@ -236,11 +237,13 @@ public sealed class ItemLaunchService(
             && (launchEnv.ContainsKey("ANTHROPIC_BASE_URL") || launchEnv.ContainsKey("OPENAI_BASE_URL"));
 
         if (!enforceTeamProvider
+            && launch.GatewayDeviceId is null
             && item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
         {
             var chosenModel = Octopus.Agents.Providers.AgentBackendResolver.ChosenModel(launch, profile, current.Agents.DefaultModel);
+            if (sandboxProfile is not null) throw new SandboxProviderGatewayException();
             var materialized = materializer.MaterializeTunnel(definition, tunnelSpec, item.Launch.TunnelLoopbackBaseUrl!, chosenModel);
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
@@ -316,6 +319,11 @@ public sealed class ItemLaunchService(
                     [accountEnvName] = resolvedAccountDirectory,
                 };
             }
+        }
+        if (backendEnv is ManagedClientEnvironment { DefaultModel: { Length: > 0 } routedModel }
+            && (AgentBackendRefs.IsPool(resolvedBackendRef) || AgentBackendRefs.TryParseTunnel(resolvedBackendRef, out _)))
+        {
+            launch.Model = routedModel;
         }
         var request = new AgentCompileRequest(
             definition,

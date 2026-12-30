@@ -124,6 +124,7 @@ public sealed class BotChat
     public string? AccountId { get; set; }
     /// <summary>Optional persisted backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>""</c> for explicit default opt-out) for this chat.</summary>
     public string? BackendRef { get; set; }
+    public string? GatewayDeviceId { get; set; }
     /// <summary>Optional per-chat environment overrides.</summary>
     public Dictionary<string, string>? Env { get; set; }
     /// <summary>Optional per-chat MCP server allowlist override; null follows global/project/agent default rules.</summary>

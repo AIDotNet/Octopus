@@ -3,6 +3,7 @@ using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
 using Octopus.Remote.Protocol;
@@ -16,10 +17,11 @@ namespace Octopus.Remote.Host;
 /// back to the controller, streaming SSE/JSON responses chunk-by-chunk with zero buffering (design/20 §6).
 /// No real API keys or upstream URLs ever exist on the remote host.
 /// </summary>
-public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
+public sealed class RemoteLlmLoopbackProxy(bool clientInitiated = false) : IAsyncDisposable
 {
-    /// <summary>High bit reserving host-initiated LLM tunnel stream channels so they never collide with client channels.</summary>
+    /// <summary>The top bit separates LLM tunnel streams from terminal, file and desktop traffic.</summary>
     public const uint HostChannelBit = 0x8000_0000u;
+    public const uint ClientGatewayBit = 0x4000_0000u;
 
     /// <summary>Request bodies up to 32 KiB are inlined in <see cref="LlmProxyOpenMessage.InlineBody"/> to save a stream round-trip.</summary>
     public const int InlineBodyLimitBytes = 32 * 1024;
@@ -47,6 +49,10 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         "authorization",
         "x-api-key",
         "x-goog-api-key",
+        "api-key",
+        "cookie",
+        "set-cookie",
+        "referer",
     };
 
     private static readonly HashSet<string> StrippedResponseHeaders = new(StringComparer.OrdinalIgnoreCase)
@@ -63,6 +69,7 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
 
     private readonly object _startGate = new();
     private readonly ConcurrentDictionary<string, GrantEntry> _grants = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, GrantEntry> _localHandles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, ActiveCall> _activeCalls = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -83,25 +90,55 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
     /// Ensures the <c>127.0.0.1</c> listener is running, registers <paramref name="grantToken"/> bound to
     /// <paramref name="deviceId"/> and <paramref name="connection"/>, and returns the loopback base URL for CLI materialization.
     /// </summary>
-    public string RegisterGrant(string grantToken, string deviceId, RemoteConnection connection)
+    public string RegisterGrant(string grantToken, string deviceId, RemoteConnection connection) =>
+        LoopbackUrl(RegisterGrantCore(grantToken, deviceId, connection, gateway: false));
+
+    public void BindGateway(LlmTunnelProviderMessage gateway, RemoteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        ArgumentNullException.ThrowIfNull(connection);
+        var entry = RegisterGrantCore(gateway.GrantToken, connection.Peer.DeviceId, connection, gateway: true);
+        gateway.GatewayDeviceId = entry.DeviceId;
+        // CLI adapters may need to store the loopback address. Keep the network grant inside the proxy.
+        gateway.GrantToken = entry.LocalHandle;
+        gateway.LoopbackBaseUrl = LoopbackUrl(entry);
+    }
+
+    private string LoopbackUrl(GrantEntry entry) => $"http://127.0.0.1:{Port}/t/{entry.LocalHandle}";
+
+    private GrantEntry RegisterGrantCore(string grantToken, string deviceId, RemoteConnection connection, bool gateway)
     {
         if (string.IsNullOrWhiteSpace(grantToken)) throw new ArgumentException("Grant token is required.", nameof(grantToken));
         if (string.IsNullOrWhiteSpace(deviceId)) throw new ArgumentException("Device id is required.", nameof(deviceId));
         ArgumentNullException.ThrowIfNull(connection);
 
+        if (deviceId != connection.Peer.DeviceId || grantToken.Length is < 8 or > 256
+            || !grantToken.All(static c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Invalid tunnel grant.");
+        }
+
         EnsureStarted();
         PruneExpiredGrants();
 
-        if (_grants.TryGetValue(grantToken, out var existing)
-            && string.Equals(existing.DeviceId, deviceId, StringComparison.Ordinal)
-            && existing.TryRebind(connection))
+        var entry = _grants.GetOrAdd(grantToken, token => new GrantEntry(token, deviceId, connection, gateway));
+        if (!string.Equals(entry.DeviceId, deviceId, StringComparison.Ordinal)
+            || entry.IsGateway != gateway || !entry.TryRebind(connection)
+            || !ReferenceEquals(_localHandles.GetOrAdd(entry.LocalHandle, entry), entry))
         {
-            return $"http://127.0.0.1:{Port}/t/{grantToken}";
+            throw new RemoteException(RemoteMethods.NotAllowed, "Tunnel grant belongs to another device or was revoked.");
         }
+        return entry;
+    }
 
-        var entry = new GrantEntry(grantToken, deviceId, connection);
-        _grants[grantToken] = entry;
-        return $"http://127.0.0.1:{Port}/t/{grantToken}";
+    public void ReconnectClient(RemoteConnection connection)
+    {
+        if (!clientInitiated) return;
+        PruneExpiredGrants();
+        foreach (var entry in _grants.Values)
+        {
+            if (entry.DeviceId == connection.Peer.DeviceId) entry.Rebind(connection);
+        }
     }
 
     /// <summary>Rebinds existing grants owned by <paramref name="deviceId"/> to a freshly reconnected <see cref="RemoteConnection"/>.</summary>
@@ -126,8 +163,9 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
     {
         if (_grants.TryGetValue(grantToken, out var entry) && string.Equals(entry.DeviceId, deviceId, StringComparison.Ordinal))
         {
-            if (_grants.TryRemove(grantToken, out _))
+            if (_grants.TryRemove(new KeyValuePair<string, GrantEntry>(grantToken, entry)))
             {
+                _localHandles.TryRemove(new KeyValuePair<string, GrantEntry>(entry.LocalHandle, entry));
                 entry.Revoke();
                 return true;
             }
@@ -153,10 +191,10 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
     }
 
     /// <summary>Routes incoming high-bit binary stream frames (<see cref="FrameType.StreamData"/>/<see cref="FrameType.StreamEnd"/>) from the controller.</summary>
-    public void OnFrame(FrameHeader header, ReadOnlyMemory<byte> payload)
+    public void OnFrame(RemoteConnection connection, FrameHeader header, ReadOnlyMemory<byte> payload)
     {
         if ((header.Channel & HostChannelBit) == 0) return;
-        if (!_activeCalls.TryGetValue(header.Channel, out var call)) return;
+        if (!_activeCalls.TryGetValue(header.Channel, out var call) || !ReferenceEquals(call.Connection, connection)) return;
 
         switch (header.Type)
         {
@@ -190,8 +228,9 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         var cutoff = DateTimeOffset.UtcNow - DisconnectGracePeriod;
         foreach (var (token, entry) in _grants)
         {
-            if (entry.IsExpired(cutoff) && _grants.TryRemove(token, out _))
+            if (entry.IsExpired(cutoff) && _grants.TryRemove(new KeyValuePair<string, GrantEntry>(token, entry)))
             {
+                _localHandles.TryRemove(new KeyValuePair<string, GrantEntry>(entry.LocalHandle, entry));
                 entry.Revoke();
             }
         }
@@ -225,14 +264,17 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
                 var parsed = await ReadHttpRequestAsync(stream, shutdownToken).ConfigureAwait(false);
                 if (parsed is null) return;
 
-                if (!TryExtractGrantAndPath(parsed.Target, out var grantToken, out var relativePath))
+                // Muse drops /t/<handle> on catalog discovery. Recover the local handle only for this read.
+                var grantToken = parsed.MuseHandle;
+                var relativePath = "/v1/models";
+                if (grantToken is null && !TryExtractGrantAndPath(parsed.Target, out grantToken, out relativePath))
                 {
                     await WriteJsonErrorAsync(stream, 404, "Not Found", "invalid_tunnel_path", "Unknown tunnel endpoint.", shutdownToken).ConfigureAwait(false);
                     return;
                 }
 
                 PruneExpiredGrants();
-                if (!_grants.TryGetValue(grantToken, out var grant))
+                if (!_localHandles.TryGetValue(grantToken, out var grant) || (parsed.MuseHandle is not null && !grant.IsGateway))
                 {
                     await WriteJsonErrorAsync(stream, 401, "Unauthorized", "invalid_grant", "Tunnel grant is missing, revoked, or expired.", shutdownToken).ConfigureAwait(false);
                     return;
@@ -251,7 +293,8 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
                     return;
                 }
 
-                await ForwardThroughTunnelAsync(stream, connection, grantToken, parsed.Method, relativePath, parsed.Headers, parsed.Body, shutdownToken).ConfigureAwait(false);
+                await ForwardThroughTunnelAsync(stream, connection, grant.GrantToken, parsed.Method, relativePath, parsed.Headers,
+                    parsed.Body, shutdownToken).ConfigureAwait(false);
             }
             catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
             {
@@ -409,9 +452,10 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
 
     private uint AllocateChannel()
     {
-        var seq = (uint)Interlocked.Increment(ref _nextChannel) & 0x7FFF_FFFFu;
-        if (seq == 0) seq = (uint)Interlocked.Increment(ref _nextChannel) & 0x7FFF_FFFFu;
-        return HostChannelBit | seq;
+        // Gateways can carry simultaneous requests in both directions on the same connection.
+        var seq = (uint)Interlocked.Increment(ref _nextChannel) & 0x3FFF_FFFFu;
+        if (seq == 0) seq = (uint)Interlocked.Increment(ref _nextChannel) & 0x3FFF_FFFFu;
+        return HostChannelBit | (clientInitiated ? ClientGatewayBit : 0u) | seq;
     }
 
     private static bool TryExtractGrantAndPath(string target, out string grantToken, out string relativePath)
@@ -475,6 +519,8 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         if (requestParts.Length < 2) return null;
         var method = requestParts[0].ToUpperInvariant();
         var target = requestParts[1];
+        const string musePrefix = "Bearer oct-tunnel-";
+        string? museHandle = null;
 
         Dictionary<string, string> headers = [with(StringComparer.OrdinalIgnoreCase)];
         long contentLength = 0;
@@ -503,6 +549,12 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
                      && value.Contains("100-continue", StringComparison.OrdinalIgnoreCase))
             {
                 expectContinue = true;
+            }
+
+            if (method == "GET" && target == "/muse-code/models" && name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                && value.StartsWith(musePrefix, StringComparison.OrdinalIgnoreCase) && value.Length == musePrefix.Length + 64)
+            {
+                museHandle = value[musePrefix.Length..];
             }
 
             if (!StrippedRequestHeaders.Contains(name))
@@ -545,7 +597,7 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
             body = [];
         }
 
-        return new ParsedHttpRequest(method, target, headers, body);
+        return new ParsedHttpRequest(method, target, headers, body, museHandle);
     }
 
     private static async Task<byte[]> ReadChunkedBodyAsync(NetworkStream stream, byte[]? initial, int initialOffset, int initialLength, CancellationToken cancellationToken)
@@ -633,12 +685,14 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         cts?.Dispose();
         foreach (var entry in _grants.Values) entry.Revoke();
         _grants.Clear();
+        _localHandles.Clear();
         foreach (var call in _activeCalls.Values) call.Fail(new ObjectDisposedException(nameof(RemoteLlmLoopbackProxy)));
         _activeCalls.Clear();
         return ValueTask.CompletedTask;
     }
 
-    private sealed record ParsedHttpRequest(string Method, string Target, Dictionary<string, string> Headers, byte[] Body);
+    private sealed record ParsedHttpRequest(
+        string Method, string Target, Dictionary<string, string> Headers, byte[] Body, string? MuseHandle);
 
     private sealed class GrantEntry
     {
@@ -648,13 +702,17 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         private TaskCompletionSource<RemoteConnection?>? _waiter;
         private bool _revoked;
 
-        public GrantEntry(string grantToken, string deviceId, RemoteConnection connection)
+        public GrantEntry(string grantToken, string deviceId, RemoteConnection connection, bool gateway)
         {
+            IsGateway = gateway;
+            LocalHandle = gateway ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)) : grantToken;
             GrantToken = grantToken;
             DeviceId = deviceId;
             _connection = connection;
         }
 
+        public bool IsGateway { get; }
+        public string LocalHandle { get; }
         public string GrantToken { get; }
         public string DeviceId { get; }
 

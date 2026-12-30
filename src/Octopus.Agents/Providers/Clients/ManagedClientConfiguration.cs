@@ -9,12 +9,16 @@ public sealed class ManagedClientEnvironment(IReadOnlyDictionary<string, string>
 {
     public string? DefaultModel { get; } = defaultModel;
 
+    // Edition-specific providers must launch the same executable that accepted the model configuration.
+    public string? ValidatedExecutable { get; internal set; }
+
     public void Apply(Dictionary<string, string> target, IReadOnlyList<string>? unset)
     {
         foreach (var name in unset ?? []) target.Remove(name);
         foreach (var (name, value) in this)
         {
-            target[name] = name == ProviderMaterializer.OpenCodeConfigContentEnv && target.TryGetValue(name, out var previous)
+            target[name] = name is ProviderMaterializer.OpenCodeConfigContentEnv or ProviderMaterializer.MiMoConfigContentEnv
+                or ProviderMaterializer.KiloConfigContentEnv && target.TryGetValue(name, out var previous)
                 ? ProviderMaterializer.MergeOpenCodeConfigJson(previous, value) : value;
         }
     }
@@ -54,7 +58,14 @@ public static class ManagedClientConfiguration
             or ProviderMaterializeStrategies.CrushConfigOverlay or ProviderMaterializeStrategies.GrokHomeOverlay
             or ProviderMaterializeStrategies.NanocoderEnvOverlay or ProviderMaterializeStrategies.ContinueConfigOverlay
             or ProviderMaterializeStrategies.VtCodeConfigOverlay or ProviderMaterializeStrategies.MinimaxDataDirOverlay
-            or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay)
+            or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay
+            or ProviderMaterializeStrategies.MiMoConfigOverlay or ProviderMaterializeStrategies.MuseConfigOverlay
+            or ProviderMaterializeStrategies.DroidConfigOverlay or ProviderMaterializeStrategies.KiloConfigOverlay
+            or ProviderMaterializeStrategies.JunieHomeOverlay or ProviderMaterializeStrategies.KimchiAgentDirOverlay
+            or ProviderMaterializeStrategies.StakpakConfigOverlay or ProviderMaterializeStrategies.HarnConfigOverlay
+            or ProviderMaterializeStrategies.CrowConfigOverlay or ProviderMaterializeStrategies.MinionConfigOverlay
+            or ProviderMaterializeStrategies.DimConfigOverlay or ProviderMaterializeStrategies.FastAgentConfigOverlay
+            or ProviderMaterializeStrategies.DevinModelsOverlay)
         {
             return true;
         }
@@ -83,14 +94,16 @@ public static class ManagedClientConfiguration
             BaseUrl = clientUrl,
             AuthEnvPreference = projected.AuthEnvPreference,
             // Claude watches native settings.json and can replace a running session's process credentials
-            // when a takeover starts later. Isolate managed launches even before the first takeover.
-            IsolateConfigDir = forceIsolation || agent.Id == "claude" || projected.IsolateConfigDir,
+            // when a takeover starts later. Letta's local runtime also reads persisted provider settings.
+            IsolateConfigDir = forceIsolation || agent.Id is "claude" or "letta" || projected.IsolateConfigDir,
             EnableAutoModeServer = projected.EnableAutoModeServer,
             Models = projected.Models,
         };
         if (protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey
             && agent.ProviderSupport?.Strategy is ProviderMaterializeStrategies.OpenCodeConfigOverlay or ProviderMaterializeStrategies.PiAgentDirOverlay
                 or ProviderMaterializeStrategies.MinimaxDataDirOverlay or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay
+                or ProviderMaterializeStrategies.MiMoConfigOverlay or ProviderMaterializeStrategies.KiloConfigOverlay
+                or ProviderMaterializeStrategies.KimchiAgentDirOverlay
             && !clientUrl.EndsWith("/v1beta", StringComparison.OrdinalIgnoreCase))
         {
             client.BaseUrl = clientUrl.TrimEnd('/') + "/v1beta";

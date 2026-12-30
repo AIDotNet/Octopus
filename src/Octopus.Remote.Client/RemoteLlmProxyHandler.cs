@@ -14,7 +14,10 @@ public sealed record ResolvedTunnelUpstream(
     string ApiKey,
     string? AuthEnvPreference = null,
     IReadOnlyDictionary<string, string>? CustomHeaders = null,
-    bool AllowRemoteTunnel = true);
+    bool AllowRemoteTunnel = true)
+{
+    public IDisposable? Lease { get; init; }
+}
 
 /// <summary>Provides real local provider credentials on demand to <see cref="RemoteLlmProxyHandler"/> without ever sending secrets to remote hosts.</summary>
 public interface ILlmTunnelProviderResolver
@@ -28,7 +31,7 @@ public interface ILlmTunnelProviderResolver
 /// injects real API keys from the controller's secret store, forwards requests to upstream model providers,
 /// and streams SSE/JSON responses back over the authenticated Octopus <see cref="RemoteConnection"/>.
 /// </summary>
-public sealed class RemoteLlmProxyHandler : IDisposable
+public sealed partial class RemoteLlmProxyHandler : IDisposable, ILlmGatewayPublisher
 {
     private const uint HostChannelBit = 0x8000_0000u;
 
@@ -47,6 +50,10 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         "authorization",
         "x-api-key",
         "x-goog-api-key",
+        "api-key",
+        "cookie",
+        "set-cookie",
+        "referer",
         "accept-encoding",
     };
 
@@ -63,8 +70,11 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         "set-cookie",
     };
 
+    private const string GatewayPrefix = "gateway:";
     private readonly ILlmTunnelProviderResolver _resolver;
+
     private readonly HttpClient _http;
+    private readonly HttpClient _loopbackHttp;
     private readonly bool _ownsHttp;
     private readonly ConcurrentDictionary<string, GrantRecord> _grants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), CancellationTokenSource> _inFlight = new();
@@ -84,32 +94,28 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         _resolver = resolver;
         _grantStorePath = grantStorePath;
         LoadGrants();
-        if (httpClient is not null)
-        {
-            _http = httpClient;
-            _ownsHttp = false;
-        }
-        else
-        {
-            _http = new HttpClient(new SocketsHttpHandler
-            {
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            })
-            {
-                Timeout = Timeout.InfiniteTimeSpan,
-            };
-            _ownsHttp = true;
-        }
+        _http = httpClient ?? CreateClient(useProxy: true);
+        _loopbackHttp = httpClient ?? CreateClient(useProxy: false);
+        _ownsHttp = httpClient is null;
     }
+
+    private static HttpClient CreateClient(bool useProxy) => new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = useProxy,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
 
     /// <summary>Issues a cryptographically random 256-bit grant token authorizing <paramref name="hostId"/> to tunnel through <paramref name="providerId"/>.</summary>
     public string IssueGrant(string hostId, string providerId)
     {
         if (string.IsNullOrWhiteSpace(hostId)) throw new ArgumentException("Host id is required.", nameof(hostId));
-        if (string.IsNullOrWhiteSpace(providerId)) throw new ArgumentException("Provider id is required.", nameof(providerId));
+        ValidateProviderId(providerId);
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         _grants[token] = new GrantRecord(token, hostId, providerId);
         SaveGrants();
@@ -125,7 +131,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     public string GetOrIssueGrant(string hostId, string providerId)
     {
         if (string.IsNullOrWhiteSpace(hostId)) throw new ArgumentException("Host id is required.", nameof(hostId));
-        if (string.IsNullOrWhiteSpace(providerId)) throw new ArgumentException("Provider id is required.", nameof(providerId));
+        ValidateProviderId(providerId);
         lock (_storeGate)
         {
             foreach (var grant in _grants.Values)
@@ -143,6 +149,15 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         }
     }
 
+    private static void ValidateProviderId(string providerId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        if (providerId.StartsWith(GatewayPrefix, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("An agent gateway requires a negotiated gateway grant.", nameof(providerId));
+        }
+    }
+
     private void LoadGrants()
     {
         if (_grantStorePath is null || !File.Exists(_grantStorePath)) return;
@@ -151,7 +166,11 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             foreach (var line in File.ReadAllLines(_grantStorePath))
             {
                 var parts = line.Split('\t');
-                if (parts.Length != 3 || parts.Any(string.IsNullOrWhiteSpace)) continue;
+                if (parts.Length != 3 || parts.Any(string.IsNullOrWhiteSpace)
+                    || parts[2].StartsWith(GatewayPrefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 _grants[parts[0]] = new GrantRecord(parts[0], parts[1], parts[2]);
             }
         }
@@ -167,7 +186,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         {
             try
             {
-                var lines = _grants.Values.Select(g => $"{g.Token}\t{g.HostId}\t{g.ProviderId}");
+                var lines = _grants.Values.Where(static g => g.GatewayProtocol is null).Select(g => $"{g.Token}\t{g.HostId}\t{g.ProviderId}");
                 Directory.CreateDirectory(Path.GetDirectoryName(_grantStorePath)!);
                 var temp = _grantStorePath + ".tmp";
                 File.WriteAllLines(temp, lines);
@@ -191,6 +210,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     public void Attach(string hostId, RemoteHostClient client)
     {
         var connection = client.Connection;
+        if (client.SupportsLlmGateway) client.GatewayPublisher = this;
         var json = RemoteJsonContext.Default;
 
         connection.Handle(
@@ -205,11 +225,14 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             cancel => CancelCall(connection, cancel.Channel));
 
         client.LlmTunnelFrameReceived = (header, payload) => OnFrame(connection, header, payload);
+        if (client.SupportsLlmGateway) AttachGateway(connection);
 
         _ = connection.Completion.ContinueWith(_ => CleanupConnection(connection), TaskScheduler.Default);
 
         // If this host already had active grants from before a disconnect, rebind them immediately (with bounded retries).
-        var existing = GrantsForHost(hostId);
+        var existing = client.SupportsLlmGateway
+            ? GrantsForHost(hostId)
+            : [.. _grants.Values.Where(g => g.HostId == hostId && g.GatewayProtocol is null).Select(g => g.Token)];
         if (existing.Count > 0 && client.SupportsLlmTunnel)
         {
             _ = RebindWithRetryAsync(connection, existing);
@@ -374,6 +397,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
 
     private void CleanupConnection(RemoteConnection connection)
     {
+        _outboundGateways.TryRemove(connection, out _);
+        if (_inboundGateways.TryRemove(connection, out _)) GatewaysChanged?.Invoke();
         foreach (var key in _inFlight.Keys)
         {
             if (ReferenceEquals(key.Connection, connection) && _inFlight.TryRemove(key, out var cts))
@@ -401,7 +426,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         string hostId,
         RemoteConnection connection,
         LlmProxyOpenMessage request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool gatewayOnly = false)
     {
         if ((request.Channel & HostChannelBit) == 0)
         {
@@ -409,14 +435,17 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         }
 
         if (!_grants.TryGetValue(request.GrantToken, out var grant)
-            || !string.Equals(grant.HostId, hostId, StringComparison.Ordinal))
+            || !string.Equals(grant.HostId, hostId, StringComparison.Ordinal)
+            || !IsGrantAllowed(grant, connection, gatewayOnly))
         {
             MarkChannelRejected(connection, request.Channel, request.HasBodyStream);
             throw new RemoteException(RemoteMethods.NotAllowed, "Unknown or unauthorized tunnel grant token.");
         }
 
         var upstream = await _resolver.ResolveUpstreamAsync(grant.ProviderId, cancellationToken).ConfigureAwait(false);
-        if (upstream is null || !upstream.AllowRemoteTunnel)
+        using var lease = new PendingLease(upstream?.Lease);
+        if (upstream is null || !upstream.AllowRemoteTunnel
+            || (grant.GatewayProtocol is not null && !string.Equals(grant.GatewayProtocol, upstream.Protocol, StringComparison.OrdinalIgnoreCase)))
         {
             MarkChannelRejected(connection, request.Channel, request.HasBodyStream);
             throw new RemoteException(RemoteMethods.NotAllowed, "The managed provider is disabled or does not allow remote tunneling.");
@@ -475,7 +504,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
 
         foreach (var (key, value) in request.Headers)
         {
-            if (BlockedForwardRequestHeaders.Contains(key)) continue;
+            if (BlockedForwardRequestHeaders.Contains(key) || value.Contains('\r') || value.Contains('\n')) continue;
             if (key.Equals("content-type", StringComparison.OrdinalIgnoreCase))
             {
                 contentType = value;
@@ -515,7 +544,9 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, callCts.Token).ConfigureAwait(false);
+            // Local gateways receive temporary credentials. Never hand them to a configured system proxy.
+            var http = targetUri?.IsLoopback == true || grant.GatewayProtocol is not null ? _loopbackHttp : _http;
+            response = await http.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, callCts.Token).ConfigureAwait(false);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
@@ -545,7 +576,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             && ctHeader.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
 
         // Start pumping response body over StreamData/StreamEnd immediately after returning response head.
-        _ = Task.Run(() => PumpResponseStreamAsync(connection, request.Channel, httpReq, response, isEventStream, callCts));
+        var responseLease = lease.Transfer();
+        _ = Task.Run(() => PumpResponseStreamAsync(connection, request.Channel, httpReq, response, isEventStream, callCts, responseLease));
 
         return new LlmProxyOpenResultMessage
         {
@@ -560,7 +592,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         HttpRequestMessage httpReq,
         HttpResponseMessage response,
         bool isEventStream,
-        CancellationTokenSource callCts)
+        CancellationTokenSource callCts,
+        IDisposable? lease)
     {
         var key = (connection, channel);
         byte endCode = 0;
@@ -591,6 +624,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             }
             response.Dispose();
             httpReq.Dispose();
+            lease?.Dispose();
             _inFlight.TryRemove(key, out _);
             callCts.Dispose();
         }
@@ -789,19 +823,62 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             }
         }
         _rejectedChannels.Clear();
-        if (_ownsHttp) _http.Dispose();
+        _inboundGateways.Clear();
+        _outboundGateways.Clear();
+        if (_ownsHttp)
+        {
+            _http.Dispose();
+            _loopbackHttp.Dispose();
+        }
     }
 
-    private sealed record GrantRecord(string Token, string HostId, string ProviderId);
+    private bool IsGrantAllowed(GrantRecord grant, RemoteConnection connection, bool gatewayOnly)
+    {
+        if (grant.GatewayProtocol is null)
+        {
+            return !gatewayOnly && !grant.ProviderId.StartsWith(GatewayPrefix, StringComparison.Ordinal);
+        }
+
+        // A connection to the same device may have downgraded or entered team mode since the grant was issued.
+        if (!gatewayOnly && !_outboundGateways.ContainsKey(connection)) return false;
+        var peerDeviceId = connection.Peer.DeviceId;
+        if (grant.HostId != peerDeviceId) return false;
+        return AvailableGateways(peerDeviceId).Any(candidate =>
+            candidate.Protocol == grant.GatewayProtocol
+            && grant.ProviderId == GatewayPrefix + peerDeviceId + ":" + candidate.GatewayAgentId);
+    }
+
+    private sealed record GrantRecord(string Token, string HostId, string ProviderId, string? GatewayProtocol = null);
+
+    private sealed class PendingLease(IDisposable? lease) : IDisposable
+    {
+        public IDisposable? Transfer()
+        {
+            var transferred = lease;
+            lease = null;
+            return transferred;
+        }
+
+        public void Dispose() => lease?.Dispose();
+    }
 
     private sealed class IncomingBodyBuffer
     {
         private readonly Channel<byte[]> _chunks = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
         private int _completed;
+        private long _received;
 
         public bool IsCompleted => Volatile.Read(ref _completed) != 0;
 
-        public void Push(byte[] chunk) => _chunks.Writer.TryWrite(chunk);
+        public void Push(byte[] chunk)
+        {
+            if (Interlocked.Add(ref _received, chunk.Length) > Octopus.Remote.Host.RemoteLlmLoopbackProxy.MaxRequestBodyBytes)
+            {
+                Complete(new RemoteException(RemoteProtocol.MessageTooLarge, "Gateway request body exceeds the size limit."));
+                return;
+            }
+            _chunks.Writer.TryWrite(chunk);
+        }
 
         public void Complete(Exception? error)
         {

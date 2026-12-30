@@ -29,6 +29,7 @@ public sealed record TeamSessionProxyContext(
 public interface IHostWorkspace
 {
     HostInfoMessage Info { get; }
+    ILlmGatewayPublisher? LlmGateway => null;
     Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync();
     /// <summary>Desktop project groups in rail order; empty when no groups exist or unsupported.</summary>
     Task<IReadOnlyList<ProjectGroupMessage>> ListProjectGroupsAsync() => Task.FromResult<IReadOnlyList<ProjectGroupMessage>>([]);

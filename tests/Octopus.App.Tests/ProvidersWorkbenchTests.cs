@@ -5,7 +5,9 @@ using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Agents.Providers.Subscription;
+using Octopus.App.AgentLauncher;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Providers;
 using Octopus.Core.Agents;
@@ -407,11 +409,12 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-section-protocols"));
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-endpoint-card"));
 
-        // 2. Switch to Hosting tab -> compatible agents render directly with inline model selection.
+        // 2. The hosting tab links compatible agents to the centralized gateway.
         page.SelectDetailTab("hosting");
         session.PumpFrames(2);
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-takeover"));
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "provider-hosting-row"));
+        Assert.Null(FindBySlot(handle.Root.RootElement, "provider-hosting-scope"));
 
         // 3. Switch to Models tab -> model rows render cleanly.
         page.SelectDetailTab("models");
@@ -607,7 +610,7 @@ public sealed class ProvidersWorkbenchTests
     }
 
     [Fact]
-    public async Task Agent_config_panel_exposes_hosting_control_and_unified_takeover_action()
+    public async Task Agent_config_panel_shows_available_gateways_without_provider_or_takeover_controls()
     {
         var ct = TestContext.Current.CancellationToken;
         var providerStore = new InMemoryProviderStore();
@@ -653,12 +656,14 @@ public sealed class ProvidersWorkbenchTests
             new StubLoginEnvironment(),
             homeOverride: takeoverDir);
 
+        using var routes = new AgentGatewayService(providerService, gateway, session.Paths, catalog);
+        routes.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, ["ds", "or"]));
         var panel = new Octopus.App.Settings.Agents.AwAgentConfigPanel
         {
             AgentId = "claude",
             DefaultCommand = "claude",
             Settings = session.Settings,
-            ProviderStore = providerStore,
+            Gateway = routes,
             Catalog = catalog,
             TakeoverService = takeover,
         };
@@ -668,8 +673,179 @@ public sealed class ProvidersWorkbenchTests
 
         var hostingControl = FindBySlot(handle.Root.RootElement, "agent-hosting-control");
         Assert.NotNull(hostingControl);
-        var enableBtn = FindByAttr(hostingControl!, "data-action", "agent-takeover-enable");
-        Assert.NotNull(enableBtn);
+        Assert.NotNull(FindByAttr(hostingControl, "data-action", "agent-manage-gateway"));
+        Assert.Null(FindByAttr(hostingControl, "data-action", "agent-takeover-enable"));
+        Assert.Null(FindBySlot(hostingControl, "gateway-session"));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.GatewayLocal), CollectText(hostingControl), StringComparison.Ordinal);
+        Assert.DoesNotContain("DeepSeek", CollectText(hostingControl), StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenRouter", CollectText(hostingControl), StringComparison.Ordinal);
+
+        var page = new AwProvidersPageView
+        {
+            Gateway = routes,
+            AgentCatalog = catalog,
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            InitialGatewayAgentId = "claude",
+        };
+        using var gatewayHandle = session.MountNode(page, new Size(1024, 720));
+        session.PumpFrames(3);
+        var editor = gatewayHandle.FindByAttribute("data-slot", "gateway-settings");
+        Assert.NotNull(editor);
+        Assert.Equal("claude", editor.GetAttribute("data-agent-id"));
+        Assert.Equal("ds", FindBySlot(editor, "gateway-route")?.GetAttribute("data-provider-id"));
+        gatewayHandle.ClickAttribute("data-action", "gateway-up-or");
+        session.PumpFrames(3);
+        Assert.Equal(["or", "ds"], routes.Find("claude")?.ProviderIds);
+        Assert.Equal("or", FindBySlot(gatewayHandle.Root.RootElement, "gateway-route")?.GetAttribute("data-provider-id"));
+        Assert.Null(session.Settings.Current.Agents.ProfileOf("claude").DefaultBackend);
+        Assert.Empty(takeover.Bindings);
+        routes.SetPreference("offline");
+        var summary = AgentGatewayEditor.Summary(routes, "claude", []);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.GatewayUnavailable), summary, StringComparison.Ordinal);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.GatewayLocal), summary, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("muse", AppLangResourceKind.GatewayTerminalSession)]
+    [InlineData("stakpak", AppLangResourceKind.GatewayTerminalSession)]
+    [InlineData("letta", AppLangResourceKind.GatewayTerminalSession)]
+    [InlineData("devin", AppLangResourceKind.GatewayDevinSession)]
+    [InlineData("poolside", AppLangResourceKind.GatewaySession)]
+    public void Gateway_settings_describe_the_supported_session_type(string agentId, AppLangResourceKind label)
+    {
+        using var session = AwTestApp.Fresh();
+        var page = new AwProvidersPageView
+        {
+            Settings = session.Settings,
+            ProviderStore = new InMemoryProviderStore(),
+            AgentCatalog = new AgentCatalog(session.Paths),
+            InitialGatewayAgentId = agentId,
+        };
+        using var handle = session.MountNode(page, new Size(1120, 760));
+        session.PumpFrames(3);
+        var slot = FindBySlot(handle.Root.RootElement, "gateway-session");
+        Assert.NotNull(slot);
+        Assert.Contains(AppLangResources.Get(label), CollectText(slot), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Launcher_preserves_fixed_remote_gateway_even_when_the_catalog_is_unavailable()
+    {
+        using var session = AwTestApp.Fresh();
+        var store = new InMemoryProviderStore();
+        var catalog = new AgentCatalog(session.Paths);
+        var providers = new FakeProviderService(store, new MemorySecretStore());
+        using var gateway = new ProviderGateway(providers);
+        using var routes = new AgentGatewayService(providers, gateway, session.Paths, catalog);
+        routes.SetPreference("remote");
+        using var resolver = new AgentBackendResolver(providers, new ProviderMaterializer(session.Paths), gateway: gateway, agentGateway: routes);
+        AwAgentLaunchSpec? emitted = null;
+        var panel = new AwAgentLaunchPanel
+        {
+            SelectedAgentId = "poolside",
+            AgentCatalog = catalog,
+            ProviderStore = store,
+            BackendResolver = resolver,
+            Gateway = routes,
+            SettingsStore = session.Settings,
+            OnLaunchSpecRequested = request => emitted = request,
+        };
+        using var handle = session.MountNode(panel, new Size(460, 720));
+        session.PumpFrames(3);
+        Assert.Equal(AgentBackendRefs.Tunnel("remote"), panel.CurrentSelectedBackend);
+        panel.LaunchSurface(AgentSurface.Terminal);
+        Assert.Equal(AgentBackendRefs.Tunnel("remote"), emitted?.BackendRef);
+        Assert.Null(emitted?.AccountId);
+        Assert.Null(emitted?.ModelId);
+    }
+
+    [Theory]
+    [InlineData("muse", ProviderProtocol.OpenAIResponses, true)]
+    [InlineData("droid", ProviderProtocol.OpenAIChat, false)]
+    public void Launcher_respects_a_single_gateway_even_without_a_native_model_flag(string agentId, ProviderProtocol protocol, bool terminal)
+    {
+        using var session = AwTestApp.Fresh();
+        var store = new InMemoryProviderStore();
+        store.Update(doc => doc.Providers.Add(new ModelProviderRecord
+        {
+            Id = "only",
+            Name = "One",
+            Enabled = true,
+            Protocol = protocol,
+            BaseUrl = "https://example.invalid/v1",
+            Models = [new ManagedModelSpec { Id = "first" }, new ManagedModelSpec { Id = "second" }],
+        }));
+        var catalog = new AgentCatalog(session.Paths);
+        var providers = new FakeProviderService(store, new MemorySecretStore());
+        using var gateway = new ProviderGateway(providers);
+        using var routes = new AgentGatewayService(providers, gateway, session.Paths, catalog);
+        routes.Save(new AgentGatewayPolicy(agentId, true, protocol, ["only"]));
+        using var resolver = new AgentBackendResolver(providers, new ProviderMaterializer(session.Paths), gateway: gateway, agentGateway: routes);
+        AwAgentLaunchSpec? emitted = null;
+        var panel = new AwAgentLaunchPanel
+        {
+            SelectedAgentId = agentId,
+            AgentCatalog = catalog,
+            ProviderStore = store,
+            BackendResolver = resolver,
+            Gateway = routes,
+            SettingsStore = session.Settings,
+            OnLaunchSpecRequested = request => emitted = request,
+        };
+        using var handle = session.MountNode(panel, new Size(460, 720));
+        session.PumpFrames(3);
+        Assert.Equal(AgentBackendRefs.PoolBackendRef, panel.CurrentSelectedBackend);
+        Assert.True(panel.HasModel);
+        Assert.Equal("first", panel.CurrentSelectedModelId);
+        Assert.Equal(!terminal, panel.SupportsAcp);
+        panel.LaunchSurface(AgentSurface.Gui);
+        Assert.Equal(terminal ? AgentSurface.Terminal : AgentSurface.Gui, emitted?.Surface);
+        Assert.Equal(AgentBackendRefs.PoolBackendRef, emitted?.BackendRef);
+        panel.SelectBackend("");
+        panel.LaunchSurface(AgentSurface.Gui);
+        Assert.Equal(AgentBackendRefs.Account(AgentAccountRecord.DefaultId), emitted?.BackendRef);
+        Assert.Equal(AgentSurface.Gui, emitted?.Surface);
+    }
+
+    [Fact]
+    public void Gateway_directory_works_without_any_local_provider_and_filters_offline_or_unrelated_agents()
+    {
+        using var session = AwTestApp.Fresh();
+        var peers = new RemoteGatewayDevice[]
+        {
+            new("a", "Machine A", true, "local", ["codex"], false),
+            new("b", "Machine B", true, "local", ["claude"], false),
+            new("c", "Machine C", false, null, ["codex"], false),
+        };
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.GatewaySources, "Machine A"),
+            AgentGatewayEditor.Summary(null, "codex", peers));
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.GatewayNoRoute), AgentGatewayEditor.Summary(null, "gemini", peers));
+        var page = new AwProvidersPageView
+        {
+            Settings = session.Settings,
+            ProviderStore = new InMemoryProviderStore(),
+            AgentCatalog = new AgentCatalog(session.Paths),
+            InitialGatewayAgentId = "codex",
+        };
+        using var handle = session.MountNode(page, new Size(1120, 760));
+        session.PumpFrames(3);
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "providers-pool-card"));
+        Assert.Equal("codex", handle.FindByAttribute("data-slot", "gateway-settings")?.GetAttribute("data-agent-id"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "gateway-devices"));
+        Assert.Null(FindBySlot(handle.Root.RootElement, "gateway-route"));
+    }
+
+    [Fact]
+    public void Dragging_a_provider_preserves_relative_order_and_device_permissions()
+    {
+        var policy = new AgentGatewayPolicy("codex", true, ProviderProtocol.OpenAIResponses, ["one", "two", "three"], true, ["a"]);
+        var moved = AgentGatewayEditor.Move(policy, 2, -2);
+        Assert.Equal(["three", "one", "two"], moved.ProviderIds);
+        Assert.Equal(["one", "two", "three"], policy.ProviderIds);
+        Assert.Equal(["a"], moved.AllowedDeviceIds ?? []);
+        var updated = AgentGatewayEditor.AllowDevice(AgentGatewayEditor.AllowDevice(moved, "b", true), "a", false);
+        Assert.Equal(["b"], updated.AllowedDeviceIds ?? []);
     }
 
     [Fact]

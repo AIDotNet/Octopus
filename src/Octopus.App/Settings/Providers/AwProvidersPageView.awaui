@@ -12,10 +12,10 @@
 @using global::Octopus.Storage
 
 @{
-    var isPoolSelected = _records.Count > 0 && string.Equals(SelectedProviderId, PoolOverviewKey, StringComparison.Ordinal);
+    var isPoolSelected = string.Equals(SelectedProviderId, PoolOverviewKey, StringComparison.Ordinal);
     var selected = isPoolSelected ? null : ResolveSelectedRecord();
-    var showEmptyInDetail = _records.Count == 0 || (!isPoolSelected && selected is null);
-    var effectiveDrill = IsDrilledIn || _records.Count == 0;
+    var showEmptyInDetail = !isPoolSelected && selected is null;
+    var effectiveDrill = IsDrilledIn;
     var workbenchClass = IsNarrowMode
         ? (effectiveDrill ? "octo-prov-workbench narrow drill" : "octo-prov-workbench narrow")
         : "octo-prov-workbench";
@@ -80,25 +80,22 @@
                                  Size="ControlSize.Small" />
         </div>
 
-        @if (_records.Count > 0)
-        {
-            <div class="@(isPoolSelected ? "octo-prov-pool-card selected" : "octo-prov-pool-card")"
-                 data-slot="providers-pool-card"
-                 @onclick="@(() => SelectPoolOverview(drillIn: true))">
-                <div class="octo-prov-pool-icon">
-                    <Icon Document="@ArcIcons.Layers" Size="14px" />
-                </div>
-                <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                    <text style="font-size: var(--arc-type-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        @AwSettingsText.Bi("统一模型池", "Unified Model Pool")
-                    </text>
-                    <text class="octo-settings-row-desc" style="font-size: 11px;">
-                        @AwSettingsText.Bi($"{poolEnabledProviders} 商 · {poolEnabledModels} 模型", $"{poolEnabledProviders} providers · {poolEnabledModels} models")
-                    </text>
-                </div>
-                <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+        <div class="@(isPoolSelected ? "octo-prov-pool-card selected" : "octo-prov-pool-card")"
+             data-slot="providers-pool-card"
+             @onclick="@(() => SelectPoolOverview(drillIn: true))">
+            <div class="octo-prov-pool-icon">
+                <Icon Document="@ArcIcons.Layers" Size="14px" />
             </div>
-        }
+            <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                <text style="font-size: var(--arc-type-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    @AppLangResources.Get(AppLangResourceKind.GatewayTitle)
+                </text>
+                <text class="octo-settings-row-desc" style="font-size: 11px;">
+                    @AwSettingsText.Bi($"{poolEnabledProviders} 商 · {poolEnabledModels} 模型", $"{poolEnabledProviders} providers · {poolEnabledModels} models")
+                </text>
+            </div>
+            <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+        </div>
 
         <div class="octo-prov-list" data-slot="providers-list">
             @{
@@ -352,7 +349,7 @@
                 ProviderProtocol.OpenAIChat,
                 ProviderProtocol.Gemini,
             };
-            var unifiedBindings = _takeovers?.Bindings.Where(static b => b.Mode == TakeoverMode.UnifiedGateway).ToList() ?? [];
+            var nativeBindings = _takeovers?.Bindings ?? [];
 
             <div @key="@("pool-overview")" class="octo-prov-detail" data-slot="provider-pool-overview">
                 <div class="octo-prov-detail-hd">
@@ -368,11 +365,9 @@
                         <Icon Document="@ArcIcons.Layers" Size="18px" />
                     </div>
                     <div class="octo-prov-detail-title-col">
-                        <text class="octo-prov-detail-title">@AwSettingsText.Bi("Octopus 统一模型池", "Octopus Unified Model Pool")</text>
+                        <text class="octo-prov-detail-title">@AppLangResources.Get(AppLangResourceKind.GatewayTitle)</text>
                         <text class="octo-settings-row-desc">
-                            @AwSettingsText.Bi(
-                                "本地网关按原生协议聚合所有已启用提供商，通过 provider/model 动态路由，无需重启智能体。",
-                                "Local gateway aggregates enabled providers by native protocol using provider/model dynamic routing with zero agent restarts.")
+                            @AppLangResources.Get(AppLangResourceKind.GatewayHint)
                         </text>
                     </div>
                     <AwA.Arc.Button Variant="ButtonVariant.Secondary"
@@ -392,45 +387,60 @@
                     </div>
                 }
 
-                <div class="octo-prov-section" style="border-top-width: 0;">
-                    <div class="octo-prov-section-hd">
-                        <text class="octo-prov-section-title">@AwSettingsText.Bi("已接入统一网关的智能体", "Agents Managed by Unified Gateway")</text>
-                        <text class="octo-settings-row-desc">@unifiedBindings.Count</text>
-                    </div>
-                    @if (unifiedBindings.Count == 0)
-                    {
-                        <text class="octo-settings-row-desc">
-                            @AwSettingsText.Bi("尚未有智能体开启统一网关接管。可在任意提供商的「智能体托管」标签或「设置 → 智能体」中一键开启。", "No agents use the unified gateway yet. Enable Global Takeover in any provider's Agent Hosting tab or in Settings → Agents.")
-                        </text>
-                    }
-                    else
-                    {
-                        <div class="octo-col" style="gap: 6px;">
-                            @foreach (var binding in unifiedBindings)
-                            {
-                                var capturedBinding = binding;
-                                var agentName = EffectiveAgentCatalog?.Find(capturedBinding.AgentId)?.Name ?? capturedBinding.AgentId;
-                                <div @key="@($"pool-bind-{capturedBinding.AgentId}")" class="octo-prov-pool-route">
-                                    <AgentIcon AgentId="@capturedBinding.AgentId" AgentName="@agentName" Size="18" />
-                                    <div class="octo-prov-agent-link" @onclick="@(() => OnNavigateToAgent?.Invoke(capturedBinding.AgentId))">
-                                        <text>@agentName</text>
-                                        <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
-                                    </div>
-                                    <span class="octo-prov-proto-chip active">@ProviderProtocolNames.ShortLabel(capturedBinding.Protocol)</span>
-                                    <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-secondary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                                        @capturedBinding.ModelId
-                                    </text>
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                    Size="ControlSize.Small"
-                                                    Disabled="@TakeoverBusy"
-                                                    OnClick="@(_ => ChangeTakeover(capturedBinding.AgentId, null))">
-                                        <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestore)</span>
-                                    </AwA.Arc.Button>
-                                </div>
-                            }
+                @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+                }
+
+                <AwAgentGatewayView Gateway="@_gateway"
+                                    Catalog="@EffectiveAgentCatalog"
+                                    Settings="@EffectiveSettings"
+                                    Takeovers="@_takeovers"
+                                    Providers="@_records"
+                                    Revision="@Revision"
+                                    InitialAgentId="@_gatewayAgentId"
+                                    OnOpenProvider="@(id => SelectProvider(id, drillIn: true))"
+                                    OnNativeResult="ApplyTakeoverFeedback" />
+
+                @if (_takeovers is { Unavailable: true })
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.TakeoverUnavailable)" />
+                    <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => RetryTakeovers())">
+                        @AppLangResources.Get(AppLangResourceKind.TakeoverRetry)
+                    </AwA.Arc.Button>
+                }
+
+                @if (nativeBindings.Count > 0)
+                {
+                    <div class="octo-prov-section">
+                        <div class="octo-prov-section-hd">
+                            <text class="octo-prov-section-title">@AppLangResources.Get(AppLangResourceKind.GatewayNativeConfig)</text>
+                            <AwA.Arc.Button Size="ControlSize.Small" Disabled="@TakeoverBusy" OnClick="@(_ => RestoreAllTakeovers())">
+                                @AppLangResources.Get(AppLangResourceKind.TakeoverRestoreAll)
+                            </AwA.Arc.Button>
                         </div>
-                    }
-                </div>
+                        @foreach (var binding in nativeBindings)
+                        {
+                            var capturedBinding = binding;
+                            var agentName = EffectiveAgentCatalog?.Find(capturedBinding.AgentId)?.Name ?? capturedBinding.AgentId;
+                            <div @key="@($"pool-bind-{capturedBinding.AgentId}")" class="octo-prov-pool-route">
+                                <AgentIcon AgentId="@capturedBinding.AgentId" AgentName="@agentName" Size="18" />
+                                <div class="octo-prov-agent-link" @onclick="@(() => OnNavigateToAgent?.Invoke(capturedBinding.AgentId))">
+                                    <text>@agentName</text>
+                                    <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+                                </div>
+                                <span class="octo-prov-proto-chip active">@ProviderProtocolNames.ShortLabel(capturedBinding.Protocol)</span>
+                                <text class="octo-settings-row-desc" style="flex: 1; min-width: 0;">@capturedBinding.ModelId</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                Size="ControlSize.Small"
+                                                Disabled="@TakeoverBusy"
+                                                OnClick="@(_ => RestoreTakeover(capturedBinding.AgentId))">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestore)</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
 
                 <div class="octo-prov-section">
                     <div class="octo-prov-section-hd">
@@ -498,7 +508,7 @@
             var enabledModelsCount = selected.Models.Count(static m => m.Enabled);
             var effectiveEndpoints = selected.GetEffectiveEndpoints();
             var hostedAgentIds = GetHostedAgentIdsForProvider(selected.Id);
-            var hostingClients = BuildHostingAgentRows(selected);
+
 
             <div @key="@($"detail-{selected.Id}")" class="octo-prov-detail" data-slot="provider-detail" data-provider-id="@selected.Id">
                 <!-- Detail Header -->
@@ -646,7 +656,7 @@
                     <div class="@(DetailTab == "hosting" ? "octo-prov-tab active" : "octo-prov-tab")"
                          data-slot="provider-tab-hosting"
                          @onclick="@(() => DetailTab = "hosting")">
-                        <text>@AwSettingsText.Bi("智能体托管", "Agent Hosting")</text>
+                        <text>@AppLangResources.Get(AppLangResourceKind.TakeoverHeading)</text>
                         @if (hostedAgentIds.Count > 0)
                         {
                             <span class="octo-prov-tab-badge">@hostedAgentIds.Count</span>
@@ -695,8 +705,8 @@
                             <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                             Size="ControlSize.Small"
                                             Rest="@(new AttributeDictionary { ["data-action"] = "provider-toast-go-hosting" })"
-                                            OnClick="@(_ => { DetailTab = "hosting"; DismissToast(); })">
-                                <span>@AwSettingsText.Bi("去托管智能体 →", "Host Agents →")</span>
+                                            OnClick="@(_ => { SelectPoolOverview(drillIn: true); DismissToast(); })">
+                                <span>@AppLangResources.Get(AppLangResourceKind.GatewayManage)</span>
                             </AwA.Arc.Button>
                         }
                         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissToast())">
@@ -1001,207 +1011,35 @@
                     </div>
                 }
 
-                <!-- TAB 2: Agent Hosting & Native Takeover -->
                 @if (DetailTab == "hosting")
                 {
                     <div @key="@($"tab-{selected.Id}-hosting")" class="octo-prov-tab-panel">
-                    <div class="octo-prov-section" style="border-top-width: 0;" data-slot="provider-takeover">
-                        <div class="octo-prov-section-hd">
-                            <text class="octo-prov-section-title">@AwSettingsText.Bi("智能体托管与接管", "Agent Hosting & Native Takeover")</text>
-                            <div style="flex: 1;" />
-                            @if (_takeovers is { Bindings.Count: > 0 })
-                            {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                Size="ControlSize.Small"
-                                                Disabled="@TakeoverBusy"
-                                                OnClick="@(_ => RestoreAllTakeovers())">
-                                    <span>@AppLangResources.Get(AppLangResourceKind.TakeoverRestoreAll)</span>
+                        <div class="octo-prov-section" style="border-top-width: 0;" data-slot="provider-takeover">
+                            <div class="octo-prov-section-hd">
+                                <text class="octo-prov-section-title">@AppLangResources.Get(AppLangResourceKind.GatewayTitle)</text>
+                                <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => SelectPoolOverview(drillIn: true))">
+                                    @AppLangResources.Get(AppLangResourceKind.GatewayManage)
                                 </AwA.Arc.Button>
+                            </div>
+                            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.GatewayHint)</text>
+                            @foreach (var item in CompatibleAgents(selected))
+                            {
+                                var agent = item;
+                                var active = hostedAgentIds.Contains(agent.Id);
+                                <div @key="@agent.Id" class="octo-prov-pool-route" data-slot="provider-hosting-row" data-agent-id="@agent.Id">
+                                    <AgentIcon AgentId="@agent.Id" AgentName="@agent.Name" Size="18" />
+                                    <text style="flex: 1; font-weight: 500;">@agent.Name</text>
+                                    @if (active)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.GatewayRouteActive)</AwA.Arc.Badge>
+                                    }
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenAgentGateway(agent.Id))">
+                                        @AppLangResources.Get(AppLangResourceKind.GatewayManage)
+                                        <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+                                    </AwA.Arc.Button>
+                                </div>
                             }
                         </div>
-
-                        <text class="octo-settings-row-desc">
-                            @AwSettingsText.Bi(
-                                "选择作用范围即可生效：仅 Octopus 仅在应用内生效；全局接管会写入智能体原生配置（外部终端同样生效）。切换模型自动保存。",
-                                "Pick a hosting scope to apply immediately: Octopus Only applies inside Octopus; Global Takeover updates the agent's native config for external terminals too.")
-                        </text>
-
-                        @if (_takeovers is { Unavailable: true })
-                        {
-                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.TakeoverUnavailable)" />
-                            <AwA.Arc.Button Size="ControlSize.Small" OnClick="@(_ => RetryTakeovers())">
-                                @AppLangResources.Get(AppLangResourceKind.TakeoverRetry)
-                            </AwA.Arc.Button>
-                        }
-
-                        @if (hostingClients.Count == 0)
-                        {
-                            <text class="octo-settings-row-desc" style="padding: 12px 0;">
-                                @AwSettingsText.Bi("当前没有与此提供商已启用协议兼容的已安装智能体。可在「连接与协议」中启用更多协议。", "No installed agents match this provider's enabled protocols. Enable additional protocols in Connection & Protocols.")
-                            </text>
-                        }
-                        else
-                        {
-                            <div class="octo-col" style="gap: 8px; padding-top: 4px;">
-                                @foreach (var row in hostingClients)
-                                {
-                                    var capturedRow = row;
-                                    var draftModel = GetHostingModelDraft(selected, capturedRow);
-                                    var modelOptions = BuildHostingModelOptions(selected, capturedRow.MatchedProtocol);
-                                    var isUnifiedOwner = capturedRow.Takeover?.Mode == TakeoverMode.UnifiedGateway
-                                        && string.Equals(capturedRow.Takeover.ProviderId, selected.Id, StringComparison.OrdinalIgnoreCase);
-                                    var isSingleOwner = capturedRow.Takeover?.Mode == TakeoverMode.SingleProvider
-                                        && string.Equals(capturedRow.Takeover.ProviderId, selected.Id, StringComparison.OrdinalIgnoreCase);
-                                    var isTakenOverHere = isUnifiedOwner || isSingleOwner;
-                                    var scopeKey = isTakenOverHere ? "takeover" : (capturedRow.IsDefaultBackendHere ? "octopus" : "off");
-                                    var scopeOptions = BuildHostingScopeOptions(capturedRow.CanTakeOver && _takeovers is not null);
-
-                                    <div @key="@($"host-{capturedRow.AgentId}")"
-                                         class="octo-prov-host-card"
-                                         data-slot="provider-hosting-row"
-                                         data-agent-id="@capturedRow.AgentId">
-                                        <div class="octo-prov-host-row">
-                                            <AgentIcon AgentId="@capturedRow.AgentId" AgentName="@capturedRow.DisplayName" Size="22" />
-                                            <div class="octo-col" style="flex: 1; min-width: 120px; gap: 2px;">
-                                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
-                                                    @if (OnNavigateToAgent is not null)
-                                                    {
-                                                        <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("打开该智能体的运行配置", "Open agent run config")">
-                                                            <div class="octo-prov-agent-link"
-                                                                 data-action="provider-jump-agent"
-                                                                 @onclick="@(() => OnNavigateToAgent.Invoke(capturedRow.AgentId))">
-                                                                <text>@capturedRow.DisplayName</text>
-                                                                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
-                                                            </div>
-                                                        </AwA.Arc.Tooltip>
-                                                    }
-                                                    else
-                                                    {
-                                                        <text style="font-size: var(--arc-type-sm); font-weight: 600;">@capturedRow.DisplayName</text>
-                                                    }
-                                                    <span class="octo-prov-proto-chip active">@ProviderProtocolNames.ShortLabel(capturedRow.MatchedProtocol)</span>
-                                                    @if (capturedRow.Takeover is { } other && !isTakenOverHere)
-                                                    {
-                                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@TakeoverLabel(other)</AwA.Arc.Badge>
-                                                    }
-                                                </div>
-                                                @if (isTakenOverHere && capturedRow.Takeover is { } tk)
-                                                {
-                                                    <text class="octo-settings-row-desc">@TakeoverLabel(tk)</text>
-                                                }
-                                            </div>
-                                            <div data-slot="provider-hosting-scope">
-                                                <AwA.Arc.SegmentedControl Value="@scopeKey"
-                                                                          ValueChanged="@(v => OnHostingScopeChanged(capturedRow, selected, draftModel, v))"
-                                                                          Options="@scopeOptions"
-                                                                          Disabled="@(TakeoverBusy || !selected.Enabled)"
-                                                                          Size="ControlSize.Small" />
-                                            </div>
-                                        </div>
-
-                                        <div class="octo-prov-host-controls">
-                                            <text class="octo-settings-row-desc" style="font-size: 11.5px; white-space: nowrap;">@AwSettingsText.Bi("主模型", "Model")</text>
-                                            <div style="flex: 1; min-width: 180px;">
-                                                <AwA.Arc.Select Value="@draftModel"
-                                                                ValueChanged="@(v => OnHostingModelSelected(capturedRow, selected, v, scopeKey, isUnifiedOwner))"
-                                                                Options="@modelOptions"
-                                                                Placeholder="@AwSettingsText.Bi("选择托管模型…", "Select model…")"
-                                                                Size="ControlSize.Small" />
-                                            </div>
-                                            <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("用此智能体协议与模型直连测试", "Test with this agent's protocol and model")">
-                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                                Size="ControlSize.Small"
-                                                                Disabled="@(!selected.Enabled)"
-                                                                OnClick="@(_ => OpenTestDialog(selected, capturedRow.MatchedProtocol, draftModel, mode: "single"))">
-                                                    <Icon Document="@ArcIcons.Zap" Size="12px" />
-                                                    <span>@AwSettingsText.Bi("测试", "Test")</span>
-                                                </AwA.Arc.Button>
-                                            </AwA.Arc.Tooltip>
-                                        </div>
-
-                                        @if (isTakenOverHere && capturedRow.CanTakeOver && _takeovers is not null)
-                                        {
-                                            <div class="octo-row-between" style="gap: 8px; padding-top: 2px; flex-wrap: wrap;">
-                                                <div class="octo-row-inline" style="gap: 6px;">
-                                                    <AwA.Arc.Checkbox Checked="@isUnifiedOwner"
-                                                                      Disabled="@(TakeoverBusy || _takeovers.Unavailable)"
-                                                                      CheckedChanged="@(allowMix => ApplyAgentHosting(capturedRow, selected, draftModel, unifiedPool: allowMix))" />
-                                                    <text class="octo-settings-row-desc" style="font-size: 11.5px;">
-                                                        @AwSettingsText.Bi("允许跨提供商混搭（走 Octopus 统一模型池）", "Allow cross-provider routing via Octopus Unified Pool")
-                                                    </text>
-                                                </div>
-                                                @if (capturedRow.SupportsSlots)
-                                                {
-                                                    var slotsExpanded = _expandedSlotAgents.Contains(capturedRow.AgentId);
-                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                                                    Size="ControlSize.Small"
-                                                                    OnClick="@(_ => ToggleSlotDisclosure(capturedRow.AgentId))">
-                                                        <span>@AwSettingsText.Bi("三档槽位映射", "Tier Slots")</span>
-                                                        <Icon Document="@(slotsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
-                                                    </AwA.Arc.Button>
-                                                }
-                                            </div>
-                                        }
-                                        else if (capturedRow.SupportsSlots && capturedRow.CanTakeOver && _takeovers is not null)
-                                        {
-                                            var slotsExpanded = _expandedSlotAgents.Contains(capturedRow.AgentId);
-                                            <div class="octo-agent-disclosure-btn"
-                                                 style="padding-top: 2px;"
-                                                 @onclick="@(() => ToggleSlotDisclosure(capturedRow.AgentId))">
-                                                <text class="octo-settings-row-desc" style="font-size: 11px;">
-                                                    @AwSettingsText.Bi("三档槽位映射（Opus / Sonnet / Haiku，支持跨提供商混搭）", "Tier slot mapping (Opus / Sonnet / Haiku — supports cross-provider routing)")
-                                                </text>
-                                                <Icon Document="@(slotsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
-                                            </div>
-                                        }
-
-                                        @if (capturedRow.SupportsSlots && capturedRow.CanTakeOver && _takeovers is not null && _expandedSlotAgents.Contains(capturedRow.AgentId))
-                                        {
-                                            var poolSlotOptions = BuildUnifiedSlotOptions(capturedRow.MatchedProtocol);
-                                            @if (poolSlotOptions.Count > 0)
-                                            {
-                                                <div class="octo-col octo-prov-reveal" style="gap: 6px; padding-top: 4px;" data-slot="provider-hosting-slots">
-                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
-                                                        <text class="octo-prov-field-label" style="width: 82px; min-width: 82px;">@AwSettingsText.Bi("旗舰 (Opus)", "Flagship")</text>
-                                                        <div class="octo-prov-field-control">
-                                                            <div class="octo-prov-field-grow">
-                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "flagship")"
-                                                                                ValueChanged="@(v => OnSlotDraftChanged(capturedRow, selected, draftModel, "flagship", v, isTakenOverHere, isUnifiedOwner))"
-                                                                                Options="@poolSlotOptions"
-                                                                                Size="ControlSize.Small" />
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
-                                                        <text class="octo-prov-field-label" style="width: 82px; min-width: 82px;">@AwSettingsText.Bi("均衡 (Sonnet)", "Balanced")</text>
-                                                        <div class="octo-prov-field-control">
-                                                            <div class="octo-prov-field-grow">
-                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "balanced")"
-                                                                                ValueChanged="@(v => OnSlotDraftChanged(capturedRow, selected, draftModel, "balanced", v, isTakenOverHere, isUnifiedOwner))"
-                                                                                Options="@poolSlotOptions"
-                                                                                Size="ControlSize.Small" />
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <div class="octo-prov-field-row" style="min-height: 30px;">
-                                                        <text class="octo-prov-field-label" style="width: 82px; min-width: 82px;">@AwSettingsText.Bi("快速 (Haiku)", "Fast")</text>
-                                                        <div class="octo-prov-field-control">
-                                                            <div class="octo-prov-field-grow">
-                                                                <AwA.Arc.Select Value="@GetSlotDraft(capturedRow, "fast")"
-                                                                                ValueChanged="@(v => OnSlotDraftChanged(capturedRow, selected, draftModel, "fast", v, isTakenOverHere, isUnifiedOwner))"
-                                                                                Options="@poolSlotOptions"
-                                                                                Size="ControlSize.Small" />
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            }
-                                        }
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
                     </div>
                 }
 
@@ -1584,14 +1422,10 @@
         bool AllowRemoteTunnel,
         bool Enabled);
 
-    private sealed record HostingAgentRow(
-        string AgentId,
-        string DisplayName,
-        ProviderProtocol MatchedProtocol,
-        bool CanTakeOver,
-        bool SupportsSlots,
-        AgentTakeover? Takeover,
-        bool IsDefaultBackendHere);
+    public AgentGatewayService? Gateway { get; set; }
+    public string InitialGatewayAgentId { get; set; } = "";
+    private string _gatewayAgentId = "";
+    private AgentGatewayService? _gateway;
 
     public ISettingsStore? Settings { get; set; }
     public IProviderStore? ProviderStore { get; set; }
@@ -1604,7 +1438,6 @@
     private AgentTakeoverService? _takeovers;
     public CoWorkIntegrationService? CoWorkService { get; set; }
     public IAgentCatalog? AgentCatalog { get; set; }
-    public IAgentScanner? AgentScanner { get; set; }
     public int RefreshVersion { get; set; }
     public Action? OnImportDeepLinkRequested { get; set; }
     public Action<string>? OnNavigateToAgent { get; set; }
@@ -1730,9 +1563,6 @@
     private readonly Dictionary<string, ProviderProbeState> _probes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProviderDiagnosticOutcome> _modelDiagnostics = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _endpointUrlDrafts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _hostingModelDrafts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _slotModelDrafts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _expandedSlotAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _hasSecretIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _checkedSecretIds = new(StringComparer.Ordinal);
 
@@ -1763,7 +1593,6 @@
     private ILocalInferenceScanner? EffectiveLocalScanner => AwSettingsServices.Resolve(LocalInferenceScanner);
     private CoWorkIntegrationService? EffectiveCoWork => AwSettingsServices.Resolve(CoWorkService);
     private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
-    private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
 
     private bool IsCoWorkSignedIn => EffectiveCoWork?.IsSignedIn == true;
     private bool IsCoWorkActive => EffectiveCoWork?.IsActive == true;
@@ -1821,6 +1650,8 @@
     protected override void OnMount()
     {
         _mounted = true;
+        _gateway = AwSettingsServices.Resolve(Gateway);
+        if (_gateway is not null) _gateway.Changed += OnGatewayChanged;
         _takeovers = AwSettingsServices.Resolve(Takeovers);
         if (_takeovers is not null)
         {
@@ -1843,6 +1674,7 @@
         }
 
         ReloadProviders();
+        if (!string.IsNullOrWhiteSpace(InitialGatewayAgentId)) OpenAgentGateway(InitialGatewayAgentId);
         UpdateNarrowModeFromBounds();
         _ = ScanLocalEnginesQuietlyAsync();
         OnRegisterEscapeHandler?.Invoke(TryDismissInnerModal);
@@ -1855,6 +1687,7 @@
         OnRegisterEscapeHandler?.Invoke(null);
         CancelToastTimer();
         if (_takeovers is not null) _takeovers.Changed -= OnExternalStoreChanged;
+        if (_gateway is not null) _gateway.Changed -= OnGatewayChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         DetachLayoutEvents();
         if (_subscribedCoWork is not null)
@@ -1923,7 +1756,7 @@
             _providers.Add(ToRow(clone));
         }
 
-        if (_records.Count == 0)
+        if (_records.Count == 0 && SelectedProviderId != PoolOverviewKey)
         {
             SelectedProviderId = "";
             IsDrilledIn = false;
@@ -2673,325 +2506,29 @@
     private ProviderDiagnosticOutcome? GetModelDiagnostic(string providerId, string modelId) =>
         _modelDiagnostics.TryGetValue($"{providerId}:{modelId}", out var outcome) ? outcome : null;
 
-    // Agent Hosting & Takeover helpers
+    private void OpenAgentGateway(string agentId)
+    {
+        _gatewayAgentId = agentId;
+        SelectPoolOverview(drillIn: true);
+    }
+
     private List<string> GetHostedAgentIdsForProvider(string providerId)
     {
-        var list = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (_takeovers is not null)
+        var agents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var policy in _gateway?.Policies ?? [])
         {
-            foreach (var b in _takeovers.Bindings)
-            {
-                if (string.Equals(b.ProviderId, providerId, StringComparison.OrdinalIgnoreCase) && seen.Add(b.AgentId))
-                {
-                    list.Add(b.AgentId);
-                }
-            }
+            if (policy.Enabled && policy.ProviderIds.Contains(providerId)) agents.Add(policy.AgentId);
         }
-
-        var providerRef = AgentBackendRefs.Provider(providerId);
-        if (EffectiveSettings?.Current.Agents.Profiles is { } profiles)
+        foreach (var binding in _takeovers?.Bindings ?? [])
         {
-            foreach (var (agentId, profile) in profiles)
-            {
-                if (string.Equals(profile.DefaultBackend, providerRef, StringComparison.OrdinalIgnoreCase) && seen.Add(agentId))
-                {
-                    list.Add(agentId);
-                }
-            }
+            if (binding.ProviderId == providerId || binding.ExposedProviderIds?.Contains(providerId) == true) agents.Add(binding.AgentId);
         }
-
-        return list;
+        return [.. agents];
     }
 
-    private List<HostingAgentRow> BuildHostingAgentRows(ModelProviderRecord provider)
-    {
-        var catalog = EffectiveAgentCatalog;
-        if (catalog is null) return [];
-
-        var scanner = EffectiveAgentScanner;
-        var hasScan = scanner is { Current.Installations.Count: > 0 };
-        var profiles = EffectiveSettings?.Current.Agents.Profiles;
-        var providerRef = AgentBackendRefs.Provider(provider.Id);
-        var rows = new List<HostingAgentRow>();
-
-        foreach (var def in catalog.Definitions)
-        {
-            var binding = _takeovers?.Find(def.Id);
-            var canTakeOver = AgentTakeoverService.TryResolveProtocol(def, provider, out var takeoverProto);
-            var canManaged = ManagedClientConfiguration.TryResolveProtocol(def, provider, out var managedProto);
-            var ownedHere = binding is not null && string.Equals(binding.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase);
-
-            if (!canTakeOver && !canManaged && !ownedHere)
-            {
-                continue;
-            }
-
-            AgentProfile? profile = null;
-            profiles?.TryGetValue(def.Id, out profile);
-            var isInstalled = !hasScan || scanner?.Find(def.Id) is not null || !string.IsNullOrWhiteSpace(profile?.Command);
-            if (!isInstalled && !ownedHere)
-            {
-                continue;
-            }
-
-            var matchedProto = canTakeOver ? takeoverProto : canManaged ? managedProto : binding!.Protocol;
-            var isDefaultHere = string.Equals(profile?.DefaultBackend, providerRef, StringComparison.OrdinalIgnoreCase);
-            var supportsSlots = def.ProviderSupport?.TierModelEnvs is { Count: > 0 };
-            rows.Add(new HostingAgentRow(def.Id, def.Name, matchedProto, canTakeOver, supportsSlots, binding, isDefaultHere));
-        }
-
-        return rows;
-    }
-
-    private string GetHostingModelDraft(ModelProviderRecord provider, HostingAgentRow row)
-    {
-        var key = $"{provider.Id}:{row.AgentId}";
-        if (_hostingModelDrafts.TryGetValue(key, out var draft) && !string.IsNullOrWhiteSpace(draft))
-        {
-            return draft;
-        }
-
-        if (row.Takeover is { } tk && string.Equals(tk.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(tk.ModelId))
-        {
-            var raw = tk.ModelId;
-            if (AgentBackendRefs.TrySplitRoutedModel(raw, out var pid, out var mid)
-                && string.Equals(pid, provider.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                return mid;
-            }
-            return raw;
-        }
-
-        var profileModel = EffectiveSettings?.Current.Agents.ProfileOf(row.AgentId).Model;
-        if (!string.IsNullOrWhiteSpace(profileModel) && provider.Models.Any(m => m.Enabled && string.Equals(m.Id, profileModel, StringComparison.OrdinalIgnoreCase)))
-        {
-            return profileModel!;
-        }
-
-        return provider.Models.FirstOrDefault(m => m.Enabled && m.SupportsProtocol(row.MatchedProtocol) && m.Tier == ModelSlotTier.Flagship)?.Id
-            ?? provider.Models.FirstOrDefault(m => m.Enabled && m.SupportsProtocol(row.MatchedProtocol))?.Id
-            ?? provider.Models.FirstOrDefault(static m => m.Enabled)?.Id
-            ?? "";
-    }
-
-    private static IReadOnlyList<SegmentedOption> BuildHostingScopeOptions(bool supportsTakeover) =>
-        supportsTakeover
-            ? [
-                new("off", AwSettingsText.Bi("未托管", "Off")),
-                new("octopus", AwSettingsText.Bi("仅 Octopus", "Octopus")),
-                new("takeover", AwSettingsText.Bi("全局接管", "Global")),
-            ]
-            : [
-                new("off", AwSettingsText.Bi("未托管", "Off")),
-                new("octopus", AwSettingsText.Bi("仅 Octopus", "Octopus")),
-            ];
-
-    private void OnHostingScopeChanged(HostingAgentRow row, ModelProviderRecord provider, string draftModel, string scope)
-    {
-        switch (scope)
-        {
-            case "off":
-                if (row.Takeover is { } tk && string.Equals(tk.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    ChangeTakeover(row.AgentId, null);
-                }
-                if (row.IsDefaultBackendHere)
-                {
-                    ToggleAgentDefaultBackend(row.AgentId, provider.Id, draftModel, enable: false);
-                }
-                break;
-
-            case "octopus":
-                if (row.Takeover is { } existingTk && string.Equals(existingTk.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    ChangeTakeover(row.AgentId, null);
-                }
-                ToggleAgentDefaultBackend(row.AgentId, provider.Id, draftModel, enable: true);
-                break;
-
-            case "takeover":
-                ApplyAgentHosting(row, provider, draftModel, unifiedPool: true);
-                break;
-        }
-    }
-
-    private void OnHostingModelSelected(
-        HostingAgentRow row,
-        ModelProviderRecord provider,
-        string modelId,
-        string scopeKey,
-        bool isUnifiedOwner)
-    {
-        SetHostingModelDraft(provider.Id, row.AgentId, modelId);
-        if (scopeKey == "takeover")
-        {
-            ApplyAgentHosting(row, provider, modelId, unifiedPool: isUnifiedOwner);
-        }
-        else if (scopeKey == "octopus")
-        {
-            ToggleAgentDefaultBackend(row.AgentId, provider.Id, modelId, enable: true);
-        }
-    }
-
-    private void OnSlotDraftChanged(
-        HostingAgentRow row,
-        ModelProviderRecord provider,
-        string draftModel,
-        string slotKey,
-        string value,
-        bool isTakenOverHere,
-        bool isUnifiedOwner)
-    {
-        SetSlotDraft(row.AgentId, slotKey, value);
-        if (isTakenOverHere)
-        {
-            ApplyAgentHosting(row, provider, draftModel, unifiedPool: isUnifiedOwner);
-        }
-    }
-
-    private void SetHostingModelDraft(string providerId, string agentId, string modelId)
-    {
-        _hostingModelDrafts[$"{providerId}:{agentId}"] = modelId;
-        Revision++;
-    }
-
-    private static IReadOnlyList<SelectOption> BuildHostingModelOptions(ModelProviderRecord provider, ProviderProtocol protocol)
-    {
-        var list = new List<SelectOption>();
-        foreach (var m in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(protocol)))
-        {
-            list.Add(new SelectOption(m.Id, m.EffectiveLabel));
-        }
-        return list;
-    }
-
-    private void ToggleSlotDisclosure(string agentId)
-    {
-        if (!_expandedSlotAgents.Remove(agentId)) _expandedSlotAgents.Add(agentId);
-        Revision++;
-    }
-
-    private string GetSlotDraft(HostingAgentRow row, string slotKey)
-    {
-        var key = $"{row.AgentId}:{slotKey}";
-        if (_slotModelDrafts.TryGetValue(key, out var draft)) return draft;
-        if (row.Takeover?.SlotModels is { } saved && saved.TryGetValue(slotKey, out var value)) return value;
-        return "";
-    }
-
-    private void SetSlotDraft(string agentId, string slotKey, string value)
-    {
-        _slotModelDrafts[$"{agentId}:{slotKey}"] = value;
-        Revision++;
-    }
-
-    private IReadOnlyList<SelectOption> BuildUnifiedSlotOptions(ProviderProtocol protocol)
-    {
-        var opts = new List<SelectOption>
-        {
-            new("", AwSettingsText.Bi("跟随默认档位", "Auto (follow tier)")),
-        };
-        foreach (var p in _records.Where(p => p.Enabled && !TeamProviderIds.IsTeamProvider(p.Id) && p.SupportsProtocol(protocol)))
-        {
-            var pname = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
-            foreach (var m in p.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(protocol)))
-            {
-                opts.Add(new SelectOption(AgentBackendRefs.FormatRoutedModel(p.Id, m.Id), $"{m.EffectiveLabel} · {pname}"));
-            }
-        }
-        return opts;
-    }
-
-    private Dictionary<string, string>? CollectSlotOverrides(HostingAgentRow row)
-    {
-        if (!row.SupportsSlots) return null;
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var slot in new[] { "flagship", "balanced", "fast" })
-        {
-            var val = GetSlotDraft(row, slot).Trim();
-            if (val.Length > 0) map[slot] = val;
-        }
-        return map.Count > 0 ? map : null;
-    }
-
-    private void ApplyAgentHosting(HostingAgentRow row, ModelProviderRecord provider, string modelId, bool unifiedPool)
-    {
-        if (_takeovers is null || TakeoverBusy) return;
-        TakeoverBusy = true;
-        ErrorBanner = StatusBanner = "";
-        var slots = CollectSlotOverrides(row);
-        _ = ApplyAgentHostingAsync(_takeovers, row, provider, modelId, unifiedPool, slots);
-    }
-
-    private async Task ApplyAgentHostingAsync(
-        AgentTakeoverService service,
-        HostingAgentRow row,
-        ModelProviderRecord provider,
-        string modelId,
-        bool unifiedPool,
-        Dictionary<string, string>? slotOverrides)
-    {
-        TakeoverResult result;
-        if (unifiedPool)
-        {
-            var routedModel = string.IsNullOrWhiteSpace(modelId)
-                ? null
-                : AgentBackendRefs.FormatRoutedModel(provider.Id, modelId);
-            result = await service.ApplyUnifiedAsync(
-                row.AgentId,
-                row.MatchedProtocol,
-                routedModel,
-                defaultProviderId: provider.Id,
-                slotModels: slotOverrides).ConfigureAwait(false);
-        }
-        else
-        {
-            result = await service.ApplyAsync(
-                row.AgentId,
-                provider.Id,
-                string.IsNullOrWhiteSpace(modelId) ? null : modelId,
-                row.MatchedProtocol,
-                slotModels: slotOverrides).ConfigureAwait(false);
-        }
-
-        AwSettingsUiThread.Post(() =>
-        {
-            if (!_mounted) return;
-            TakeoverBusy = false;
-            ApplyTakeoverFeedback(result);
-            Revision++;
-        });
-    }
-
-    private void ToggleAgentDefaultBackend(string agentId, string providerId, string modelId, bool enable)
-    {
-        EffectiveSettings?.Update(s =>
-        {
-            if (!s.Agents.Profiles.TryGetValue(agentId, out var profile))
-            {
-                profile = new AgentProfile();
-                s.Agents.Profiles[agentId] = profile;
-            }
-            profile.DefaultBackend = enable ? AgentBackendRefs.Provider(providerId) : null;
-            if (enable && !string.IsNullOrWhiteSpace(modelId))
-            {
-                profile.Model = modelId;
-            }
-        });
-        ShowToast(enable
-            ? AwSettingsText.Bi("已设为该智能体的 Octopus 默认来源。", "Set as Octopus default backend for this agent.")
-            : AwSettingsText.Bi("已取消该智能体的默认提供商绑定。", "Cleared default provider for this agent."));
-        Revision++;
-    }
-
-    private string TakeoverLabel(AgentTakeover binding)
-    {
-        var providerName = FindStoredRecord(binding.ProviderId)?.Name ?? binding.ProviderId;
-        return binding.Mode == TakeoverMode.UnifiedGateway
-            ? AwSettingsText.Bi($"Octopus 统一网关（默认 {providerName}）· {binding.ModelId}", $"Octopus Unified Gateway ({providerName}) · {binding.ModelId}")
-            : AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, providerName, binding.ModelId);
-    }
+    private IEnumerable<AgentDefinition> CompatibleAgents(ModelProviderRecord provider) =>
+        EffectiveAgentCatalog?.Definitions.Where(agent => ManagedClientConfiguration.Supports(agent, provider)
+            || AgentTakeoverService.CanTakeOver(agent, provider)) ?? [];
 
     private void RetryTakeovers()
     {
@@ -3017,20 +2554,17 @@
         });
     }
 
-    private void ChangeTakeover(string agentId, string? providerId)
+    private void RestoreTakeover(string agentId)
     {
         if (_takeovers is null || TakeoverBusy) return;
         TakeoverBusy = true;
         ErrorBanner = StatusBanner = "";
-        var model = EffectiveSettings?.Current.Agents.ProfileOf(agentId).Model;
-        _ = ChangeTakeoverAsync(_takeovers, agentId, providerId, model);
+        _ = RestoreTakeoverAsync(_takeovers, agentId);
     }
 
-    private async Task ChangeTakeoverAsync(AgentTakeoverService service, string agentId, string? providerId, string? model)
+    private async Task RestoreTakeoverAsync(AgentTakeoverService service, string agentId)
     {
-        var result = providerId is null
-            ? await service.RestoreAsync(agentId).ConfigureAwait(false)
-            : await service.ApplyAsync(agentId, providerId, model).ConfigureAwait(false);
+        var result = await service.RestoreAsync(agentId).ConfigureAwait(false);
         AwSettingsUiThread.Post(() =>
         {
             if (!_mounted) return;
@@ -3405,7 +2939,7 @@
     private List<string> GetKeyboardNavigationIds()
     {
         var ids = new List<string>();
-        if (_records.Count > 0) ids.Add(PoolOverviewKey);
+        ids.Add(PoolOverviewKey);
         var filtered = _records.Where(r => AwProvidersWorkbenchLogic.MatchesSearch(r, SearchQuery)).ToList();
         ids.AddRange(filtered.Where(r => AwProvidersWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), HasSecret(r.Id))).Select(static r => r.Id));
         ids.AddRange(filtered.Where(r => r.Enabled && !AwProvidersWorkbenchLogic.NeedsAttention(r, GetProbe(r.Id), HasSecret(r.Id))).Select(static r => r.Id));
@@ -3795,6 +3329,12 @@
             _subscribedService = null;
         }
     }
+
+    private void OnGatewayChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted) Revision++;
+        });
 
     private void OnExternalStoreChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>

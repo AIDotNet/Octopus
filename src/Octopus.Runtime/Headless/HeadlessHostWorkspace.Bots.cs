@@ -92,6 +92,14 @@ public sealed partial class HeadlessHostWorkspace
             throw new RemoteException(RemoteProtocol.InvalidParams, "The selected harness is not available on this host.");
         }
 
+        if (string.IsNullOrWhiteSpace(bot.BackendRef) && DefaultGatewayModels(definition, profile, out _) is { } modelsForGateway)
+        {
+            return new BotDefaultModelsMessage
+            {
+                Models = [.. modelsForGateway.Select(static m => new AgentChoiceMessage { Id = m.Id, Label = m.EffectiveLabel })],
+            };
+        }
+
         IReadOnlyList<AgentOption>? discovered = null;
         if (_modelDiscovery is not null && installation is not null && definition.Capabilities.Model?.Discover is not null)
         {
@@ -301,7 +309,16 @@ public sealed partial class HeadlessHostWorkspace
     {
         var bots = RequireBots();
         var bot = FindBot(bots, request.BotId);
-        var chat = bots.CreateChat(bot.Id, request.AgentId, request.Title, activate: false)
+        AgentLaunchOptions? launch = null;
+        var agentId = string.IsNullOrWhiteSpace(request.AgentId) ? bot.AgentId : request.AgentId;
+        if (request.GatewayDeviceId is not null && string.IsNullOrWhiteSpace(bot.BackendRef)
+            && _catalog.Find(agentId) is { } definition && ResolveActiveEnforcedPolicy()?.EnforceTeamProvider != true)
+        {
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = agentId, Launch = new AgentLaunchOptions() };
+            BindDispatchGateway(null, item, definition, request.GatewayDeviceId, request.TunnelProvider);
+            if (item.Launch.GatewayDeviceId is not null) launch = item.Launch;
+        }
+        var chat = bots.CreateChat(bot.Id, request.AgentId, request.Title, activate: false, launch: launch)
             ?? throw new RemoteException(RemoteMethods.NotFound, "The bot does not exist on the host.");
         return Task.FromResult(ToBotChatMessage(bot, chat));
     }
@@ -396,6 +413,7 @@ public sealed partial class HeadlessHostWorkspace
             Permission = chat.Permission,
             Fast = chat.Fast,
             BackendRef = chat.BackendRef ?? bot.BackendRef,
+            GatewayDeviceId = chat.GatewayDeviceId,
             AccountId = chat.AccountId,
             SessionId = sessionId,
             Resume = resumeSupported && sessionId is null && definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 },

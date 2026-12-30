@@ -52,9 +52,23 @@ public sealed partial class ProviderMaterializer
             ? provider.BaseUrl.Trim().TrimEnd('/')
             : baseUrlOverride.Trim().TrimEnd('/');
         var dirKey = SanitizeKey(dirKeyOverride ?? provider.Id);
-        var modelHome = cap.Strategy is ProviderMaterializeStrategies.CodexHomeOverlay or ProviderMaterializeStrategies.KimiHomeOverlay
-            or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay;
-        if (modelHome && dirKeyOverride is null && !string.IsNullOrWhiteSpace(selectedModelId))
+        var scopedHome = cap.Strategy is ProviderMaterializeStrategies.JunieHomeOverlay or ProviderMaterializeStrategies.KimchiAgentDirOverlay
+            or ProviderMaterializeStrategies.StakpakConfigOverlay or ProviderMaterializeStrategies.HarnConfigOverlay
+            or ProviderMaterializeStrategies.CrowConfigOverlay or ProviderMaterializeStrategies.MinionConfigOverlay
+            or ProviderMaterializeStrategies.FastAgentConfigOverlay;
+        var modelHome = scopedHome || cap.Strategy is ProviderMaterializeStrategies.CodexHomeOverlay or ProviderMaterializeStrategies.KimiHomeOverlay
+            or ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay or ProviderMaterializeStrategies.DroidConfigOverlay
+            or ProviderMaterializeStrategies.DevinModelsOverlay or ProviderMaterializeStrategies.DimConfigOverlay;
+        if (scopedHome)
+        {
+            // A reconnect may allocate a different loopback path for the same device and model.
+            // Clients that reread their configuration must retain the route of the running process.
+            var model = string.IsNullOrWhiteSpace(selectedModelId)
+                ? provider.Models.FirstOrDefault(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id))?.Id
+                : selectedModelId.Trim();
+            dirKey += "." + ProviderGateway.Fingerprint($"{provider.Protocol}\n{effectiveBaseUrl}\n{model}")[..24];
+        }
+        else if (modelHome && dirKeyOverride is null && !string.IsNullOrWhiteSpace(selectedModelId))
         {
             // Keep the original home (including history) for the default model. These clients also read the
             // selection from disk after launch, so a different model must not replace a live session's config.
@@ -107,6 +121,24 @@ public sealed partial class ProviderMaterializer
                 MaterializeMinimaxDataDir(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
             ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay =>
                 MaterializeDeepSeekHarnessHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.MiMoConfigOverlay =>
+                MaterializeMiMoConfig(cap, provider, apiKey, selectedModelId, effectiveBaseUrl),
+            ProviderMaterializeStrategies.MuseConfigOverlay =>
+                MaterializeMuseConfig(cap, provider, apiKey, selectedModelId, effectiveBaseUrl),
+            ProviderMaterializeStrategies.DroidConfigOverlay =>
+                MaterializeDroidConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.CrowConfigOverlay =>
+                MaterializeCrowConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.MinionConfigOverlay =>
+                MaterializeMinionConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.DevinModelsOverlay =>
+                MaterializeDevinModels(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.DimConfigOverlay =>
+                MaterializeDimConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.KiloConfigOverlay or ProviderMaterializeStrategies.JunieHomeOverlay
+                or ProviderMaterializeStrategies.KimchiAgentDirOverlay or ProviderMaterializeStrategies.StakpakConfigOverlay
+                or ProviderMaterializeStrategies.HarnConfigOverlay or ProviderMaterializeStrategies.FastAgentConfigOverlay =>
+                MaterializeCommunity(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
             _ =>
                 MaterializeEnv(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
         };
@@ -121,7 +153,7 @@ public sealed partial class ProviderMaterializer
     {
         var synthetic = new ModelProviderRecord
         {
-            Id = "tunnel_" + SanitizeKey(spec.GrantToken),
+            Id = "tunnel_" + ProviderGateway.Fingerprint(spec.GrantToken),
             Name = spec.DisplayName,
             Protocol = spec.Protocol,
             BaseUrl = loopbackBaseUrl,

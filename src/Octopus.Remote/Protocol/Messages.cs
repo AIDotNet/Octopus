@@ -359,6 +359,8 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(BotGroupStopMessage))]
 [JsonSerializable(typeof(BotGroupContinueHandoffMessage))]
 [JsonSerializable(typeof(BotGroupApprovalRespondMessage))]
+[JsonSerializable(typeof(LlmGatewayListMessage))]
+[JsonSerializable(typeof(LlmGatewayOpenMessage))]
 [JsonSerializable(typeof(LlmTunnelProviderMessage))]
 [JsonSerializable(typeof(LlmTunnelModelMessage))]
 [JsonSerializable(typeof(LlmProxyOpenMessage))]

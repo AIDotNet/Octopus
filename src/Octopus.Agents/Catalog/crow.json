@@ -14,8 +14,15 @@
     ]
   },
   "capabilities": {
+    "baseArgs": ["run", "--interactive"],
+    "model": { "args": ["--model", "{value}"], "allowCustom": true, "options": [] },
     "extraArgs": true,
     "env": { "allowCustom": true }
+  },
+  "providerSupport": {
+    "protocols": ["openaiChat"],
+    "strategy": "crowConfigOverlay",
+    "unsetEnv": ["CROW_CONFIG_FILE", "CROW_DB_URI", "OPENAI_API_KEY", "OPENAI_BASE_URL"]
   },
   "acp": {
     "mode": "adapter",

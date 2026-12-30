@@ -112,7 +112,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots,
             RemoteMethods.CapabilityBotGroups,
-            RemoteMethods.CapabilityLlmTunnel,
+            RemoteMethods.CapabilityLlmTunnel, RemoteMethods.CapabilityLlmGateway,
             RemoteMethods.CapabilityAcpInbox,
             RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityUsageSummary,
@@ -183,6 +183,7 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton<ICoWorkWalletService>(sp => sp.GetRequiredService<CoWorkIntegrationService>());
         services.AddSingleton<ICoWorkProviderBridge>(sp => sp.GetRequiredService<CoWorkIntegrationService>());
         services.AddSingleton<RemoteClientRuntime>();
+        services.AddSingleton<IRemoteAgentGateway>(sp => sp.GetRequiredService<RemoteClientRuntime>());
 
         // Activity, telemetry & subagents
         services.AddSingleton<IItemActivityService>(sp => new ItemActivityService(

@@ -78,9 +78,10 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 /// phone app): this computer's key from the keystore, its paired hosts beside it, its name from the settings, the
 /// relay it is signed in to, and the controller-side encrypted LLM tunnel proxy handler.
 /// </summary>
-public sealed class RemoteClientRuntime : RemoteHostConnections
+public sealed partial class RemoteClientRuntime : RemoteHostConnections, IRemoteAgentGateway
 {
     private readonly RemoteIdentityProvider _localIdentity;
+    private readonly AgentGatewayService? _agentGateways;
     private readonly ISettingsStore _settings;
     private readonly Lock _networkMonitoringGate = new();
     private SystemConnectivityMonitor? _connectivityMonitor;
@@ -113,7 +114,8 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         RelayAccess? relay = null,
         IModelProviderService? providers = null,
         ICoWorkProviderBridge? cowork = null,
-        ProviderGateway? gateway = null)
+        ProviderGateway? gateway = null,
+        AgentGatewayService? agentGateways = null)
         : base(
             identity.GetAsync,
             () => new PairedPeerStore(Path.Combine(identity.Folder, "hosts.json")),
@@ -122,10 +124,21 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             relay)
     {
         _localIdentity = identity;
+        _agentGateways = agentGateways;
         _settings = settings;
         if (providers is not null)
         {
-            LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork, gateway), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+            LlmProxy = new RemoteLlmProxyHandler(
+                new LocalProviderTunnelResolver(providers, cowork, gateway, agentGateways),
+                grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+            if (agentGateways is not null)
+            {
+                LlmProxy.GatewayCatalog = deviceId => SharedRoutes(agentGateways, deviceId);
+                LlmProxy.GatewayPreference = () => agentGateways.Preference;
+                StateChanged += OnGatewayPeerChanged;
+                LlmProxy.GatewaysChanged += OnGatewayCatalogChanged;
+                agentGateways.Changed += OnLocalGatewayChanged;
+            }
         }
     }
 
@@ -294,6 +307,13 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
     protected override void OnDisposing()
     {
         Interlocked.Exchange(ref _networkMonitoringDisposed, 1);
+        StateChanged -= OnGatewayPeerChanged;
+        _agentGateways?.Changed -= OnLocalGatewayChanged;
+        if (LlmProxy is not null)
+        {
+            LlmProxy.GatewaysChanged -= OnGatewayCatalogChanged;
+            LlmProxy.Dispose();
+        }
         SystemConnectivityMonitor? monitor;
         Action<string>? connectivityHandler;
         Action<string>? stateHandler;
@@ -327,10 +347,24 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
     private sealed class LocalProviderTunnelResolver(
         IModelProviderService providers,
         ICoWorkProviderBridge? cowork,
-        ProviderGateway? gateway = null) : ILlmTunnelProviderResolver
+        ProviderGateway? gateway = null,
+        AgentGatewayService? agentGateways = null) : ILlmTunnelProviderResolver
     {
         public async Task<ResolvedTunnelUpstream?> ResolveUpstreamAsync(string providerId, CancellationToken cancellationToken = default)
         {
+            if (providerId.StartsWith("gateway:", StringComparison.Ordinal))
+            {
+                if (providerId.Split(':') is not [_, { Length: > 0 } deviceId, { Length: > 0 } agentId]
+                    || agentGateways?.OpenRemote(agentId, deviceId) is not { } endpoint)
+                {
+                    return null;
+                }
+                return new ResolvedTunnelUpstream(
+                    ProviderProtocolNames.ToConfigName(endpoint.Protocol), endpoint.BaseUrl, endpoint.LocalToken)
+                {
+                    Lease = endpoint.Lease,
+                };
+            }
             var provider = providers.Find(providerId);
             if (provider is null || !provider.Enabled || !provider.AllowRemoteTunnel)
             {

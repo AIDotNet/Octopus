@@ -61,6 +61,312 @@ public sealed class ProviderGatewayTests : IDisposable
     }
 
     [Fact]
+    public async Task Every_session_capable_builtin_can_use_the_gateway_without_writing_native_settings()
+    {
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        var validation = new FakeRunner((_, _, _) => new ProcessResult(0, """{"valid":true}""", "", false));
+        using var resolver = new AgentBackendResolver(_providers, new ProviderMaterializer(_paths, _temp.Path),
+            gateway: _gateway, agentGateway: service, devinValidator: new DevinModelValidator(validation));
+        var protocols = Enum.GetValues<ProviderProtocol>();
+        foreach (var protocol in protocols)
+        {
+            await SaveAsync(protocol.ToString(), "https://example.invalid", protocol);
+        }
+        foreach (var agent in Builtins.All.Definitions)
+        {
+            if (!agent.SupportsManagedProviders)
+            {
+                service.Save(new AgentGatewayPolicy(agent.Id, true, ProviderProtocol.OpenAIChat, ["OpenAIChat"], true));
+                Assert.Empty(service.Models(agent.Id));
+                Assert.Null(service.OpenRemote(agent.Id, "b"));
+                continue;
+            }
+            var supported = protocols.Where(candidate => ManagedClientConfiguration.Supports(agent, candidate)).ToList();
+            Assert.NotEmpty(supported);
+            foreach (var protocol in supported)
+            {
+                service.Save(new AgentGatewayPolicy(agent.Id, true, protocol, [protocol.ToString()], true));
+                var profile = new AgentProfile { Command = Path.Combine(_temp.Path, agent.Id) };
+                var result = await resolver.ResolveAsync(agent, profile, cancellationToken: Ct);
+                using var local = result.Lease;
+                Assert.Equal(AgentBackendRefs.PoolBackendRef, result.BackendRef);
+                Assert.Equal(protocol, result.Provider?.Protocol);
+                Assert.Equal(agent.ProviderSupport?.TerminalOnly == true, result.RequiresTerminal);
+                var env = Assert.IsType<ManagedClientEnvironment>(result.Environment);
+                Assert.DoesNotContain(env.Values, value => value.Contains("private-" + protocol, StringComparison.Ordinal));
+                var endpoint = service.OpenRemote(agent.Id, "b");
+                Assert.NotNull(endpoint);
+                using var remote = endpoint.Lease;
+                Assert.Equal("test-model", Assert.Single(endpoint.Models).Id);
+            }
+        }
+        Assert.DoesNotContain(Directory.EnumerateDirectories(_temp.Path), d => Path.GetFileName(d).StartsWith('.'));
+    }
+
+    [Theory]
+    [InlineData("kilo", ProviderMaterializer.KiloConfigContentEnv)]
+    [InlineData("mimo", ProviderMaterializer.MiMoConfigContentEnv)]
+    public void Overlay_preserves_plugins_without_inheriting_other_routes(string id, string variable)
+    {
+        var provider = new ModelProviderRecord { Id = "pool", Name = "pool", Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "http://127.0.0.1:8000/v1" };
+        var overlay = new ProviderMaterializer(_paths, _temp.Path).Materialize(Builtins.Get(id), provider, "local-only", "chosen");
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [variable] = """
+                {"plugin":["one"],"enabled_providers":["native"],"provider":{"octopus":{"options":{"headers":{"X-Account":"native"}}}}}
+                """,
+        };
+        new ManagedClientEnvironment(overlay.Environment).Apply(env, overlay.UnsetEnvironment);
+        var config = JsonNode.Parse(env[variable]);
+        Assert.Equal("one", config?["plugin"]?[0]?.GetValue<string>());
+        Assert.Equal("octopus/chosen", config?["model"]?.GetValue<string>());
+        Assert.DoesNotContain("native", env[variable]);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:8000/v1", "http://127.0.0.1:8000")]
+    [InlineData("http://127.0.0.1:8000/t/alias/v1/", "http://127.0.0.1:8000/t/alias")]
+    [InlineData("http://127.0.0.1:8000/t/alias", "http://127.0.0.1:8000/t/alias")]
+    public void Poolside_standalone_preserves_tunnel_prefix_and_appends_its_own_api_version(string url, string expectedRoot)
+    {
+        var agent = Assert.IsType<AgentDefinition>(Builtins.All.Find("poolside"));
+        var provider = new ModelProviderRecord { Id = "pool", Name = "pool", Protocol = ProviderProtocol.OpenAIChat, BaseUrl = url };
+        var env = new ProviderMaterializer(_paths, _temp.Path).Materialize(agent, provider, "local-only", "chosen").Environment;
+        Assert.Equal(expectedRoot, env["POOLSIDE_STANDALONE_BASE_URL"]);
+        Assert.Equal("local-only", env["POOLSIDE_API_KEY"]);
+        Assert.Equal("chosen", env["POOLSIDE_STANDALONE_MODEL"]);
+        Assert.False(ManagedClientConfiguration.Supports(agent, ProviderProtocol.OpenAIResponses));
+    }
+
+    [Theory]
+    [InlineData(0, "{\"valid\":true}", true)]
+    [InlineData(2, "unrecognized subcommand", false)]
+    [InlineData(0, "{\"valid\":false}", false)]
+    [InlineData(0, "unexpected output", false)]
+    public async Task Devin_requires_the_local_air_gapped_cli_to_accept_the_models_file(int code, string output, bool accepted)
+    {
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        var agent = Assert.IsType<AgentDefinition>(Builtins.All.Find("devin"));
+        var profile = new AgentProfile { Command = Path.Combine(_temp.Path, "devin") };
+        var runner = new FakeRunner((executable, arguments, env) =>
+        {
+            Assert.Equal(profile.Command, executable);
+            Assert.Null(env);
+            var args = arguments.ToArray();
+            Assert.Equal(["models", "validate", "--file", args[3], "--format", "json"], args);
+            var content = File.ReadAllText(args[3]);
+            Assert.DoesNotContain("private-", content);
+            Assert.DoesNotContain("oct-local-", content);
+            var model = JsonNode.Parse(content)?["models"]?[0];
+            Assert.Equal("responses", model?["api"]?.GetValue<string>());
+            Assert.Equal(ProviderMaterializer.ProviderKeyEnvName, model?["api_key"]?["env"]?.GetValue<string>());
+            Assert.True(model?["default"]?.GetValue<bool>());
+            return new ProcessResult(code, output, "", false);
+        });
+        using var resolver = new AgentBackendResolver(_providers, new ProviderMaterializer(_paths, _temp.Path),
+            gateway: _gateway, agentGateway: service, devinValidator: new DevinModelValidator(runner));
+        var account = await resolver.ResolveAsync(agent, profile, cancellationToken: Ct);
+        Assert.False(account.IsProvider);
+        Assert.Empty(runner.Calls);
+        await SaveAsync("devin-upstream", "https://example.invalid/v1", ProviderProtocol.OpenAIResponses);
+        service.Save(new AgentGatewayPolicy("devin", true, ProviderProtocol.OpenAIResponses, ["devin-upstream"]));
+        if (accepted)
+        {
+            var result = await resolver.ResolveAsync(agent, profile, cancellationToken: Ct);
+            using var lease = result.Lease;
+            var env = Assert.IsType<ManagedClientEnvironment>(result.Environment);
+            Assert.Equal(profile.Command, env.ValidatedExecutable);
+            Assert.Equal("test-model", env["DEVIN_MODEL"]);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(agent, profile, cancellationToken: Ct));
+        }
+        Assert.Single(runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_pinned_gateway_without_a_route_never_launches_the_native_account()
+    {
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        using var resolver = new AgentBackendResolver(_providers, new ProviderMaterializer(_paths, _temp.Path),
+            gateway: _gateway, agentGateway: service);
+        foreach (var backend in new[] { AgentBackendRefs.PoolBackendRef, AgentBackendRefs.Tunnel("previous") })
+        {
+            var launch = new AgentLaunchOptions { BackendPinned = true, BackendRef = backend };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                resolver.ResolveAsync(Builtins.Get("poolside"), new AgentProfile(), launch: launch, cancellationToken: Ct));
+        }
+    }
+
+    [Fact]
+    public void A_reconnected_gateway_cannot_overwrite_a_running_clients_route()
+    {
+        var agent = Builtins.Get("junie");
+        var provider = new ModelProviderRecord { Id = "octopus-gateway-a", Name = "Octopus Gateway", Protocol = ProviderProtocol.OpenAIChat };
+        var materializer = new ProviderMaterializer(_paths, _temp.Path);
+        var first = materializer.Materialize(agent, provider, "local", "same-model", "http://127.0.0.1:8000/t/one/v1");
+        var second = materializer.Materialize(agent, provider, "local", "same-model", "http://127.0.0.1:8000/t/two/v1");
+        Assert.NotEqual(first.IsolatedConfigDir, second.IsolatedConfigDir);
+        Assert.Contains("/t/one/v1/", File.ReadAllText(Path.Combine(first.Environment["JUNIE_HOME"], "models", "octopus.json")));
+    }
+
+    [Fact]
+    public async Task Machine_policy_persists_order_deduplicates_models_and_limits_sharing()
+    {
+        await SaveAsync("first", "https://a.invalid/v1");
+        var second = await SaveAsync("second", "https://b.invalid/v1");
+        second.AllowRemoteTunnel = false;
+        second.Models.Add(new ManagedModelSpec { Id = "second-only" });
+        second.Models.Add(new ManagedModelSpec { Id = "disabled", Enabled = false });
+        second.Models.Add(new ManagedModelSpec { Id = "incompatible", Protocols = [ProviderProtocol.OpenAIChat] });
+        await _providers.SaveAsync(second, cancellationToken: Ct);
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        service.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, ["second", "first", "second"], true, ["other"]));
+        service.SetPreference("other");
+        Assert.Equal("second/test-model", _gateway.BuildPoolModels(ProviderProtocol.Anthropic, ["second", "first"])[0].Id);
+
+        using var reopened = new AgentGatewayService(_providers, _gateway, _paths);
+        Assert.Equal("other", reopened.Preference);
+        Assert.Equal(["second", "first"], Assert.Single(reopened.Policies).ProviderIds);
+        Assert.Equal(["test-model", "second-only"], reopened.Models("claude").Select(m => m.Id));
+        Assert.Equal("test-model", Assert.Single(reopened.Models("claude", true, "other")).Id);
+        Assert.Empty(reopened.Models("claude", true, "stranger"));
+        Assert.Null(reopened.OpenRemote("claude"));
+        Assert.Null(reopened.OpenRemote("claude", "stranger"));
+        Assert.Null(reopened.OpenRemote("codex", "other"));
+        reopened.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, [], true));
+        Assert.Empty(reopened.Models("claude"));
+        Assert.Null(reopened.OpenRemote("claude", "other"));
+    }
+
+    [Fact]
+    public async Task Gateway_defaults_respect_explicit_choices_and_never_widen_empty_routes()
+    {
+        await SaveAsync("one", "https://a.invalid/v1");
+        var agent = Builtins.Get("claude");
+        var profile = new AgentProfile { Model = "unrelated-model" };
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        using var resolver = new AgentBackendResolver(_providers, new ProviderMaterializer(_paths, _temp.Path),
+            gateway: _gateway, agentGateway: service);
+        service.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, ["one"]));
+        var resolved = await resolver.ResolveAsync(agent, profile, cancellationToken: Ct);
+        using var lease = resolved.Lease;
+        Assert.Equal(AgentBackendRefs.PoolBackendRef, resolved.BackendRef);
+        Assert.Equal("test-model", Assert.IsType<ManagedClientEnvironment>(resolved.Environment).DefaultModel);
+        Assert.Equal("one", lease?.CurrentProviderId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(agent, profile,
+            launch: new AgentLaunchOptions { Model = "unavailable" }, cancellationToken: Ct));
+        Assert.Equal("test-model", AgentBackendResolver.GatewayModel(service.Models("claude"), "stale-default"));
+        var native = await resolver.ResolveAsync(agent, profile, launch: new AgentLaunchOptions { BackendRef = "" }, cancellationToken: Ct);
+        Assert.False(native.IsProvider);
+        service.SetPreference("native");
+        Assert.False((await resolver.ResolveAsync(agent, profile, cancellationToken: Ct)).IsProvider);
+        service.SetPreference("local");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(Builtins.Get("codex"), profile, cancellationToken: Ct));
+        service.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, []));
+        Assert.Null(lease?.CurrentProviderId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(agent, profile, cancellationToken: Ct));
+        profile.DefaultBackend = AgentBackendRefs.Provider("one");
+        Assert.Equal(profile.DefaultBackend, resolver.ResolvePreferredBackendRef(agent, profile));
+        Assert.True(AgentGatewayService.HasExplicitBackend(agent, profile));
+    }
+
+    [Fact]
+    public async Task Gateway_only_retries_matching_models_in_order_and_revokes_removed_devices()
+    {
+        using var backup = Listen(out var backupUrl);
+        using var primary = Listen(out var primaryUrl);
+        await SaveAsync("backup", backupUrl);
+        await SaveAsync("primary", primaryUrl);
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        var policy = new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, ["primary", "backup"], true, ["b"]);
+        service.Save(policy);
+        var endpoint = service.OpenRemote("claude", "b");
+        Assert.NotNull(endpoint);
+        using var lease = endpoint.Lease;
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.LocalToken);
+        var url = endpoint.BaseUrl + "/v1/messages";
+        using var invalid = new StringContent("""{"model":"primary/not-enabled"}""");
+        using var rejected = await _client.PostAsync(url, invalid, Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+        using var request = new StringContent("""{"model":"test-model"}""");
+        var pending = _client.PostAsync(url, request, Ct);
+        var first = await primary.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal("private-primary", first.Request.Headers["x-api-key"]);
+        first.Response.StatusCode = 429;
+        first.Response.Close();
+        var next = await backup.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal("private-backup", next.Request.Headers["x-api-key"]);
+        next.Response.StatusCode = 200;
+        next.Response.Close();
+        using var success = await pending;
+        Assert.True(success.IsSuccessStatusCode);
+        service.Save(policy with { AllowedDeviceIds = [] });
+        using var revoked = await _client.GetAsync(endpoint.BaseUrl + "/v1/models", Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(500)]
+    [InlineData(502)]
+    public async Task Agent_gateway_does_not_replay_denied_or_ambiguous_requests(int status)
+    {
+        using var primary = Listen(out var url);
+        await SaveAsync("primary", url);
+        await SaveAsync("other", "http://127.0.0.1:1");
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        service.Save(new AgentGatewayPolicy("claude", true, ProviderProtocol.Anthropic, ["primary", "other"], true));
+        var endpoint = service.OpenRemote("claude", "b");
+        Assert.NotNull(endpoint);
+        using var lease = endpoint.Lease;
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.LocalToken);
+        using var body = new StringContent("""{"model":"test-model"}""");
+        var pending = _client.PostAsync(endpoint.BaseUrl + "/v1/messages", body, Ct);
+        var request = await primary.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        request.Response.StatusCode = status;
+        request.Response.Headers["x-original"] = "primary";
+        request.Response.Close();
+        using var result = await pending;
+        Assert.Equal(status, (int)result.StatusCode);
+        Assert.Equal("primary", Assert.Single(result.Headers.GetValues("x-original")));
+    }
+
+    [Fact]
+    public async Task Remote_gateway_lease_is_scoped_to_session_and_fails_closed_when_unavailable()
+    {
+        var agent = Builtins.Get("codex");
+        var profile = new AgentProfile();
+        using var service = new AgentGatewayService(_providers, _gateway, _paths);
+        service.SetPreference("device-a");
+        using var lifetime = new CancellationTokenSource();
+        var endpoint = new AgentGatewayEndpoint("http://127.0.0.1:38111/v1", "session-token", ProviderProtocol.OpenAIResponses,
+            [new ManagedModelSpec { Id = "test-model" }], lifetime);
+        var remote = new TestRemoteGateway(endpoint);
+        using var resolver = new AgentBackendResolver(_providers, new ProviderMaterializer(_paths, _temp.Path),
+            gateway: _gateway, agentGateway: service, remoteGateway: () => remote);
+        var result = await resolver.ResolveAsync(agent, profile, cancellationToken: Ct);
+        Assert.Equal(AgentBackendRefs.Tunnel("device-a"), result.BackendRef);
+        var environment = Assert.IsType<ManagedClientEnvironment>(result.Environment);
+        Assert.Equal("test-model", environment.DefaultModel);
+        var config = await File.ReadAllTextAsync(Path.Combine(environment["CODEX_HOME"], "config.toml"), Ct);
+        Assert.Contains("supports_websockets = false", config);
+        Assert.NotNull(result.Lease);
+        result.Lease.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => lifetime.Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => resolver.ResolveAsync(agent, profile,
+            launch: new AgentLaunchOptions { GatewayDeviceId = "offline" }, cancellationToken: Ct));
+    }
+
+    private sealed class TestRemoteGateway(AgentGatewayEndpoint endpoint) : IRemoteAgentGateway
+    {
+        public Task<AgentGatewayEndpoint?> OpenAsync(string deviceId, string agentId, CancellationToken cancellationToken) =>
+            Task.FromResult(deviceId == "device-a" && agentId == "codex" ? endpoint : null);
+    }
+
+    [Fact]
     public async Task Session_replaces_auth_preserves_prefix_and_streams_before_upstream_closes()
     {
         using var upstream = Listen(out var url);

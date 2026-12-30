@@ -479,7 +479,7 @@ public sealed partial class AwWorkbenchRuntime
     }
 
     /// <summary>Lists the models of one of the device's agents; <paramref name="backendRef"/> null takes the agent's default provider.</summary>
-    private static void ShowDeviceAgentInPicker(DeviceDraft draft, string agentId, string? backendRef)
+    private void ShowDeviceAgentInPicker(DeviceDraft draft, string agentId, string? backendRef)
     {
         if (draft.Find(agentId) is not { } agent)
         {
@@ -507,7 +507,9 @@ public sealed partial class AwWorkbenchRuntime
                 : null;
             var models = provider is { Models.Count: > 0 }
                 ? provider.Models.Select(static m => (m.Id, m.Label))
-                : offered.Models.Select(static m => (m.Id, m.Label));
+                : SessionDeviceRuntime?.DispatchModels(draft.HostId, offered) is { Count: > 0 } shared
+                    ? shared.Select(static m => (m.Id, Label: m.EffectiveLabel))
+                    : offered.Models.Select(static m => (m.Id, m.Label));
             foreach (var (id, label) in models)
             {
                 picker.Models.Add(new AwEngineModelItem(
