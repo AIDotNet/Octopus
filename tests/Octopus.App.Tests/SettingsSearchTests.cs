@@ -10,6 +10,7 @@ namespace Octopus.App.Tests;
 public sealed class SettingsSearchTests
 {
     [Theory]
+    [InlineData("general", "idle timeout", AppLangResourceKind.SettingsAutoDisconnectIdleAgents)]
     [InlineData("sandboxes", "  内存   沙盒  ", AppLangResourceKind.SettingsSandboxMemoryLimit)]
     [InlineData("budget", "MODEL  fallback", AppLangResourceKind.SettingsBudgetFallbackModel)]
     [InlineData("appearance", "界面 font size", AppLangResourceKind.SettingsUiFontSize)]

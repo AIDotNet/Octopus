@@ -586,6 +586,14 @@
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source><target state="translated">登录系统后自动启动 Octopus。</target></segment></unit>
     <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source><target state="translated">启动时静默到托盘</target></segment></unit>
     <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source><target state="translated">启动时不创建主窗口，仅在系统托盘常驻后台服务，待点击托盘图标时再加载界面，显著降低后台内存占用。</target></segment></unit>
+    <unit id="SettingsAgentRecoveryGroup"><segment><source>Agent sessions after restart</source><target state="translated">重启后的智能体会话</target></segment></unit>
+    <unit id="SettingsBackgroundGroup"><segment><source>Memory and sleep</source><target state="translated">内存与休眠</target></segment></unit>
+    <unit id="SettingsResumeAgentsDescription"><segment><source>Restored tabs resume the last conversation instead of starting a new one.</source><target state="translated">恢复标签页时继续上次的对话，而不是新建对话。</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsDescription"><segment><source>Free up memory without losing chat history. Reopen a tab to reconnect.</source><target state="translated">释放内存并保留对话记录，重新打开标签页即可连接。</target></segment></unit>
+    <unit id="SettingsPreventSleepDescription"><segment><source>Choose “Agent” to keep the computer awake only while an agent is working.</source><target state="translated">选择“智能体”可仅在智能体工作时阻止电脑自动休眠。</target></segment></unit>
+    <unit id="SettingsRemotePortDescription"><segment><source>Keep the default unless another app uses this port.</source><target state="translated">如果没有其他应用占用此端口，保留默认值即可。</target></segment></unit>
+    <unit id="SettingsAcpAdapterPolicyDescription"><segment><source>Choose local binaries only to prevent automatic adapter downloads.</source><target state="translated">如果不希望自动下载适配器，请选择仅使用本地程序。</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounceDescription"><segment><source>Increase the delay to request fewer suggestions as you type.</source><target state="translated">调长等待时间可减少输入时发出的补全请求。</target></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source><target state="translated">启动时恢复智能体</target></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>

@@ -3,6 +3,8 @@ using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Appearance;
+using Octopus.App.Settings;
+using Octopus.App.Shell;
 using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
 using Octopus.Plugins.Themes;
@@ -12,6 +14,43 @@ namespace Octopus.App.Tests;
 
 public sealed class ThemeSystemTests
 {
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    public void Dock_actions_and_settings_cards_follow_control_and_panel_radii(string theme)
+    {
+        using var session = AwTestApp.Fresh();
+        AwShellStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        var action = new Ref<Element>();
+        var card = new Ref<Element>();
+        var controlToken = new Ref<Element>();
+        var panelToken = new Ref<Element>();
+        using var mounted = session.MountNode(new Div
+        {
+            Children =
+            {
+                new Div { Ref = action, Class = "octopus-dock-tab-close" },
+                new Div { Ref = card, Class = "octo-settings-group-body card" },
+                new Div { Ref = controlToken, Style = "border-radius: var(--arc-radius-control, 6px);" },
+                new Div { Ref = panelToken, Style = "border-radius: var(--arc-radius-panel, 8px);" },
+            },
+        });
+        session.ThemeService.SetTheme(theme);
+        session.PumpFrames(2);
+
+        static float Radius(Ref<Element> element)
+        {
+            var style = element.Current?.ComputedStyle;
+            Assert.NotNull(style);
+            return style.BorderTopLeftRadius.Horizontal.Resolve(16);
+        }
+
+        Assert.True(Radius(action) > 0);
+        Assert.Equal(Radius(controlToken), Radius(action));
+        Assert.Equal(Radius(panelToken), Radius(card));
+    }
+
     [Fact]
     public void Switching_light_and_dark_themes_updates_root_attributes_and_arc_css_variables()
     {

@@ -30,6 +30,7 @@
                 <AwA.Arc.Switch Checked="@LanEnabled" CheckedChanged="OnLanEnabledChanged" />
             </AwSettingsRow>
             <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePort)"
+                           Description="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortDescription)"
                            Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortHint)">
                 <div style="width: 110px;">
                     <AwA.Arc.Input Value="@LanPort" ValueChanged="OnLanPortChanged" Placeholder="47600" Size="ControlSize.Small" />

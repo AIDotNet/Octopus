@@ -7,6 +7,7 @@ using Octopus.Agents.Providers;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
 using Octopus.App.Import;
+using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Agents;
@@ -37,6 +38,31 @@ namespace Octopus.App.Tests;
 
 public sealed partial class SettingsPagesTests
 {
+    [Fact]
+    public void General_shows_startup_before_recovery_and_explains_background_options_without_hover()
+    {
+        using var session = AwTestApp.Fresh();
+        var view = new AwSettingsView { Settings = session.Settings, ThemeService = session.ThemeService };
+        using var handle = session.MountNode(view, new Size(1050, 820));
+        var text = CollectText(handle.Root.RootElement);
+        var previous = -1;
+        foreach (var key in new[]
+        {
+            AppLangResourceKind.SettingsTrayShow,
+            AppLangResourceKind.SettingsStartInTray,
+            AppLangResourceKind.SettingsAgentRecoveryGroup,
+            AppLangResourceKind.SettingsResumeAgentsDescription,
+            AppLangResourceKind.SettingsBackgroundGroup,
+            AppLangResourceKind.SettingsAutoDisconnectIdleAgentsDescription,
+            AppLangResourceKind.SettingsPreventSleepDescription,
+        })
+        {
+            var index = text.IndexOf(AppLangResources.Get(key), StringComparison.Ordinal);
+            Assert.True(index > previous, $"Missing or out of order: {key}");
+            previous = index;
+        }
+    }
+
     [Fact]
     public void DevicePicker_overlays_navigation()
     {

@@ -189,6 +189,7 @@
                 <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.AgentDefaultsSectionAcp)</text>
                 <AwSettingsGroup Card="true">
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)"
+                                   Description="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyDescription)"
                                    Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyHint)">
                         <div style="width: 240px;">
                             <AwA.Arc.Select Value="@AcpAdapterPolicyKey"

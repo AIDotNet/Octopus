@@ -586,6 +586,14 @@
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source></segment></unit>
     <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source></segment></unit>
     <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source></segment></unit>
+    <unit id="SettingsAgentRecoveryGroup"><segment><source>Agent sessions after restart</source></segment></unit>
+    <unit id="SettingsBackgroundGroup"><segment><source>Memory and sleep</source></segment></unit>
+    <unit id="SettingsResumeAgentsDescription"><segment><source>Restored tabs resume the last conversation instead of starting a new one.</source></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsDescription"><segment><source>Free up memory without losing chat history. Reopen a tab to reconnect.</source></segment></unit>
+    <unit id="SettingsPreventSleepDescription"><segment><source>Choose “Agent” to keep the computer awake only while an agent is working.</source></segment></unit>
+    <unit id="SettingsRemotePortDescription"><segment><source>Keep the default unless another app uses this port.</source></segment></unit>
+    <unit id="SettingsAcpAdapterPolicyDescription"><segment><source>Choose local binaries only to prevent automatic adapter downloads.</source></segment></unit>
+    <unit id="SettingsInlineCompletionDebounceDescription"><segment><source>Increase the delay to request fewer suggestions as you type.</source></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source></segment></unit>

@@ -22,7 +22,7 @@
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDensity)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
             <AwA.Arc.SegmentedControl Value="@DensityMode"
                                       ValueChanged="OnDensityChanged"
                                       Options="@DensityOptions"

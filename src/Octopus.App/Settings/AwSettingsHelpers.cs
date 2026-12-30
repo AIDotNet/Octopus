@@ -181,6 +181,8 @@ public static class AwSettingsSearchCatalog
         new("terminal", AppLangResourceKind.SettingsPasteConfirm, AppLangResourceKind.SettingsPasteConfirmHint, "paste confirm 粘贴 确认"),
         new("about", AppLangResourceKind.SettingsUpdateAllowRemote, AppLangResourceKind.SettingsUpdateAllowRemoteHint, "remote update 远程 更新"),
         new("about", AppLangResourceKind.SettingsUpdateAllowRemoteRestart, AppLangResourceKind.SettingsUpdateAllowRemoteRestartHint, "remote restart 远程 重启"),
+        new("general", AppLangResourceKind.SettingsAutoDisconnectIdleAgents, AppLangResourceKind.SettingsAutoDisconnectIdleAgentsDescription,
+            "idle disconnect timeout acp memory 空闲 断开 超时 内存"),
         new("experiments", AppLangResourceKind.SettingsExpInlineCompletion, AppLangResourceKind.SettingsExpInlineCompletionHint, "inline completion 行内 补全"),
         new("experiments", AppLangResourceKind.SettingsExpLsp, AppLangResourceKind.SettingsExpLspHint, "lsp language server 语言 服务器"),
     ];

@@ -367,7 +367,7 @@
     flex-direction: column;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border-subtle);
-    border-radius: var(--arc-radius-control, 8px);
+    border-radius: var(--arc-radius-panel, 8px);
     overflow: hidden;
 }
 
@@ -411,7 +411,7 @@
 }
 
 .octo-settings-row-desc {
-    font-size: var(--arc-type-xs, 11.5px);
+    font-size: var(--arc-type-sm, 12px);
     color: var(--arc-text-secondary);
 }
 

@@ -505,9 +505,9 @@
     display: flex;
     flex-direction: column;
     border-radius: 12px;
-    border: 1px solid var(--arc-border);
+    border: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
     background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
     overflow: hidden;
 }
 
@@ -1087,7 +1087,7 @@
     justify-content: center;
     width: 16px;
     height: 16px;
-    border-radius: 3px;
+    border-radius: var(--arc-radius-control, 6px);
     color: var(--arc-text-muted);
     opacity: 0;
     flex-shrink: 0;
@@ -1101,7 +1101,7 @@
 
 .octopus-dock-tab-close:hover {
     opacity: 1;
-    background-color: var(--arc-border);
+    background-color: var(--arc-border-subtle);
     color: var(--arc-foreground);
 }
 
@@ -1221,7 +1221,7 @@
     justify-content: center;
     width: 16px;
     height: 16px;
-    border-radius: 3px;
+    border-radius: var(--arc-radius-control, 6px);
     color: var(--arc-text-muted);
     cursor: pointer;
     flex-shrink: 0;
@@ -1286,7 +1286,7 @@
     justify-content: center;
     width: 18px;
     height: 18px;
-    border-radius: 4px;
+    border-radius: var(--arc-radius-control, 6px);
     color: var(--arc-text-muted);
     opacity: 0;
     flex-shrink: 0;
@@ -1300,7 +1300,7 @@
 
 .octopus-dock-tabs-popover-close:hover {
     opacity: 1;
-    background-color: var(--arc-border);
+    background-color: var(--arc-border-subtle);
     color: var(--arc-foreground);
 }
 
