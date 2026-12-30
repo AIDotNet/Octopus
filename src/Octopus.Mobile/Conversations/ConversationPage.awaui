@@ -58,8 +58,8 @@
                 </div>
             </div>
         }
-        <div class="p fill" style="grid-column: 1; grid-row: 2;">
-            @* Timeline: pinned to the bottom until the person scrolls up; bottom margin tracks the floating bottom dock height. *@
+        <div class="p fill" style="grid-column: 1; grid-row: 2; @(Vm.IsTaskListExpanded ? "grid-template-rows: minmax(0, 1fr) auto;" : "")">
+            @* Reserve the expanded tray's row immediately so streaming content is clipped above it even before dock measurement. *@
             <MArea Name="TimelineScroll" Class="p scroll-y" Ref="@_timelineScroll" OnPress="@OnTimelinePressed" OnRelease="@_pin.OnPointerUpCapture" OnCancel="@_pin.OnPointerCancel" OnLongPress="@_hold.OnLongPress">
                 <div data-name="TimelineContentStack" class="v" style="@TimelineMargin">
                     @* Non-blocking foreground resume sync indicator when returning directly into an open conversation *@
