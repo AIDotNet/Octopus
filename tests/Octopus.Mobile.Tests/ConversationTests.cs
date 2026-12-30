@@ -694,6 +694,51 @@ public class ConversationTests
         Assert.Null(MobileFileLinks.ResolveRemotePath("javascript:alert(1)", "/repo/app"));
     }
 
+    [Theory]
+    [InlineData(390, 844)]
+    [InlineData(360, 720)]
+    public void Expanded_task_tray_reserves_space_in_the_first_layout_and_releases_it_on_collapse(int width, int height)
+    {
+        using var phone = new Phone();
+        var (page, vm, session) = OpenDemoConversation(phone);
+        var screen = phone.Screen;
+        screen.Resize(width, height);
+        var conversation = vm.Conversation;
+        Assert.NotNull(conversation);
+        conversation.Timeline.Apply(new AcpUpdateMessage
+        {
+            ItemId = session.Id,
+            Sequence = conversation.Timeline.Sequence + 1,
+            Tasks =
+            [
+                new() { Id = "1", Title = "Check the first batch and regenerate the preview", Status = "completed" },
+                new() { Id = "2", Title = "Verify samples", Status = "completed" },
+                new() { Id = "3", Title = "Compare the candidate sets across all batches", Status = "in_progress" },
+                new() { Id = "4", Title = "Freeze the results", Status = "pending" },
+                new() { Id = "5", Title = "Run diagnostics", Status = "pending" },
+                new() { Id = "6", Title = "Publish results", Status = "pending" },
+            ],
+        });
+        Phone.Settle();
+        Assert.Equal(6, vm.Tasks.Count);
+        var originalHeight = screen.Get("TimelineScroll").BoundingRect.Height;
+        double? firstGap = null;
+        screen.Host.Root.LayoutCompleted += _ =>
+        {
+            if (firstGap is null && screen.Find("TaskListBody") is not null)
+            {
+                firstGap = screen.Get("TaskListTray").BoundingRect.Top - screen.Get("TimelineScroll").BoundingRect.Bottom;
+            }
+        };
+        screen.TapWhenReady("TaskListToggle");
+        Assert.True(firstGap >= -1, $"First layout gap: {firstGap}");
+        Assert.True(page.IsPinnedToBottom);
+        Assert.True(screen.Get("Timeline").BoundingRect.Bottom <= screen.Get("TaskListTray").BoundingRect.Top + 1);
+        screen.TapWhenReady("TaskListToggle");
+        Assert.False(vm.IsTaskListExpanded);
+        Assert.True(Math.Abs(originalHeight - screen.Get("TimelineScroll").BoundingRect.Height) <= 1);
+    }
+
     [Fact]
     public void Workflow_task_list_syncs_explicit_tasks_falls_back_to_plan_and_toggles_tray()
     {

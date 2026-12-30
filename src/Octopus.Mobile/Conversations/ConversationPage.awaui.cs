@@ -93,12 +93,16 @@ public partial class ConversationPage
 
     private double TopClearance => IsEmbedded ? 84 : 10;
 
-    private string TimelineMargin => FormattableString.Invariant($"margin: {TopClearance}px 14px {_bottomClearance:0.#}px; gap: 12px;");
+    private double TimelineBottomMargin => Vm.IsTaskListExpanded ? DockWhitespace : _bottomClearance;
+
+    private string TimelineMargin =>
+        FormattableString.Invariant($"margin: {TopClearance}px 14px {TimelineBottomMargin:0.#}px; gap: 12px;");
 
     private string BannerMargin => FormattableString.Invariant($"grid-column: 1; grid-row: 1; margin: {TopClearance}px 14px 0;");
 
     private string DockMarginStyle =>
-        FormattableString.Invariant($"align-self: end; margin: 0 10px {DockMargin + _externalBottomInset:0.#}px; gap: 6px;");
+        FormattableString.Invariant(
+            $"grid-row: {(Vm.IsTaskListExpanded ? 2 : 1)}; align-self: end; margin: 0 10px {DockMargin + _externalBottomInset:0.#}px; gap: 6px;");
 
     protected override void OnOpened()
     {
@@ -236,10 +240,10 @@ public partial class ConversationPage
         }
 
         var dockHeight = _dock.Current?.BoundingRect.Height ?? 0;
-        if (dockHeight > 0)
+        if (dockHeight > 0 && !Vm.IsTaskListExpanded)
         {
             _measuredDockHeight = dockHeight;
-            if (!Vm.IsTaskListExpanded && !Vm.IsQueueExpanded && !Vm.IsMentionStripOpen && !Vm.IsCommandStripOpen)
+            if (!Vm.IsQueueExpanded && !Vm.IsMentionStripOpen && !Vm.IsCommandStripOpen)
             {
                 s_lastMeasuredDockHeight = dockHeight;
             }
