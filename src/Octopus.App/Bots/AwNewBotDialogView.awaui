@@ -1,3 +1,6 @@
+@using global::Octopus.Agents.Engine
+@using global::Octopus.App.Runtime
+@using global::Octopus.Remote.Protocol
 @using global::System.Globalization
 @using global::AwAUI.Platform
 @using global::Octopus.Agents
@@ -10,7 +13,7 @@
 @using global::Octopus.Core.Bots
 
 @{
-    var error = Draft.ValidationError(Clock);
+    var error = Draft.ValidationError(Clock) ?? (AgentId.Length == 0 ? AwBotUiHelpers.L(AppLangResourceKind.NoAgentsFound) : null);
     var recommendation = Draft.Template.Automation;
 }
 
@@ -139,14 +142,14 @@
             <div class="octo-bot-form-field" data-field="bot-agent">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
                 <AwA.Arc.Select Value="@AgentId"
-                                ValueChanged="@(v => AgentId = v)"
+                                ValueChanged="@(v => SelectAgent(v))"
                                 Options="@EffectiveAgentOptions"
                                 Size="ControlSize.Small" />
             </div>
             <div class="octo-bot-form-field" data-field="bot-host">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogHostLabel)</text>
                 <AwA.Arc.Select Value="@HostDeviceKey"
-                                ValueChanged="@(v => HostDeviceKey = v)"
+                                ValueChanged="@(v => SelectHost(v))"
                                 Options="@EffectiveHostOptions"
                                 Size="ControlSize.Small" />
             </div>
@@ -156,16 +159,21 @@
             <div class="octo-bot-form-field" data-field="bot-provider">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.EnginePickerProvider)</text>
                 <AwA.Arc.Select Value="@BackendRef"
-                                ValueChanged="@(v => BackendRef = v)"
+                                ValueChanged="@(v => SelectBackend(v))"
                                 Options="@EffectiveProviderOptions"
                                 Size="ControlSize.Small" />
             </div>
             <div class="octo-bot-form-field" data-field="bot-model">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDefaultModel)</text>
-                <AwA.Arc.Input Value="@Model"
-                               ValueChanged="@(v => Model = v)"
-                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)"
-                               Size="ControlSize.Small" />
+                @if (ModelOptions.Count > 1)
+                {
+                    <AwA.Arc.Select Value="@Model" ValueChanged="@(v => Model = v)" Options="@ModelOptions" Size="ControlSize.Small" />
+                }
+                else
+                {
+                    <AwA.Arc.Input Value="@Model" ValueChanged="@(v => Model = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)" Size="ControlSize.Small" />
+                }
             </div>
         </div>
 
@@ -255,7 +263,7 @@
     private string TemplateId => Draft.Template.Id;
 
     [State]
-    private string _agentId = "claude";
+    private string _agentId = "";
 
     [State]
     private string _hostDeviceKey = "local";
@@ -279,14 +287,89 @@
         new("same_as_chat", AwBotUiHelpers.FormatPermissionMode("same_as_chat")),
     ];
 
-    private IReadOnlyList<SelectOption> EffectiveAgentOptions => AvailableAgents is { Count: > 0 }
-        ? AvailableAgents
-        : [
-            new("claude", "Claude Code"),
-            new("codex", "Codex CLI"),
-            new("gemini", "Gemini CLI"),
-            new("agy", "Antigravity CLI"),
-        ];
+    private AwWorkbenchRuntime? _runtime;
+    private static EngineContext BotContext => new(EngineMode.Session, Language: AppLangResources.CurrentLanguage);
+    private IReadOnlyList<SelectOption> EffectiveAgentOptions { get; set; } = [];
+    private IReadOnlyList<SelectOption> ModelOptions { get; set; } = [];
+
+    private IReadOnlyList<AgentMessage> RemoteAgents()
+    {
+        var id = AwBotRuntimeBridge.NormalizeRemoteHostId(HostDeviceKey);
+        if (_subscribedRemoteClient is null || string.IsNullOrWhiteSpace(id)) return [];
+        var agents = _subscribedRemoteClient.AgentsOf(id);
+        if (agents.Count == 0 && _remoteRefreshHosts.Add(id))
+        {
+            _ = _subscribedRemoteClient.RefreshAgentsAsync(id, rescan: false);
+        }
+        return agents;
+    }
+
+    private void SelectHost(string value)
+    {
+        HostDeviceKey = value;
+        AgentId = "";
+        SelectBackend("");
+        RefreshChoices();
+    }
+
+    private void SelectAgent(string value)
+    {
+        AgentId = value;
+        SelectBackend("");
+    }
+
+    private void SelectBackend(string value)
+    {
+        BackendRef = value;
+        Model = "";
+        RefreshModels();
+    }
+
+    private void RefreshChoices()
+    {
+        EffectiveAgentOptions = AvailableAgents ?? (HostDeviceKey == "local"
+            ? _runtime?.GetOrCreateEngineCatalog().ListAgents(BotContext).OrderByDescending(a => a.IsDefault)
+                .Select(a => new SelectOption(a.Id, a.Name)).ToArray() ?? []
+            : RemoteAgents().Where(a => a.SupportsAcp).OrderByDescending(a => a.IsDefault)
+                .Select(a => new SelectOption(a.Id, a.Name)).ToArray());
+        if (!EffectiveAgentOptions.Any(a => a.Value == AgentId))
+        {
+            SelectAgent(EffectiveAgentOptions.FirstOrDefault()?.Value ?? "");
+        }
+        else if (!EffectiveProviderOptions.Any(p => p.Value == BackendRef))
+        {
+            SelectBackend("");
+        }
+        else
+        {
+            RefreshModels();
+        }
+        LangVersion++;
+    }
+
+    private void RefreshModels()
+    {
+        var options = new List<SelectOption> { new("", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)) };
+        if (HostDeviceKey == "local")
+        {
+            if (_runtime?.AgentCatalog.Find(AgentId) is { } def)
+            {
+                var catalog = _runtime.GetOrCreateEngineCatalog();
+                var backend = BackendRef.Length > 0 ? BackendRef : _runtime.Settings.Current.Agents.ProfileOf(AgentId).DefaultBackend;
+                options.AddRange(catalog.ListModels(def, backend, BotContext).Select(m => new SelectOption(m.Id, m.Label)));
+            }
+        }
+        else if (RemoteAgents().FirstOrDefault(a => a.Id == AgentId) is { } agent)
+        {
+            var backend = BackendRef.Length > 0 ? BackendRef : agent.DefaultBackend;
+            var provider = agent.Providers.FirstOrDefault(p => AgentBackendRefs.Provider(p.Id) == backend);
+            options.AddRange(provider is null
+                ? agent.Models.Select(m => new SelectOption(m.Id, m.Label))
+                : provider.Models.Select(m => new SelectOption(m.Id, m.Label)));
+        }
+        if ((ModelOptions.Count > 1 || options.Count > 1) && !options.Any(m => m.Value == Model)) Model = "";
+        ModelOptions = options;
+    }
 
     private IReadOnlyList<SelectOption> EffectiveHostOptions => AvailableHosts is { Count: > 0 }
         ? AvailableHosts
@@ -308,37 +391,18 @@
                 new("", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)),
             };
 
-            if (!string.Equals(HostDeviceKey, "local", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(HostDeviceKey))
+            if (AgentId.Length == 0) return options;
+            if (HostDeviceKey != "local")
             {
-                var hostId = AwBotRuntimeBridge.NormalizeRemoteHostId(HostDeviceKey);
-                var remoteClient = _subscribedRemoteClient
-                    ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
-                if (remoteClient is not null && !string.IsNullOrWhiteSpace(hostId))
+                if (RemoteAgents().FirstOrDefault(a => a.Id == AgentId) is { } agent)
                 {
-                    var remoteAgents = remoteClient.AgentsOf(hostId);
-                    if (remoteAgents.Count == 0 && _remoteRefreshHosts.Add(hostId))
+                    foreach (var provider in agent.Providers)
                     {
-                        _ = remoteClient.RefreshAgentsAsync(hostId, rescan: false);
-                    }
-
-                    var remoteAgent = remoteAgents.FirstOrDefault(a =>
-                        string.Equals(a.Id, AgentId, StringComparison.OrdinalIgnoreCase));
-                    if (remoteAgent is not null)
-                    {
-                        foreach (var provider in remoteAgent.Providers)
-                        {
-                            if (string.IsNullOrWhiteSpace(provider.Id))
-                            {
-                                continue;
-                            }
-
-                            var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
-                            options.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), label));
-                        }
+                        if (string.IsNullOrWhiteSpace(provider.Id)) continue;
+                        var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+                        options.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), label));
                     }
                 }
-
                 return options;
             }
 
@@ -370,6 +434,12 @@
 
     protected override void OnMount()
     {
+        _runtime = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwWorkbenchRuntime>() : null;
+        if (_runtime is not null)
+        {
+            _runtime.Settings.Changed += OnChoicesChanged;
+            if (_runtime.AgentScanner is { } scanner) scanner.Changed += OnChoicesChanged;
+        }
         OnTemplateChanged(BotCatalog.FindTemplate(InitialTemplateId).Id);
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
@@ -382,12 +452,19 @@
         if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providers)
         {
             _subscribedProviders = providers;
-            _subscribedProviders.Changed += OnProvidersChanged;
+            _subscribedProviders.Changed += OnChoicesChanged;
         }
+        RefreshChoices();
     }
 
     protected override void OnUnmount()
     {
+        if (_runtime is not null)
+        {
+            _runtime.Settings.Changed -= OnChoicesChanged;
+            if (_runtime.AgentScanner is { } scanner) scanner.Changed -= OnChoicesChanged;
+            _runtime = null;
+        }
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedRemoteClient is not null)
         {
@@ -396,38 +473,27 @@
         }
         if (_subscribedProviders is not null)
         {
-            _subscribedProviders.Changed -= OnProvidersChanged;
+            _subscribedProviders.Changed -= OnChoicesChanged;
             _subscribedProviders = null;
         }
     }
 
-    private void OnProvidersChanged(object? sender, EventArgs e)
+    private void OnChoicesChanged(object? sender, EventArgs e)
     {
         var dispatcher = Root?.Host?.Dispatcher;
         if (dispatcher is not null && !dispatcher.CheckAccess())
         {
-            dispatcher.Post(() => LangVersion++);
+            dispatcher.Post(RefreshChoices);
         }
         else
         {
-            LangVersion++;
+            RefreshChoices();
         }
     }
 
-    private void OnRemoteAgentsChanged(string _)
-    {
-        var dispatcher = Root?.Host?.Dispatcher;
-        if (dispatcher is not null && !dispatcher.CheckAccess())
-        {
-            dispatcher.Post(() => LangVersion++);
-        }
-        else
-        {
-            LangVersion++;
-        }
-    }
+    private void OnRemoteAgentsChanged(string _) => OnChoicesChanged(null, EventArgs.Empty);
 
-    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+    private void OnLanguageChanged(object? sender, string _) => OnChoicesChanged(sender, EventArgs.Empty);
 
     private void OnTemplateChanged(string id)
     {
@@ -489,7 +555,7 @@
 
     private void OnCreate(global::AwAUI.UI.PointerEvent _)
     {
-        if (Draft.ValidationError(Clock) is not null) return;
+        if (AgentId.Length == 0 || Draft.ValidationError(Clock) is not null) return;
         OnCreated?.Invoke(new NewBotRequest(
             string.IsNullOrWhiteSpace(Draft.Name) ? "Bot" : Draft.Name.Trim(),
             AgentId,

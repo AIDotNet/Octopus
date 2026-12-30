@@ -22,12 +22,30 @@ public sealed class BotRightPanelParityTests
     ];
 
     [Fact]
+    public void New_bot_cannot_submit_without_an_available_agent()
+    {
+        using var session = AwTestApp.Fresh();
+        NewBotRequest? request = null;
+        using var handle = session.MountNode(new AwNewBotDialogView
+        {
+            AvailableAgents = [],
+            OnCreated = created => request = created,
+        }, new Size(900, 900));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+        Assert.NotNull(FindByAttr(root, "data-slot", "starter-error"));
+        ClickLabel(handle, root, AppLangResourceKind.BotDialogCreate);
+        Assert.Null(request);
+    }
+
+    [Fact]
     public void Creating_a_role_submits_only_the_selected_connector_and_recurring_task()
     {
         using var session = AwTestApp.Fresh();
         NewBotRequest? request = null;
         using var handle = session.MountNode(new AwNewBotDialogView
         {
+            AvailableAgents = [new SelectOption("codex", "Codex")],
             InitialTemplateId = "product",
             OnCreated = created => request = created,
         }, new Size(900, 900));
@@ -43,6 +61,7 @@ public sealed class BotRightPanelParityTests
         ClickLabel(handle, root, AppLangResourceKind.BotDialogCreate);
 
         Assert.NotNull(request);
+        Assert.Equal("codex", request.AgentId);
         Assert.Equal("product", request.TemplateId);
         Assert.Equal("read_only", request.PermissionMode);
         Assert.False(request.LookAroundEnabled);

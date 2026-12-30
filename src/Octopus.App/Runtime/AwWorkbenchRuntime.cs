@@ -9808,7 +9808,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return new AwTabContentHandle(item.Id, item.Kind, CreateFallbackView(), viewFactory: CreateFallbackView);
     }
 
-    private IEngineCatalog GetOrCreateEngineCatalog()
+    internal IEngineCatalog GetOrCreateEngineCatalog()
     {
         if (_engineCatalog is not null)
         {
