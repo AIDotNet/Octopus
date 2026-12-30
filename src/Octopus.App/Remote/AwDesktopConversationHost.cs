@@ -1180,7 +1180,7 @@ public sealed class AwDesktopConversationHost(
         return options;
     }
 
-    private static AcpComposerMessage BuildComposerOnUi(AwAcpSessionController controller)
+    private static AcpComposerMessage BuildComposerOnUi(AwAcpSessionController controller, List<AcpSlashCommandMessage>? commands)
     {
         var composer = controller.State.Composer;
         var currentEngineId = controller.State.AgentId;
@@ -1289,6 +1289,7 @@ public sealed class AwDesktopConversationHost(
             ThinkingEnabled = composer.ShowThinkingToggle ? composer.ThinkingEnabled : null,
             CustomOptions = customOptions,
             PromptSuggestion = NullIfWhiteSpace(composer.PromptSuggestion),
+            Commands = commands,
         };
     }
 
@@ -1339,6 +1340,71 @@ public sealed class AwDesktopConversationHost(
 
         return result;
     }
+
+    internal const string CompactCommandDescription = "Compress the context into a summary to free up space";
+
+    /// <summary>Builds the wire slash-command list; the unified /compact row is materialized from the picker flag.</summary>
+    internal static List<AcpSlashCommandMessage>? BuildComposerCommands(AwMentionPickerState picker)
+    {
+        var commands = new List<AcpSlashCommandMessage>(Math.Min(picker.AllItems.Count + 1, AcpLimits.ComposerCommands));
+        // /compact keeps the first slot even past the count cap, preferring the agent's own row when it offers one.
+        if (FindCompactRow(picker) is { } nativeCompact)
+        {
+            commands.Add(new AcpSlashCommandMessage
+            {
+                Name = "compact",
+                Description = TruncateText(nativeCompact.Subtitle ?? string.Empty, AcpLimits.ComposerCommandDescriptionChars),
+                Prefix = "/",
+            });
+        }
+        else if (picker.OffersCompactCommand)
+        {
+            commands.Add(new AcpSlashCommandMessage
+            {
+                Name = "compact",
+                Description = CompactCommandDescription,
+                Prefix = "/",
+            });
+        }
+
+        foreach (var row in picker.AllItems)
+        {
+            if (commands.Count >= AcpLimits.ComposerCommands) break;
+            if (row.Category != AwMentionCategory.Commands) continue;
+            var name = NormalizeCommandName(row.Title);
+            if (string.IsNullOrWhiteSpace(name) || IsCompactName(name)) continue;
+            commands.Add(new AcpSlashCommandMessage
+            {
+                Name = TruncateText(name, AcpLimits.ComposerCommandNameChars),
+                Description = TruncateText(row.Subtitle ?? string.Empty, AcpLimits.ComposerCommandDescriptionChars),
+                Prefix = "/",
+            });
+        }
+
+        return AcpComposerCommandBudget.Trim(commands);
+    }
+
+    private static AwMentionRow? FindCompactRow(AwMentionPickerState picker)
+    {
+        foreach (var row in picker.AllItems)
+        {
+            if (row.Category == AwMentionCategory.Commands && IsCompactName(NormalizeCommandName(row.Title)))
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private static string NormalizeCommandName(string title) =>
+        title.Trim().TrimStart('/').Trim();
+
+    private static bool IsCompactName(string name) =>
+        string.Equals(name.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
+
+    private static string TruncateText(string text, int maxChars) =>
+        text.Length <= maxChars ? text : text[..maxChars];
 
     private static List<AcpWorkflowTaskMessage> BuildTasksOnUi(AwAcpSessionController controller) =>
         [
@@ -1490,6 +1556,11 @@ public sealed class AwDesktopConversationHost(
         private string? _lastQueuedJson;
         private string? _lastSwitchableHash;
 
+        // UI-thread-only cache of the wire command list, keyed by the picker's command revision.
+        private int _cachedCommandsRevision = -1;
+        private bool _cachedOffersCompact;
+        private List<AcpSlashCommandMessage>? _cachedCommands;
+
         public DesktopConversationMirror(AwDesktopConversationHost owner, string itemId, AwAcpSessionController controller)
         {
             _owner = owner;
@@ -1498,6 +1569,20 @@ public sealed class AwDesktopConversationHost(
         }
 
         public AwAcpSessionController Controller => _controller;
+
+        private List<AcpSlashCommandMessage>? GetCommandsOnUi()
+        {
+            var picker = _controller.State.Composer.MentionPicker;
+            if (_cachedCommandsRevision == picker.CommandsRevision && _cachedOffersCompact == picker.OffersCompactCommand)
+            {
+                return _cachedCommands;
+            }
+
+            _cachedCommands = BuildComposerCommands(picker);
+            _cachedCommandsRevision = picker.CommandsRevision;
+            _cachedOffersCompact = picker.OffersCompactCommand;
+            return _cachedCommands;
+        }
 
         public bool IsDisposed => Volatile.Read(ref _disposed);
 
@@ -1564,6 +1649,8 @@ public sealed class AwDesktopConversationHost(
             state.Composer.EffortLabels.CollectionChanged += OnAnyCollectionChanged;
             state.Composer.CustomConfigOptions.CollectionChanged += OnAnyCollectionChanged;
             state.Composer.EnginePicker.Models.CollectionChanged += OnAnyCollectionChanged;
+            state.Composer.MentionPicker.AllItems.CollectionChanged += OnMentionItemsChanged;
+            state.Composer.MentionPicker.SlashCommandsChanged += OnSlashCommandsChanged;
             state.QueuedPrompts.PropertyChanged += OnAnyChanged;
             state.QueuedPrompts.QueuedPrompts.CollectionChanged += OnAnyCollectionChanged;
             state.ActivityTray.PropertyChanged += OnAnyChanged;
@@ -1596,6 +1683,8 @@ public sealed class AwDesktopConversationHost(
             state.Composer.EffortLabels.CollectionChanged -= OnAnyCollectionChanged;
             state.Composer.CustomConfigOptions.CollectionChanged -= OnAnyCollectionChanged;
             state.Composer.EnginePicker.Models.CollectionChanged -= OnAnyCollectionChanged;
+            state.Composer.MentionPicker.AllItems.CollectionChanged -= OnMentionItemsChanged;
+            state.Composer.MentionPicker.SlashCommandsChanged -= OnSlashCommandsChanged;
             state.QueuedPrompts.PropertyChanged -= OnAnyChanged;
             state.QueuedPrompts.QueuedPrompts.CollectionChanged -= OnAnyCollectionChanged;
             state.ActivityTray.PropertyChanged -= OnAnyChanged;
@@ -1754,6 +1843,60 @@ public sealed class AwDesktopConversationHost(
 
         private void OnAnyCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleFlush();
 
+        private void OnMentionItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (_disposed || !AffectsCommands(e))
+            {
+                return;
+            }
+
+            _cachedCommandsRevision = -1;
+            ScheduleFlush();
+        }
+
+        private void OnSlashCommandsChanged()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _cachedCommandsRevision = -1;
+            ScheduleFlush();
+        }
+
+        private static bool AffectsCommands(NotifyCollectionChangedEventArgs e)
+        {
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                return true;
+            }
+
+            if (e.NewItems is not null)
+            {
+                foreach (var item in e.NewItems)
+                {
+                    if (item is AwMentionRow { Category: AwMentionCategory.Commands })
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (e.OldItems is not null)
+            {
+                foreach (var item in e.OldItems)
+                {
+                    if (item is AwMentionRow { Category: AwMentionCategory.Commands })
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private void OnAnyEvent(object? sender, EventArgs e) => ScheduleFlush();
 
         private void OnBridgeMirrorChanged() => ScheduleFlush();
@@ -1815,7 +1958,7 @@ public sealed class AwDesktopConversationHost(
             var errorText = NullIfWhiteSpace(_controller.State.ErrorBanner);
             var agentId = NullIfWhiteSpace(_controller.State.AgentId);
             var agentName = _controller.State.AgentName;
-            var composer = BuildComposerOnUi(_controller);
+            var composer = BuildComposerOnUi(_controller, GetCommandsOnUi());
             var tasks = BuildTasksOnUi(_controller);
             var subagents = BuildSubagentsOnUi(_controller);
             var queued = BuildQueuedPromptsOnUi(_controller);
@@ -1920,7 +2063,7 @@ public sealed class AwDesktopConversationHost(
             var errorText = NullIfWhiteSpace(_controller.State.ErrorBanner);
             var agentId = NullIfWhiteSpace(_controller.State.AgentId);
             var agentName = _controller.State.AgentName;
-            var composer = BuildComposerOnUi(_controller);
+            var composer = BuildComposerOnUi(_controller, GetCommandsOnUi());
             var tasks = BuildTasksOnUi(_controller);
             var subagents = BuildSubagentsOnUi(_controller);
             var queued = BuildQueuedPromptsOnUi(_controller);

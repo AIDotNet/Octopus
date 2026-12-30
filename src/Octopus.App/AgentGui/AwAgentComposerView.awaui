@@ -1172,6 +1172,8 @@
     private readonly List<AwPluginLiveSurface> _composerHeaderSlotSurfaces = [];
     private readonly List<AwPluginLiveSurface> _composerFooterSlotSurfaces = [];
     private AwPluginRuntimeHost? _subscribedPluginHost;
+    private Func<IReadOnlyList<AwMentionRow>>? _pluginSlashCommandsProvider;
+    private AwPluginRuntimeHost? _pluginSlashCommandsProviderHost;
     private AwPluginLiveSurface? _activePluginActionPopover;
     private string? _activePluginActionKey;
     private int _composerSlotsEpoch;
@@ -1461,6 +1463,7 @@
         AwAgentGuiStyles.EnsureRegistered();
         AwAgentChatTypographyRuntime.Changed += HandleAgentChatTypographyChanged;
         SyncStateSubscription();
+        SyncSessionHistoryAvailability();
         SyncPluginHostSubscription();
         TryFulfillPendingFocusRequest();
     }
@@ -1516,7 +1519,8 @@
         && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
         && string.Equals(ProjectId, next.ProjectId, StringComparison.Ordinal)
         && string.Equals(ProjectPath, next.ProjectPath, StringComparison.Ordinal)
-        && (OnOpenSettings is not null) == (next.OnOpenSettings is not null);
+        && (OnOpenSettings is not null) == (next.OnOpenSettings is not null)
+        && (OnOpenSessionHistory is not null) == (next.OnOpenSessionHistory is not null);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
@@ -1559,6 +1563,7 @@
         OnPromptSuggestionsAgentModeChanged = next.OnPromptSuggestionsAgentModeChanged;
         OnEnhancePrompt = next.OnEnhancePrompt;
         OnPermissionChanged = next.OnPermissionChanged;
+        SyncSessionHistoryAvailability();
         if (IsMounted)
         {
             SyncStateSubscription();
@@ -1621,6 +1626,8 @@
         _subscribedPluginHost.Composer.SlashCommandsChanged -= HandlePluginSlashCommandsChanged;
         _subscribedPluginHost.Slots.Changed -= HandlePluginSlotsChanged;
         _subscribedPluginHost = null;
+        _pluginSlashCommandsProvider = null;
+        _pluginSlashCommandsProviderHost = null;
         if (_subscribedState is not null)
         {
             _subscribedState.MentionPicker.PluginSlashCommandsProvider = null;
@@ -1635,18 +1642,24 @@
         }
 
         var host = _subscribedPluginHost;
-        _subscribedState.MentionPicker.PluginSlashCommandsProvider = host is null
-            ? null
-            : () => host.Composer.SlashCommands
-                .Select(static c => new AwMentionRow(
-                    Id: c.Id,
-                    Title: "/" + c.Name,
-                    InsertText: "/" + c.Name,
-                    Category: AwMentionCategory.Commands,
-                    Subtitle: c.Description,
-                    BadgeText: c.Plugin.Manifest.Name,
-                    PluginSlashCommandId: c.Id))
-                .ToArray();
+        if (!ReferenceEquals(_pluginSlashCommandsProviderHost, host))
+        {
+            _pluginSlashCommandsProviderHost = host;
+            _pluginSlashCommandsProvider = host is null
+                ? null
+                : () => host.Composer.SlashCommands
+                    .Select(static c => new AwMentionRow(
+                        Id: c.Id,
+                        Title: "/" + c.Name,
+                        InsertText: "/" + c.Name,
+                        Category: AwMentionCategory.Commands,
+                        Subtitle: c.Description,
+                        BadgeText: c.Plugin.Manifest.Name,
+                        PluginSlashCommandId: c.Id))
+                    .ToArray();
+        }
+
+        _subscribedState.MentionPicker.PluginSlashCommandsProvider = _pluginSlashCommandsProvider;
     }
 
     private IReadOnlyList<AwPluginComposerAction> GetVisiblePluginComposerActions()
@@ -1973,15 +1986,20 @@
         Invalidate();
     }
 
+    private void SyncSessionHistoryAvailability() =>
+        State.MentionPicker.OffersSessionHistory = OnOpenSessionHistory is not null;
+
     private void SyncStateSubscription()
     {
         if (ReferenceEquals(_subscribedState, State))
         {
+            SyncSessionHistoryAvailability();
             return;
         }
 
         UnsubscribeState();
         _subscribedState = State;
+        SyncSessionHistoryAvailability();
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.FocusRequested += HandleFocusRequested;
@@ -2018,6 +2036,7 @@
         _subscribedState.CustomAgentChoices.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.CustomConfigOptions.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.EffortLabels.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.MentionPicker.PluginSlashCommandsProvider = null;
         _subscribedState = null;
     }
 

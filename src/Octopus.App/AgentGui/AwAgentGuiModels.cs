@@ -2941,6 +2941,12 @@ public sealed partial class AwMentionPickerState : ObservableObject
         var current = Math.Clamp(SelectedIndex, 0, selectable.Count - 1);
         var next = (current + (delta % selectable.Count) + selectable.Count) % selectable.Count;
         SelectedIndex = next;
+        if (Mode == AwMentionPickerMode.SlashCommand)
+        {
+            _hasExplicitSlashSelection = true;
+            _selectedSlashRowKey = selectable[next].Key;
+        }
+
         return true;
     }
 
@@ -3059,6 +3065,17 @@ public sealed partial class AwMentionPickerState : ObservableObject
                 var slashRows = GetBuiltInSlashCommandRows()
                     .Where(r => MatchesQuery(r, q))
                     .ToList();
+                var pluginCommands = GetPluginSlashCommands();
+                if (pluginCommands.Count > 0)
+                {
+                    slashRows.AddRange(pluginCommands.Where(r => MatchesQuery(r, q)));
+                }
+
+                if (GetSynthesizedCompactCommandRow() is { } synthesizedCompact && MatchesQuery(synthesizedCompact, q))
+                {
+                    slashRows.Add(synthesizedCompact);
+                }
+
                 slashRows.AddRange(AllItems.Where(r => r.Category == AwMentionCategory.Commands && MatchesQuery(r, q)));
                 return slashRows;
             }
@@ -3122,10 +3139,63 @@ public sealed partial class AwMentionPickerState : ObservableObject
         Query = trimmed;
         if (!wasSlash || queryChanged)
         {
-            SelectedIndex = 0;
+            _hasExplicitSlashSelection = false;
+            _selectedSlashRowKey = null;
+            SelectedIndex = FindInitialSlashSelection(trimmed);
         }
 
         NotifyDerivedProperties();
+    }
+
+    private int FindInitialSlashSelection(string query)
+    {
+        var normalized = query.Trim().TrimStart('/');
+        if (normalized.Length == 0)
+        {
+            return 0;
+        }
+
+        var wanted = "/" + normalized;
+        var selectable = GetSelectableRows(DisplayRows);
+        var bestIndex = -1;
+        var bestRank = int.MaxValue;
+        for (var i = 0; i < selectable.Count; i++)
+        {
+            var title = selectable[i].Source?.Title;
+            if (string.IsNullOrEmpty(title))
+            {
+                continue;
+            }
+
+            var match = string.Equals(title, wanted, StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : title.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)
+                    ? 1
+                    : title.Contains(normalized, StringComparison.OrdinalIgnoreCase) ? 2 : 3;
+            var rank = (match * 3) + SlashCommandSourceRank(selectable[i]);
+            if (rank < bestRank)
+            {
+                bestRank = rank;
+                bestIndex = i;
+            }
+        }
+
+        return bestIndex >= 0 ? bestIndex : 0;
+    }
+
+    private static int SlashCommandSourceRank(AwMentionDisplayRow row)
+    {
+        if (row.Key.StartsWith("builtin:", StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
+        if (row.Key.StartsWith("cmd:", StringComparison.Ordinal))
+        {
+            return 1;
+        }
+
+        return 2;
     }
 
     public void EnterCategory(AwMentionCategory category)
@@ -3184,8 +3254,43 @@ public sealed partial class AwMentionPickerState : ObservableObject
     }
 
     private IReadOnlyList<AwMentionRow> _pluginContextItems = [];
+    private Func<IReadOnlyList<AwMentionRow>>? _pluginSlashCommandsProvider;
+    private int _pluginSlashCommandsRevision = -1;
+    private IReadOnlyList<AwMentionRow> _pluginSlashCommands = [];
+    private bool _hasExplicitSlashSelection;
+    private string? _selectedSlashRowKey;
 
-    public Func<IReadOnlyList<AwMentionRow>>? PluginSlashCommandsProvider { get; set; }
+    public Func<IReadOnlyList<AwMentionRow>>? PluginSlashCommandsProvider
+    {
+        get => _pluginSlashCommandsProvider;
+        set
+        {
+            if (ReferenceEquals(_pluginSlashCommandsProvider, value))
+            {
+                return;
+            }
+
+            _pluginSlashCommandsProvider = value;
+            _pluginSlashCommandsRevision = -1;
+            NotifySlashCommandsChanged();
+        }
+    }
+
+    private IReadOnlyList<AwMentionRow> GetPluginSlashCommands()
+    {
+        if (_pluginSlashCommandsProvider is null)
+        {
+            return [];
+        }
+
+        if (_pluginSlashCommandsRevision != CommandsRevision)
+        {
+            _pluginSlashCommands = _pluginSlashCommandsProvider() ?? [];
+            _pluginSlashCommandsRevision = CommandsRevision;
+        }
+
+        return _pluginSlashCommands;
+    }
 
     public void SetPluginContextItems(IReadOnlyList<AwMentionRow> items)
     {
@@ -3196,26 +3301,183 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
     }
 
+    internal event Action? SlashCommandsChanged;
+
     public void NotifySlashCommandsChanged()
     {
+        CommandsRevision++;
         if (Mode == AwMentionPickerMode.SlashCommand)
         {
+            RecalculateSlashSelectionAfterCommandsChange();
             NotifyDerivedProperties();
         }
+
+        SlashCommandsChanged?.Invoke();
+    }
+
+    private void RecalculateSlashSelectionAfterCommandsChange()
+    {
+        var selectable = GetSelectableRows(DisplayRows);
+        if (selectable.Count == 0)
+        {
+            SelectedIndex = 0;
+            _hasExplicitSlashSelection = false;
+            _selectedSlashRowKey = null;
+            return;
+        }
+
+        if (_hasExplicitSlashSelection && _selectedSlashRowKey is { Length: > 0 } key)
+        {
+            for (var i = 0; i < selectable.Count; i++)
+            {
+                if (string.Equals(selectable[i].Key, key, StringComparison.Ordinal))
+                {
+                    SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
+        _hasExplicitSlashSelection = false;
+        _selectedSlashRowKey = null;
+        SelectedIndex = FindInitialSlashSelection(Query);
+    }
+
+    internal void SetWireCommands(IReadOnlyList<AcpSlashCommandMessage>? commands)
+    {
+        if (MatchesWireCommands(commands))
+        {
+            return;
+        }
+
+        for (var i = AllItems.Count - 1; i >= 0; i--)
+        {
+            if (AllItems[i].Category == AwMentionCategory.Commands)
+            {
+                AllItems.RemoveAt(i);
+            }
+        }
+
+        if (commands is not null)
+        {
+            foreach (var command in commands)
+            {
+                if (string.IsNullOrWhiteSpace(command.Name))
+                {
+                    continue;
+                }
+
+                var name = command.Name.TrimStart('/');
+                AllItems.Add(new AwMentionRow(
+                    Id: "cmd:" + name,
+                    Title: "/" + name,
+                    InsertText: "/" + name + " ",
+                    Category: AwMentionCategory.Commands,
+                    Subtitle: command.Description));
+            }
+        }
+
+        NotifySlashCommandsChanged();
+    }
+
+    private bool MatchesWireCommands(IReadOnlyList<AcpSlashCommandMessage>? commands)
+    {
+        var existing = new List<AwMentionRow>();
+        foreach (var row in AllItems)
+        {
+            if (row.Category == AwMentionCategory.Commands)
+            {
+                existing.Add(row);
+            }
+        }
+
+        var desired = new List<AcpSlashCommandMessage>();
+        if (commands is not null)
+        {
+            foreach (var command in commands)
+            {
+                if (!string.IsNullOrWhiteSpace(command.Name))
+                {
+                    desired.Add(command);
+                }
+            }
+        }
+
+        if (existing.Count != desired.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < existing.Count; i++)
+        {
+            var name = desired[i].Name.TrimStart('/');
+            if (!string.Equals(existing[i].Title, "/" + name, StringComparison.Ordinal)
+                || !string.Equals(existing[i].Subtitle, desired[i].Description, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Off where the agent runs on another computer.</summary>
     public bool OffersSkills { get; set; } = true;
 
+    private bool _offersSessionHistory = true;
+
+    /// <summary>Off where the conversation cannot open Octopus's local session history (for example a remote host tab).</summary>
+    public bool OffersSessionHistory
+    {
+        get => _offersSessionHistory;
+        set
+        {
+            if (_offersSessionHistory == value)
+            {
+                return;
+            }
+
+            _offersSessionHistory = value;
+            NotifySlashCommandsChanged();
+        }
+    }
+
+    private bool _offersCompactCommand;
+
+    /// <summary>
+    /// True when the dialect rewrites /compact to the agent's native compression command
+    /// (e.g. Qwen's /compress), which is withheld from the command list.
+    /// </summary>
+    public bool OffersCompactCommand
+    {
+        get => _offersCompactCommand;
+        set
+        {
+            if (_offersCompactCommand == value)
+            {
+                return;
+            }
+
+            _offersCompactCommand = value;
+            NotifySlashCommandsChanged();
+        }
+    }
+
+    /// <summary>Bumps whenever the command rows or their flags change, so hosts can cache the wire list.</summary>
+    public int CommandsRevision { get; private set; }
+
     private IEnumerable<AwMentionRow> GetBuiltInSlashCommandRows()
     {
-        yield return new AwMentionRow(
-            Id: "builtin-sessions",
-            Title: "/sessions",
-            InsertText: "/sessions",
-            Category: AwMentionCategory.Commands,
-            Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
-            IsBuiltIn: true);
+        if (OffersSessionHistory)
+        {
+            yield return new AwMentionRow(
+                Id: "builtin-sessions",
+                Title: "/sessions",
+                InsertText: "/sessions",
+                Category: AwMentionCategory.Commands,
+                Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
+                IsBuiltIn: true);
+        }
         if (OffersSkills)
         {
             foreach (var skill in AwBuiltinSkills.All)
@@ -3232,68 +3494,104 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
     }
 
-    private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
+    private AwMentionRow? GetSynthesizedCompactCommandRow()
     {
-        var rows = new List<AwMentionDisplayRow>();
-        foreach (var item in GetBuiltInSlashCommandRows())
+        if (!OffersCompactCommand)
         {
-            if (!MatchesQuery(item, query))
-            {
-                continue;
-            }
-
-            rows.Add(new AwMentionDisplayRow(
-                Key: "builtin:" + item.Id,
-                Kind: AwMentionDisplayRowKind.Suggestion,
-                Category: AwMentionCategory.Commands,
-                Title: item.Title,
-                Subtitle: item.Subtitle,
-                BadgeText: item.BadgeText,
-                Source: item,
-                IsSlashCommand: true));
+            return null;
         }
 
         foreach (var item in AllItems)
         {
-            if (item.Category != AwMentionCategory.Commands || !MatchesQuery(item, query))
+            if (item.Category == AwMentionCategory.Commands
+                && string.Equals(item.Title.Trim(), "/compact", StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                return null;
             }
-
-            rows.Add(new AwMentionDisplayRow(
-                Key: "cmd:" + item.Id,
-                Kind: AwMentionDisplayRowKind.Suggestion,
-                Category: AwMentionCategory.Commands,
-                Title: item.Title,
-                Subtitle: item.Subtitle,
-                BadgeText: item.BadgeText,
-                Source: item,
-                IsSlashCommand: true));
         }
 
-        if (PluginSlashCommandsProvider?.Invoke() is { Count: > 0 } pluginCommands)
+        return new AwMentionRow(
+            Id: "compact",
+            Title: "/compact",
+            InsertText: "/compact",
+            Category: AwMentionCategory.Commands,
+            Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCompactDescription));
+    }
+
+    private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
+    {
+        var octopusRows = new List<AwMentionDisplayRow>();
+        foreach (var item in GetBuiltInSlashCommandRows())
         {
-            foreach (var item in pluginCommands)
+            if (MatchesQuery(item, query))
             {
-                if (!MatchesQuery(item, query))
-                {
-                    continue;
-                }
-
-                rows.Add(new AwMentionDisplayRow(
-                    Key: "plugin-cmd:" + item.Id,
-                    Kind: AwMentionDisplayRowKind.Suggestion,
-                    Category: AwMentionCategory.Commands,
-                    Title: item.Title,
-                    Subtitle: item.Subtitle,
-                    BadgeText: item.BadgeText,
-                    Source: item,
-                    IsSlashCommand: true));
+                octopusRows.Add(CreateSlashCommandDisplayRow("builtin:" + item.Id, item));
             }
         }
 
+        foreach (var item in GetPluginSlashCommands())
+        {
+            if (MatchesQuery(item, query))
+            {
+                octopusRows.Add(CreateSlashCommandDisplayRow("plugin-cmd:" + item.Id, item));
+            }
+        }
+
+        var agentRows = new List<AwMentionDisplayRow>();
+        if (GetSynthesizedCompactCommandRow() is { } synthesizedCompact && MatchesQuery(synthesizedCompact, query))
+        {
+            agentRows.Add(CreateSlashCommandDisplayRow("cmd:compact", synthesizedCompact));
+        }
+
+        foreach (var item in AllItems)
+        {
+            if (item.Category == AwMentionCategory.Commands && MatchesQuery(item, query))
+            {
+                agentRows.Add(CreateSlashCommandDisplayRow("cmd:" + item.Id, item));
+            }
+        }
+
+        if (octopusRows.Count == 0)
+        {
+            return agentRows;
+        }
+
+        if (agentRows.Count == 0)
+        {
+            return octopusRows;
+        }
+
+        var rows = new List<AwMentionDisplayRow>(octopusRows.Count + agentRows.Count + 2)
+        {
+            new(
+                Key: "section:slash:octopus",
+                Kind: AwMentionDisplayRowKind.SectionHeader,
+                Category: AwMentionCategory.Commands,
+                Title: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionOctopus),
+                CountText: octopusRows.Count.ToString(CultureInfo.InvariantCulture),
+                IsFirstSection: true),
+        };
+        rows.AddRange(octopusRows);
+        rows.Add(new AwMentionDisplayRow(
+            Key: "section:slash:agent",
+            Kind: AwMentionDisplayRowKind.SectionHeader,
+            Category: AwMentionCategory.Commands,
+            Title: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent),
+            CountText: agentRows.Count.ToString(CultureInfo.InvariantCulture)));
+        rows.AddRange(agentRows);
         return rows;
     }
+
+    private static AwMentionDisplayRow CreateSlashCommandDisplayRow(string key, AwMentionRow item) =>
+        new(
+            Key: key,
+            Kind: AwMentionDisplayRowKind.Suggestion,
+            Category: AwMentionCategory.Commands,
+            Title: item.Title,
+            Subtitle: item.Subtitle,
+            BadgeText: item.BadgeText,
+            Source: item,
+            IsSlashCommand: true);
 
     private Dictionary<AwMentionCategory, List<AwMentionRow>> BucketMentionItems(string query)
     {
@@ -6973,6 +7271,7 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
     {
         Session.LocalPathActionsEnabled = false;
         Session.Composer.CanUseSkills = false;
+        Session.Composer.MentionPicker.OffersSessionHistory = false;
     }
 
     public AwAgentGuiTabState Session { get; } = new();

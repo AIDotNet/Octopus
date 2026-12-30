@@ -2640,6 +2640,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.Composer.AgentName = snapshot.AgentName;
         }
 
+        if (agentChanged)
+        {
+            session.Composer.MentionPicker.SetWireCommands(null);
+        }
+
         ApplyAcpStateString(remoteState, snapshot.ItemId, snapshot.State, snapshot.StatusDetail, snapshot.ErrorText);
 
         // One commit for the whole history: the timeline then jumps straight to the bottom instead of
@@ -2742,6 +2747,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         {
             session.AgentName = update.AgentName;
             session.Composer.AgentName = update.AgentName;
+        }
+
+        if (agentChanged)
+        {
+            session.Composer.MentionPicker.SetWireCommands(null);
         }
 
         if (update.State is not null || update.StatusDetail is not null || update.ErrorText is not null)
@@ -2967,35 +2977,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 }
             }
 
-            if (composer.Commands is not null)
-            {
-                var allItems = uiComposer.MentionPicker.AllItems;
-                for (var i = allItems.Count - 1; i >= 0; i--)
-                {
-                    if (allItems[i].Category == AwMentionCategory.Commands)
-                    {
-                        allItems.RemoveAt(i);
-                    }
-                }
-
-                foreach (var cmd in composer.Commands)
-                {
-                    if (string.IsNullOrWhiteSpace(cmd.Name))
-                    {
-                        continue;
-                    }
-
-                    var name = cmd.Name.TrimStart('/');
-                    allItems.Add(new AwMentionRow(
-                        Id: "cmd:" + name,
-                        Title: "/" + name,
-                        InsertText: "/" + name + " ",
-                        Category: AwMentionCategory.Commands,
-                        Subtitle: cmd.Description));
-                }
-
-                uiComposer.MentionPicker.NotifySlashCommandsChanged();
-            }
+            uiComposer.MentionPicker.SetWireCommands(composer.Commands);
 
             uiComposer.PromptSuggestion = string.IsNullOrWhiteSpace(composer.PromptSuggestion)
                 ? null

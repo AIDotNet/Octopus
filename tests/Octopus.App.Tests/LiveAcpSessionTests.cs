@@ -12,11 +12,14 @@ using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Customizations;
+using Octopus.Remote.Protocol;
+using Octopus.Runtime.Headless;
 using Octopus.Storage;
 using Xunit;
 
@@ -993,6 +996,343 @@ public sealed class LiveAcpSessionTests
         collab.UnregisterSession(distantItem.Id);
         Assert.False(collab.CanReachPeer(callerItem.Id, distantItem.Id));
         Assert.False(collab.CanReachPeer(distantItem.Id, callerItem.Id));
+    }
+
+    [Fact]
+    public async Task Qwen_command_update_offers_compact_row_while_claude_without_rewrite_does_not()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+
+        var qwenTransport = new InMemoryFakeAgentTransport();
+        var qwenState = new AwAgentGuiTabState
+        {
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+        await using var qwen = new AwAcpSessionController(qwenState, qwenTransport, catalog: catalog);
+        await qwen.StartAsync(cancellationToken: ct);
+
+        // Qwen withholds /compress from the picker; the dialect rewrites /compact, so the row must still be offered.
+        qwenTransport.Emit(new AcpCommandsUpdatedEvent([new AcpAvailableCommand { Name = "compress-fast", Description = "Fast compression" }]));
+        await WaitUntilAsync(() => qwenState.Composer.MentionPicker.AllItems.Any(static r => r.Title == "/compress-fast"), ct);
+        Assert.True(qwenState.Composer.MentionPicker.OffersCompactCommand);
+        qwenState.Composer.MentionPicker.OpenSlashCommands("compact");
+        Assert.Single(qwenState.Composer.MentionPicker.DisplayRows, r => r.Title == "/compact");
+        Assert.Contains(qwenState.Composer.MentionPicker.AllItems, static r => r.Title == "/compress-fast");
+
+        // Claude has no CompactCommand rewrite: no synthetic row appears.
+        var claudeTransport = new InMemoryFakeAgentTransport();
+        var claudeState = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+        await using var claude = new AwAcpSessionController(claudeState, claudeTransport, catalog: catalog);
+        await claude.StartAsync(cancellationToken: ct);
+        claudeTransport.Emit(new AcpCommandsUpdatedEvent([new AcpAvailableCommand { Name = "review", Description = "Review" }]));
+        await WaitUntilAsync(() => claudeState.Composer.MentionPicker.AllItems.Any(static r => r.Title == "/review"), ct);
+        Assert.False(claudeState.Composer.MentionPicker.OffersCompactCommand);
+        claudeState.Composer.MentionPicker.OpenSlashCommands("compact");
+        Assert.DoesNotContain(claudeState.Composer.MentionPicker.DisplayRows, static r => r.Title == "/compact");
+    }
+
+    [Fact]
+    public async Task Agent_switch_without_commands_update_refreshes_compact_row()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+        var transports = new Dictionary<string, InMemoryFakeAgentTransport>(StringComparer.OrdinalIgnoreCase);
+        var factory = new DelegateTransportFactory(agentId =>
+        {
+            var fake = new InMemoryFakeAgentTransport();
+            transports[agentId] = fake;
+            return fake;
+        });
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+        await using var controller = new AwAcpSessionController(state, factory, catalog: catalog);
+        await controller.StartAsync(cancellationToken: ct);
+
+        transports["qwen"].Emit(new AcpCommandsUpdatedEvent(
+        [
+            new AcpAvailableCommand { Name = "compress-fast", Description = "Fast compression" },
+            new AcpAvailableCommand { Name = "compact", Description = "Native compact" },
+        ]));
+        await WaitUntilAsync(() => state.Composer.MentionPicker.AllItems.Any(static r => r.Title == "/compress-fast"), ct);
+
+        // Switch to Claude in the same tab; the new transport never sends a commands update,
+        // so the stale command rows and the /compact hint must be cleared by the definition change alone.
+        await controller.SwitchAgentAsync("claude", cancellationToken: ct);
+        Assert.False(state.Composer.MentionPicker.OffersCompactCommand);
+        Assert.DoesNotContain(state.Composer.MentionPicker.AllItems, static r => r.Category == AwMentionCategory.Commands);
+        state.Composer.MentionPicker.OpenSlashCommands("compact");
+        Assert.DoesNotContain(state.Composer.MentionPicker.DisplayRows, static r => r.Title == "/compact");
+    }
+
+    [Fact]
+    public void Headless_composer_commands_inject_unified_compact_for_rewriting_dialects()
+    {
+        var qwen = AcpDialectRegistry.Shared.Resolve("qwen-code");
+
+        // Rewriting dialects get the unified /compact row even though their native compress is withheld.
+        var offered = HeadlessAcpConversation.BuildComposerCommands(
+            [new AcpAvailableCommand { Name = "compress-fast", Description = "Fast compression" }],
+            qwen);
+        var offeredList = Assert.IsType<List<AcpSlashCommandMessage>>(offered);
+        Assert.Equal("compact", offeredList[0].Name);
+        Assert.Equal("/", offeredList[0].Prefix);
+        Assert.Contains(offeredList, static c => c.Name == "compress-fast");
+
+        // A native /compact advertised by the agent is not duplicated.
+        var native = HeadlessAcpConversation.BuildComposerCommands(
+            [new AcpAvailableCommand { Name = "compact", Description = "Native compact" }],
+            qwen);
+        var nativeList = Assert.IsType<List<AcpSlashCommandMessage>>(native);
+        var compact = Assert.Single(nativeList, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Native compact", compact.Description);
+
+        // Dialects without a rewrite keep an empty command list.
+        var claude = AcpDialectRegistry.Shared.Resolve("claude-acp");
+        Assert.Null(HeadlessAcpConversation.BuildComposerCommands([], claude));
+
+        // Native /compact past the 64-command cap still keeps the reserved first slot, and duplicates collapse.
+        var crowded = new List<AcpAvailableCommand>();
+        for (var i = 0; i < AcpLimits.ComposerCommands; i++)
+        {
+            crowded.Add(new AcpAvailableCommand { Name = $"cmd-{i}", Description = "x" });
+        }
+        crowded.Add(new AcpAvailableCommand { Name = "compact", Description = "Native compact" });
+        crowded.Add(new AcpAvailableCommand { Name = "/compact", Description = "Duplicate compact" });
+        var hoisted = Assert.IsType<List<AcpSlashCommandMessage>>(HeadlessAcpConversation.BuildComposerCommands(crowded, qwen));
+        Assert.Equal(AcpLimits.ComposerCommands, hoisted.Count);
+        Assert.Equal("compact", hoisted[0].Name);
+        var hoistedCompact = Assert.Single(hoisted, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Native compact", hoistedCompact.Description);
+
+        // The 32 KiB UTF-8 budget trims the tail, keeping the /compact row at the head.
+        var cjk = new string('中', AcpLimits.ComposerCommandDescriptionChars);
+        var bulky = new List<AcpAvailableCommand>();
+        for (var i = 0; i < AcpLimits.ComposerCommands; i++)
+        {
+            bulky.Add(new AcpAvailableCommand { Name = $"b-{i}", Description = cjk });
+        }
+        var trimmed = Assert.IsType<List<AcpSlashCommandMessage>>(HeadlessAcpConversation.BuildComposerCommands(bulky, qwen));
+        Assert.True(trimmed.Count < AcpLimits.ComposerCommands);
+        Assert.Equal("compact", trimmed[0].Name);
+        Assert.True(AcpComposerCommandBudget.Measure(trimmed) <= AcpLimits.ComposerCommandsUtf8Bytes);
+    }
+
+    [Fact]
+    public void Desktop_host_composer_commands_materialize_compact_and_forward_agent_commands()
+    {
+        var picker = new AwMentionPickerState { OffersCompactCommand = true };
+        picker.AllItems.Add(new AwMentionRow("cmd:review", " /review ", "/review ", AwMentionCategory.Commands, Subtitle: "Review code"));
+        picker.AllItems.Add(new AwMentionRow("sess-1", "Session", "@s", AwMentionCategory.Sessions));
+
+        var commands = AwDesktopConversationHost.BuildComposerCommands(picker);
+        var list = Assert.IsType<List<AcpSlashCommandMessage>>(commands);
+        Assert.Equal("compact", list[0].Name);
+        Assert.Equal("/", list[0].Prefix);
+        Assert.Contains(list, static c => c.Name == "review" && c.Description == "Review code");
+        Assert.DoesNotContain(list, static c => c.Name == "s");
+
+        // A native /compact row already in the picker suppresses the synthesized one.
+        picker.AllItems.Add(new AwMentionRow("cmd:compact", " /compact ", "/compact ", AwMentionCategory.Commands, Subtitle: "Native compact"));
+        var deduped = Assert.IsType<List<AcpSlashCommandMessage>>(AwDesktopConversationHost.BuildComposerCommands(picker));
+        Assert.Single(deduped, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
+
+        // A native /compact row past the count cap still wins the reserved first slot.
+        var crowded = new AwMentionPickerState { OffersCompactCommand = true };
+        for (var i = 0; i < AcpLimits.ComposerCommands; i++)
+        {
+            crowded.AllItems.Add(new AwMentionRow($"cmd:{i}", $"/cmd-{i}", $"/cmd-{i} ", AwMentionCategory.Commands, Subtitle: "x"));
+        }
+        crowded.AllItems.Add(new AwMentionRow("cmd:compact", "/compact", "/compact ", AwMentionCategory.Commands, Subtitle: "Native compact"));
+        var crowdedList = Assert.IsType<List<AcpSlashCommandMessage>>(AwDesktopConversationHost.BuildComposerCommands(crowded));
+        Assert.Equal(AcpLimits.ComposerCommands, crowdedList.Count);
+        Assert.Equal("compact", crowdedList[0].Name);
+        var crowdedCompact = Assert.Single(crowdedList, static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Native compact", crowdedCompact.Description);
+    }
+
+    [Fact]
+    public void Conversation_adapter_clears_stale_commands_when_the_agent_changes()
+    {
+        var state = new AwAgentGuiTabState { AgentId = "qwen", AgentName = "Qwen Code" };
+        using var adapter = new AwConversationAdapter(state, new NoopConversationEndpoint("item-1"));
+        adapter.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 1,
+            State = AcpStates.Ready,
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "compress-fast", Description = "Fast" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        Assert.Contains(state.Composer.MentionPicker.AllItems, static r => r.Title == "/compact");
+
+        // Host-supplied wire commands are grouped under Agent; local Octopus built-ins stay under Octopus.
+        var picker = state.Composer.MentionPicker;
+        picker.OpenSlashCommands(string.Empty);
+        var remoteRows = picker.DisplayRows.ToList();
+        Assert.Contains(remoteRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionOctopus));
+        var agentSection = Assert.Single(remoteRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        var agentStart = remoteRows.IndexOf(agentSection);
+        Assert.Contains(remoteRows.Skip(agentStart + 1), static r => r.Title == "/compact");
+        Assert.Contains(remoteRows.Skip(agentStart + 1), static r => r.Title == "/compress-fast");
+
+        // The next snapshot names another agent without a command list; the previous agent's commands must not linger
+        // and the still-open picker must drop the now-empty Agent section header.
+        adapter.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 2,
+            State = AcpStates.Ready,
+            AgentId = "claude",
+            AgentName = "Claude",
+            Composer = new AcpComposerMessage(),
+        });
+        Assert.DoesNotContain(state.Composer.MentionPicker.AllItems, static r => r.Category == AwMentionCategory.Commands);
+        Assert.True(picker.IsOpen);
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
+    }
+
+    [Fact]
+    public void Conversation_adapter_clears_commands_when_the_same_agent_stops_offering_them()
+    {
+        var state = new AwAgentGuiTabState { AgentId = "qwen", AgentName = "Qwen Code" };
+        using var adapter = new AwConversationAdapter(state, new NoopConversationEndpoint("item-1"));
+        adapter.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 1,
+            State = AcpStates.Ready,
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        var picker = state.Composer.MentionPicker;
+        picker.OpenSlashCommands(string.Empty);
+        Assert.Contains(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+
+        // An identical composer command list does not rebuild rows or bump the command revision.
+        var revision = picker.CommandsRevision;
+        adapter.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 2,
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        Assert.Equal(revision, picker.CommandsRevision);
+        Assert.Contains(picker.AllItems, static r => r.Title == "/compact");
+
+        // A full composer update for the same agent with no commands clears the stale rows and section.
+        adapter.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 3,
+            Composer = new AcpComposerMessage(),
+        });
+        Assert.DoesNotContain(picker.AllItems, static r => r.Category == AwMentionCategory.Commands);
+        Assert.True(picker.IsOpen);
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.IsSectionHeader
+            && r.Title == AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSectionAgent));
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/compact");
+    }
+
+    private sealed class NoopConversationEndpoint(string itemId) : IAwConversationEndpoint
+    {
+        public string ItemId => itemId;
+
+        public Task SendPromptAsync(AwComposerSendPayload payload, bool immediate, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task CancelTurnAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task ReconnectAsync(bool clearResumeSession, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task ResetAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RespondAsync(AcpRespondMessage answer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task SetOptionAsync(AcpSetOptionMessage option, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task ManageQueueAsync(AcpQueueActionMessage action, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopSubagentAsync(string subagentId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RetryTurnAsync(string entryId, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Slash_command_prompt_keeps_pending_handoff_and_context_prefixes_off_the_wire()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var sent = new List<string>();
+        transport.OnPrompt = (text, _, written, _) =>
+        {
+            sent.Add(text);
+            written?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "qwen",
+            AgentName = "Qwen Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        controller.PendingHandoffContext = "<session_handoff>\nprior work\n</session_handoff>";
+
+        // /compact must reach the agent at the start of the prompt so Octopus's /compress rewrite fires.
+        await controller.SendPromptAsync("/compact", cancellationToken: ct);
+        Assert.Equal("/compact", Assert.Single(sent));
+        Assert.NotNull(controller.PendingHandoffContext);
+
+        // The staged handoff still goes with the next regular prompt.
+        sent.Clear();
+        await controller.SendPromptAsync("continue", cancellationToken: ct);
+        var followUp = Assert.Single(sent);
+        Assert.StartsWith("<session_handoff>", followUp, StringComparison.Ordinal);
+        Assert.EndsWith("continue", followUp, StringComparison.Ordinal);
+        Assert.Null(controller.PendingHandoffContext);
     }
 
     private static Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)

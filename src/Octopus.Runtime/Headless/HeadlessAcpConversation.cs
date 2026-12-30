@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
@@ -1663,9 +1664,17 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _statusDetail = null;
             _hasRetryStatusDetail = false;
             _errorText = null;
-            handoff = _pendingHandoff;
-            _pendingHandoff = null;
-            _handoffTried |= handoff is not null;
+            if (AcpProtocolParser.IsSlashCommandPrompt(prompt.AgentText ?? prompt.Text))
+            {
+                // Slash commands must stay at the start of the prompt; the handoff waits for the next regular prompt.
+                handoff = null;
+            }
+            else
+            {
+                handoff = _pendingHandoff;
+                _pendingHandoff = null;
+                _handoffTried |= handoff is not null;
+            }
 
             AcpComposerMessage? clearedComposer = null;
             if (_promptSuggestion is not null)
@@ -3185,27 +3194,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             composer.CustomOptions = customList;
         }
 
-        if (_availableCommands.Count > 0)
-        {
-            var cmds = new List<AcpSlashCommandMessage>(Math.Min(_availableCommands.Count, AcpLimits.ComposerCommands));
-            foreach (var cmd in _availableCommands)
-            {
-                if (cmds.Count >= AcpLimits.ComposerCommands) break;
-                if (string.IsNullOrWhiteSpace(cmd.Name)) continue;
-                cmds.Add(new AcpSlashCommandMessage
-                {
-                    Name = TruncateText(cmd.Name.Trim(), AcpLimits.ComposerCommandNameChars),
-                    Description = TruncateText(cmd.Description ?? "", AcpLimits.ComposerCommandDescriptionChars),
-                    InputHint = Blank(cmd.InputHint),
-                    IsSkill = cmd.IsSkill,
-                    Prefix = "/",
-                });
-            }
-            if (cmds.Count > 0)
-            {
-                composer.Commands = cmds;
-            }
-        }
+        var dialect = _session?.Dialect ?? AcpDialectRegistry.Shared.Resolve(_definition.Acp?.Dialect);
+        composer.Commands = BuildComposerCommands(_availableCommands, dialect);
 
         if (!string.IsNullOrEmpty(_promptSuggestion))
         {
@@ -3943,6 +3933,60 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         || string.Equals(value, "1", StringComparison.Ordinal);
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    internal const string CompactCommandDescription = "Compress the context into a summary to free up space";
+
+    /// <summary>Builds the wire slash-command list; rewriting dialects (Qwen, Hermes) get the unified /compact row.</summary>
+    internal static List<AcpSlashCommandMessage>? BuildComposerCommands(IReadOnlyList<AcpAvailableCommand> available, IAcpDialect? dialect)
+    {
+        var offersCompact = dialect?.CompactCommand is { Length: > 0 };
+        if (available.Count == 0 && !offersCompact)
+        {
+            return null;
+        }
+
+        var cmds = new List<AcpSlashCommandMessage>(Math.Min(available.Count + 1, AcpLimits.ComposerCommands));
+        // /compact keeps the first slot even past the count cap, preferring the agent's own entry when it advertises one.
+        if (available.FirstOrDefault(static c => IsCompactName(c.Name)) is { } nativeCompact)
+        {
+            cmds.Add(new AcpSlashCommandMessage
+            {
+                Name = "compact",
+                Description = TruncateText(nativeCompact.Description ?? "", AcpLimits.ComposerCommandDescriptionChars),
+                InputHint = Blank(nativeCompact.InputHint),
+                Prefix = "/",
+            });
+        }
+        else if (offersCompact)
+        {
+            cmds.Add(new AcpSlashCommandMessage
+            {
+                Name = "compact",
+                Description = CompactCommandDescription,
+                Prefix = "/",
+            });
+        }
+
+        foreach (var cmd in available)
+        {
+            if (cmds.Count >= AcpLimits.ComposerCommands) break;
+            if (string.IsNullOrWhiteSpace(cmd.Name)) continue;
+            if (IsCompactName(cmd.Name)) continue;
+            cmds.Add(new AcpSlashCommandMessage
+            {
+                Name = TruncateText(cmd.Name.Trim(), AcpLimits.ComposerCommandNameChars),
+                Description = TruncateText(cmd.Description ?? "", AcpLimits.ComposerCommandDescriptionChars),
+                InputHint = Blank(cmd.InputHint),
+                IsSkill = cmd.IsSkill,
+                Prefix = "/",
+            });
+        }
+
+        return AcpComposerCommandBudget.Trim(cmds);
+    }
+
+    private static bool IsCompactName(string name) =>
+        string.Equals(name.Trim().TrimStart('/'), "compact", StringComparison.OrdinalIgnoreCase);
 
     private static string TruncateText(string text, int maxChars) =>
         text.Length <= maxChars ? text : text[..maxChars];

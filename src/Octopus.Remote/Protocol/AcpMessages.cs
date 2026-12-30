@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -940,6 +941,45 @@ public static class AcpLimits
     public const int ComposerCommandDescriptionChars = 256;
     public const int ComposerCommandsUtf8Bytes = 32 * 1024;
     public const int PromptSuggestionChars = 1000;
+}
+
+/// <summary>
+/// Keeps a composer command list inside <see cref="AcpLimits.ComposerCommandsUtf8Bytes"/>, dropping from the tail
+/// so the first slot (the unified /compact row) survives.
+/// </summary>
+public static class AcpComposerCommandBudget
+{
+    private const int PerCommandJsonOverheadBytes = 64;
+
+    public static int Measure(IReadOnlyList<AcpSlashCommandMessage> commands)
+    {
+        var total = 0;
+        foreach (var command in commands)
+        {
+            total += MeasureOne(command);
+        }
+
+        return total;
+    }
+
+    /// <summary>Trims the list until its UTF-8 size fits the wire budget; null when nothing fits.</summary>
+    public static List<AcpSlashCommandMessage>? Trim(List<AcpSlashCommandMessage> commands)
+    {
+        var total = Measure(commands);
+        while (commands.Count > 0 && total > AcpLimits.ComposerCommandsUtf8Bytes)
+        {
+            total -= MeasureOne(commands[^1]);
+            commands.RemoveAt(commands.Count - 1);
+        }
+
+        return commands.Count > 0 ? commands : null;
+    }
+
+    private static int MeasureOne(AcpSlashCommandMessage command) =>
+        PerCommandJsonOverheadBytes
+        + Encoding.UTF8.GetByteCount(command.Name ?? string.Empty)
+        + Encoding.UTF8.GetByteCount(command.Description ?? string.Empty)
+        + Encoding.UTF8.GetByteCount(command.InputHint ?? string.Empty);
 }
 
 /// <summary>Validates wire prompt suggestions identically across host and remote clients.</summary>

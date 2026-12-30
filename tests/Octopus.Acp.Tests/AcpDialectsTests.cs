@@ -47,6 +47,34 @@ public class AcpDialectsTests
     }
 
     [Fact]
+    public void Slash_command_prompt_classifier_requires_a_leading_slash()
+    {
+        Assert.True(AcpProtocolParser.IsSlashCommandPrompt("/compact"));
+        Assert.True(AcpProtocolParser.IsSlashCommandPrompt("  /review please"));
+        Assert.True(AcpProtocolParser.IsSlashCommandPrompt("/review /src/Program.cs"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/src/Program.cs fix this"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/etc/hosts check"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("//comment"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("/ x"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("<session_handoff>\n/compact"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt("hello"));
+        Assert.False(AcpProtocolParser.IsSlashCommandPrompt(null));
+    }
+
+    [Fact]
+    public void Qwen_withholds_compress_but_keeps_compress_fast_in_parsed_commands()
+    {
+        using var json = JsonDocument.Parse("""
+            [{"name":"compress","description":"Compress"},{"name":"compress-fast","description":"Fast"},{"name":"clear","description":"Clear"}]
+            """);
+        var commands = AcpProtocolParser.ParseAvailableCommands(json.RootElement, new QwenCodeAcpDialect());
+        var names = commands.Select(static c => c.Name).ToList();
+        Assert.DoesNotContain("compress", names);
+        Assert.DoesNotContain("clear", names);
+        Assert.Contains("compress-fast", names);
+    }
+
+    [Fact]
     public void Resolves_all_known_dialects_and_falls_back_to_generic()
     {
         string[] expected =

@@ -2664,6 +2664,37 @@ public static partial class AcpProtocolParser
     [GeneratedRegex(@"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>/])\]\s+(.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownCheckboxLineRegex();
 
+    /// <summary>True when a prompt is an agent-side slash command; agents only recognize those at the very start of the prompt.</summary>
+    public static bool IsSlashCommandPrompt(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return false;
+        }
+
+        var span = prompt.AsSpan().TrimStart();
+        if (span.Length < 2 || span[0] != '/' || char.IsWhiteSpace(span[1]))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < span.Length; i++)
+        {
+            var c = span[i];
+            if (char.IsWhiteSpace(c))
+            {
+                break;
+            }
+
+            if (c == '/')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static List<AcpAvailableCommand> ParseAvailableCommands(JsonElement arr, IAcpDialect dialect)
     {
         if (arr.ValueKind != JsonValueKind.Array) return [];

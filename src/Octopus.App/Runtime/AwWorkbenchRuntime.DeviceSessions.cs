@@ -252,6 +252,7 @@ public sealed partial class AwWorkbenchRuntime
         var state = draft.State;
         var composer = state.Composer;
         composer.CanUseSkills = false;
+        composer.MentionPicker.OffersSessionHistory = false;
         composer.SetSkills(null);
         state.WorkingDirectory = SessionBaseDirectory(project, item);
         state.StreamRevealEffect = _themeService.StreamRevealEffect;

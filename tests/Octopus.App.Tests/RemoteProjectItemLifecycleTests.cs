@@ -694,6 +694,52 @@ public sealed partial class RemoteProjectItemLifecycleTests
     }
 
     [Fact]
+    public void Remote_cloud_gui_clears_wire_commands_when_host_returns_empty_composer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        var remoteView = Assert.IsType<Octopus.App.AgentGui.AwRemoteAgentGuiTabView>(opened!.Content);
+        var composer = remoteView.State.Session.Composer;
+        var picker = composer.MentionPicker;
+        WaitUntil(() => composer.EnginePicker.Models.Count > 0, TimeSpan.FromSeconds(5), ct);
+
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review" },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compress" },
+                ],
+            },
+        });
+        WaitUntil(() => picker.AllItems.Any(static r => r.Title == "/compact"), TimeSpan.FromSeconds(5), ct);
+
+        picker.OpenSlashCommands(string.Empty);
+        Assert.DoesNotContain(picker.DisplayRows, static r => r.Title == "/sessions");
+        Assert.Contains(picker.DisplayRows, static r => r.Title == "/review");
+
+        // A later full composer update for the same agent without commands clears the stale rows.
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            Composer = new AcpComposerMessage(),
+        });
+        WaitUntil(() => picker.AllItems.All(static r => r.Category != AwMentionCategory.Commands), TimeSpan.FromSeconds(5), ct);
+        Assert.True(picker.IsOpen);
+        Assert.Empty(picker.DisplayRows);
+    }
+
+    [Fact]
     public void Remote_history_snapshot_is_committed_as_one_message_batch()
     {
         var ct = TestContext.Current.CancellationToken;
