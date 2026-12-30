@@ -31,6 +31,12 @@ public partial class HostPage
         return null;
     }
 
+    private static void ToggleChildren(PointerEvent e, SessionRowViewModel row)
+    {
+        e.StopPropagation();
+        Execute(row.ToggleChildrenCommand);
+    }
+
     private string HoldKey(SessionRowViewModel row)
     {
         _rows[row.Session.Id] = row;
