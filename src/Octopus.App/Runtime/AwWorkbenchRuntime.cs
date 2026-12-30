@@ -116,6 +116,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly IFileAccessService _fileAccess;
     private readonly IFileSearchService _fileSearch;
     private readonly IAppPaths _paths;
+    private readonly CoordinatorService _coordinator;
     private readonly AwThemeService _themeService;
     private readonly AwPlatformServices _platformServices;
     private readonly IBotStore? _botStore;
@@ -262,6 +263,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _fileAccess = fileAccess ?? throw new ArgumentNullException(nameof(fileAccess));
         _fileSearch = fileSearch ?? throw new ArgumentNullException(nameof(fileSearch));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        _coordinator = new CoordinatorService(_git, _paths);
         _themeService = themeService ?? throw new ArgumentNullException(nameof(themeService));
         _platformServices = platformServices ?? throw new ArgumentNullException(nameof(platformServices));
         _botStore = botStore ?? botBridge?.BotStore;
@@ -4176,6 +4178,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     Members: members));
             }
 
+            AppendCoordinatorRunsToCollabBatches(batches, standaloneTasks);
+
             ExplorerState.Collab.PendingApprovals.Clear();
             foreach (var approval in approvals)
             {
@@ -4202,6 +4206,165 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _collabBridge?.ProjectDiagnosticsTo(ExplorerState.Collab);
             NotifyStateChanged();
         });
+    }
+
+    internal CoordinatorService Coordinator => _coordinator;
+
+    /// <summary>Opt-in gate: only track a Fan-Out dispatch as a Coordinator run when worktrees and at least one guardrail or check are supplied.</summary>
+    internal static bool ShouldRegisterCoordinatorRun(AwFanOutDispatchResult? result) =>
+        result is { CreateWorktrees: true }
+        && (result.AllowedPaths is { Count: > 0 }
+            || result.ForbiddenPaths is { Count: > 0 }
+            || result.Checks is { Count: > 0 });
+
+    /// <summary>Runs scope auditing and acceptance checks for one Coordinator lane card and refreshes the Collab panel.</summary>
+    public async Task<CoordinatorLaneRecord?> VerifyCollabLaneAsync(AwCollabTaskRow row, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || row is null || string.IsNullOrWhiteSpace(row.CoordinatorRunId) || string.IsNullOrWhiteSpace(row.CoordinatorLaneId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = await _coordinator.VerifyLaneAsync(row.CoordinatorRunId, row.CoordinatorLaneId, cancellationToken).ConfigureAwait(false);
+            RefreshExplorerCollab();
+            return result;
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            RefreshExplorerCollab();
+            return null;
+        }
+    }
+
+    /// <summary>Runs disposable trial-branch merge and integration checks for all passing lanes in a Coordinator run.</summary>
+    public async Task<CoordinatorIntegrationResult?> VerifyCollabIntegrationAsync(AwCollabBatchRow batch, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || batch is null || string.IsNullOrWhiteSpace(batch.CoordinatorRunId))
+        {
+            return null;
+        }
+
+        var run = _coordinator.GetRun(batch.CoordinatorRunId);
+        if (run is null)
+        {
+            return null;
+        }
+
+        var laneIds = batch.IntegrableLaneIds is { Count: > 0 } explicitIds
+            ? explicitIds
+            : run.Lanes.Where(static l => l.CanIntegrate).Select(static l => l.LaneId).ToList();
+        if (laneIds.Count == 0)
+        {
+            return null;
+        }
+
+        var checks = run.Lanes
+            .Where(l => laneIds.Contains(l.LaneId, StringComparer.Ordinal))
+            .SelectMany(static l => l.Brief.Checks)
+            .DistinctBy(static c => c.Command, StringComparer.Ordinal)
+            .ToList();
+
+        try
+        {
+            var result = await _coordinator.VerifyIntegrationAsync(
+                run.RunId,
+                laneIds,
+                run.BaseBranch,
+                checks,
+                cancellationToken).ConfigureAwait(false);
+            RefreshExplorerCollab();
+            return result;
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            RefreshExplorerCollab();
+            return null;
+        }
+    }
+
+    private void AppendCoordinatorRunsToCollabBatches(List<AwCollabBatchRow> batches, List<AwCollabTaskRow> standaloneTasks)
+    {
+        var currentProject = _projects.Current;
+        var currentRoot = currentProject?.Path;
+        var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+        foreach (var run in _coordinator.ListRuns())
+        {
+            if (run.Lanes.Count == 0)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(currentRoot)
+                && !string.Equals(
+                    Path.TrimEndingDirectorySeparator(run.RepositoryRoot),
+                    Path.TrimEndingDirectorySeparator(currentRoot),
+                    pathComparison))
+            {
+                continue;
+            }
+
+            var memberRows = new List<AwCollabTaskRow>(run.Lanes.Count);
+            var passedOrVerified = 0;
+            var integrableIds = new List<string>();
+            foreach (var lane in run.Lanes)
+            {
+                var (badgeLabel, badgeKind) = AwCollabVerificationBadge.FromLaneState(lane.State);
+                if (lane.CanIntegrate)
+                {
+                    passedOrVerified++;
+                    integrableIds.Add(lane.LaneId);
+                }
+
+                var linkedTaskId = lane.TaskId ?? lane.LaneId;
+                var existing = standaloneTasks.FirstOrDefault(t => string.Equals(t.TaskId, linkedTaskId, StringComparison.Ordinal));
+                if (existing is not null)
+                {
+                    standaloneTasks.Remove(existing);
+                }
+
+                memberRows.Add(new AwCollabTaskRow(
+                    TaskId: linkedTaskId,
+                    Title: existing?.Title ?? $"{lane.LaneId} ({lane.Branch})",
+                    AgentId: existing?.AgentId ?? lane.Branch,
+                    StatusLabel: existing?.StatusLabel ?? lane.State.ToString(),
+                    SummaryPreview: existing?.SummaryPreview ?? lane.Brief.Goal,
+                    CanFocus: existing is not null,
+                    CanCancel: existing?.CanCancel ?? false,
+                    DeliveryStatusLabel: existing?.DeliveryStatusLabel,
+                    VerificationStatusLabel: badgeLabel,
+                    VerificationBadgeKind: badgeKind,
+                    VerificationSummary: lane.Summary,
+                    CoordinatorRunId: run.RunId,
+                    CoordinatorLaneId: lane.LaneId,
+                    CanVerifyLane: true));
+            }
+
+            string? batchBadgeLabel = null;
+            string? batchBadgeKind = null;
+            if (run.LastIntegration is { } integration)
+            {
+                var batchState = integration.Succeeded
+                    ? CoordinatorLaneState.Verified
+                    : (integration.ConflictedPaths.Count > 0 ? CoordinatorLaneState.Conflict : CoordinatorLaneState.IntegrationFailed);
+                (batchBadgeLabel, batchBadgeKind) = AwCollabVerificationBadge.FromLaneState(batchState);
+            }
+
+            batches.Add(new AwCollabBatchRow(
+                BatchId: $"coord:{run.RunId}",
+                Title: run.Title,
+                StateLabel: run.BaseBranch,
+                ProgressText: $"{passedOrVerified}/{run.Lanes.Count}",
+                JoinPolicyText: "guardrails",
+                Members: memberRows,
+                VerificationStatusLabel: batchBadgeLabel,
+                VerificationBadgeKind: batchBadgeKind,
+                CoordinatorRunId: run.RunId,
+                CanVerifyIntegration: integrableIds.Count > 0,
+                IntegrableLaneIds: integrableIds));
+        }
     }
 
     /// <summary>Routes an approval decision from Explorer's Collab panel to the owning live agent session and refreshes Collab state.</summary>
@@ -13615,10 +13778,37 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var firstSlug = result.Prompt.Length > 24 ? result.Prompt[..24] : result.Prompt;
+        var canTrackCoordinator = ShouldRegisterCoordinatorRun(result)
+            && !string.IsNullOrWhiteSpace(project.Path)
+            && string.IsNullOrWhiteSpace(project.RemoteHost);
+        string? coordRepoRoot = null;
+        string? coordBaseCommit = null;
+        var coordBaseBranch = "main";
+        var createdLanes = new List<(string LaneId, string? TaskId, string WorktreePath, string Branch)>();
+
+        if (canTrackCoordinator)
+        {
+            try
+            {
+                coordRepoRoot = await _git.FindRepositoryRootAsync(project.Path, cancellationToken).ConfigureAwait(false) ?? project.Path;
+                coordBaseCommit = await _git.GetHeadHashAsync(coordRepoRoot, cancellationToken).ConfigureAwait(false);
+                var status = await _git.GetStatusAsync(coordRepoRoot, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(status?.Branch))
+                {
+                    coordBaseBranch = status.Branch;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                coordBaseCommit = null;
+            }
+        }
+
         foreach (var agentId in result.AgentIds)
         {
             var targetWorkdir = project.Path;
             string? workspaceId = null;
+            string? createdBranch = null;
             if (result.CreateWorktrees && !string.IsNullOrWhiteSpace(project.Path))
             {
                 try
@@ -13635,6 +13825,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     {
                         workspaceId = ws.Id;
                         targetWorkdir = ws.Path;
+                        createdBranch = ws.Branch ?? branchSlug;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
@@ -13654,6 +13845,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             var pane = OpenAgentTab(agentId, targetWorkdir, workspaceId, title: $"{firstSlug.Trim()} ({agentId})");
+            if (createdBranch is not null)
+            {
+                createdLanes.Add(($"{agentId}-{createdLanes.Count + 1}", pane?.Id, targetWorkdir, createdBranch));
+            }
+
             if (pane is not null && !string.IsNullOrWhiteSpace(result.Prompt))
             {
                 var payload = new AwComposerSendPayload(
@@ -13668,6 +13864,37 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     ThinkingEnabled: false);
                 _ = SendAgentPromptAsync(pane.Id, payload, cancellationToken);
             }
+        }
+
+        if (coordRepoRoot is not null && !string.IsNullOrWhiteSpace(coordBaseCommit) && createdLanes.Count > 0)
+        {
+            var checkSpecs = (result.Checks ?? [])
+                .Select(static (cmd, idx) => new LaneCheckSpec($"check-{idx + 1}", cmd))
+                .ToList();
+            var run = _coordinator.RegisterRun(
+                coordRepoRoot,
+                coordBaseBranch,
+                coordBaseCommit,
+                firstSlug.Trim());
+            foreach (var lane in createdLanes)
+            {
+                _coordinator.RegisterLane(
+                    run.RunId,
+                    lane.LaneId,
+                    lane.WorktreePath,
+                    lane.Branch,
+                    new LaneBrief
+                    {
+                        Goal = result.Prompt,
+                        BaseCommit = coordBaseCommit,
+                        AllowedPaths = result.AllowedPaths is { Count: > 0 } allowed ? [.. allowed] : [],
+                        ForbiddenPaths = result.ForbiddenPaths is { Count: > 0 } forbidden ? [.. forbidden] : [],
+                        Checks = [.. checkSpecs],
+                    },
+                    taskId: lane.TaskId);
+            }
+
+            RefreshExplorerCollab();
         }
 
         return result;

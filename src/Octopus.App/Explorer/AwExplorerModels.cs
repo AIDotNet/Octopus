@@ -570,7 +570,13 @@ public sealed record AwCollabTaskRow(
     string? MetricsText = null,
     bool CanFocus = true,
     bool CanCancel = false,
-    string? DeliveryStatusLabel = null);
+    string? DeliveryStatusLabel = null,
+    string? VerificationStatusLabel = null,
+    string? VerificationBadgeKind = null,
+    string? VerificationSummary = null,
+    string? CoordinatorRunId = null,
+    string? CoordinatorLaneId = null,
+    bool CanVerifyLane = false);
 
 /// <summary>One batch card in <see cref="AwCollabPanelView"/>.</summary>
 public sealed record AwCollabBatchRow(
@@ -580,7 +586,38 @@ public sealed record AwCollabBatchRow(
     string ProgressText,
     string JoinPolicyText,
     IReadOnlyList<AwCollabTaskRow> Members,
-    string? MetricsText = null);
+    string? MetricsText = null,
+    string? VerificationStatusLabel = null,
+    string? VerificationBadgeKind = null,
+    string? CoordinatorRunId = null,
+    bool CanVerifyIntegration = false,
+    IReadOnlyList<string>? IntegrableLaneIds = null);
+
+/// <summary>Maps lean Coordinator lane verification states onto localized badge text and pill severity.</summary>
+public static class AwCollabVerificationBadge
+{
+    public static (string Label, string Kind) FromLaneState(Octopus.App.Collab.CoordinatorLaneState state) => state switch
+    {
+        Octopus.App.Collab.CoordinatorLaneState.Passed =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyPassed), Octopus.App.Collab.CoordinatorBadgeKinds.Ok),
+        Octopus.App.Collab.CoordinatorLaneState.Verified =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyVerified), Octopus.App.Collab.CoordinatorBadgeKinds.Ok),
+        Octopus.App.Collab.CoordinatorLaneState.Merged =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyMerged), Octopus.App.Collab.CoordinatorBadgeKinds.Ok),
+        Octopus.App.Collab.CoordinatorLaneState.ScopeViolated =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyScopeViolated), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
+        Octopus.App.Collab.CoordinatorLaneState.CheckFailed =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyCheckFailed), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
+        Octopus.App.Collab.CoordinatorLaneState.Conflict =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyConflict), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
+        Octopus.App.Collab.CoordinatorLaneState.IntegrationFailed =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyIntegrationFailed), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
+        Octopus.App.Collab.CoordinatorLaneState.Failed or Octopus.App.Collab.CoordinatorLaneState.Rejected =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyFailed), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
+        _ =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyChecking), Octopus.App.Collab.CoordinatorBadgeKinds.Pending),
+    };
+}
 
 /// <summary>One diagnostic event ledger row rendered inside <see cref="AwCollabPanelView"/>.</summary>
 public sealed record AwCollabLedgerRow(

@@ -641,6 +641,8 @@
                                                      OnCollabApprovalDecision="@((row, approve) => explorerRuntime.HandleCollabApprovalDecision(row, approve))"
                                                      OnFocusCollabTask="@(task => explorerRuntime.FocusCollabTask(task))"
                                                      OnCancelCollabTask="@(task => explorerRuntime.CancelCollabTask(task))"
+                                                     OnVerifyCollabLane="@(task => _ = explorerRuntime.VerifyCollabLaneAsync(task))"
+                                                     OnVerifyCollabIntegration="@(batch => _ = explorerRuntime.VerifyCollabIntegrationAsync(batch))"
                                                      OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
                                                      OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
                                                      OnDeleteSchedule="@(row => _ = explorerRuntime.DeleteExplorerScheduleAsync(row))"

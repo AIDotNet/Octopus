@@ -3011,6 +3011,24 @@
     <unit id="CollabDiagInspect"><segment><source>Inspect</source><target state="translated">查看</target></segment></unit>
     <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source><target state="translated">并行派发</target></segment></unit>
     <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source><target state="translated">聚合收敛</target></segment></unit>
+    <unit id="CollabVerifyChecking"><segment><source>Checking</source><target state="translated">验收中</target></segment></unit>
+    <unit id="CollabVerifyPassed"><segment><source>Passed</source><target state="translated">通过</target></segment></unit>
+    <unit id="CollabVerifyVerified"><segment><source>Verified</source><target state="translated">已验证</target></segment></unit>
+    <unit id="CollabVerifyScopeViolated"><segment><source>Scope violated</source><target state="translated">越界</target></segment></unit>
+    <unit id="CollabVerifyCheckFailed"><segment><source>Check failed</source><target state="translated">检查失败</target></segment></unit>
+    <unit id="CollabVerifyConflict"><segment><source>Conflict</source><target state="translated">冲突</target></segment></unit>
+    <unit id="CollabVerifyIntegrationFailed"><segment><source>Integration failed</source><target state="translated">集成失败</target></segment></unit>
+    <unit id="CollabVerifyMerged"><segment><source>Merged</source><target state="translated">已合并</target></segment></unit>
+    <unit id="CollabVerifyFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="CollabVerifyRunLane"><segment><source>Verify</source><target state="translated">验收</target></segment></unit>
+    <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source><target state="translated">试合并验证</target></segment></unit>
+    <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source><target state="translated">范围约束与验收检查（可选）</target></segment></unit>
+    <unit id="CollabFanOutAllowedPathsLabel"><segment><source>Allowed paths (one glob per line)</source><target state="translated">可动文件范围（每行一条 glob）</target></segment></unit>
+    <unit id="CollabFanOutAllowedPathsPlaceholder"><segment><source>src/feature/**&#10;tests/feature/*.cs</source><target state="translated">src/feature/**&#10;tests/feature/*.cs</target></segment></unit>
+    <unit id="CollabFanOutForbiddenPathsLabel"><segment><source>Forbidden paths (one glob per line)</source><target state="translated">禁改范围（每行一条 glob）</target></segment></unit>
+    <unit id="CollabFanOutForbiddenPathsPlaceholder"><segment><source>src/generated/**&#10;**/*.lock</source><target state="translated">src/generated/**&#10;**/*.lock</target></segment></unit>
+    <unit id="CollabFanOutChecksLabel"><segment><source>Acceptance check commands (one per line)</source><target state="translated">验收检查命令（每行一条）</target></segment></unit>
+    <unit id="CollabFanOutChecksPlaceholder"><segment><source>dotnet test tests/MyTests</source><target state="translated">dotnet test tests/MyTests</target></segment></unit>
     <unit id="WebPreview"><segment><source>Web Preview</source><target state="translated">网页预览</target></segment></unit>
     <unit id="NewWebPreview"><segment><source>New Web Preview</source><target state="translated">新建网页预览</target></segment></unit>
     <unit id="WebPreviewBack"><segment><source>Back</source><target state="translated">后退</target></segment></unit>

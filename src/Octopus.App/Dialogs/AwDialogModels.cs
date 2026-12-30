@@ -133,7 +133,10 @@ public sealed record AwFanOutDispatchRequest(
 public sealed record AwFanOutDispatchResult(
     string Prompt,
     IReadOnlyList<string> AgentIds,
-    bool CreateWorktrees);
+    bool CreateWorktrees,
+    IReadOnlyList<string>? AllowedPaths = null,
+    IReadOnlyList<string>? ForbiddenPaths = null,
+    IReadOnlyList<string>? Checks = null);
 
 public sealed record AwWorktreeBranchItem(
     string WorkspaceId,
