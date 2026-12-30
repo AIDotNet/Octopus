@@ -228,7 +228,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
             EndedAt = EndedAt ?? now,
             Summary = Keep(summary?.Trim(), Summary),
         };
-        return state == SubagentState.Interrupted ? settled : settled.SettleOldestSteps(Steps.Count, failed: state == SubagentState.Failed);
+        return settled.SettleOldestSteps(Steps.Count, failed: state != SubagentState.Done);
     }
 
     public AwSubagentActivityItem AppendPrompt(string text)

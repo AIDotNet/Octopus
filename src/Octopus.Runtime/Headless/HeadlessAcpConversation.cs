@@ -304,6 +304,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private bool _disposed;
     private bool _isTurnActive;
+    private bool _autonomousTurnActive;
     private bool _manualStopRequested;
     private string? _pendingInitialPrompt;
     private string? _resumeSessionId;
@@ -1777,16 +1778,18 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         AcpEntryMessage? finishedSnapshot = null;
         string nextState;
         string? finalMarkdown;
+        string? trailingMarkdown;
+        bool hasEntryError;
         double elapsedSeconds;
         var wasCancelled = string.Equals(stopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal)
             || string.Equals(stopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal);
-        EndSubagentTurn(interrupted: wasCancelled || errorText is not null);
 
         lock (_gate)
         {
             _activeTurnCts = null;
             _activePrompt = null;
             _isTurnActive = false;
+            _autonomousTurnActive = false;
             if (previousPermission is not null)
             {
                 _permissionMode = previousPermission;
@@ -1819,6 +1822,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             settledTasks = SettleTasksLocked();
             _activeAssistant = null;
             finalMarkdown = ExtractFinalMarkdown(assistantEntry);
+            trailingMarkdown = ExtractTrailingAssistantMarkdown(assistantEntry);
+            hasEntryError = !string.IsNullOrWhiteSpace(assistantEntry.ErrorText);
             if (_subscribers.Count > 0)
             {
                 finishedSnapshot = CloneEntry(assistantEntry);
@@ -1835,6 +1840,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
             nextState = _state;
         }
+
+        SettleSubagentTurn(stopReason, hasError: wasCancelled || errorText is not null || hasEntryError, trailingMarkdown);
 
         if (wasCancelled || (errorText is not null && turnUsage is null))
         {
@@ -2042,10 +2049,82 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 }
                 break;
 
+            case AcpSessionStateEvent stateEvt when !stateEvt.IsReplay:
+                HandleSessionState(stateEvt);
+                break;
+
             case AcpClosedEvent closedEvt:
                 HandleTransportClosed(closedEvt.Reason);
                 break;
         }
+    }
+
+    private void HandleSessionState(AcpSessionStateEvent stateEvt)
+    {
+        if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
+        {
+            lock (_gate)
+            {
+                if (!_isTurnActive)
+                {
+                    _autonomousTurnActive = true;
+                }
+            }
+
+            return;
+        }
+
+        if (!string.Equals(stateEvt.State, "idle", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        bool wasAutonomous;
+        string? trailingMarkdown = null;
+        var hasEntryError = false;
+        lock (_gate)
+        {
+            wasAutonomous = _autonomousTurnActive && !_isTurnActive;
+            _autonomousTurnActive = false;
+            if (wasAutonomous)
+            {
+                trailingMarkdown = ExtractTrailingAssistantMarkdown(_activeAssistant);
+                hasEntryError = !string.IsNullOrWhiteSpace(_activeAssistant?.ErrorText);
+            }
+        }
+
+        if (wasAutonomous)
+        {
+            SettleSubagentTurn(stateEvt.StopReason, hasEntryError, trailingMarkdown);
+        }
+    }
+
+    private static string? ExtractTrailingAssistantMarkdown(AcpEntryMessage? entry)
+    {
+        if (entry is null)
+        {
+            return null;
+        }
+
+        if (entry.Blocks is { Count: > 0 } blocks)
+        {
+            for (var i = blocks.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(blocks[i].Kind, AcpBlockKinds.Markdown, StringComparison.Ordinal))
+                {
+                    if (!string.IsNullOrWhiteSpace(blocks[i].Text))
+                    {
+                        return blocks[i].Text;
+                    }
+
+                    continue;
+                }
+
+                return null;
+            }
+        }
+
+        return Blank(entry.Text);
     }
 
     private void HandlePromptSuggestionsUpdated(AcpPromptSuggestionsUpdatedEvent evt)

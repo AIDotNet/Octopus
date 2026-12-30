@@ -5,6 +5,7 @@ using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
+using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
@@ -2366,9 +2367,23 @@ public sealed class LiveAcpSessionTests
         uiState.ActivityTray.IsExpanded = true;
         await using var uiController = new AwAcpSessionController(uiState, uiTransport);
         var tabView = new AwAgentGuiTabView { State = uiState, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        uiController.Bridge.Subagents.AntigravityDataDir = session.Paths.Root;
+        using var launch = JsonDocument.Parse("""
+            {
+              "toolCallId": "audit", "name": "invoke_subagent", "status": "completed",
+              "rawInput": { "TypeName": "research", "Role": "Independent Blind Auditor" }
+            }
+            """);
+        var audit = AcpProtocolParser.ParseToolCallUpdate(launch.RootElement, agyDialect);
+        tabView.OnStopSubagent = sub => uiController.Bridge.StopSubagent(sub.Id);
         uiController.BindToTabView(tabView);
         using var mounted = session.MountNode(tabView, new Size(1080, 760));
         await uiController.StartAsync(cancellationToken: ct);
+        // Keep the parent transcript present without a completion message, as on a quota stop.
+        Assert.NotNull(uiTransport.SessionId);
+        var parent = AgySubagentTranscript.TranscriptPathFor(uiTransport.SessionId, session.Paths.Root);
+        Directory.CreateDirectory(Path.GetDirectoryName(parent) ?? session.Paths.Root);
+        File.WriteAllText(parent, string.Empty);
         var root = mounted.Root.RootElement;
 
         // 1. Mid-turn update_steps marks #3 in_progress; while running, header spinner is rendered.
@@ -2376,18 +2391,32 @@ public sealed class LiveAcpSessionTests
         uiTransport.OnPrompt = (_, _, onWritten, _) =>
         {
             onWritten?.Invoke();
+            uiTransport.Emit(new AcpToolCallEvent(audit));
+            Assert.True(Assert.Single(uiState.ActivityTray.Subagents).IsRunning);
             uiTransport.Emit(new AcpToolCallEvent(agyStepsUpdate));
             session.PumpFrames(2);
             Assert.True(uiState.ActivityTray.HasRunning);
             Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
 
-            uiTransport.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 64h.", "m-agy-quota"));
+            Assert.NotNull(mounted.FindByAttribute("data-slot", "activity-subagent-stop"));
+            Assert.Equal("running", mounted.FindByAttribute("data-slot", "activity-subagent-row")?.GetAttribute("data-state"));
+            uiTransport.Emit(new AcpTextDeltaEvent("message", "⚠ Individual quota ", "m-agy-quota"));
+            uiTransport.Emit(new AcpTextDeltaEvent("message",
+                "reached. Please upgrade your subscription to increase your limits. Resets in 4h5m24s.", "m-agy-quota"));
             return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
         };
 
         await uiController.SendPromptAsync("需要", cancellationToken: ct);
         session.PumpFrames(2);
 
+        var auditor = Assert.Single(uiState.ActivityTray.Subagents);
+        Assert.False(auditor.IsRunning);
+        Assert.True(auditor.IsInterrupted);
+        Assert.NotNull(auditor.EndedAt);
+        var now = DateTimeOffset.UtcNow;
+        Assert.Equal(auditor.ElapsedText(now), auditor.ElapsedText(now.AddMinutes(26)));
+        Assert.Equal("interrupted", mounted.FindByAttribute("data-slot", "activity-subagent-row")?.GetAttribute("data-state"));
+        Assert.Null(mounted.FindByAttribute("data-slot", "activity-subagent-stop"));
         Assert.False(uiState.ActivityTray.HasRunning);
         Assert.True(uiState.ActivityTray.HasPaused);
         Assert.True(uiState.ActivityTray.WorkflowTasks[2].IsPaused);

@@ -1556,7 +1556,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
-            _subagents.OnTurnEnded();
+            SettleSubagentsOnUi(activeAssistant, result?.StopReason);
             _backgroundShells.ConvergeBackgroundShellsOnTurnEnd();
 
             if (result?.Usage is { } usage)
@@ -3951,6 +3951,40 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
+    private void SettleSubagentsOnUi(AwTimelineMessageItem? assistant, string? stopReason) =>
+        _subagents.SettleTurn(
+            stopReason,
+            hasError: !string.IsNullOrWhiteSpace(_turnErrorMessage),
+            finalAssistantText: ExtractFinalAssistantMarkdown(assistant));
+
+    private static string? ExtractFinalAssistantMarkdown(AwTimelineMessageItem? message)
+    {
+        if (message is null)
+        {
+            return null;
+        }
+
+        for (var i = message.Segments.Count - 1; i >= 0; i--)
+        {
+            if (message.Segments[i] is AwMarkdownSegment markdown)
+            {
+                if (!string.IsNullOrWhiteSpace(markdown.Text))
+                {
+                    return markdown.Text;
+                }
+
+                continue;
+            }
+
+            if (message.Segments[i] is AwWorkClusterSegment { StepCount: > 0 })
+            {
+                return null;
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(message.MarkdownText) ? null : message.MarkdownText;
+    }
+
     private void HandleSessionStateOnUi(AcpSessionStateEvent stateEvt)
     {
         if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
@@ -3986,7 +4020,13 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
+        var activeAssistant = _activeAssistantItem;
         CloseLingeringAssistantOnUi();
+        if (wasAutonomousTurnActive || wasBusy)
+        {
+            SettleSubagentsOnUi(activeAssistant, stateEvt.StopReason);
+        }
+
         if (Telemetry?.CompleteTurn(usage: null) is { } idleSnapshot)
         {
             ApplyTelemetrySnapshotOnUi(idleSnapshot);
@@ -4080,7 +4120,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             && !HasActiveRootTurnOnUi())
         {
             _hasSettledTurn = true;
+            var activeAssistant = _activeAssistantItem;
             CloseLingeringAssistantOnUi();
+            var taskStopReason = update.State switch
+            {
+                "failed" => "error",
+                "stopped" => "cancelled",
+                _ => "end_turn",
+            };
+            SettleSubagentsOnUi(activeAssistant, taskStopReason);
             if (Telemetry?.CompleteTurn(usage: null) is { } taskSnapshot)
             {
                 ApplyTelemetrySnapshotOnUi(taskSnapshot);
