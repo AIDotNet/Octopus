@@ -109,9 +109,6 @@ internal sealed class FleetPicture
     }
 }
 
-/// <summary>A room without its machines: the still part, and the objects that machines can stand behind or in front of.</summary>
-internal sealed record FleetRoomPicture(FleetPicture Floor, IReadOnlyList<(double Depth, FleetPicture Picture)> Props);
-
 /// <summary>Keeps the recorded pictures. Used on the UI thread only.</summary>
 internal static class FleetPainter
 {
@@ -122,7 +119,6 @@ internal static class FleetPainter
 
     // By reference: a reloaded file is a new asset, and the pictures of the old one go away with it.
     private static readonly ConditionalWeakTable<FleetAsset, Dictionary<string, FleetPicture>> Devices = [];
-    private static readonly ConditionalWeakTable<FleetAsset, Dictionary<string, FleetRoomPicture>> Rooms = [];
     private static readonly ConditionalWeakTable<FleetAsset, Dictionary<string, Bitmap>> Sprites = [];
     private static readonly ConditionalWeakTable<FleetAsset, Dictionary<string, Bitmap>> Images = [];
 
@@ -157,7 +153,7 @@ internal static class FleetPainter
         var screen = look?.ScreenContent ?? FleetScreenContent.Code;
         // Another activity than work shows only on a status screen; elsewhere it would record the same picture again.
         var activity = screen == FleetScreenContent.Status || state.Activity == FleetActivity.Running ? state.Activity : FleetActivity.Idle;
-        return $"{state.Dark}|{state.Online}|{activity}|{state.RoomDesk?.For(state.Dark)}|{screen}|{Signature(look?.Colors)}";
+        return $"{state.Dark}|{state.Online}|{activity}|{screen}|{Signature(look?.Colors)}";
     }
 
     /// <summary>A small still picture. It is one image to draw, where the machine itself is a hundred shapes.</summary>
@@ -181,20 +177,11 @@ internal static class FleetPainter
     public static void Clear()
     {
         Devices.Clear();
-        Rooms.Clear();
         Sprites.Clear();
         Images.Clear();
     }
 
-    public static FleetRoomPicture Room(FleetAsset room, IReadOnlyDictionary<string, string>? colors, bool dark)
-    {
-        var state = new FleetDrawState(dark);
-        return Find(Rooms, room, $"{dark}|{Signature(colors)}", () => new FleetRoomPicture(
-            new FleetPicture(FleetScene.Room(room, colors, state)),
-            [.. (room.Props ?? []).Select(p => (FleetScene.PropDepth(p), new FleetPicture(FleetScene.Prop(room, p, colors, state)))).OrderBy(static p => p.Item1)]));
-    }
-
-    public static string Signature(IReadOnlyDictionary<string, string>? colors) =>
+    private static string Signature(IReadOnlyDictionary<string, string>? colors) =>
         colors is null ? "" : string.Join(',', colors.OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => $"{p.Key}={p.Value}"));
 
     private static T Find<T>(ConditionalWeakTable<FleetAsset, Dictionary<string, T>> cache, FleetAsset asset, string key, Func<T> make, int limit = MaxLooksPerAsset)

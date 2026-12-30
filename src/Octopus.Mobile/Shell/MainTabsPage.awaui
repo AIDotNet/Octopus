@@ -127,7 +127,7 @@
         }
         @* Primary 4-Tab Liquid Glass Bottom Navigation *@
         <div data-name="MainTabbar" class="glass-tabs appleMainTabs" style="align-self: end; margin: 0 14px 10px;">
-            <AwA.Arc.Special.GlassTabBar Tabs="@([new() { Id = "ActivityTab", Label = L(MobileLangResourceKind.TabActivity), Icon = ArcIcons.Sparkles, Badge = Vm.ActivityTabBadge }, new() { Id = "BotsTab", Label = L(MobileLangResourceKind.TabBots), Icon = ArcIcons.MessageSquare, Badge = Vm.BotsTabBadge }, new() { Id = "HostsTab", Label = L(MobileLangResourceKind.TabHosts), Icon = ArcIcons.Monitor }, new() { Id = "AccountTab", Label = L(MobileLangResourceKind.TabMe), Icon = ArcIcons.User, Badge = Vm.MeTabBadge }])" SelectedIndex="@Vm.SelectedTab" OnSelect="@((i, _) => Vm.SelectedTab = i)" ShowLabels="@true" />
+            <AwA.Arc.Special.GlassTabBar NoBackdrop="@MobileHost.PreferReducedGlassEffects" Tabs="@([new() { Id = "ActivityTab", Label = L(MobileLangResourceKind.TabActivity), Icon = ArcIcons.Sparkles, Badge = Vm.ActivityTabBadge }, new() { Id = "BotsTab", Label = L(MobileLangResourceKind.TabBots), Icon = ArcIcons.MessageSquare, Badge = Vm.BotsTabBadge }, new() { Id = "HostsTab", Label = L(MobileLangResourceKind.TabHosts), Icon = ArcIcons.Monitor }, new() { Id = "AccountTab", Label = L(MobileLangResourceKind.TabMe), Icon = ArcIcons.User, Badge = Vm.MeTabBadge }])" SelectedIndex="@Vm.SelectedTab" OnSelect="@((i, _) => Vm.SelectedTab = i)" ShowLabels="@true" />
         </div>
     </div>
     <Overlay>

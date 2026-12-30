@@ -297,6 +297,7 @@ public sealed class DetachedSessionWindowHost : Component
     private AwThemeService? _subscribedThemeService;
     private Window? _subscribedWindow;
     private bool _pendingFocusOnActivate;
+    private readonly AwIconTips _iconTips = new();
     private readonly Ref<Element> _sessionContentRef = new();
 
     public DetachedSessionWindowModel? Model { get; set; }
@@ -649,7 +650,12 @@ public sealed class DetachedSessionWindowHost : Component
             return new Div { Style = "width:100%;height:100%;" };
         }
 
-        return model.IsMiniCapsule ? BuildMiniCapsule(model) : BuildNormalWindow(model);
+        var root = model.IsMiniCapsule ? BuildMiniCapsule(model) : BuildNormalWindow(model);
+        root.OnPointerMoveCapture += _iconTips.Move;
+        root.OnPointerLeave += _iconTips.Leave;
+        root.OnWheel += _iconTips.Leave;
+        root.Children.Add(_iconTips);
+        return root;
     }
 
     private Div BuildNormalWindow(DetachedSessionWindowModel model)

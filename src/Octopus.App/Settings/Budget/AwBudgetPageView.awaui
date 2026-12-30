@@ -63,7 +63,8 @@
             <AwA.Arc.Switch Checked="@BudgetEnabled" CheckedChanged="OnBudgetEnabledChanged" />
         </AwSettingsRow>
 
-        <AwSettingsRow Header="@AwSettingsText.Bi("每日预算上限 (USD)", "Daily Budget Cap (USD)")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetDailyCap)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetDailyCapHint)">
             <div style="width: 160px;">
                 <AwA.Arc.Input Value="@DailyLimitText"
                                ValueChanged="OnDailyLimitTextChanged"
@@ -72,7 +73,8 @@
             </div>
         </AwSettingsRow>
 
-        <AwSettingsRow Header="@AwSettingsText.Bi("每周预算上限 (USD)", "Weekly Budget Cap (USD)")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetWeeklyCap)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetWeeklyCapHint)">
             <div style="width: 160px;">
                 <AwA.Arc.Input Value="@WeeklyLimitText"
                                ValueChanged="OnWeeklyLimitTextChanged"
@@ -81,7 +83,8 @@
             </div>
         </AwSettingsRow>
 
-        <AwSettingsRow Header="@AwSettingsText.Bi("每月预算上限 (USD)", "Monthly Budget Cap (USD)")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetMonthlyCap)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetMonthlyCapHint)">
             <div style="width: 160px;">
                 <AwA.Arc.Input Value="@MonthlyLimitText"
                                ValueChanged="OnMonthlyLimitTextChanged"
@@ -90,7 +93,8 @@
             </div>
         </AwSettingsRow>
 
-        <AwSettingsRow Header="@AwSettingsText.Bi("到达上限时的动作", "Action When Limit Reached")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetLimitAction)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetLimitActionHint)">
             <div style="width: 240px;">
                 <AwA.Arc.Select Value="@BudgetAction"
                                 ValueChanged="OnBudgetActionChanged"
@@ -101,7 +105,8 @@
 
         @if (BudgetAction == UsageBudgetActions.FallbackModel)
         {
-            <AwSettingsRow Header="@AwSettingsText.Bi("降级备选模型", "Fallback Model ID")">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetFallbackModel)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBudgetFallbackModelHint)">
                 <div style="width: 240px;">
                     <AwA.Arc.Input Value="@FallbackModelId"
                                    ValueChanged="OnFallbackModelChanged"

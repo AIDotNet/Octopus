@@ -134,6 +134,7 @@ public sealed class SessionTelemetryReportingTests
         transport.OnPrompt = (_, _, _, _) =>
         {
             transport.Emit(new AcpTextDeltaEvent("message", new string('m', 400), null));
+            Assert.StartsWith("~", controller.State.Composer.TelemetrySpeedText, StringComparison.Ordinal);
             clock.Advance(TimeSpan.FromSeconds(1));
             transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "t1", Title = "build", Status = "in_progress" }));
             clock.Advance(TimeSpan.FromSeconds(30));
@@ -151,16 +152,22 @@ public sealed class SessionTelemetryReportingTests
         var snapshot = telemetry.Get("s1")!;
         Assert.Equal(50, snapshot.CurrentTps, precision: 1);
         Assert.Equal(62, snapshot.LastTurnDurationSeconds, precision: 1);
+        var composer = controller.State.Composer;
+        Assert.Equal("50 tok/s", composer.FooterTelemetryText);
+        Assert.Empty(composer.TelemetryAverageTpsText);
 
         // Without a prompt result the count is an estimate from the text, which shows whose text was counted.
         transport.OnPrompt = (_, _, _, _) =>
         {
             transport.Emit(new AcpTextDeltaEvent("message", new string('m', 400), null));
             transport.Emit(new AcpTextDeltaEvent("message", new string('s', 40_000), null) { SessionId = "subagent" });
+            clock.Advance(TimeSpan.FromSeconds(3));
             return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
         };
         await controller.SendPromptAsync("again", cancellationToken: ct);
         Assert.Equal(100, telemetry.Get("s1")!.LastOutputTokens);
+        Assert.Equal("~33.3 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("40 tok/s", composer.TelemetryAverageTpsText);
     }
 
     [Fact]
@@ -201,6 +208,8 @@ public sealed class SessionTelemetryReportingTests
 
         await controller.ResetForFreshSessionAsync(ct);
         Assert.Equal(0, telemetry.Get("s1")?.TotalTokens ?? 0);
+        Assert.Empty(controller.State.Composer.TelemetrySpeedText);
+        Assert.Empty(controller.State.Composer.TelemetryAverageTpsText);
 
         await controller.StartAsync(cancellationToken: ct);
         Assert.NotNull(telemetry.Get("s1"));

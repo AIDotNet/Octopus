@@ -71,7 +71,8 @@
                                      title="@capturedChip.Tooltip">
                                     <Icon Document="@(capturedChip.IsImage ? ArcIcons.FileImage : ArcIcons.FileText)" Size="11px" />
                                     <text class="fl-ellipsis">@capturedChip.Label</text>
-                                    <div role="button" tabindex="0" class="fl-dispatch-chip-remove"
+                                    <div title="@FleetText.T(K.ComposerRemoveAttachment)"
+                                         role="button" tabindex="0" class="fl-dispatch-chip-remove"
                                          data-action="fleet-dispatch-attachment-remove"
                                          aria-label="@FleetText.T(K.AccountRemove)"
                                          @onclick="@(() => RemoveAttachment(capturedChip.Id))">

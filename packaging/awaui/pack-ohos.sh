@@ -154,6 +154,8 @@ fi
 
 REQUIRED_EXPORTS=(
   octopus_ohos_init
+  octopus_ohos_cursor_text
+  octopus_ohos_file_result
   octopus_ohos_shutdown
   octopus_ohos_open_uri
   octopus_ohos_notify_network_changed
@@ -162,6 +164,10 @@ REQUIRED_EXPORTS=(
   awaui_ohos_surface_destroyed
   awaui_ohos_touch
   awaui_ohos_key
+  awaui_ohos_ime_commit
+  awaui_ohos_ime_delete_backward
+  awaui_ohos_ime_delete_forward
+  awaui_ohos_ime_editor_action
   awaui_ohos_vsync
   awaui_ohos_safe_area
   awaui_ohos_lifecycle

@@ -246,7 +246,11 @@ public sealed class AwCloudDesktopPaneView : Component
                 Variant = ButtonVariant.Ghost,
                 Size = ControlSize.Small,
                 OnClick = _ => HandleConnectOrWakeClick(),
-                Rest = new AttributeDictionary { ["data-slot"] = "cloud-desktop-reconnect" },
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "cloud-desktop-reconnect",
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.DeviceReconnect),
+                },
                 Children = new NodeList { new Icon { Document = ArcIcons.RefreshCw, Size = "13px" } },
             });
         }

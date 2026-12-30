@@ -79,7 +79,8 @@
                     <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCloudSectionTitle)</text>
                     <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountCloudSectionHint)" />
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsLoadingCloud" Disabled="@IsLoadingCloud" OnClick="@(ev => _ = LoadCloudAsync())">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AccountDevicesRefresh) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsLoadingCloud" Disabled="@IsLoadingCloud" OnClick="@(ev => _ = LoadCloudAsync())">
                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -347,9 +348,12 @@
                                     {
                                         <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge)</AwA.Arc.Badge>
                                     }
-                                    <AwA.Arc.Badge Variant="@(captured.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
-                                        @(captured.Online ? AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline) : AwSettingsText.Bi("离线", "Offline"))
-                                    </AwA.Arc.Badge>
+                                    @if (captured.Online is bool online)
+                                    {
+                                        <AwA.Arc.Badge Variant="@(online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                            @AppLangResources.Get(online ? AppLangResourceKind.AccountDevicesOnline : AppLangResourceKind.SettingsRemoteHostsStateOffline)
+                                        </AwA.Arc.Badge>
+                                    }
                                     @if (captured.IsAuthorized)
                                     {
                                         <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.AccountDevicesAuthorized)</AwA.Arc.Badge>
@@ -424,12 +428,16 @@
 </div>
 
 @code {
+    // The relay tracks host control connections. A phone can be active solely as a client.
+    internal static bool? DevicePresence(bool isPhone, bool relayOnline, bool connected) =>
+        connected || relayOnline ? true : isPhone ? null : false;
+
     private sealed record DeviceEntry(
         string Id,
         string Name,
         string Platform,
         string RoleLabel,
-        bool Online,
+        bool? Online,
         bool IsSelf,
         bool IsPhone,
         bool IsCloud,
@@ -632,6 +640,7 @@
             : Environment.MachineName;
         var osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Linux";
 
+        var connectedIds = new HashSet<string>(StringComparer.Ordinal);
         var pairedIds = new HashSet<string>(StringComparer.Ordinal);
         var passwordViaIds = new HashSet<string>(StringComparer.Ordinal);
         if (EffectiveClient is { } client)
@@ -648,6 +657,7 @@
 
         if (EffectiveBridge is { } bridge)
         {
+            foreach (var peer in bridge.ConnectedDevices) connectedIds.Add(peer.DeviceId);
             foreach (var peer in bridge.PairedDevices)
             {
                 pairedIds.Add(peer.DeviceId);
@@ -686,7 +696,7 @@
                     rd.Name,
                     string.IsNullOrWhiteSpace(details) ? rd.Kind : details,
                     isSelf ? AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer) : rd.Kind,
-                    rd.Online || isSelf,
+                    DevicePresence(isPhone, rd.Online, isSelf || connectedIds.Contains(rd.Id)),
                     isSelf,
                     isPhone,
                     isCloud,
@@ -733,7 +743,7 @@
                         peer.Name,
                         lastSeen,
                         peer.Kind.ToString(),
-                        peer.IsOnline,
+                        DevicePresence(peer.Kind == DeviceKind.Phone, peer.IsOnline, connectedIds.Contains(peer.DeviceId)),
                         IsSelf: false,
                         IsPhone: peer.Kind == DeviceKind.Phone,
                         IsCloud: peer.Kind == DeviceKind.Cloud,

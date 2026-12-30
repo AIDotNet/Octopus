@@ -22,6 +22,7 @@ using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Common;
+using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Plugins.Customizations;
@@ -1038,6 +1039,65 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     /// <summary>Optional explicit initial model id from launch options or agent profile to enforce after <c>session/new</c>.</summary>
     public string? ConfiguredInitialModelId { get; set; }
+    internal bool SkipInitialModelFallback { get; set; }
+    private Func<CancellationToken, Task>? _refreshBotDefaultsAsync;
+
+    internal void FollowBotDefaults(ProjectItem item, Func<BotDefinition?> getBot)
+    {
+        // The dock owns a copy of the launch. Compare defaults at turn boundaries, never during a running turn.
+        var previousModel = item.Launch?.Model;
+        var previousBackend = item.Launch?.BackendRef;
+        _refreshBotDefaultsAsync = async ct =>
+        {
+            var bot = getBot();
+            if (bot is null || !string.Equals(bot.AgentId, AgentId, StringComparison.OrdinalIgnoreCase)
+                || bot.Chats.Find(c => c.Id == item.Id) is not { } chat)
+            {
+                return;
+            }
+
+            var model = bot.Model;
+            var backend = bot.BackendRef;
+            var changeModel = string.IsNullOrWhiteSpace(chat.Model) && previousModel != model;
+            var changeBackend = chat.BackendRef is null && string.IsNullOrWhiteSpace(chat.AccountId) && previousBackend != backend;
+            if (!changeModel && !changeBackend) return;
+
+            var launch = item.Launch ??= new AgentLaunchOptions();
+            if (changeModel) launch.Model = model;
+            if (changeBackend) launch.BackendRef = backend;
+            if (!changeBackend && !string.IsNullOrWhiteSpace(model))
+            {
+                await SelectModelAsync(model, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // Backend environment and clearing an inherited model require a fresh process.
+                if (!CanReopenSession())
+                {
+                    throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TakeoverReconnect));
+                }
+
+                if (changeBackend)
+                {
+                    FollowsTakeover = false;
+                    ConfiguredBackendRef = backend;
+                }
+
+                var nextModel = !string.IsNullOrWhiteSpace(chat.Model) ? chat.Model : model;
+                ConfiguredInitialModelId = nextModel ?? _settings?.Current.Agents.ProfileOf(AgentId).Model;
+                if (string.IsNullOrWhiteSpace(ConfiguredInitialModelId))
+                {
+                    lock (_modelSyncGate) _pendingModelId = null;
+                    SyncSelectedModelOnUi(string.Empty);
+                }
+
+                await StartWithTimelinePreservationAsync(SessionId ?? ConfiguredResumeSessionId, ct).ConfigureAwait(false);
+            }
+
+            previousModel = model;
+            previousBackend = backend;
+        };
+    }
 
     /// <summary>Optional explicit initial effort id from launch options or agent profile to enforce after <c>session/new</c>.</summary>
     public string? ConfiguredInitialEffortId { get; set; }
@@ -1894,7 +1954,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         // A catalog fallback shown before connecting is only a display placeholder for a native CLI: leaving
         // InitialModelId null lets the agent start with its own configured default model (#543).
         var rawInitialModelId = userRequestedModelId
-            ?? (hasStartedOnce || selectedIsConfiguredDefault || managedProviderCatalogActive
+            ?? (hasStartedOnce || (!SkipInitialModelFallback && (selectedIsConfiguredDefault || managedProviderCatalogActive))
                 ? selectedModelId
                 : null);
         if (AccountEnvironment is ManagedClientEnvironment { DefaultModel: { Length: > 0 } routedModel }
@@ -2866,6 +2926,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 }
             }
 
+            if (_refreshBotDefaultsAsync is { } refresh && !Bridge.IsTurnActive && !State.IsBusy
+                && Volatile.Read(ref _promptSendInFlight) == 1)
+            {
+                await refresh(cancellationToken).ConfigureAwait(false);
+            }
+
             await EnsurePendingModelAppliedAsync(cancellationToken).ConfigureAwait(false);
 
             var transport = _transport ?? throw new InvalidOperationException("Session has not been started.");
@@ -3356,7 +3422,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
-        Bridge.Telemetry?.Remove();
+        ResetSessionTelemetry();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
 
@@ -3628,7 +3694,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
-        Bridge.Telemetry?.Remove();
+        ResetSessionTelemetry();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
         PendingHandoffContext = null;
@@ -5815,6 +5881,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 });
             }
         }
+    }
+
+    private void ResetSessionTelemetry()
+    {
+        Bridge.Telemetry?.Remove();
+        RunOnUi(() =>
+        {
+            State.Composer.TelemetrySpeedText = string.Empty;
+            State.Composer.TelemetryAverageTpsText = string.Empty;
+        });
     }
 
     private void RunOnUi(Action action)

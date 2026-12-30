@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Common;
@@ -21,6 +22,14 @@ public sealed class TeamConfigService : ITeamConfigService
 
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    private static readonly Lazy<TeamConfigJsonContext> ValidationContext = new(static () =>
+        new TeamConfigJsonContext(new JsonSerializerOptions(TeamConfigJsonContext.Default.Options)
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            AllowDuplicateProperties = false,
+            RespectNullableAnnotations = true,
+        }));
 
     private readonly ISettingsStore _settings;
     private readonly ISecretStore? _secrets;
@@ -80,7 +89,15 @@ public sealed class TeamConfigService : ITeamConfigService
         return LoadFromRoot(candidateWorkspace, project.Path, ResolveTrustKey(project));
     }
 
-    public TeamConfigLoadResult LoadFromRoot(string? workspaceRoot, string? fallbackProjectRoot = null, string? trustKey = null)
+    public TeamConfigLoadResult LoadFromRoot(string? workspaceRoot, string? fallbackProjectRoot = null, string? trustKey = null) =>
+        LoadFromRootCore(workspaceRoot, fallbackProjectRoot, trustKey, strict: false);
+
+    // CI must catch typos without changing forward-compatible workspace loading or consulting local trust decisions.
+    public static TeamConfigLoadResult ValidateFromRoot(string workspaceRoot) =>
+        new TeamConfigService(new InMemorySettingsStore()).LoadFromRootCore(workspaceRoot, null, null, strict: true);
+
+    private TeamConfigLoadResult LoadFromRootCore(
+        string? workspaceRoot, string? fallbackProjectRoot, string? trustKey, bool strict)
     {
         var (info, effectiveRoot) = ResolveTeamConfigFileInfo(workspaceRoot, fallbackProjectRoot);
         if (info is null || effectiveRoot is null)
@@ -146,7 +163,8 @@ public sealed class TeamConfigService : ITeamConfigService
         try
         {
             var json = File.ReadAllText(filePath, Encoding.UTF8);
-            raw = JsonSerializer.Deserialize(json, TeamConfigJsonContext.Default.TeamConfigDocument);
+            var context = strict ? ValidationContext.Value : TeamConfigJsonContext.Default;
+            raw = JsonSerializer.Deserialize(json, context.TeamConfigDocument);
         }
         catch (JsonException ex)
         {
@@ -211,6 +229,17 @@ public sealed class TeamConfigService : ITeamConfigService
         // 2. Executable surface: mcpServers + runConfigurations
         var mcpServers = SanitizeMcpServers(raw.McpServers, effectiveRoot, warnings);
         var runConfigs = SanitizeRunConfigurations(raw.RunConfigurations, effectiveRoot, warnings);
+
+        // Normal loading quietly skips duplicate names and empty entries. A preflight should flag lost definitions.
+        if (strict && warnings.Count == 0 &&
+            (raw.AgentDefaults.Count != agentDefaults.Count || raw.McpServers.Count != mcpServers.Count ||
+             raw.RunConfigurations.Count != runConfigs.Count))
+        {
+            warnings.Add(new TeamConfigWarning(
+                TeamConfigWarningKind.InvalidEntry,
+                TeamConfigDocument.RelativeFilePath,
+                "Duplicate or incomplete definitions were ignored."));
+        }
 
         // 3. Canonical SHA-256 Workspace Trust check
         var hasExecutable = mcpServers.Count > 0 || runConfigs.Count > 0;

@@ -68,6 +68,7 @@ public sealed class AwCodexSidebarView : Component
                 {
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.NewProject) },
                     OnClick = _ => state?.RequestNewProject(),
                     Children = [new Svg(ArcIcons.Plus) { Style = "width:14px;height:14px;" }],
                 },
@@ -243,6 +244,7 @@ public sealed class AwCodexSidebarView : Component
                     new Text(capturedProject.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
                     new ArcButton
                     {
+                        Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession) },
                         Key = $"new-session:{capturedProject.Id}",
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,

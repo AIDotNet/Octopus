@@ -5,13 +5,13 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Bots.Remote;
-using Octopus.Storage;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
 using Octopus.Runtime.Remote;
+using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
 
@@ -385,7 +385,7 @@ public sealed partial class HeadlessHostWorkspace
         var bot = FindBot(bots, botId);
         var chat = bot.Chats.FirstOrDefault(c => c.Id == chatId)
             ?? throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
-        if (chat.Kind == BotChatKind.Home)
+        if (chat.Kind == BotChatKind.Home || chat.Id == bot.HomeChatId)
         {
             throw new RemoteException(RemoteMethods.NotAllowed, "Home Chat cannot be deleted.");
         }

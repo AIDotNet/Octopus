@@ -15,7 +15,8 @@
             <text style="font-size: 16px; font-weight: 600;">@AwSettingsText.Bi("添加模型提供商", "Add Model Provider")</text>
             <text class="octo-settings-row-desc">@AwSettingsText.Bi("一个提供商支持多个协议，共享同一份 API Key 与模型目录。", "One provider supports multiple protocols with one API key and shared model catalog.")</text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>

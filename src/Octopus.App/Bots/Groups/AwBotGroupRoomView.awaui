@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::System.Collections.Concurrent
 @using global::System.Globalization
 @using global::Octopus.App.AgentGui
@@ -131,7 +132,8 @@
                     }
                     @if (ExternalPanel is null)
                     {
-                        <div class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                        <div title="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
+                             class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
                              data-action="group-toggle-inspector"
                              aria-label="@AwBotUiHelpers.L(AppLangResourceKind.ToggleRightPanel)"
                              @onclick="@(() => ShowInspector = !ShowInspector)">

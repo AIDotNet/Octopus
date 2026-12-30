@@ -117,7 +117,7 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
         else OpenFleet();
     }
 
-    /// <summary>Looks and rooms are data; plugins that bring only those never start.</summary>
+    /// <summary>Plugins that only supply device artwork do not need to run.</summary>
     private static IReadOnlyList<FleetPluginAsset> ReadPluginFleetAssets() => AwAppHost.TryGetExisting<IPluginCatalog>() is not { } plugins
         ? []
         : [.. plugins.Packages.Where(static p => p is { Status: PluginStatus.Enabled, Manifest: not null })
@@ -984,8 +984,7 @@ public sealed partial class AwWorkbenchRuntime : IFleetHost
             {
                 Surface = AgentSurface.Gui,
                 DraftSkill = AwBuiltinSkills.FleetAssets,
-                DraftText = kind == FleetAsset.RoomKind ? AppLangResources.Get(AppLangResourceKind.FleetMakeRoomDraft)
-                    : deviceName is null ? AppLangResources.Get(AppLangResourceKind.FleetMakeDeviceDraft)
+                DraftText = deviceName is null ? AppLangResources.Get(AppLangResourceKind.FleetMakeDeviceDraft)
                     : AppLangResources.Format(AppLangResourceKind.FleetMakeDeviceDraftFor, deviceName),
             }));
     }

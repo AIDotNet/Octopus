@@ -30,6 +30,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     /// <summary>Maximum time a remote workspace RPC waits before failing rather than stalling on a dead socket.</summary>
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(15);
 
+    private readonly TimeProvider _timeProvider;
     private readonly RelaySession _session;
     private readonly RemoteHostConnections _connections;
     private readonly MobileSettings _settings;
@@ -97,8 +98,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         MobileCoWorkService? cowork = null,
         string? markdownImageCacheDirectory = null,
         MobileWorkspaceCache? workspaceCache = null,
-        MobileConversationCache? conversationCache = null)
+        MobileConversationCache? conversationCache = null,
+        TimeProvider? timeProvider = null)
     {
+        _timeProvider = timeProvider ?? TimeProvider.System;
         (_session, _connections, _settings, _iconCache, _cowork) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null), cowork);
         _workspaceCache = workspaceCache ?? new MobileWorkspaceCache(null);
         _conversationCache = conversationCache ?? new MobileConversationCache(null);
@@ -1197,44 +1200,46 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         return new PairingAttempt(code.Task, AddAsync(target, code, error => Volatile.Write(ref lastError, error), cancel.Token), cancel.Cancel, () => Volatile.Read(ref lastError));
     }
 
+    // Transport exceptions may contain host identifiers or credentials in their messages.
+    internal static string AccessFailureCategory(Exception error) => error switch
+    {
+        HandshakeException { Status: { } status } handshake => $"{handshake.Failure}/{status}",
+        HandshakeException handshake => handshake.Failure.ToString(),
+        _ => error.GetType().Name,
+    };
+
     public async Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default)
     {
         if (AccessPassword.Normalize(password) is not { } normalized) return AccessOutcome.NotAPassword;
         try
         {
-            // Through the relay to the device id the account's list named; the computer proves the password back.
-            await _connections.AccessWithPasswordAsync(host.Id, normalized, cancellationToken).ConfigureAwait(false);
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.WrongPeer)
-        {
-            return AccessOutcome.NotConfirmed;
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.Rejected)
-        {
-            return e.Status switch
-            {
-                HandshakeStatus.WrongPassword => AccessOutcome.WrongPassword,
-                HandshakeStatus.PasswordLocked => AccessOutcome.Locked,
-                HandshakeStatus.PairingClosed => AccessOutcome.PasswordOff,
-                _ => AccessOutcome.Unreachable,
-            };
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.Authentication)
-        {
-            return AccessOutcome.NotConfirmed;
+            // The relay's dial timeout ends when the tunnel opens. Bound the subsequent handshake and initial RPCs too,
+            // since a silent tunnel can prevent even the host's own handshake timeout from reaching this phone.
+            using var deadline = new CancellationTokenSource(ReachLimit + CallTimeout, _timeProvider);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            await _connections.AccessWithPasswordAsync(host.Id, normalized, attempt.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return AccessOutcome.Cancelled;
         }
-        catch (ArgumentException)
-        {
-            return AccessOutcome.NotAPassword;
-        }
         catch (Exception e) when (e is HandshakeException or IOException or RemoteException or OperationCanceledException or ObjectDisposedException
-                                      or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
+                                      or ArgumentException or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
         {
-            return AccessOutcome.Unreachable;
+            MobileDiagnostics.Warn("NETWORK", $"Password access failed ({AccessFailureCategory(e)})");
+            return e switch
+            {
+                ArgumentException => AccessOutcome.NotAPassword,
+                HandshakeException { Failure: HandshakeFailure.WrongPeer or HandshakeFailure.Authentication } => AccessOutcome.NotConfirmed,
+                HandshakeException { Failure: HandshakeFailure.Rejected } rejected => rejected.Status switch
+                {
+                    HandshakeStatus.WrongPassword => AccessOutcome.WrongPassword,
+                    HandshakeStatus.PasswordLocked => AccessOutcome.Locked,
+                    HandshakeStatus.PairingClosed => AccessOutcome.PasswordOff,
+                    _ => AccessOutcome.Unreachable,
+                },
+                _ => AccessOutcome.Unreachable,
+            };
         }
         // Remembered like a paired computer and connected already: its row moves to the online ones at once.
         await UiAsync(() =>

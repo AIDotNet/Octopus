@@ -139,7 +139,8 @@ public sealed record AwSettingsSearchResult(
     string SectionTitle,
     string Title,
     string Description,
-    SvgDocument Icon);
+    SvgDocument Icon,
+    bool IsOption = false);
 
 /// <summary>Bilingual search catalog covering all Settings Center pages and key options.</summary>
 public static class AwSettingsSearchCatalog
@@ -151,6 +152,38 @@ public static class AwSettingsSearchCatalog
         string DescZh,
         string DescEn,
         string Keywords);
+
+    private sealed record Option(string Section, AppLangResourceKind Header, AppLangResourceKind Hint, string Keywords);
+
+    // Reuse the row's localized label and help. Aliases also match when the UI is in the other language.
+    private static readonly Option[] Options =
+    [
+        new("budget", AppLangResourceKind.SettingsBudgetDailyCap, AppLangResourceKind.SettingsBudgetDailyCapHint, "daily spend limit 金额 每日 预算 上限"),
+        new("budget", AppLangResourceKind.SettingsBudgetWeeklyCap, AppLangResourceKind.SettingsBudgetWeeklyCapHint, "weekly spend limit 每周 预算 上限"),
+        new("budget", AppLangResourceKind.SettingsBudgetMonthlyCap, AppLangResourceKind.SettingsBudgetMonthlyCapHint, "monthly spend limit 每月 预算 上限"),
+        new("budget", AppLangResourceKind.SettingsBudgetLimitAction, AppLangResourceKind.SettingsBudgetLimitActionHint, "budget limit action warn 熔断 超限 暂停 提醒"),
+        new("budget", AppLangResourceKind.SettingsBudgetFallbackModel, AppLangResourceKind.SettingsBudgetFallbackModelHint, "budget fallback model 降级 备选 模型"),
+        new("sandboxes", AppLangResourceKind.SettingsSandboxBaseImage, AppLangResourceKind.SettingsSandboxBaseImageHint, "docker container image 沙盒 容器 镜像"),
+        new("sandboxes", AppLangResourceKind.SettingsSandboxNetworkPolicy, AppLangResourceKind.SettingsSandboxNetworkPolicyHint, "sandbox network policy egress 沙盒 网络 访问 出站"),
+        new("sandboxes", AppLangResourceKind.SettingsSandboxMemoryLimit, AppLangResourceKind.SettingsSandboxMemoryLimitHint, "sandbox memory ram limit 沙盒 内存 上限"),
+        new("experiments", AppLangResourceKind.SettingsInlineCompletionDebounce, AppLangResourceKind.SettingsInlineCompletionDebounceHint, "debounce completion delay latency 补全 防抖 延迟"),
+        new("appearance", AppLangResourceKind.SettingsDensity, AppLangResourceKind.SettingsDensityHint, "density compact comfortable spacing 密度 紧凑 宽松 间距"),
+        new("appearance", AppLangResourceKind.SettingsUiFont, AppLangResourceKind.SettingsUiFontHint, "ui font family 界面 字体"),
+        new("appearance", AppLangResourceKind.SettingsUiFontSize, AppLangResourceKind.SettingsUiFontSizeHint, "ui font size 界面 字号 大小"),
+        new("appearance", AppLangResourceKind.SettingsChatFont, AppLangResourceKind.SettingsChatFontHint, "chat font family 聊天 字体"),
+        new("appearance", AppLangResourceKind.SettingsChatFontSize, AppLangResourceKind.SettingsChatFontSizeHint, "chat font size 聊天 字号"),
+        new("appearance", AppLangResourceKind.SettingsStreamRevealEffect, AppLangResourceKind.SettingsStreamRevealEffectHint, "stream animation 流式 动画 动效"),
+        new("terminal", AppLangResourceKind.SettingsShell, AppLangResourceKind.SettingsShellHint, "shell 终端 程序"),
+        new("terminal", AppLangResourceKind.SettingsFont, AppLangResourceKind.SettingsFontHint, "terminal font family 终端 字体"),
+        new("terminal", AppLangResourceKind.SettingsFontSize, AppLangResourceKind.SettingsFontSizeHint, "terminal font size 终端 字号"),
+        new("terminal", AppLangResourceKind.SettingsTerminalLineHeight, AppLangResourceKind.SettingsTerminalLineHeightHint, "line height 行高"),
+        new("terminal", AppLangResourceKind.SettingsScrollback, AppLangResourceKind.SettingsScrollbackHint, "scrollback history lines 回看 历史 行数"),
+        new("terminal", AppLangResourceKind.SettingsPasteConfirm, AppLangResourceKind.SettingsPasteConfirmHint, "paste confirm 粘贴 确认"),
+        new("about", AppLangResourceKind.SettingsUpdateAllowRemote, AppLangResourceKind.SettingsUpdateAllowRemoteHint, "remote update 远程 更新"),
+        new("about", AppLangResourceKind.SettingsUpdateAllowRemoteRestart, AppLangResourceKind.SettingsUpdateAllowRemoteRestartHint, "remote restart 远程 重启"),
+        new("experiments", AppLangResourceKind.SettingsExpInlineCompletion, AppLangResourceKind.SettingsExpInlineCompletionHint, "inline completion 行内 补全"),
+        new("experiments", AppLangResourceKind.SettingsExpLsp, AppLangResourceKind.SettingsExpLspHint, "lsp language server 语言 服务器"),
+    ];
 
     private static readonly IndexedEntry[] Entries =
     [
@@ -243,18 +276,45 @@ public static class AwSettingsSearchCatalog
             return [];
         }
 
-        var needle = query.Trim();
+        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        bool Matches(params ReadOnlySpan<string> fields)
+        {
+            foreach (var word in words)
+            {
+                var found = false;
+                foreach (var field in fields)
+                {
+                    if (!field.Contains(word, StringComparison.OrdinalIgnoreCase)) continue;
+                    found = true;
+                    break;
+                }
+                if (!found) return false;
+            }
+            return true;
+        }
+
         var sectionLookup = sections.ToDictionary(static s => s.Key, StringComparer.Ordinal);
         var results = new List<AwSettingsSearchResult>();
         var seenSections = new HashSet<string>(StringComparer.Ordinal);
 
-        // 1. Direct section matches first
+        foreach (var option in Options)
+        {
+            if (!sectionLookup.TryGetValue(option.Section, out var section)) continue;
+            var title = AppLangResources.Get(option.Header);
+            if (!Matches(title, option.Keywords, section.Title, section.Key)
+                || !words.Any(word => title.Contains(word, StringComparison.OrdinalIgnoreCase)
+                    || option.Keywords.Contains(word, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+            results.Add(new(section.Key, section.Title, title, AppLangResources.Get(option.Hint), section.Icon, IsOption: true));
+        }
+
+        // Keep the original page and topic results for less specific searches.
         foreach (var section in sections)
         {
             var title = section.Title;
-            if (title.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || section.Key.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || section.Keywords.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            if (Matches(title, section.Key, section.Keywords))
             {
                 results.Add(new AwSettingsSearchResult(
                     section.Key,
@@ -274,11 +334,7 @@ public static class AwSettingsSearchCatalog
                 continue;
             }
 
-            if (entry.TitleZh.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || entry.TitleEn.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || entry.DescZh.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || entry.DescEn.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || entry.Keywords.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            if (Matches(entry.TitleZh, entry.TitleEn, entry.DescZh, entry.DescEn, entry.Keywords))
             {
                 var itemTitle = AwSettingsText.Bi(entry.TitleZh, entry.TitleEn);
                 var itemDesc = AwSettingsText.Bi(entry.DescZh, entry.DescEn);

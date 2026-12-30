@@ -862,6 +862,7 @@ public sealed class AwProjectPanelView : Component
                     Children = [new Svg(AwSidebarStyles.GitMergeIcon) { Style = "width:13px;height:13px;" }],
                 };
                 mergeBtn.Attributes["data-slot"] = "panel-convergence-btn";
+                mergeBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip);
                 actions.Add(mergeBtn);
             }
         }

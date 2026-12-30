@@ -25,6 +25,34 @@ namespace Octopus.App.Tests;
 public sealed partial class ShellWorkspaceTests
 {
     [Fact]
+    public void Terminal_search_icon_buttons_expose_localized_hover_text()
+    {
+        using var session = AwTestApp.Fresh();
+        using var mounted = session.MountNode(new global::Octopus.App.Terminals.AwTerminalSearchBar(), new Size(520, 100));
+        var root = mounted.Root.RootElement;
+        Assert.NotNull(FindByAttr(root, "title", AppLangResources.Get(AppLangResourceKind.TerminalSearchPrevious)));
+        Assert.NotNull(FindByAttr(root, "title", AppLangResources.Get(AppLangResourceKind.TerminalSearchNext)));
+        Assert.NotNull(FindByAttr(root, "title", AppLangResources.Get(AppLangResourceKind.TerminalSearchClose)));
+    }
+
+    [Theory]
+    [InlineData(196)]
+    [InlineData(420)]
+    public void Bot_panel_fills_resized_primary_slot(int width)
+    {
+        using var session = AwTestApp.Fresh();
+        var slot = new Div
+        {
+            Class = "octopus-primary-panel-slot",
+            Children = { new global::Octopus.App.Bots.AwBotPanelView() },
+        };
+        using var mounted = session.MountNode(slot, new Size(width, 720));
+        var panel = FindByAttr(mounted.Root.RootElement, "data-slot", "bot-panel-view");
+        Assert.NotNull(panel);
+        Assert.InRange(panel.GetBoundingRect().Width, width - 1, width + 1);
+    }
+
+    [Fact]
     public void Full_shell_mounts_titlebar_rail_sidebar_workspace_and_toggles_layout_slots()
     {
         using var session = AwTestApp.Fresh();

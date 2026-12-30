@@ -2336,6 +2336,11 @@ public static partial class AcpProtocolParser
     {
         var status = TryStr(obj, "status") ?? (sessionUpdateKind == "compaction_summary_chunk" ? "in_progress" : "started");
         var summary = TryStr(obj, "summary");
+        if (TryArr(obj, "summary") is { } blocks)
+        {
+            summary = string.Join('\n', blocks.EnumerateArray().Select(ExtractContentBlockText).Where(static text => !string.IsNullOrEmpty(text)));
+        }
+
         if (string.IsNullOrEmpty(summary) && TryObj(obj, "content") is { } block)
         {
             summary = ExtractContentBlockText(block);
@@ -2343,6 +2348,7 @@ public static partial class AcpProtocolParser
         return new AcpCompactionUpdate
         {
             CompactionId = TryStr(obj, "compactionId") ?? TryStr(obj, "id") ?? "compaction",
+            IsSummaryChunk = sessionUpdateKind == "compaction_summary_chunk",
             Status = status,
             Summary = summary,
             PreTokens = TryLong(obj, "preTokens") ?? TryLong(obj, "tokensBefore"),

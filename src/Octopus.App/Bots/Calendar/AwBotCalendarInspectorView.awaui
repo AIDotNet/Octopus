@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::System.Globalization
 @using global::Octopus.Core.Bots
 
@@ -13,7 +14,8 @@
         </div>
         @if (SelectedTask is not null && OnClose is not null)
         {
-            <div class="octo-bots-icon-btn" @onclick="@(() => OnClose.Invoke())">
+            <div title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                 class="octo-bots-icon-btn" @onclick="@(() => OnClose.Invoke())">
                 <Icon Document="@ArcIcons.X" Size="13px" />
             </div>
         }

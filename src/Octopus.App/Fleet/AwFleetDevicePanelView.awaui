@@ -150,7 +150,7 @@
                 </div>
                 <text class="fl-heading">@FleetText.T(K.FleetBuiltInLooks)</text>
                 <AwFleetGallery Entries="@LooksOf(FleetAssetCatalog.Builtin)" Selected="@Look.AssetId" OnPick="@Use" Revision="@Revision" />
-                @foreach (var plugin in State.Assets.Plugins.Where(static e => e.Asset is { IsRoom: false }).GroupBy(static e => e.PluginName))
+                @foreach (var plugin in State.Assets.Plugins.Where(static e => e.Asset?.Kind == FleetAsset.DeviceKind).GroupBy(static e => e.PluginName))
                 {
                     <text class="fl-heading" @key="@($"title {plugin.Key}")">@plugin.Key</text>
                     <AwFleetGallery @key="@plugin.Key" Entries="@plugin.ToList()" Selected="@Look.AssetId" OnPick="@Use" Revision="@Revision" />
@@ -281,7 +281,8 @@
         (FleetDeviceTab.Look, K.FleetTabLook, 0),
     ];
 
-    private static List<FleetAssetEntry> LooksOf(IEnumerable<FleetAssetEntry> entries) => [.. entries.Where(static e => e.Asset is { IsRoom: false })];
+    private static List<FleetAssetEntry> LooksOf(IEnumerable<FleetAssetEntry> entries) =>
+        [.. entries.Where(static e => e.Asset?.Kind == FleetAsset.DeviceKind)];
 
     private List<FleetProject> Missing(FleetDevice device) => device is { HostId: not null, IsOnline: true }
         ? [.. (State!.Device(DeviceKeys.Local)?.Projects ?? []).Where(p => !device.Projects.Any(o => o.LocalProjectId == p.Id))]

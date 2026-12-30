@@ -65,7 +65,14 @@ public sealed class AgentCliUpdatesTests
             Assert.NotNull(Find(root, "settings-agents-page"));
             Assert.NotNull(Find(root, "agents-workbench"));
             Assert.False(updates.ShowNotice);
-            Assert.NotNull(Find(root, "agent-cli-check"));
+            var check = Find(root, "agent-cli-check");
+            Assert.NotNull(check);
+            var bounds = check.GetBoundingRect();
+            var center = new Point(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
+            var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, center,
+                PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(30));
+            handle.Window.SendPointer(in move);
+            Pump(session, () => Find(root, "arc-tooltip-content")?.TextContent == AppLangResources.Get(AppLangResourceKind.AgentCliUpdateCheck));
             Assert.NotNull(Find(root, "agent-cli-update"));
             Click(handle, "agent-cli-update-all");
             Pump(session, () => !updates.IsBusy && installer.Installed.Count == 2);

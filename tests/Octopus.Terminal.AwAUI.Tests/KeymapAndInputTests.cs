@@ -387,11 +387,27 @@ public sealed class KeymapAndInputTests
             (_, _) => Task.FromResult(true),
             () => { });
 
-        // Short single character stays raw.
-        router.HandleText("你");
-        // Long voice commit (>16 chars) wraps in bracketed paste so TUI applies it atomically.
-        const string voiceBurst = "这是一段通过语音输入一次性提交的较长中文文本用于验证批量合帧与防错位逻辑";
-        router.HandleText(voiceBurst);
+        // Simulate a TUI erasing and repainting an OSC 8 link while Chinese commits arrive mid-codepoint.
+        var voiceBurst = new string('测', 150) + "输入";
+        var output = Encoding.UTF8.GetBytes("\u001b[H\u001b[2K\u001b]8;;file:///tmp/result\u0007路径/result\u001b]8;;\u0007");
+        var split = Array.IndexOf(output, (byte)7) + 2;
+        for (var pass = 0; pass < 12; pass++)
+        {
+            session.Use(core => core.Write(output.AsSpan(0, split)));
+            if (pass == 0) router.HandleText("你");
+            if (pass == 6) router.HandleText(voiceBurst);
+            session.Use(core => core.Write(output.AsSpan(split)));
+            var linked = session.Read(core => core.CaptureFrame(force: true));
+            Assert.NotNull(linked);
+            Assert.True(TCell.Hyperlink(linked.Rows[0].Cells[0]));
+
+            session.Use(core => core.Write("\u001b[H\u001b[2K完成"u8));
+            var cleared = session.Read(core => core.CaptureFrame(force: true));
+            Assert.NotNull(cleared);
+            Assert.Equal("完成", cleared.Rows[0].GetPlainText());
+            Assert.DoesNotContain(cleared.Rows[0].Cells.ToArray(), TCell.Hyperlink);
+            Assert.Equal("路径/result", linked.Rows[0].GetPlainText());
+        }
 
         for (var i = 0; i < 50 && !rec.Text().Contains(voiceBurst, StringComparison.Ordinal); i++)
         {

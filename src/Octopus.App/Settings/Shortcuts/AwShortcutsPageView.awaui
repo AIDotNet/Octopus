@@ -101,7 +101,8 @@
                         <AwA.Arc.ShortcutRecorder Shortcut="@captured.Gesture"
                                                   ResetShortcut="@captured.DefaultGesture"
                                                   ShortcutChanged="@(g => TryUpdateBinding(captured.CommandId, g))" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CapturingCommandId = "")">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CommonConfirm) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CapturingCommandId = "")">
                             <Icon Document="@ArcIcons.Check" Size="13px" />
                         </AwA.Arc.Button>
                     }
@@ -126,13 +127,15 @@
                         </div>
                         @if (!string.IsNullOrWhiteSpace(captured.Gesture))
                         {
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearBinding(captured.CommandId))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipClearShortcut) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearBinding(captured.CommandId))">
                                 <Icon Document="@ArcIcons.X" Size="13px" />
                             </AwA.Arc.Button>
                         }
                         @if (isModified)
                         {
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ResetBinding(captured.CommandId))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipResetShortcut) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ResetBinding(captured.CommandId))">
                                 <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
                             </AwA.Arc.Button>
                         }

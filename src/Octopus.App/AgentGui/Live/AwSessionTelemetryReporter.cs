@@ -14,6 +14,7 @@ internal sealed class AwSessionTelemetryReporter(
     TimeProvider timeProvider)
 {
     private long _turnStarted;
+    private long? _lastSpeedUpdate;
     private bool _turnOpen;
 
     public void Register() => telemetry.RegisterSession(itemId, state.AgentId, state.AgentName, state.Composer.SelectedModelId);
@@ -28,6 +29,7 @@ internal sealed class AwSessionTelemetryReporter(
     public void StartTurn()
     {
         _turnOpen = true;
+        _lastSpeedUpdate = null;
         _turnStarted = timeProvider.GetTimestamp();
         telemetry.RecordTurnStart(itemId, state.AgentId, state.AgentName, state.Composer.SelectedModelId);
     }
@@ -68,6 +70,15 @@ internal sealed class AwSessionTelemetryReporter(
         if (_turnOpen)
         {
             telemetry.RecordStreamChunk(itemId, text, isThought);
+
+            // Limit snapshot allocations and footer redraws during fast streams.
+            var now = timeProvider.GetTimestamp();
+            if (_lastSpeedUpdate is { } last && timeProvider.GetElapsedTime(last, now).TotalMilliseconds < 250) return;
+            if (telemetry.Get(itemId) is { CurrentTps: > 0 } snapshot)
+            {
+                _lastSpeedUpdate = now;
+                state.Composer.TelemetrySpeedText = AwComposerState.FormatTelemetrySpeed(snapshot.CurrentTps, snapshot.IsTpsEstimated);
+            }
         }
     }
 

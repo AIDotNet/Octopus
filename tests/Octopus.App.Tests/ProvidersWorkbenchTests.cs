@@ -1141,6 +1141,74 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(FindByAttr(team, "data-tone", "Danger"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refreshing_subscription_quota_updates_the_bar_with_the_percentage(bool refreshAll)
+    {
+        var secrets = new MemorySecretStore();
+        await secrets.SetAsync(ProviderSubscriptionService.SecretServiceName, "codex/a", """{"accessToken":"test"}""",
+            TestContext.Current.CancellationToken);
+        using var session = AwTestApp.Fresh();
+        AwSettingsStyles.EnsureRegistered();
+        var account = new ProviderSubscriptionAccount
+        {
+            Id = "a",
+            DisplayName = "Personal",
+            IsCurrent = true,
+            Quota = new ProviderQuotaSnapshot { Weekly = new ProviderQuotaWindow { UsedPercent = 1, WindowMinutes = 10080 } },
+        };
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex",
+            AuthKind = ProviderAuthKind.OAuthSubscription,
+            Subscription = new ProviderSubscriptionConfig { Accounts = [account] },
+        };
+        var store = new InMemoryProviderStore(new ProvidersDocument { Providers = [provider] });
+        using var client = new HttpClient(new QuotaHandler());
+        using var service = new ProviderSubscriptionService(store, secrets, quota: new CodexSubscriptionQuotaService(httpClient: client));
+        using var handle = session.MountNode(new AwProviderSubscriptionAccountsView
+        {
+            Provider = provider,
+            Subscriptions = service,
+        }, new Size(692, 550));
+
+        AssertQuota(99);
+        if (refreshAll)
+        {
+            handle.ClickAttribute("data-action", "sub-refresh-all-quotas");
+        }
+        else
+        {
+            handle.ClickAttribute("aria-label", AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaRefresh));
+        }
+
+        AssertQuota(15);
+
+        void AssertQuota(int remaining)
+        {
+            var card = handle.FindByAttribute("data-account-id", "a");
+            Assert.NotNull(card);
+            Assert.Contains(AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, remaining), CollectText(card), StringComparison.Ordinal);
+            var track = FindBySlot(card, "arc-progress-track");
+            Assert.NotNull(track);
+            var fill = FindBySlot(track, "arc-progress-fill");
+            Assert.NotNull(fill);
+            var width = track.GetBoundingRect().Width;
+            Assert.True(width > 0);
+            Assert.Equal(width * remaining / 100, fill.GetBoundingRect().Width, 1f);
+        }
+    }
+
+    private sealed class QuotaHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage
+            {
+                Content = new StringContent("""{"rate_limit":{"secondary_window":{"used_percent":85,"window_minutes":10080}}}"""),
+            });
+    }
+
     [Fact]
     public void Batch_import_previews_in_a_dialog_and_clears_input_when_dismissed()
     {

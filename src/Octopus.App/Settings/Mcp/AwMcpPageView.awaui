@@ -215,7 +215,8 @@
                         <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 200px;">
                             @if (IsNarrowMode && _records.Count > 0)
                             {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { RightPaneMode = "detail"; IsDrilledIn = false; })">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.OnboardingBack) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { RightPaneMode = "detail"; IsDrilledIn = false; })">
                                     <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
                                 </AwA.Arc.Button>
                             }
@@ -587,7 +588,8 @@
                     <div class="octo-prov-detail-hd" style="padding-bottom: 4px;">
                         @if (IsNarrowMode)
                         {
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsDrilledIn = false)">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.OnboardingBack) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsDrilledIn = false)">
                                 <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
                             </AwA.Arc.Button>
                         }
@@ -638,7 +640,8 @@
                     {
                         <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                         Size="ControlSize.Small"
-                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-back" })"
+                                        Rest="@(new AttributeDictionary { ["data-action"] = "mcp-back",
+                                                                          ["title"] = AppLangResources.Get(AppLangResourceKind.OnboardingBack) })"
                                         OnClick="@(_ => IsDrilledIn = false)">
                             <Icon Document="@ArcIcons.ArrowLeft" Size="15px" />
                         </AwA.Arc.Button>
@@ -980,7 +983,8 @@
                                                         <span>@(row.Revealed ? AwSettingsText.Bi("隐藏", "Hide") : AwSettingsText.Bi("显示", "Show"))</span>
                                                     </AwA.Arc.Button>
                                                 }
-                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveRow) })"
+                                                                Variant="ButtonVariant.Ghost"
                                                                 Size="ControlSize.Small"
                                                                 OnClick="@(_ => OnRemoveKvRow(rowIdx))">
                                                     <Icon Document="@ArcIcons.X" Size="13px" />

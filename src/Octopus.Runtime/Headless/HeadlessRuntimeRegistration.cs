@@ -103,6 +103,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume,
             RemoteMethods.CapabilityWorkspaceSyncV2,
+            RemoteMethods.CapabilityProjectSessions,
             RemoteMethods.CapabilityAcpResume,
             RemoteMethods.CapabilityBotGroupDelta,
             RemoteMethods.CapabilityTransportQuic,

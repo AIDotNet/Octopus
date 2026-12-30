@@ -441,6 +441,10 @@ public sealed class RemoteHostService : IAsyncDisposable
         {
             capabilities = [.. capabilities.Where(c => !string.Equals(c, RemoteMethods.CapabilityBotDelegation, StringComparison.Ordinal))];
         }
+        if (TeamAuthenticator is not null)
+        {
+            capabilities = [.. capabilities.Where(c => c != RemoteMethods.CapabilityProjectSessions)];
+        }
         var helloWithInfo = _hello.HostInfo is not null && ReferenceEquals(capabilities, _hello.Capabilities) ? _hello : new HelloMessage
         {
             Protocol = _hello.Protocol,

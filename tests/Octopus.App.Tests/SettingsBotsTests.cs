@@ -12,6 +12,7 @@ using Octopus.App.Prompts;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.General;
+using Octopus.App.Settings.Remote;
 using Octopus.App.Settings.Skills;
 using Octopus.App.Updates;
 using Octopus.Core.Settings;
@@ -22,6 +23,16 @@ namespace Octopus.App.Tests;
 
 public sealed class SettingsBotsTests
 {
+    [Theory]
+    [InlineData(true, false, false, null)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, true)]
+    public void Device_presence_distinguishes_client_only_phones_from_offline_hosts(bool phone, bool relay, bool connected, bool? expected)
+    {
+        Assert.Equal(expected, AwAccountDevicesPageView.DevicePresence(phone, relay, connected));
+    }
+
     [Fact]
     public void Settings_view_mounts_and_switches_across_all_sections_and_devices()
     {

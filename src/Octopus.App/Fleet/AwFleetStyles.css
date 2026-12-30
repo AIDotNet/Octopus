@@ -28,7 +28,6 @@
 .octo-fleet [role="tab"]:focus-visible,
 .fl-task:focus-visible,
 .fl-session:focus-visible,
-.fl-plate:focus-visible,
 .fl-card-head:focus-visible {
     outline: 2px solid var(--fl-run);
     outline-offset: 1px;
@@ -232,24 +231,20 @@
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-.fl-card.selected,
-.fl-plate.selected {
+.fl-card.selected {
     border-color: var(--fl-run);
 }
 
-.fl-card.drop,
-.fl-plate.drop {
+.fl-card.drop {
     border-color: var(--fl-run);
     box-shadow: 0 0 0 2px var(--fl-run);
 }
 
-.fl-card.advised,
-.fl-plate.advised {
+.fl-card.advised {
     border-color: var(--fl-run);
 }
 
-.fl-card.refuse,
-.fl-plate.refuse {
+.fl-card.refuse {
     opacity: 0.5;
 }
 
@@ -466,48 +461,6 @@
     text-align: left;
 }
 
-/* Nameplates in the room */
-.fl-plate {
-    position: absolute;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    max-width: 220px;
-    padding: 5px 8px;
-    border: 1px solid var(--arc-border);
-    border-radius: 7px;
-    background-color: var(--arc-surface-raised);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-    cursor: grab;
-}
-
-.fl-plate-name,
-.fl-chips {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    white-space: nowrap;
-}
-
-.fl-plate-name {
-    font-size: 13px;
-    font-weight: 600;
-}
-
-.fl-chip {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 7px;
-    border: 1px solid var(--arc-border-subtle);
-    border-radius: 5px;
-    background-color: var(--arc-surface-muted);
-    cursor: pointer;
-}
-
 .octo-fleet .fl-plus {
     display: inline-flex;
     align-items: center;
@@ -516,37 +469,6 @@
     height: 18px;
     border: 1px solid var(--arc-border);
     border-radius: 9px;
-}
-
-/* Beside the outer edges of the room, where it can be extended */
-.fl-side {
-    position: absolute;
-    display: flex;
-    flex-direction: row;
-    gap: 4px;
-    transform: translate(-50%, -50%);
-}
-
-.octo-fleet .fl-side-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    box-sizing: border-box;
-    border: 1px dashed var(--arc-border-strong);
-    border-radius: 14px;
-    background-color: var(--arc-surface-raised);
-    color: var(--arc-text-secondary);
-    opacity: 0.8;
-    cursor: pointer;
-}
-
-.octo-fleet .fl-side-btn:hover,
-.octo-fleet .fl-side-btn:focus-visible {
-    border-color: var(--fl-run);
-    color: var(--fl-run);
-    opacity: 1;
 }
 
 .fl-drag {
@@ -600,16 +522,6 @@
 
 .fl-notice.bad {
     border-color: var(--arc-danger);
-}
-
-.fl-curtain {
-    position: absolute;
-    left: 0;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    background-color: var(--arc-background);
-    pointer-events: none;
 }
 
 /* Panel */
@@ -1217,10 +1129,6 @@
     gap: 5px;
 }
 
-.fl-gallery.rooms {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .octo-fleet .fl-tile {
     display: flex;
     flex-direction: column;
@@ -1335,17 +1243,6 @@
 .fl-zone-resize:hover {
     border-color: var(--fl-run);
     opacity: 1;
-}
-
-.fl-zone-pill {
-    padding: 0 5px;
-    border: 1px solid var(--arc-border-strong);
-    border-radius: 4px;
-    font-size: 10px;
-    font-weight: 500;
-    line-height: 1.5;
-    color: var(--arc-text-secondary);
-    white-space: nowrap;
 }
 
 /* Zone manager and editor panels */

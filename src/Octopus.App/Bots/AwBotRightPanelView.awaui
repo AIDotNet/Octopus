@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::Octopus.App.AgentGui
 @using global::Octopus.App.Common.Icons
 @using global::System.Globalization
@@ -298,7 +299,8 @@
                                             <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedRoot.Path</text>
                                             <AwA.Arc.Switch Checked="@(!capturedRoot.ReadOnly)"
                                                             CheckedChanged="@(rw => ToggleAuthorizedRootWritable(bot, capturedRoot.Path, rw))" />
-                                            <div class="octo-bots-icon-btn"
+                                            <div title="@AppLangResources.Get(AppLangResourceKind.BotRemoveAuthorizedFolder)"
+                                                 class="octo-bots-icon-btn"
                                                  data-action="remove-authorized-root"
                                                  @onclick="@(() => RemoveAuthorizedRoot(bot, capturedRoot.Path))">
                                                 <Icon Document="@ArcIcons.Trash2" Size="12px" />
@@ -323,6 +325,7 @@
                                         }
                                         <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                                         Size="ControlSize.Small"
+                                                        title="@AwBotUiHelpers.L(AppLangResourceKind.BotAddAuthorizedFolder)"
                                                         OnClick="@(_ => AddAuthorizedRoot(bot, NewAuthorizedRootDraft))">
                                             <Icon Document="@ArcIcons.Plus" Size="12px" />
                                         </AwA.Arc.Button>
@@ -571,11 +574,13 @@
                                     <div class="octo-row-inline" style="gap: 2px;">
                                         @if (OnOpenCalendar is not null)
                                         {
-                                            <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
+                                            <div title="@AppLangResources.Get(AppLangResourceKind.BotCalendarTitle)"
+                                                 class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
                                                 <Icon Document="@AwBotIcons.CalendarRange" Size="13px" />
                                             </div>
                                         }
-                                        <div class="octo-bots-icon-btn" data-action="add-work-item" @onclick="@(() => OnAddWorkItem?.Invoke())">
+                                        <div title="@AppLangResources.Get(AppLangResourceKind.BotWorkItemNewButton)"
+                                             class="octo-bots-icon-btn" data-action="add-work-item" @onclick="@(() => OnAddWorkItem?.Invoke())">
                                             <Icon Document="@ArcIcons.Plus" Size="14px" />
                                         </div>
                                     </div>
@@ -660,7 +665,8 @@
                                 <div class="octo-row-inline" style="gap: 2px;">
                                     @if (OnOpenCalendar is not null)
                                     {
-                                        <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
+                                        <div title="@AppLangResources.Get(AppLangResourceKind.BotCalendarTitle)"
+                                             class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
                                             <Icon Document="@AwBotIcons.CalendarRange" Size="13px" />
                                         </div>
                                     }
@@ -1374,7 +1380,8 @@
                                 <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
                                 @if (OnOpenAuthorizedRoots is not null && !AwBotUiHelpers.IsRemote(bot))
                                 {
-                                    <div class="octo-bots-icon-btn"
+                                    <div title="@AppLangResources.Get(AppLangResourceKind.BotManageAuthorizedFolders)"
+                                         class="octo-bots-icon-btn"
                                          data-action="open-authorized-roots"
                                          @onclick="@(() => OnOpenAuthorizedRoots.Invoke())">
                                         <Icon Document="@ArcIcons.SlidersHorizontal" Size="12px" />

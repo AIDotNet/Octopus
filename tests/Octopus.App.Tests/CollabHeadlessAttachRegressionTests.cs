@@ -54,6 +54,11 @@ public sealed class CollabHeadlessAttachRegressionTests
                 session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
                 {
                     ToolCallId = "tc-1",
+                    WorkflowTasks =
+                    [
+                        new AcpPlanEntry { Content = "Read", Status = "completed" },
+                        new AcpPlanEntry { Content = "Inspect", Status = "in_progress" },
+                    ],
                     Title = "Read foo.cs",
                     Kind = "read",
                     Status = "in_progress",
@@ -147,6 +152,8 @@ public sealed class CollabHeadlessAttachRegressionTests
             var assistantMsg = adapter.State.Messages.Last(static m => m.Kind == AwTimelineItemKind.Assistant);
             Assert.Single(assistantMsg.ToolCalls, static t => t.Id == "tc-1");
 
+            Assert.True(adapter.State.ActivityTray.WorkflowTasks[1].IsInProgress);
+
             // 4. Release the in-progress turn and verify live progress streams into the opened tab & status returns to Idle.
             releaseTurn.TrySetResult();
             WaitUntil(
@@ -161,6 +168,14 @@ public sealed class CollabHeadlessAttachRegressionTests
             var settledRow = Assert.Single(settledBatch.Members, m => m.TaskId == childItemId);
             Assert.Equal("Connected", settledRow.StatusLabel);
             Assert.False(settledRow.CanCancel);
+
+            Assert.Equal(["completed", "pending"], adapter.State.ActivityTray.WorkflowTasks.Select(task => task.Status));
+            var conversation = AwAppHost.Get<HeadlessAcpManager>().Find(childItemId);
+            Assert.NotNull(conversation);
+            using (var reattached = conversation.Attach(static _ => { }))
+            {
+                Assert.Equal(["completed", "pending"], reattached.Snapshot.Tasks?.Select(task => task.Status));
+            }
 
             // 5. Follow-up user prompt from the opened tab must reuse the EXACT SAME single ACP session.
             headlessSession.NextPromptHandler = (_, _, _) =>
@@ -181,6 +196,12 @@ public sealed class CollabHeadlessAttachRegressionTests
             Assert.Equal(1, headlessFactory.CreateCount);
             Assert.Equal(desktopCreatesBeforeFocus, desktopTransportFactory.CreateCount);
             Assert.Equal(2, headlessSession.Prompts.Count);
+
+            Assert.Empty(adapter.State.ActivityTray.WorkflowTasks);
+            using (var reattached = conversation.Attach(static _ => { }))
+            {
+                Assert.Null(reattached.Snapshot.Tasks);
+            }
 
             // 6. Closing the child tab cleanly releases both the adapter and the underlying headless conversation.
             var headlessManager = AwAppHost.Get<HeadlessAcpManager>();
@@ -337,6 +358,8 @@ public sealed class CollabHeadlessAttachRegressionTests
             // Seed one turn on the desktop tab so read_session has content.
             var prompt = "Inspect build config " + new string('x', 500);
             Assert.True(await runtime.SendAgentPromptAsync(desktopItemId, CreateSendPayload(prompt), ct));
+
+            Assert.Equal(SessionName.FromPrompt(prompt, 60), runtime.ProjectService.FindItem(desktopItemId)?.Title);
 
             var callerItem = new ProjectItem
             {

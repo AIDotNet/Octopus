@@ -16,7 +16,12 @@ public sealed record AwPluginAgentLaunchRequest(
     string? Model,
     string? Effort,
     string? Prompt,
-    string? WorkingDirectory);
+    string? WorkingDirectory,
+    string? ProjectId = null,
+    string? BackendRef = null,
+    string? AccountId = null,
+    bool BackendPinned = false,
+    bool ModelPinned = false);
 
 /// <summary>One <c>@mention</c> suggestion returned by a plugin context provider (<c>contributes.contextProviders</c>).</summary>
 public sealed record AwPluginContextSuggestion(

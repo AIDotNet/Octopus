@@ -404,9 +404,11 @@
                     </div>
                     <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
                         <CopyButton Text="@State.ExpandedPlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
-                            <Icon Document="@ArcIcons.X" Size="13px" />
-                        </ArcButton>
+                        <span title="@AppLangResources.Get(AppLangResourceKind.CloseItem)">
+                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
+                                <Icon Document="@ArcIcons.X" Size="13px" />
+                            </ArcButton>
+                        </span>
                     </div>
                 </div>
                 <div style="flex: 1; min-height: 240px; overflow-y: auto; padding: 16px 20px;">

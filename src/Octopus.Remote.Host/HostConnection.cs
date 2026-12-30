@@ -369,6 +369,14 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => StartBundleReadAsync(request));
         _connection.Handle(RemoteMethods.WorkspaceCreate, json.CreateWorkspaceMessage, json.WorkspaceMessage,
             (request, _) => _workspace.CreateWorkspaceAsync(request));
+        // Saved CLI histories belong to the paired host owner, outside team session sharing.
+        if (_teamAuthenticator is null)
+        {
+            _connection.Handle(RemoteMethods.ProjectSessions, json.ProjectSessionsRequest, json.ProjectSessionsMessage,
+                (request, ct) => _workspace.ListProjectSessionsAsync(request.ProjectId, ct));
+            _connection.Handle(RemoteMethods.ResumeProjectSession, json.ResumeProjectSessionRequest, json.ItemMessage,
+                (request, ct) => _workspace.ResumeProjectSessionAsync(request, ct));
+        }
         _connection.Handle(RemoteMethods.AgentCatalog, json.AgentCatalogRequestMessage, json.AgentListMessage,
             async (request, ct) => new AgentListMessage { Agents = [.. await _workspace.ListAgentsAsync(request.Rescan, ct).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.SessionAttach, json.AttachMessage, json.AttachedMessage, (request, _) => AttachAsync(request));

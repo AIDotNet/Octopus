@@ -36,11 +36,14 @@
                 <div @key="@stop.Id"
                      class="@(isHovered ? "aw-perm-stop-slot hovered" : "aw-perm-stop-slot")"
                      style="@StopSlotStyle(stopIndex)"
+                     title="@stop.Label"
                      data-slot="permission-stop"
                      data-stop-id="@stop.Id"
                      data-selected="@(isSelected ? "true" : "false")"
                      @onclick="@(e => HandleStopClick(e, stopIndex))">
-                    <Icon Document="@StopIcon(stop)" Size="15px" />
+                    <AwA.Arc.Tooltip Content="@stop.Label">
+                        <Icon Document="@StopIcon(stop)" Size="15px" />
+                    </AwA.Arc.Tooltip>
                 </div>
             }
 

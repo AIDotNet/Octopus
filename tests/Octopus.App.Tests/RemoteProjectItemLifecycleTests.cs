@@ -32,6 +32,38 @@ public sealed partial class RemoteProjectItemLifecycleTests
     [ThreadStatic]
     private static HeadlessPlatform? s_platform;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Remote_sessions_use_host_catalog_and_resume_only_with_host_support(bool supported)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct, extraCapabilities: supported ? [RemoteMethods.CapabilityProjectSessions] : []);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+        WaitFor(harness.Runtime.RefreshExplorerSessionsAsync(ct), TimeSpan.FromSeconds(10), ct);
+        var state = harness.Runtime.ExplorerState.Sessions;
+        Assert.Equal(3, state.InstalledCount);
+        Assert.Equal(supported ? 2 : 3, state.QuietAgents.Count);
+        if (!supported)
+        {
+            Assert.Empty(state.Agents);
+            return;
+        }
+
+        var agent = Assert.Single(state.Agents);
+        Assert.Equal("codex", agent.AgentId);
+        var saved = Assert.Single(agent.Sessions ?? []);
+        Assert.Null(saved.SourceInfo);
+        harness.Runtime.ContinueExplorerSession(saved);
+        WaitUntil(() => project.Items.Any(i => i.Id == harness.HostWorkspace.LastCreatedId), TimeSpan.FromSeconds(5), ct);
+        var request = harness.HostWorkspace.LastResume;
+        Assert.NotNull(request);
+        Assert.Equal(project.RemoteId, request.ProjectId);
+        Assert.Equal("saved-1", request.SessionId);
+        Assert.Equal("codex", request.AgentId);
+    }
+
     [Fact]
     public void Projects_changed_on_other_threads_update_the_sidebar_on_the_ui_thread_only()
     {
@@ -1051,6 +1083,28 @@ public sealed partial class RemoteProjectItemLifecycleTests
             }
 
             return Task.CompletedTask;
+        }
+
+        public ResumeProjectSessionRequest? LastResume { get; private set; }
+
+        public Task<ProjectSessionsMessage> ListProjectSessionsAsync(string projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProjectSessionsMessage
+            {
+                Sessions = projectId == ProjectId
+                    ? [new ProjectSessionMessage { AgentId = "codex", SessionId = "saved-1", Title = "Remote history" }]
+                    : [],
+            });
+
+        public Task<ItemMessage> ResumeProjectSessionAsync(ResumeProjectSessionRequest request, CancellationToken cancellationToken)
+        {
+            LastResume = request;
+            return CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = request.ProjectId,
+                AgentId = request.AgentId,
+                Kind = ItemKinds.Agent,
+                Surface = ItemSurfaces.Gui,
+            });
         }
 
         public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() =>

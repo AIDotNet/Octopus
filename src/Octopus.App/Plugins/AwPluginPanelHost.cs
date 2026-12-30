@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Localization;
 using Octopus.App.Plugins.Live;
 using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
@@ -172,6 +173,7 @@ public sealed class AwPluginPanelHost : Component
                 {
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh) },
                     OnClick = _ => effectiveOnRefresh.Invoke(),
                     Children = new NodeList { new Icon { Document = ArcIcons.RefreshCw, Size = "12px" } },
                 });

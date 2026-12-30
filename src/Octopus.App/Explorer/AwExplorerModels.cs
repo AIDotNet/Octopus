@@ -513,7 +513,8 @@ public sealed record AwSessionItemRow(
     bool IsLive = false,
     AgentSessionInfo? SourceInfo = null,
     string? WorkspaceId = null,
-    string? WorkspacePath = null);
+    string? WorkspacePath = null,
+    string? RemoteProjectKey = null);
 
 /// <summary>One agent summary row displayed inside <see cref="AwSessionsPanelView"/>.</summary>
 public sealed record AwSessionAgentRow(

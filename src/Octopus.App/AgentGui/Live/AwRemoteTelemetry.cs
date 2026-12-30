@@ -61,7 +61,7 @@ internal static class AwRemoteTelemetry
     {
         if (telemetry.CurrentTps is > 0)
         {
-            composer.TelemetrySpeedText = Speed(telemetry.CurrentTps, telemetry.IsTpsEstimated);
+            composer.TelemetrySpeedText = AwComposerState.FormatTelemetrySpeed(telemetry.CurrentTps, telemetry.IsTpsEstimated);
         }
         else if (IsEmptyReset(telemetry))
         {
@@ -79,7 +79,7 @@ internal static class AwRemoteTelemetry
 
         // The host reports the whole session each time, so a value it leaves out is cleared here.
         var cached = Tokens(telemetry.CachedTokens);
-        composer.TelemetryAverageTpsText = Speed(telemetry.AverageTps, estimated: false);
+        composer.TelemetryAverageTpsText = AwComposerState.FormatTelemetrySpeed(telemetry.AverageTps, estimated: false);
         composer.TelemetryCacheHitText = Percent(telemetry.CacheHitRate);
         composer.TelemetrySessionCacheHitText = Percent(telemetry.SessionCacheHitRate);
         composer.TelemetryCacheReadText = cached;
@@ -137,11 +137,6 @@ internal static class AwRemoteTelemetry
         && telemetry.ContextUsed is not > 0
         && telemetry.ContextSize is not > 0
         && telemetry.CostAmount is not > 0;
-
-    private static string Speed(double? tps, bool estimated) =>
-        tps is > 0 and { } value
-            ? string.Create(CultureInfo.InvariantCulture, $"{(estimated ? "~" : string.Empty)}{value:0.#} tok/s")
-            : string.Empty;
 
     /// <summary>The wire carries rates as fractions.</summary>
     private static string Percent(double? rate) =>

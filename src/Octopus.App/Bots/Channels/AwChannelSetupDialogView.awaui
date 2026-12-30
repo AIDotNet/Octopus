@@ -27,7 +27,9 @@
                 <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</AwA.Arc.Badge>
             }
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>

@@ -9,7 +9,7 @@ Every position is `[x, y, z]`.
 - `x` runs to the **lower right**, `y` to the **lower left**. Both are in cells.
 - `z` is height in **pixels**. One cell is about 67 px long along each axis, so a cube is `"size": [0.5, 0.5, 33]`.
 
-For a device, the cell goes from `0` to `1` on both axes and its center is `[0.5, 0.5, 0]`. For a room, `x` goes from `0` to `8` and `y` from `0` to `6`.
+For a device, the cell goes from `0` to `1` on both axes and its center is `[0.5, 0.5, 0]`.
 
 The viewer looks from the bottom corner of the screen. Three sides of a box are visible:
 
@@ -26,13 +26,13 @@ The viewer looks from the bottom corner of the screen. Three sides of a box are 
 | Property | Value |
 |---|---|
 | `format` | `1` |
-| `kind` | `"device"` or `"room"` |
+| `kind` | `"device"` |
 | `id` | lowercase letters, digits, hyphens; same as the folder name |
 | `name` | up to 24 characters |
 | `locales` | optional: `{ "zh-CN": { "name": "灯塔", "colors": { "body": "塔身" } } }` |
 | `colors` | up to 12 slots: `"body": { "name": "Body", "value": "#c9ced2" }` |
 
-A color is `"#rrggbb"`, or `["#light", "#dark"]` for the light and dark theme. In a device, a slot may be `"auto"`: it takes the room's desk color.
+A color is `"#rrggbb"`, or `["#light", "#dark"]` for the light and dark theme. In a device, a slot may be `"auto"`: it takes the default desk color.
 
 ## Shapes
 
@@ -71,19 +71,3 @@ Optional on every shape except `use` and `screen`:
 A picture is a PNG next to `asset.json`: 8 bits per channel, not interlaced, at most 2048 x 2048 pixels and 6 MB, with a transparent background. 480 pixels wide is plenty. `width` is its width in the scene, 20 to 160; a cell is 120 wide. The middle of the lower edge stands on the front corner of the cell, so crop empty space away. Without `offline` the same picture is shown faded while the machine is not reachable.
 
 Keep everything inside the cell. A desk top is at `z` 37.
-
-## Room
-
-| Property | Value |
-|---|---|
-| `outside` | color around the room |
-| `desk` | color for desks set to `auto` |
-| `cable` | color of the cables between machines |
-| `floor` | `"plank"` or `"tile"`; its color is the slot `floor`, which is required |
-| `zones` | `{ "prod": [left, top, right, bottom], "lab": [...] }` in whole cells; right and bottom are exclusive. At least 2 x 2 each, no overlap |
-| `blocked` | cells no machine can stand on, `[[0, 0], [7, 5]]`; up to 16. List every cell with a prop on it |
-| `walls` | drawn first, behind the floor. The back walls are the planes `y = 0` (`side: left`) and `x = 0` (`side: right`). 150 px is a good height |
-| `ground` | drawn on the floor: rugs, lines, grass |
-| `props` | standing objects. They are sorted by cell together with the machines, so list each object's shapes together and keep each object inside one cell |
-
-Leave at least 12 cells outside the zones free, and place the zones where the walls do not hide them.

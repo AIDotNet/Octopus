@@ -99,7 +99,7 @@
                                  class="@itemClass"
                                  data-slot="onboarding-step-pill"
                                  data-step-id="@stepDef.Id"
-                                 @onclick="@(() => GoToStep(stepDef.StepIndex))">
+                                 @onclick="@(() => NavigateWizard(stepDef.StepIndex))">
                                 <div class="octo-onb-step-circle">
                                     @if (isDone)
                                     {
@@ -134,7 +134,8 @@
                 <AwA.Arc.ThemeSwitcher IsIconOnly="true"
                                        Size="ControlSize.Small"
                                        Transition="ThemeSwitcherVariant.Reveal"
-                                       Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-theme-toggle" })"
+                                       Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-theme-toggle",
+                                                                         ["title"] = AppLangResources.Get(AppLangResourceKind.TipSwitchTheme) })"
                                        OnToggle="OnThemeSwitcherToggled" />
 
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost"
@@ -1494,6 +1495,7 @@
         }
 
         LoadExistingProjects();
+        if (StepIndex > StepProject && string.IsNullOrWhiteSpace(ProjectPath)) StepIndex = StepProject;
         LoadSavedProviders();
         RefreshExternalToolDetections();
 
@@ -1625,49 +1627,70 @@
             return null;
         }
 
-        var picked = folder?.Path?.Trim();
-        if (string.IsNullOrWhiteSpace(picked))
+        if (folder is null) return null;
+
+        // Only a null handle means cancellation. A provider can return a folder without a local path.
+        var picked = folder.Path;
+        var accepted = false;
+        await platform.Dispatcher.InvokeAsync(() =>
         {
-            return null;
+            if (_mounted && !ct.IsCancellationRequested)
+            {
+                if (string.IsNullOrWhiteSpace(picked))
+                {
+                    ShowManualProjectInput = true;
+                    StepError = AppLangResources.Get(AppLangResourceKind.OnboardingProjectInvalidFolder);
+                    return;
+                }
+
+                OnProjectPathChanged(picked);
+                accepted = TrySelectLocalProject();
+            }
+        }, ct).ConfigureAwait(false);
+        return accepted ? picked : null;
+    }
+
+    private void NavigateWizard(int target)
+    {
+        if (target > StepProject && StepIndex <= StepProject)
+        {
+            if (StepIndex < StepProject) GoToStep(StepProject);
+            if (!TrySelectLocalProject()) return;
+        }
+        GoToStep(target);
+    }
+
+    private bool TrySelectLocalProject()
+    {
+        // A trailing space may distinguish two real directories, including on macOS.
+        var path = ProjectPath;
+        if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path))
+        {
+            ShowManualProjectInput = true;
+            StepError = AppLangResources.Get(AppLangResourceKind.OnboardingProjectInvalidFolder);
+            return false;
         }
 
-        RunOnUiThread(() =>
+        try
         {
-            if (!_mounted)
+            if (EffectiveProjectService is { } projects)
             {
-                return;
+                // Let ProjectService match local paths using the platform comparer. A remote
+                // checkout with the same path must never satisfy a local folder selection.
+                var project = projects.AddProject(path, ProjectName, activate: false);
+                if (project.IsHidden) projects.SetProjectHidden(project.Id, false);
+                LoadExistingProjects();
+                SelectExistingProject(project);
             }
-
-            try
-            {
-                ProjectPath = picked;
-                ProjectName = InferFolderName(picked);
-                StepError = string.Empty;
-                if (EffectiveProjectService is { } projectService)
-                {
-                    var existing = projectService.Projects.FirstOrDefault(p =>
-                        string.Equals(p.Path, picked, StringComparison.OrdinalIgnoreCase));
-                    if (existing is null)
-                    {
-                        _ = projectService.AddProject(picked, ProjectName);
-                        LoadExistingProjects();
-                    }
-                    else
-                    {
-                        LoadExistingProjects();
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-            {
-                ShowManualProjectInput = true;
-                StepError = ex.Message;
-            }
-
-            Revision++;
-        });
-
-        return picked;
+            StepError = string.Empty;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            ShowManualProjectInput = true;
+            StepError = ex.Message;
+            return false;
+        }
     }
 
     public async Task RescanAgentsAsync(CancellationToken ct = default)
@@ -1924,6 +1947,14 @@
             return null;
         }
 
+        if (!TrySelectLocalProject())
+        {
+            var error = StepError;
+            GoToStep(StepProject);
+            StepError = error;
+            return null;
+        }
+
         IsLaunching = true;
         StepError = string.Empty;
         try
@@ -1946,25 +1977,26 @@
             }
 
             string? projectId = null;
-            var trimmedPath = ProjectPath.Trim();
-            var trimmedName = string.IsNullOrWhiteSpace(ProjectName) ? InferFolderName(trimmedPath) : ProjectName.Trim();
+            var selectedPath = ProjectPath;
+            var trimmedName = string.IsNullOrWhiteSpace(ProjectName) ? InferFolderName(selectedPath) : ProjectName.Trim();
 
-            if (!string.IsNullOrWhiteSpace(trimmedPath) && EffectiveProjectService is { } projectService)
+            if (!string.IsNullOrWhiteSpace(selectedPath) && EffectiveProjectService is { } projectService)
             {
                 // The awaits above may have moved this off the UI thread, where project lists must not change.
                 await HostDispatcher.InvokeAsync(() =>
                 {
                     var existing = projectService.Projects.FirstOrDefault(p =>
-                        string.Equals(p.Path, trimmedPath, StringComparison.OrdinalIgnoreCase));
+                        string.IsNullOrWhiteSpace(p.RemoteHost) && string.IsNullOrWhiteSpace(p.SshHost)
+                        && string.Equals(p.Path, selectedPath, StringComparison.Ordinal));
                     if (existing is not null)
                     {
                         projectId = existing.Id;
                         trimmedName = existing.Name;
                         projectService.SetCurrent(existing.Id);
                     }
-                    else if (Directory.Exists(trimmedPath))
+                    else if (Directory.Exists(selectedPath))
                     {
-                        var added = projectService.AddProject(trimmedPath, trimmedName);
+                        var added = projectService.AddProject(selectedPath, trimmedName);
                         projectId = added.Id;
                         trimmedName = added.Name;
                         projectService.SetCurrent(added.Id);
@@ -2001,7 +2033,7 @@
 
             var request = new AwOnboardingLaunchRequest(
                 ProjectId: projectId,
-                ProjectPath: trimmedPath,
+                ProjectPath: selectedPath,
                 ProjectName: trimmedName,
                 AgentId: string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId,
                 BackendRef: backendRef,
@@ -2125,7 +2157,7 @@
     {
         if (StepIndex < StepLaunch)
         {
-            GoToStep(StepIndex + 1);
+            NavigateWizard(StepIndex + 1);
         }
     }
 
@@ -2135,7 +2167,7 @@
 
     private void OnSaveProviderClicked(PointerEvent e) => _ = PersistManagedProviderAsync();
 
-    private void OnProjectPathChanged(string value)
+    internal void OnProjectPathChanged(string value)
     {
         ProjectPath = value;
         StepError = string.Empty;
@@ -2240,7 +2272,7 @@
         {
             foreach (var p in projectService.Projects)
             {
-                if (!p.IsHidden && string.IsNullOrWhiteSpace(p.RemoteHost))
+                if (!p.IsHidden && string.IsNullOrWhiteSpace(p.RemoteHost) && string.IsNullOrWhiteSpace(p.SshHost))
                 {
                     _existingProjects.Add(p);
                 }

@@ -21,7 +21,7 @@ public sealed class FleetAssetTests
         foreach (var dark in new[] { true, false })
         {
             var state = new FleetDrawState(dark);
-            var fills = asset.IsRoom ? FleetScene.Room(asset, null, state) : FleetScene.Device(asset, null, 0, 0, state);
+            var fills = FleetScene.Device(asset, null, 0, 0, state);
             Assert.NotEmpty(fills);
             Assert.All(fills, static f => Assert.All(f.Contours, static c => Assert.All(c, static p => Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y)))));
         }
@@ -32,10 +32,7 @@ public sealed class FleetAssetTests
     public void Builtin_StaysInsideItsCell(string key)
     {
         var asset = FleetAssetCatalog.Builtin.Single(e => e.Key == key).Asset!;
-        if (asset.IsRoom)
-        {
-            return;
-        }
+        Assert.Equal(FleetAsset.DeviceKind, asset.Kind);
 
         var (min, max) = FleetScene.Bounds(FleetScene.Device(asset, null, 0, 0, new FleetDrawState(false)));
         Assert.InRange(min.X, -62, 0);
@@ -91,7 +88,7 @@ public sealed class FleetAssetTests
     [Fact]
     public void Validate_RejectsOverlappingAndTooSmallZones()
     {
-        var room = FleetAssetCatalog.Builtin.Single(static e => e.Key == "studio").Asset!;
+        var room = new FleetAsset { Kind = FleetAsset.RoomKind, Blocked = [] };
         Assert.Contains(FleetAssetReader.Validate(room with { Zones = new FleetRoomZones { Prod = [0, 0, 3, 3], Lab = [1, 1, 4, 4] } }), static e => e.Path == "zones");
         Assert.Contains(FleetAssetReader.Validate(room with { Zones = new FleetRoomZones { Prod = [5, 0, 6, 2], Lab = [0, 1, 2, 4] } }), static e => e.Path == "zones.prod");
     }
@@ -128,6 +125,29 @@ public sealed class FleetAssetTests
             {
                 Assert.Equal((i, j), FleetGrid.CellAt(FleetGrid.Project(i + .5, j + .5)));
             }
+        }
+    }
+
+    [Fact]
+    public async Task Catalog_SkipsLegacyRoomsFromUsersAndPluginsWithoutDeletingThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("octopus-fleet-").FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "studio"));
+            var path = Path.Combine(folder.FullName, FleetAssetCatalog.FileName);
+            const string legacy = """{"format":1,"kind":"room","id":"studio","name":"Studio"}""";
+            await File.WriteAllTextAsync(path, legacy, ct);
+            var catalog = new FleetAssetCatalog(root, () => [new FleetPluginAsset("studio", "Studio", path)]);
+            await catalog.ReloadAsync(ct);
+            Assert.Empty(catalog.User);
+            Assert.Empty(catalog.Plugins);
+            Assert.Equal(legacy, await File.ReadAllTextAsync(path, ct));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 

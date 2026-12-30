@@ -10,4 +10,3 @@ The aim is a small physical model on a table: clear silhouette, few parts, flat 
 - **Ground it.** End parts at `z` 0. A low, dark base or a slightly wider foot looks better than a box that seems to hover.
 - **Colors.** Muted, natural colors for large areas; one saturated accent. Avoid pure black and pure white. Check that a light part does not disappear on a light background: give it a darker edge or base.
 - **Both themes.** Use a pair for large neutral areas, with the dark value clearly darker. Colored objects can usually keep one color.
-- **Rooms stay calm.** Machines and nameplates sit on top. Keep the floor quiet, the walls lower in contrast than the machines, and put interest on the back walls and in the corners.

@@ -3,10 +3,10 @@ using System.Numerics;
 
 namespace Octopus.Core.Fleet;
 
-/// <summary>The room grid and its isometric projection. X runs to the lower right, Y to the lower left, Z up in pixels.</summary>
+/// <summary>Isometric projection for device artwork. X runs to the lower right, Y to the lower left, Z up in pixels.</summary>
 public static class FleetGrid
 {
-    /// <summary>The cells of a room as its file describes it. The user can extend it, see <see cref="FleetAsset.Size"/>.</summary>
+    /// <summary>Original grid dimensions for the standalone preview of legacy assets.</summary>
     public const int Columns = 8;
     public const int Rows = 6;
     public const float TileX = 60;

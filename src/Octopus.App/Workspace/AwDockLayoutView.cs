@@ -1582,6 +1582,7 @@ public sealed class AwDockLayoutView : Component
                 Attributes =
                 {
                     ["data-action"] = "dock-tabs-search-clear",
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryClearSearch),
                     ["data-window-region"] = "client",
                 },
                 OnPointerDown = e => e.StopPropagation(),

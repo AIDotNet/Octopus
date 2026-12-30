@@ -346,7 +346,8 @@
                                 <div class="octo-row-inline" style="gap: 6px;">
                                     @if (!string.IsNullOrWhiteSpace(captured.ProjectUrl))
                                     {
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.ProjectUrl!))">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiUrlElicitationOpen) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.ProjectUrl!))">
                                             <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
                                         </AwA.Arc.Button>
                                     }
@@ -569,6 +570,7 @@
                                             Size="ControlSize.Small"
                                             Disabled="@(IsScanning || updCheck.IsChecking)"
                                             IsLoading="@updCheck.IsChecking"
+                                            Rest="@(new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateCheck) })"
                                             OnClick="@(_ => CheckUpdates())">
                                 <span data-slot="agent-cli-check">
                                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
@@ -587,10 +589,12 @@
                         </AwA.Arc.Button>
                     }
 
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenRegistry">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipOpenAgentRegistry) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenRegistry">
                         <Icon Document="@ArcIcons.Globe" Size="13px" />
                     </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsAddAgent) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
                         <Icon Document="@ArcIcons.Plus" Size="13px" />
                     </AwA.Arc.Button>
                 </div>
@@ -788,7 +792,8 @@
                                             <span style="color: var(--arc-warning); display: inline-flex;"><Icon Document="@ArcIcons.Lock" Size="15px" /></span>
                                             <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.AgentJobNeedsAdminTitle)</text>
                                         </div>
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(adminJob.Id))">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(adminJob.Id))">
                                             <Icon Document="@ArcIcons.X" Size="12px" />
                                         </AwA.Arc.Button>
                                     </div>
@@ -824,7 +829,8 @@
                                             <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SelectDetailTab("log"))">
                                                 @AppLangResources.Get(AppLangResourceKind.AgentJobViewLog)
                                             </AwA.Arc.Button>
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(failJob.Id))">
+                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(failJob.Id))">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />
                                             </AwA.Arc.Button>
                                         </div>
@@ -865,7 +871,8 @@
                                                     <span>@AppLangResources.Format(AppLangResourceKind.AgentJobRollbackTo, [backVer])</span>
                                                 </AwA.Arc.Button>
                                             }
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(doneJob.Id))">
+                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(doneJob.Id))">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />
                                             </AwA.Arc.Button>
                                         </div>
@@ -1047,13 +1054,15 @@
                                                         </div>
                                                         @if (opt.Page is { } pageUri)
                                                         {
-                                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(pageUri.AbsoluteUri))">
+                                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiUrlElicitationOpen) })"
+                                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(pageUri.AbsoluteUri))">
                                                                 <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
                                                             </AwA.Arc.Button>
                                                         }
                                                         else
                                                         {
-                                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyText(opt.Hint.Command))">
+                                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.FleetCopyCommand) })"
+                                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyText(opt.Hint.Command))">
                                                                 <Icon Document="@ArcIcons.Copy" Size="12px" />
                                                             </AwA.Arc.Button>
                                                         }

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using AwA.Arc.Terminal;
+using ManagedVtBackend = Octopus.Terminal.AwAUI.ArcTerminal.ManagedVtBackend;
 
 namespace Octopus.Terminal.AwAUI;
 

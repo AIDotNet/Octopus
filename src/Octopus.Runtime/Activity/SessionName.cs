@@ -2,6 +2,9 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using Octopus.Agents.Sessions;
+using Octopus.Core.Bots;
+using Octopus.Core.Projects;
+using Octopus.Remote.Protocol;
 
 namespace Octopus.App.Activity;
 
@@ -26,6 +29,25 @@ public readonly record struct StoredSessionTitle(string? Title, string? Fallback
 /// </summary>
 public static class SessionName
 {
+    public static bool IsAgentLabel(string? title, string agentId, string agentName) =>
+        string.IsNullOrWhiteSpace(title)
+        || string.Equals(title.Trim(), agentId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(title.Trim(), agentName, StringComparison.OrdinalIgnoreCase);
+
+    public static string FromGuiPrompt(ProjectItem item, string currentTitle, string agentId, string agentName, string? text)
+    {
+        if (!string.IsNullOrWhiteSpace(item.CustomTitle) || !string.IsNullOrWhiteSpace(item.ParentItemId)
+            || (!IsAgentLabel(currentTitle, agentId, agentName)
+                && !string.Equals(currentTitle, $"{agentName} Chat", StringComparison.OrdinalIgnoreCase))
+            || string.IsNullOrWhiteSpace(text) || text.TrimStart()[0] is '>' or '<'
+            || CollabEnvelope.TryParse(text) is not null || BotSystemTriggerEnvelope.TryParse(text) is not null)
+        {
+            return "";
+        }
+
+        return FromPrompt(text, maxLength: 60);
+    }
+
     /// <summary>Longest prompt text shown as a title, in characters.</summary>
     public const int MaxPromptLength = 40;
 

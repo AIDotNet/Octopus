@@ -284,7 +284,8 @@
                                         }
                                         <text class="octo-sub-left">@AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, left)</text>
                                     </div>
-                                    <AwA.Arc.Progress Value="@left" Max="100" Tone="@tone" Size="ControlSize.Small"
+                                    <!-- A reused fill can retain its previous layout width after the percentage changes. -->
+                                    <AwA.Arc.Progress @key="@left" Value="@left" Max="100" Tone="@tone" Size="ControlSize.Small"
                                                       Rest="@(new AttributeDictionary { ["aria-label"] = windowLabel })" />
                                 </div>
                             }

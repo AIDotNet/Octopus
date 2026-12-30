@@ -190,6 +190,7 @@
                                 </div>
                                 <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                                 Size="ControlSize.Small"
+                                                title="@AwBotUiHelpers.L(AppLangResourceKind.FolderBrowserSelect)"
                                                 OnClick="@(_ => HandleBrowseSharedDir())">
                                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                                 </AwA.Arc.Button>

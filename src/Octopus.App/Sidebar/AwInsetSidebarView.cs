@@ -710,11 +710,14 @@ public sealed class AwInsetSidebarView : Component
         }
 
         children.Add(BuildProjectActions(state, project));
-        children.Add(BuildChevron(isOpen, e =>
+        var chevron = BuildChevron(isOpen, e =>
         {
             e.StopPropagation();
             state.SetProjectOpen(project.Id, !isOpen);
-        }));
+        });
+        chevron.Attributes["title"] = AppLangResources.Get(
+            isOpen ? AppLangResourceKind.SidebarCollapseProject : AppLangResourceKind.SidebarExpandProject);
+        children.Add(chevron);
 
         var rowClass = isCurrent ? "octopus-inset-row project current" : "octopus-inset-row project";
         if (string.Equals(_drag.DraggingProjectId, project.Id, StringComparison.Ordinal))

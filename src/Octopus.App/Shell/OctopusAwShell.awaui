@@ -45,8 +45,12 @@
      tabindex="-1"
      data-slot="octopus-shell"
      data-render-version="@RenderVersion"
+     @onpointermove="_iconTips.Move"
+     @onpointerleave="_iconTips.Leave"
+     @onwheel="_iconTips.Leave"
      @onpointerdown="HandleShellPointerDown"
      @onkeydown="HandleShellKeyDown">
+    @_iconTips
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
     <AwPluginOverlayLayer IsComposerHost="false" EffectsState="@EffectsState" />
 
@@ -196,13 +200,16 @@
                                 <div style="display: flex; flex-direction: row; align-items: center; flex-shrink: 0;"
                                      data-window-region="client"
                                      @onpointerdown="@(e => e.StopPropagation())">
-                                    <div class="octopus-titlebar-icon-btn"
-                                         data-action="toggle-sidebar"
-                                         data-window-region="client"
-                                         aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)"
-                                         @onclick="ToggleSidebar">
-                                        <Icon Document="@AwShellIcons.PanelLeftClose" Size="14px" />
-                                    </div>
+                                    <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)">
+                                        <div title="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)"
+                                             class="octopus-titlebar-icon-btn"
+                                             data-action="toggle-sidebar"
+                                             data-window-region="client"
+                                             aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)"
+                                             @onclick="ToggleSidebar">
+                                            <Icon Document="@AwShellIcons.PanelLeftClose" Size="14px" />
+                                        </div>
+                                    </AwA.Arc.Tooltip>
                                 </div>
                             }
                         </AwWindowDragStrip>
@@ -734,13 +741,16 @@
                                     @AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles)
                                 </text>
                                 <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
-                                    <div class="octopus-titlebar-icon-btn"
-                                         data-action="close-right-panel"
-                                         data-window-region="client"
-                                         aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
-                                         @onclick="ToggleRightPanel">
-                                        <Icon Document="@ArcIcons.PanelRightClose" Size="14px" />
-                                    </div>
+                                    <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)">
+                                        <div title="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
+                                             class="octopus-titlebar-icon-btn"
+                                             data-action="close-right-panel"
+                                             data-window-region="client"
+                                             aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
+                                             @onclick="ToggleRightPanel">
+                                            <Icon Document="@ArcIcons.PanelRightClose" Size="14px" />
+                                        </div>
+                                    </AwA.Arc.Tooltip>
                                     @if (ShowWindowsCustomCaptions)
                                     {
                                         <AwWindowCaptionHost Chrome="@ChromeController" />
@@ -1283,7 +1293,8 @@
             {
                 <div class="octopus-plugin-popover-header">
                     <text class="octopus-plugin-popover-title">@_activePluginPopoverTitle</text>
-                    <div class="octopus-plugin-popover-close"
+                    <div title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                         class="octopus-plugin-popover-close"
                          data-action="close-plugin-popover"
                          aria-label="@AwSettingsText.Bi("关闭", "Close")"
                          @onclick="@(() => ClosePluginPopover())">
@@ -1323,7 +1334,8 @@
                  @onpointerdown="@(e => e.StopPropagation())">
                 <div class="octopus-plugin-popover-header">
                     <text class="octopus-plugin-popover-title">@pluginDialog.Title</text>
-                    <div class="octopus-plugin-popover-close"
+                    <div title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                         class="octopus-plugin-popover-close"
                          data-action="close-plugin-dialog"
                          aria-label="@AwSettingsText.Bi("关闭", "Close")"
                          @onclick="@(() => CloseActivePluginDialog())">
@@ -1362,7 +1374,8 @@
                             <div class="octopus-toast-action-btn" data-slot="agent-cli-open" @onclick="OpenAgentUpdates">
                                 <text>@AppLangResources.Get(AppLangResourceKind.SettingsKeyOpenSettings)</text>
                             </div>
-                            <div class="octopus-toast-close" data-slot="agent-cli-dismiss"
+                            <div title="@AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss)"
+                                 class="octopus-toast-close" data-slot="agent-cli-dismiss"
                                  aria-label="@AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss)" @onclick="@(() => notice.Dismiss())">
                                 <Icon Document="@ArcIcons.X" Size="13px" />
                             </div>
@@ -1407,7 +1420,8 @@
                                         <text>@capturedToast.ActionLabel</text>
                                     </div>
                                 }
-                                <div class="octopus-toast-close"
+                                <div title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                     class="octopus-toast-close"
                                      data-action="dismiss-toast"
                                      aria-label="@AwSettingsText.Bi("关闭", "Close")"
                                      @onclick="@(() => DismissToast(capturedToast.Id))">
@@ -1421,6 +1435,10 @@
         </div>
     }
 
+    @if (_middleScroll is not null)
+    {
+        @_middleScroll
+    }
     <QuickJumpPalette State="@EffectiveQuickJumpState" />
     <LayoutCustomizerPanel State="@EffectiveLayoutState" />
     <AwModalDialogHost Coordinator="@EffectiveDialogs" />
@@ -2877,14 +2895,21 @@
         };
     }
 
-    private Div BuildCollapseSidebarButton() => new()
+    private static Tooltip DockActionTip(AppLangResourceKind key, Div button)
+    {
+        var text = AppLangResources.Get(key);
+        button.Attributes["aria-label"] = text;
+        button.Attributes["title"] = text;
+        return new Tooltip { Content = text, Children = [button] };
+    }
+
+    private Node BuildCollapseSidebarButton() => DockActionTip(AppLangResourceKind.ToggleSidebar, new Div
     {
         Class = "octopus-dock-action-btn",
         Attributes =
         {
             ["data-action"] = "toggle-sidebar",
             ["data-window-region"] = "client",
-            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
         },
         OnPointerDown = e => e.StopPropagation(),
         OnClick = e =>
@@ -2893,7 +2918,7 @@
             ToggleSidebar();
         },
         Children = [new Icon { Document = ArcIcons.PanelLeft, Size = "15px" }],
-    };
+    });
 
     /// <summary>The bot list and the marketplace take the sidebar's place, so they need a way back to the projects.</summary>
     private AwWindowDragStrip BuildInsetBackRow()
@@ -3049,7 +3074,7 @@
         };
     }
 
-    private Div BuildExpandSidebarButton()
+    private Node BuildExpandSidebarButton()
     {
         var expandChildren = new NodeList
         {
@@ -3060,14 +3085,13 @@
             expandChildren.Add(new Div { Class = "octopus-collapsed-pip" });
         }
 
-        return new Div
+        return DockActionTip(AppLangResourceKind.ToggleSidebar, new Div
         {
             Class = "octopus-collapsed-expand",
             Attributes =
             {
                 ["data-action"] = "toggle-sidebar",
                 ["data-window-region"] = "client",
-                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
             },
             OnPointerDown = e => e.StopPropagation(),
             OnPointerEnter = _ => HandleCollapsedExpandPeekEnter(),
@@ -3078,7 +3102,7 @@
                 ExpandSidebar();
             },
             Children = expandChildren,
-        };
+        });
     }
 
     private void AppendPluginIndicators(NodeList items)
@@ -3118,7 +3142,7 @@
         // RunConfigs Play button (when a local project is active)
         if (!IsBotMode && !IsPluginMarketplaceMode && !IsFleetMode && HasCurrentProject && Runtime?.CurrentProject?.RemoteHost is not { Length: > 0 })
         {
-            items.Add(new Div
+            items.Add(DockActionTip(AppLangResourceKind.InsetSidebarRunConfigs, new Div
             {
                 Class = Runtime is { IsRunConfigsOpen: true }
                     ? "octopus-dock-action-btn active"
@@ -3127,7 +3151,6 @@
                 {
                     ["data-action"] = "toggle-run-configs",
                     ["data-window-region"] = "client",
-                    ["aria-label"] = AwSettingsText.Bi("运行 / 测试配置", "Run / Test Configurations"),
                 },
                 OnPointerDown = e => e.StopPropagation(),
                 OnClick = e =>
@@ -3136,20 +3159,19 @@
                     Runtime?.ToggleRunConfigs();
                 },
                 Children = [new Icon { Document = ArcIcons.Play, Size = "13px" }],
-            });
+            }));
         }
 
         // Right panel toggle button (visible in workspace top-right only when right panel is closed)
         if (!ShowSecondarySidebar)
         {
-            if (!IsFleetMode) items.Add(new Div
+            if (!IsFleetMode) items.Add(DockActionTip(AppLangResourceKind.ToggleRightPanel, new Div
             {
                 Class = "octopus-dock-action-btn",
                 Attributes =
                 {
                     ["data-action"] = "toggle-right-panel",
                     ["data-window-region"] = "client",
-                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleRightPanel),
                 },
                 OnPointerDown = e => e.StopPropagation(),
                 OnClick = e =>
@@ -3158,7 +3180,7 @@
                     ToggleRightPanel();
                 },
                 Children = [new Icon { Document = ArcIcons.PanelRight, Size = "14px" }],
-            });
+            }));
 
             if (ShowWindowsCustomCaptions)
             {
@@ -3493,7 +3515,7 @@
             Children = [new Icon { Document = ArcIcons.PanelRightClose, Size = "14px" }],
         };
 
-        var items = new NodeList { closeBtn };
+        var items = new NodeList { DockActionTip(AppLangResourceKind.ToggleRightPanel, closeBtn) };
         if (ShowWindowsCustomCaptions)
         {
             items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
@@ -3875,6 +3897,7 @@
     protected override void OnUnmount()
     {
         _isUnmounted = true;
+        _middleScroll = null;
         if (AgentUpdates is not null) AgentUpdates.Changed -= OnAgentUpdatesChanged;
         _promptScheduler?.Dispose();
         _promptScheduler = null;
@@ -4645,6 +4668,14 @@
             return;
         }
 
+        if (_middleScroll is not null && IsEscapeKey(e))
+        {
+            CloseMiddleScroll();
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+
         var overrides = EffectiveSettings?.Current.ShortcutOverrides;
         var command = AwShellKeyboardDispatcher.ResolveCommand(e, overrides);
         if (EffectiveDialogs.IsOpen)
@@ -4834,28 +4865,36 @@
         }
     }
 
+    private readonly AwIconTips _iconTips = new();
+    private AwMiddleScroll? _middleScroll;
+
+    private void CloseMiddleScroll()
+    {
+        _middleScroll = null;
+        Invalidate();
+    }
+
     private void HandleShellPointerDown(PointerEvent e)
     {
-        // Support W3C auxiliary mouse Back (8) / Forward (16) button masks whenever the platform reports them (#524).
-        var rawButton = (int)e.Button;
-        if (rawButton == 8)
+        if (e.DefaultPrevented || EffectiveDialogs.IsOpen) return;
+        if (e.Button == PointerButtons.Middle && e.PointerType == PointerType.Mouse
+            && AwMiddleScroll.FindTarget(e.Target) is { } controller)
         {
-            if (Runtime?.NavigateBackTab() == true)
-            {
-                e.PreventDefault();
-                e.StopPropagation();
-                BumpRender();
-            }
+            _middleScroll = new AwMiddleScroll { Controller = controller, Origin = e.Position, Close = CloseMiddleScroll };
+            Invalidate();
         }
-        else if (rawButton == 16)
+        else if ((e.Button == PointerButtons.X1 && Runtime?.NavigateBackTab() == true)
+            || (e.Button == PointerButtons.X2 && Runtime?.NavigateForwardTab() == true))
         {
-            if (Runtime?.NavigateForwardTab() == true)
-            {
-                e.PreventDefault();
-                e.StopPropagation();
-                BumpRender();
-            }
+            BumpRender();
         }
+        else
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
     }
 
     private void CreateNewDefaultAgentShortcut()

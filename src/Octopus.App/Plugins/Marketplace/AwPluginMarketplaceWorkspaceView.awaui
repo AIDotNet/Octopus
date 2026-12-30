@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 <div class="octo-mp-workspace"
      data-slot="plugin-marketplace-workspace"
      data-rev="@Revision"
@@ -45,28 +46,37 @@
                                          Size="ControlSize.Small"
                                          Placeholder="@AwPluginMarketplaceState.Bi("搜索插件、能力或作者…", "Search plugins, capabilities, authors…")" />
                 </div>
-                <div class="octo-mp-icon-btn"
-                     data-action="marketplace-header-refresh"
-                     @onclick="@(() => _ = EffectiveState.LoadCatalogAsync())">
-                    @if (EffectiveState.IsLoading)
-                    {
-                        <AwA.Arc.ProgressRing Indeterminate="true" Size="14" />
-                    }
-                    else
-                    {
-                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
-                    }
-                </div>
-                <div class="octo-mp-icon-btn"
-                     data-action="marketplace-header-install-local"
-                     @onclick="@(() => _ = EffectiveState.PickAndInstallFromFileAsync(OnOpenFilePicker))">
-                    <Icon Document="@AwPluginMarketplaceIcons.PackagePlus" Size="13px" />
-                </div>
-                <div class="octo-mp-icon-btn"
-                     data-action="marketplace-header-close"
-                     @onclick="@(() => OnClose?.Invoke())">
-                    <Icon Document="@ArcIcons.X" Size="13px" />
-                </div>
+                <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.PluginMarketplaceRefresh)">
+                    <div title="@AppLangResources.Get(AppLangResourceKind.PluginMarketplaceRefresh)"
+                         class="octo-mp-icon-btn"
+                         data-action="marketplace-header-refresh"
+                         @onclick="@(() => _ = EffectiveState.LoadCatalogAsync())">
+                        @if (EffectiveState.IsLoading)
+                        {
+                            <AwA.Arc.ProgressRing Indeterminate="true" Size="14" />
+                        }
+                        else
+                        {
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        }
+                    </div>
+                </AwA.Arc.Tooltip>
+                <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.PluginMarketplaceInstallLocal)">
+                    <div title="@AppLangResources.Get(AppLangResourceKind.PluginMarketplaceInstallLocal)"
+                         class="octo-mp-icon-btn"
+                         data-action="marketplace-header-install-local"
+                         @onclick="@(() => _ = EffectiveState.PickAndInstallFromFileAsync(OnOpenFilePicker))">
+                        <Icon Document="@AwPluginMarketplaceIcons.PackagePlus" Size="13px" />
+                    </div>
+                </AwA.Arc.Tooltip>
+                <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.CloseItem)">
+                    <div title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                         class="octo-mp-icon-btn"
+                         data-action="marketplace-header-close"
+                         @onclick="@(() => OnClose?.Invoke())">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </div>
+                </AwA.Arc.Tooltip>
             }
             @if (TopTrailingContent is { } trailing)
             {
@@ -825,7 +835,8 @@
                                 "Writes the official plugin authoring guide, API reference, and templates into the selected AI coding agent directories.")
                         </text>
                     </div>
-                    <div class="octo-mp-icon-btn" @onclick="@(() => EffectiveState.CloseSkillModal())">
+                    <div title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                         class="octo-mp-icon-btn" @onclick="@(() => EffectiveState.CloseSkillModal())">
                         <Icon Document="@ArcIcons.X" Size="14px" />
                     </div>
                 </div>
@@ -940,7 +951,8 @@
                                     $"{consent.PluginId} v{consent.Version} requests the following permissions. Approve only if you trust this plugin:"))
                         </text>
                     </div>
-                    <div class="octo-mp-icon-btn"
+                    <div title="@AppLangResources.Get(AppLangResourceKind.Cancel)"
+                         class="octo-mp-icon-btn"
                          data-action="consent-close"
                          @onclick="@(() => EffectiveState.CancelPendingInstallConsent())">
                         <Icon Document="@ArcIcons.X" Size="14px" />

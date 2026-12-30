@@ -15,6 +15,124 @@ public sealed class SubagentTrackingTests
     private static readonly AcpDialectRegistry Dialects = new();
 
     [Fact]
+    public void Reply_before_registration_binds_to_the_later_announcement_without_swallowing_a_shorter_answer()
+    {
+        const string child = "root:subagent:one";
+        var (state, bridge) = Start("codex", "root");
+        using var _ = bridge;
+        bridge.BeginUserTurn("review");
+        bridge.EnqueueEvent(Reply("first", child, "Not Done."));
+        bridge.EnqueueEvent(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate { ChildSessionId = child, Title = "Tests", State = "completed" }));
+        bridge.EnqueueEvent(Reply("next", child, "Done."));
+        bridge.EnqueueEvent(Reply("echo", null, "Done."));
+
+        var row = Assert.Single(state.ActivityTray.Subagents);
+        Assert.Equal("Tests", row.DisplayTitle);
+        Assert.True(row.IsDone);
+        Assert.Equal("Not Done.\n\nDone.", row.Summary);
+        Assert.DoesNotContain(state.Messages, static m => m.Kind == AwTimelineItemKind.System);
+    }
+
+    [Fact]
+    public void Senderless_delivery_matches_a_whole_child_answer_but_not_an_unrelated_root_note()
+    {
+        var (state, bridge) = Start("codex", "root");
+        using var _ = bridge;
+        bridge.BeginUserTurn("review");
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Files checked.", "answer") { SessionId = "root:subagent:one" });
+        bridge.EnqueueEvent(Reply("echo", null, "Files checked."));
+        bridge.EnqueueEvent(Reply("note", null, "checked."));
+
+        Assert.Equal("Files checked.", Assert.Single(state.ActivityTray.Subagents).Summary);
+        Assert.Equal("checked.", Assert.Single(state.Messages, static m => m.Kind == AwTimelineItemKind.System).Text);
+    }
+
+    [Fact]
+    public void Interleaved_session_message_chunks_follow_their_headers_and_do_not_cross_sessions()
+    {
+        var (state, bridge) = Start("codex", "root");
+        using var _ = bridge;
+        bridge.BeginUserTurn("review");
+        bridge.EnqueueEvent(Reply("a", "root:subagent:one", null));
+        bridge.EnqueueEvent(Reply("b", "root:subagent:two", null));
+        bridge.EnqueueEvent(new AcpSessionMessageEvent(new AcpSessionMessageUpdate
+        {
+            MessageId = "prompt",
+            SenderSessionId = "root",
+            RecipientSessionId = "root:subagent:two",
+        })
+        { SessionId = "root" });
+        bridge.EnqueueEvent(Chunk("prompt", "Run"));
+        bridge.EnqueueEvent(Chunk("a", "Files"));
+        bridge.EnqueueEvent(Chunk("prompt", " tests"));
+        bridge.EnqueueEvent(Chunk("b", "Tests"));
+        bridge.EnqueueEvent(Chunk("a", " "));
+        bridge.EnqueueEvent(Chunk("b", " passed."));
+        bridge.EnqueueEvent(Chunk("a", "checked."));
+        bridge.EnqueueEvent(Reply("full", "root:subagent:one", "Files checked."));
+
+        Assert.Equal(["Files checked.", "Tests passed."], state.ActivityTray.Subagents.Select(static row => row.Summary));
+        Assert.Equal("Run tests", state.ActivityTray.Subagents[1].Prompt);
+        Assert.DoesNotContain(state.Messages, static m => m.Kind == AwTimelineItemKind.System);
+
+        bridge.BeginSession(2);
+        bridge.ApplySessionStart(new AcpSessionStartResult { SessionId = "root" });
+        bridge.EnqueueEvent(Chunk("a", "A new"));
+        bridge.EnqueueEvent(Chunk("a", " note"));
+        Assert.Equal("A new note", Assert.Single(state.Messages, static m => m.Kind == AwTimelineItemKind.System).Text);
+
+        static AcpSessionMessageEvent Chunk(string id, string text) =>
+            new(new AcpSessionMessageUpdate { MessageId = id, IsChunk = true, Text = text }) { SessionId = "root" };
+    }
+
+    private static AcpSessionMessageEvent Reply(string id, string? sender, string? text) =>
+        new(new AcpSessionMessageUpdate { MessageId = id, SenderSessionId = sender, RecipientSessionId = "root", Text = text })
+        { SessionId = "root" };
+
+    [Fact]
+    public void Codex_replies_delivered_on_the_parent_session_stay_in_their_subagent_rows()
+    {
+        const string first = "root:subagent:one";
+        const string second = "root:subagent:two";
+        var (state, bridge) = Start("codex", "root");
+        using var _ = bridge;
+        var epoch = bridge.BeginUserTurn("review");
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Reviewing.", "main") { SessionId = "root" });
+        bridge.EnqueueEvent(Message("root", first, "Check files"));
+        bridge.EnqueueEvent(Message("root", second, "Check tests"));
+
+        // Codex can deliver a final answer that was already streamed in the child's own session.
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Files checked.", "answer") { SessionId = first });
+        bridge.EnqueueEvent(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate { ChildSessionId = first, State = "completed" }));
+        bridge.EnqueueEvent(Message(first, "root", "Files checked."));
+        bridge.EnqueueEvent(Message(second, "root", "Tests passed."));
+        bridge.EnqueueEvent(new AcpSessionMessageEvent(new AcpSessionMessageUpdate { Text = "Root note" }) { SessionId = "root" });
+
+        var rows = state.ActivityTray.Subagents;
+        Assert.Equal(2, rows.Count);
+        Assert.True(rows[0].IsDone);
+        Assert.Equal("Check files", rows[0].Prompt);
+        Assert.Equal("Files checked.", rows[0].Summary);
+        Assert.True(rows[1].IsRunning);
+        Assert.Equal("Check tests", rows[1].Prompt);
+        Assert.Equal("Tests passed.", rows[1].Summary);
+        Assert.Equal("Root note", Assert.Single(state.Messages, static m => m.Kind == AwTimelineItemKind.System).Text);
+
+        bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+        Assert.Equal("Reviewing.", Assert.Single(state.Messages, static m => m.Kind == AwTimelineItemKind.Assistant).MarkdownText);
+
+        static AcpSessionMessageEvent Message(string sender, string recipient, string text) =>
+            new(new AcpSessionMessageUpdate
+            {
+                MessageId = $"{sender}-to-{recipient}",
+                SenderSessionId = sender,
+                RecipientSessionId = recipient,
+                Text = text,
+            })
+            { SessionId = "root" };
+    }
+
+    [Fact]
     public void Child_session_events_become_steps_and_never_reach_the_parent_conversation()
     {
         var (state, bridge) = Start("opencode", "ses_parent");

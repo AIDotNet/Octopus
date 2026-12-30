@@ -227,7 +227,7 @@ public sealed class AwWebPreviewTabView : Component
                     Variant = State.ViewportPreset == AwPreviewViewportPreset.Desktop ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                     Size = ControlSize.Small,
                     OnClick = _ => State.ViewportPreset = AwPreviewViewportPreset.Desktop,
-                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-desktop" },
+                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-desktop", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.WebPreviewViewportDesktop) },
                     Children = new NodeList { new Icon { Document = ArcIcons.Monitor, Size = "14px" } },
                 },
                 new ArcButton
@@ -235,7 +235,7 @@ public sealed class AwWebPreviewTabView : Component
                     Variant = State.ViewportPreset == AwPreviewViewportPreset.Tablet ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                     Size = ControlSize.Small,
                     OnClick = _ => State.ViewportPreset = AwPreviewViewportPreset.Tablet,
-                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-tablet" },
+                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-tablet", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.WebPreviewViewportTablet) },
                     Children = new NodeList { new Icon { Document = ArcIcons.Laptop, Size = "14px" } },
                 },
                 new ArcButton
@@ -243,7 +243,7 @@ public sealed class AwWebPreviewTabView : Component
                     Variant = State.ViewportPreset == AwPreviewViewportPreset.Mobile ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                     Size = ControlSize.Small,
                     OnClick = _ => State.ViewportPreset = AwPreviewViewportPreset.Mobile,
-                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-mobile" },
+                    Rest = new AttributeDictionary { ["data-slot"] = "web-preview-vp-mobile", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.WebPreviewViewportMobile) },
                     Children = new NodeList { new Icon { Document = ArcIcons.Smartphone, Size = "14px" } },
                 },
                 new ArcButton

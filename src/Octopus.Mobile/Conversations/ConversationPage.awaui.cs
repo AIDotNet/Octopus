@@ -316,11 +316,11 @@ public partial class ConversationPage
             if (ActivePrompt.Current is null)
             {
                 // The sheet with the field is built when it opens.
-                UiTimer.RunOnce(() => ActivePrompt.Current?.Focus(), TimeSpan.FromMilliseconds(64));
+                UiTimer.RunOnce(() => MobileInput.Focus(ActivePrompt.Current), TimeSpan.FromMilliseconds(64));
             }
             else
             {
-                ActivePrompt.Current.Focus();
+                MobileInput.Focus(ActivePrompt.Current);
             }
         }
         SyncCaret();

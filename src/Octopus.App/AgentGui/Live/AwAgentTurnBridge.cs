@@ -258,6 +258,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private readonly AwSubagentTracker _subagents;
+    private readonly StreamedNotices _compactionNotices = new();
+    private readonly StreamedNotices _sessionNotices = new();
     private readonly AwBackgroundShellTracker _backgroundShells;
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
@@ -270,6 +272,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     private bool _flushPosted;
     private bool _hiddenDrainScheduled;
     private ITimer? _hiddenDrainTimer;
+    private static readonly TimeSpan QoderQuietPeriod = TimeSpan.FromMinutes(1);
+    private ITimer? _qoderQuietTimer;
+    private DateTimeOffset _qoderLastActivity;
     private bool _impactedStatsDirtyWhileHidden;
 
     private long _sessionGeneration;
@@ -524,6 +529,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _autonomousTurnTaskIds.Clear();
             StopBackgroundWorkOnUi();
             _subagents.Reset();
+            _compactionNotices.Clear();
+            _sessionNotices.Clear();
             _spilledToolOutputIds.Clear();
             _activeAssistantItem = null;
             _activeMarkdownBuffer = null;
@@ -630,6 +637,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _replayUserMessageId = null;
             _replayAssistantItem = null;
             _latestSessionCursorId = null;
+            _compactionNotices.Clear();
+            _sessionNotices.Clear();
             _state.Messages.Clear();
             _state.ActivityTray.WorkflowTasks.Clear();
             _state.ActivityTray.NotifyDerivedChanged();
@@ -2423,6 +2432,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         hiddenDrainTimer?.Dispose();
+        _qoderQuietTimer?.Dispose();
         _subagents.Dispose();
         _backgroundShells.Dispose();
         _state.HostVisibilityChanged -= OnHostVisibilityChanged;
@@ -3152,6 +3162,14 @@ public sealed class AwAgentTurnBridge : IDisposable
                     case null:
                         break;
                 }
+
+                if (!item.IsReplay && !isChildSessionItem && _state.AgentId is "qoder" or "qoder-cn"
+                    && !IsTurnActive && _activeAssistantItem is { IsStreaming: true }
+                    && item.Payload is TextDeltaPayload or ToolStdoutDeltaPayload or RuntimeEventPayload { RuntimeEvent: AcpToolCallEvent })
+                {
+                    _qoderLastActivity = _timeProvider.GetUtcNow();
+                    _qoderQuietTimer ??= ScheduleQoderCheck(QoderQuietPeriod);
+                }
             }
         }
         finally
@@ -3190,6 +3208,66 @@ public sealed class AwAgentTurnBridge : IDisposable
             RemoteMirrorChanged?.Invoke();
         }
     }
+
+    // Chunks and a final snapshot share one position, even when more prose arrives between them.
+    private sealed class StreamedNotices
+    {
+        private const int MaxPending = 128;
+        private readonly OrderedDictionary<string, (AwTimelineMessageItem Item, AwNoticeSegment? Segment)> _pending = new(StringComparer.Ordinal);
+
+        public void Clear() => _pending.Clear();
+
+        public void Apply(AcpCompactionUpdate update, Func<string, (AwTimelineMessageItem, AwNoticeSegment?)> create)
+        {
+            Apply(update.CompactionId, update.Summary, update.IsSummaryChunk, update.Status is "completed" or "failed", create);
+        }
+
+        public void Apply(string id, string? content, bool isChunk, bool completed, Func<string, (AwTimelineMessageItem, AwNoticeSegment?)> create)
+        {
+            if (_pending.TryGetValue(id, out var target))
+            {
+                if (completed)
+                {
+                    _pending.Remove(id);
+                }
+
+                if (content is not { Length: > 0 } text)
+                {
+                    return;
+                }
+
+                if (target.Segment is { } segment)
+                {
+                    segment.Text = isChunk ? segment.Text + text : text;
+                    target.Item.NotifySegmentsChanged();
+                }
+                else
+                {
+                    target.Item.Text = isChunk ? target.Item.Text + text : text;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(content))
+            {
+                var created = create(content);
+                if (!completed && !string.IsNullOrEmpty(id))
+                {
+                    _pending[id] = created;
+                    if (_pending.Count > MaxPending)
+                    {
+                        _pending.RemoveAt(0);
+                    }
+                }
+            }
+        }
+    }
+
+    private AwTimelineMessageItem CreateSystemNotice(string prefix, string text, string timestamp) => new()
+    {
+        Id = NextId(prefix),
+        Kind = AwTimelineItemKind.System,
+        Text = text,
+        TimestampText = timestamp,
+    };
 
     private void ProcessRuntimeEventOnUi(AcpRuntimeEvent evt)
     {
@@ -3277,6 +3355,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpReplayResetEvent:
+                _compactionNotices.Clear();
+                _sessionNotices.Clear();
                 if (HydrationSource is AwTimelineHydrationSource.LocalTranscript or AwTimelineHydrationSource.SavedMultiAgentTimeline)
                 {
                     _replayUserItem = null;
@@ -3393,17 +3473,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 }
 
                 if (compactionEvt.Update.Status == "completed") OnContextCompacted?.Invoke();
-                if (!string.IsNullOrWhiteSpace(compactionEvt.Update.Summary))
-                {
-                    _turnProducedVisibleOutput = true;
-                    _state.Messages.Add(new AwTimelineMessageItem
-                    {
-                        Id = NextId("msg-compaction"),
-                        Kind = AwTimelineItemKind.System,
-                        Text = compactionEvt.Update.Summary,
-                        TimestampText = FormatTimestamp(),
-                    });
-                }
+                _compactionNotices.Apply(compactionEvt.Update, summary => AddNoticeOnUi(summary, "msg-compaction", !compactionEvt.IsReplay));
 
                 break;
 
@@ -4097,6 +4167,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         IReadOnlyList<AcpPlanEntry>? finalWorkflowTasks = null;
         var clearWorkflowTasks = false;
         var latestCursorId = initialCursorId;
+        var compactionNotices = new StreamedNotices();
 
         AwTimelineMessageItem? currentUser = null;
         string? currentUserMsgId = null;
@@ -4536,18 +4607,14 @@ public sealed class AwAgentTurnBridge : IDisposable
                     break;
 
                 case AcpCompactionEvent comp:
-                    if (!string.IsNullOrWhiteSpace(comp.Update.Summary))
+                    compactionNotices.Apply(comp.Update, text =>
                     {
                         CommitUser();
                         CommitAssistant();
-                        built.Add(new AwTimelineMessageItem
-                        {
-                            Id = NextId("msg-compaction"),
-                            Kind = AwTimelineItemKind.System,
-                            Text = comp.Update.Summary,
-                            TimestampText = defaultTimestamp,
-                        });
-                    }
+                        var notice = CreateSystemNotice("msg-compaction", text, defaultTimestamp);
+                        built.Add(notice);
+                        return (notice, null);
+                    });
 
                     break;
             }
@@ -5366,6 +5433,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void ApplyTelemetrySnapshotOnUi(SessionTelemetrySnapshot snapshot)
     {
+        _state.Composer.TelemetrySpeedText = AwComposerState.FormatTelemetrySpeed(snapshot.CurrentTps, snapshot.IsTpsEstimated);
+        _state.Composer.TelemetryAverageTpsText = snapshot.TurnCount > 1
+            ? AwComposerState.FormatTelemetrySpeed(snapshot.AverageTps, estimated: false)
+            : string.Empty;
+
         if (snapshot.TotalInputTokens > 0)
         {
             _state.SessionInputTokens = snapshot.TotalInputTokens;
@@ -5937,12 +6009,44 @@ public sealed class AwAgentTurnBridge : IDisposable
         active.SetActiveMarkdownStream(catchupStream);
     }
 
+    // Qoder v1 can resume after a background command without a prompt response or a completion event.
+    private ITimer ScheduleQoderCheck(TimeSpan delay) => _timeProvider.CreateTimer(
+        _ => PostOnUi(CheckQoderContinuationOnUi), null, delay, Timeout.InfiniteTimeSpan);
+
+    private void CheckQoderContinuationOnUi()
+    {
+        _qoderQuietTimer?.Dispose();
+        _qoderQuietTimer = null;
+        if (_disposed || IsTurnActive || _state.AgentId is not ("qoder" or "qoder-cn")
+            || _activeAssistantItem is not { IsStreaming: true } assistant)
+        {
+            return;
+        }
+
+        var remaining = QoderQuietPeriod - (_timeProvider.GetUtcNow() - _qoderLastActivity);
+        if (remaining > TimeSpan.Zero)
+        {
+            _qoderQuietTimer = ScheduleQoderCheck(remaining);
+            return;
+        }
+
+        if (HasPendingApprovals || assistant.ToolCalls.Any(static tool => tool.IsRunning || tool.IsWaiting))
+        {
+            _qoderQuietTimer = ScheduleQoderCheck(TimeSpan.FromSeconds(5));
+            return;
+        }
+
+        CompleteActiveAssistantOnUi(removeIfEmpty: true, finishedAt: _qoderLastActivity);
+        // A later text-only continuation should start a fresh message.
+        _hasSettledTurn = false;
+    }
+
     private void CloseLingeringAssistantOnUi()
     {
         CompleteActiveAssistantOnUi(removeIfEmpty: true);
     }
 
-    private void CompleteActiveAssistantOnUi(bool removeIfEmpty)
+    private void CompleteActiveAssistantOnUi(bool removeIfEmpty, DateTimeOffset? finishedAt = null)
     {
         if (_activeAssistantItem is not { } item)
         {
@@ -6013,23 +6117,28 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
         }
 
+        var endTime = finishedAt ?? _timeProvider.GetUtcNow();
         string? turnDuration = null;
         if (item.TurnStartedAtUtc is { } turnStart)
         {
-            var turnElapsed = _timeProvider.GetUtcNow() - turnStart;
+            var turnElapsed = endTime - turnStart;
             if (turnElapsed.TotalMilliseconds >= 100)
             {
                 turnDuration = AwWorkFormat.FormatShortDuration(turnElapsed.TotalSeconds);
             }
         }
 
+        if (finishedAt is not null && item.ActiveWorkCluster is { } cluster)
+        {
+            cluster.CompletedAtUtc ??= endTime;
+        }
         item.CompleteSegments(turnDuration);
         item.ClearLiveNotice();
         _showingRetryStatusText = false;
         item.IsStreaming = false;
         if (item.WorkGroupStartedAtUtc is { } wgStart && string.IsNullOrWhiteSpace(item.WorkGroupDurationText))
         {
-            var elapsed = _timeProvider.GetUtcNow() - wgStart;
+            var elapsed = endTime - wgStart;
             if (elapsed > TimeSpan.Zero)
             {
                 item.WorkGroupDurationText = FormatWorkGroupDuration(elapsed);
@@ -7069,24 +7178,28 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void HandleSessionMessageOnUi(AcpSessionMessageUpdate msg, string? envelopeSessionId)
     {
-        if (string.IsNullOrWhiteSpace(msg.Text))
-        {
-            return;
-        }
-
         if (_subagents.TryHandleMessage(msg, envelopeSessionId))
         {
             return;
         }
 
+        // A missing header must not turn every unassigned chunk into a separate system row.
+        _sessionNotices.Apply(msg.MessageId, msg.Text, msg.IsChunk, !msg.IsChunk,
+            text => AddNoticeOnUi(msg.IsChunk ? text : text.Trim(), "msg-session", msg.IsChunk));
+    }
+
+    private (AwTimelineMessageItem, AwNoticeSegment?) AddNoticeOnUi(string text, string prefix, bool inline)
+    {
         _turnProducedVisibleOutput = true;
-        _state.Messages.Add(new AwTimelineMessageItem
+        if (inline && _activeAssistantItem is { IsStreaming: true, UsesSegments: true } current)
         {
-            Id = NextId("msg-session"),
-            Kind = AwTimelineItemKind.System,
-            Text = msg.Text.Trim(),
-            TimestampText = FormatTimestamp(),
-        });
+            SealActiveMarkdownSegmentOnUi(current);
+            return (current, current.AppendNotice(text));
+        }
+
+        var notice = CreateSystemNotice(prefix, text, FormatTimestamp());
+        _state.Messages.Add(notice);
+        return (notice, null);
     }
 
     private static bool IsAssistantItemEmpty(AwTimelineMessageItem item) =>

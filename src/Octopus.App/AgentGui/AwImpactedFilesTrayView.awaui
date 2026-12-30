@@ -48,6 +48,7 @@
                 </div>
                 <span class="aw-header-icon-btn icon-only"
                       data-slot="impacted-files-tray-collapse-btn"
+                      title="@AppLangResources.Get(AppLangResourceKind.AgentGuiImpactedTrayOpenDiffTooltip)"
                       @onclick="HandleToggleExpanded">
                     <span class="@(_isExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
                         <Icon Document="@ArcIcons.ChevronDown" Size="12px" />

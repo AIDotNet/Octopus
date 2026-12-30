@@ -75,17 +75,20 @@
             <div class="octo-settings-vsep" />
 
             <div class="octo-row-inline" style="gap: 2px;">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(IsDefault ? AppLangResourceKind.SettingsClearDefault : AppLangResourceKind.SettingsSetDefault) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => OnToggleDefault?.Invoke())">
                     <Icon Document="@ArcIcons.Star" Size="14px" />
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsEditAgent) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => OnConfigure?.Invoke())">
                     <Icon Document="@ArcIcons.Pencil" Size="14px" />
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(IsExpanded ? AppLangResourceKind.TipCollapseDetails : AppLangResourceKind.TipExpandDetails) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => ToggleExpanded())">
                     <Icon Document="@(IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
@@ -238,7 +241,8 @@
                             <div @key="@capturedKey" class="octo-row-inline">
                                 <text class="octo-settings-mono" style="min-width: 140px;">@capturedKey</text>
                                 <text class="octo-settings-mono" style="flex: 1; overflow: hidden; text-overflow: ellipsis;">=@kv.Value</text>
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsEnvRemove) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
                                     <Icon Document="@ArcIcons.X" Size="12px" />
                                 </AwA.Arc.Button>
                             </div>

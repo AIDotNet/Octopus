@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
@@ -160,7 +161,8 @@
                                 </text>
                                 @if (!channel.IsRemoteHost)
                                 {
-                                    <div class="octo-bots-icon-btn"
+                                    <div title="@AppLangResources.Get(AppLangResourceKind.BotRemoveUser)"
+                                         class="octo-bots-icon-btn"
                                          data-action="channel-remove-owner"
                                          @onclick="@(() => HandleRemoveUser(channel, capturedOwner.Id, isOwner: true))">
                                         <Icon Document="@ArcIcons.X" Size="11px" />
@@ -191,7 +193,8 @@
                                 </text>
                                 @if (!channel.IsRemoteHost)
                                 {
-                                    <div class="octo-bots-icon-btn"
+                                    <div title="@AppLangResources.Get(AppLangResourceKind.BotRemoveUser)"
+                                         class="octo-bots-icon-btn"
                                          data-action="channel-remove-allowed"
                                          @onclick="@(() => HandleRemoveUser(channel, capturedUser.Id, isOwner: false))">
                                         <Icon Document="@ArcIcons.X" Size="11px" />
@@ -212,6 +215,7 @@
                             </div>
                             <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                             Size="ControlSize.Small"
+                                            title="@AwBotUiHelpers.L(AppLangResourceKind.BotAddAllowedUser)"
                                             OnClick="@(_ => HandleAddAllowedUser(channel))">
                                 <Icon Document="@ArcIcons.Plus" Size="12px" />
                             </AwA.Arc.Button>

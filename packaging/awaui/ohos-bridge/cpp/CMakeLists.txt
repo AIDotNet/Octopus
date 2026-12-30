@@ -14,6 +14,7 @@ target_link_libraries(awaui_ohos_bridge PUBLIC
     ace_napi.z
     ace_ndk.z
     native_window
+    native_vsync
     hilog_ndk.z
     dl
 )

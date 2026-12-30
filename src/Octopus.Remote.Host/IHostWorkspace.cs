@@ -84,6 +84,12 @@ public interface IHostWorkspace
     /// <summary>Creates an isolated git worktree workspace under <c>~/.octopus/workspaces/&lt;project&gt;/&lt;branch&gt;</c> on this host.</summary>
     Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Branch workspaces are not supported by this host.");
+    Task<ProjectSessionsMessage> ListProjectSessionsAsync(string projectId, CancellationToken cancellationToken) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project sessions unavailable.");
+
+    Task<ItemMessage> ResumeProjectSessionAsync(ResumeProjectSessionRequest request, CancellationToken cancellationToken) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project sessions unavailable.");
+
     Task<IReadOnlyList<AgentMessage>> ListAgentsAsync();
     /// <summary>Lists installed and enabled agents; when <paramref name="rescan"/> is true, re-scans installed agents on the host first.</summary>
     Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default) => ListAgentsAsync();

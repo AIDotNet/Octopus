@@ -431,6 +431,7 @@ public sealed class LayoutCustomizerPanel : Component
                         {
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
+                            Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) },
                             OnClick = _ => state.Close(),
                             Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;" }],
                         },
@@ -498,6 +499,7 @@ public sealed class LayoutCustomizerPanel : Component
                                 Key = $"sec-up:{sec.Id}",
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
+                                Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveUp) },
                                 Disabled = !canUp,
                                 OnClick = _ => state.MoveSection(sec.Id, -1),
                                 Children = [new Svg(ArcIcons.ArrowUp) { Style = "width:12px;height:12px;" }],
@@ -507,6 +509,7 @@ public sealed class LayoutCustomizerPanel : Component
                                 Key = $"sec-down:{sec.Id}",
                                 Variant = ButtonVariant.Ghost,
                                 Size = ControlSize.Small,
+                                Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveDown) },
                                 Disabled = !canDown,
                                 OnClick = _ => state.MoveSection(sec.Id, 1),
                                 Children = [new Svg(ArcIcons.ArrowDown) { Style = "width:12px;height:12px;" }],

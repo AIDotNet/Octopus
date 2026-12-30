@@ -134,7 +134,6 @@ public sealed class FleetWorkbenchState : IDisposable
         _host.FleetChanged += OnHostChanged;
         Snapshot = host.ReadFleet();
         _waiting = host.WaitingDispatches;
-        Room = assets.Room(RoomKey);
         Relayout();
     }
 
@@ -168,23 +167,9 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public FleetCanvasLayout Canvas { get; private set; } = FleetLayout.Canvas([]);
 
-    public IReadOnlyDictionary<string, (int Column, int Row)> Cells { get; private set; } = new Dictionary<string, (int, int)>();
-
     public FleetSettings Settings => _settings.Current.Fleet;
 
-    public bool IsRoom => Settings.Scene == FleetSettings.RoomScene;
-
     public bool IsLocked => Settings.IsLocked;
-
-    public string RoomKey => Settings.Room is { } key && Assets.Find(key, FleetAsset.RoomKind) is not null ? key : FleetAssetCatalog.DefaultRoom;
-
-    /// <summary>The room as it is shown: as large as the user made it, or larger when the machines need that.</summary>
-    public FleetAsset Room { get; private set; }
-
-    /// <summary>Machines that find no place even in the largest room. The canvas shows them.</summary>
-    public int HiddenCount => IsRoom ? Snapshot.Devices.Count - Cells.Count : 0;
-
-    public IReadOnlyDictionary<string, string>? RoomColors => Settings.RoomColors.GetValueOrDefault(RoomKey);
 
     /// <summary>What waits for the user, for the badge on the rail.</summary>
     public int NeedsCount => CountOf(Snapshot, _host);
@@ -229,7 +214,7 @@ public sealed class FleetWorkbenchState : IDisposable
     public string ZoneNameOf(string? zoneId) => FleetText.ZoneName(FindZone(zoneId));
 
     public bool IsInCollapsedZone(string key) =>
-        !IsRoom && ZoneIdOf(key) is { } zid && Canvas.FindZone(zid) is { IsCollapsed: true };
+        ZoneIdOf(key) is { } zid && Canvas.FindZone(zid) is { IsCollapsed: true };
 
     public IReadOnlyList<FleetDevice> DevicesInZone(string zoneId) =>
         [.. Snapshot.Devices.Where(d => string.Equals(ZoneIdOf(d.Key), zoneId, StringComparison.Ordinal))];
@@ -256,7 +241,7 @@ public sealed class FleetWorkbenchState : IDisposable
     }
 
     public FleetDrawState DrawStateOf(string key, bool dark) => new(
-        dark, Device(key)?.IsOnline == true, CommandOn(key) is { Result: null } ? FleetActivity.Running : FleetTasks.ActivityOf(TasksOn(key)), IsRoom ? Room.Desk : null);
+        dark, Device(key)?.IsOnline == true, CommandOn(key) is { Result: null } ? FleetActivity.Running : FleetTasks.ActivityOf(TasksOn(key)));
 
     // ---- Refreshing ----
 
@@ -320,12 +305,7 @@ public sealed class FleetWorkbenchState : IDisposable
         _ => panel,
     };
 
-    private void Relayout()
-    {
-        var placed = Placed();
-        Canvas = FleetLayout.Canvas(placed, Settings.EffectiveZones());
-        (Room, Cells) = FleetRoomPlan.Fit(placed, Assets.Room(RoomKey), Settings.RoomSize);
-    }
+    private void Relayout() => Canvas = FleetLayout.Canvas(Placed(), Settings.EffectiveZones());
 
     private List<FleetPlacedDevice> Placed() =>
         [.. Snapshot.Devices.Select(d => new FleetPlacedDevice(
@@ -373,8 +353,7 @@ public sealed class FleetWorkbenchState : IDisposable
         Show(new FleetTaskListPanel());
     }
 
-    public void OpenLibrary(string kind = FleetAsset.DeviceKind) =>
-        Show(new FleetLibraryPanel(kind, kind == FleetAsset.RoomKind ? RoomKey : FleetAssetCatalog.DefaultDevice));
+    public void OpenLibrary() => Show(new FleetLibraryPanel(FleetAsset.DeviceKind, FleetAssetCatalog.DefaultDevice));
 
     public void OpenZone(string zoneId, FleetZoneTab tab = FleetZoneTab.Settings)
     {
@@ -415,45 +394,6 @@ public sealed class FleetWorkbenchState : IDisposable
 
     // ---- Layout ----
 
-    public void SetScene(string scene) => Update(f => f.Scene = scene);
-
-    /// <summary>The room after one step in one direction; null when it cannot get larger, or when machines need the space.</summary>
-    /// <param name="columns">Steps to the lower right: 1 or -1.</param>
-    /// <param name="rows">Steps to the lower left.</param>
-    public FleetRoomSize? RoomAfter(int columns, int rows)
-    {
-        var next = new FleetRoomSize(Room.Size.Columns + (columns * FleetRoomSize.Step), Room.Size.Rows + (rows * FleetRoomSize.Step));
-        if (next.Valid() != next)
-        {
-            return null;
-        }
-
-        // A smaller room must hold all machines that this one holds.
-        return columns + rows > 0 || FleetRoomPlan.Fit(Placed(), Assets.Room(RoomKey), next).Room.Size == next ? next : null;
-    }
-
-    public void ResizeRoom(int columns, int rows)
-    {
-        if (IsLocked || RoomAfter(columns, rows) is not { } size)
-        {
-            return;
-        }
-
-        // Machines nobody has placed follow the shape of the room. Building must not move them, so they are placed where they stand.
-        var next = FleetRoomPlan.Grow(Assets.Room(RoomKey), size);
-        var staying = Cells.Where(c => FleetLayout.CanStandOn(next, c.Value.Column, c.Value.Row)
-            && FleetLayout.ZoneAt(next, c.Value.Column, c.Value.Row) == ZoneOf(c.Key)).ToArray();
-        Update(f =>
-        {
-            f.RoomSize = size;
-            foreach (var (key, cell) in staying)
-            {
-                var device = f.For(key);
-                (device.Column, device.Row) = cell;
-            }
-        });
-    }
-
     public void SetLocked(bool locked) => Update(f => f.IsLocked = locked);
 
     /// <summary>Forgets where machines and unlocked zones were put. Zones and their rules stay.</summary>
@@ -461,11 +401,10 @@ public sealed class FleetWorkbenchState : IDisposable
     {
         foreach (var device in f.Devices.Values)
         {
-            if (f.Scene == FleetSettings.RoomScene) device.Column = device.Row = null;
-            else device.X = device.Y = null;
+            device.X = device.Y = null;
         }
 
-        if (f.Scene != FleetSettings.RoomScene && f.Zones is { Count: > 0 })
+        if (f.Zones is { Count: > 0 })
         {
             foreach (var zone in f.Zones.Where(static z => !z.IsLocked))
             {
@@ -495,7 +434,6 @@ public sealed class FleetWorkbenchState : IDisposable
             var device = f.For(key);
             device.Zone = normalized;
             device.X = device.Y = null;
-            device.Column = device.Row = null;
         });
         ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), FleetText.ZoneLongRule(FindZone(normalized))));
     }
@@ -794,7 +732,7 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public void BeginMarquee(Vector2 start)
     {
-        if (IsRoom || IsLocked) return;
+        if (IsLocked) return;
         Marquee = new FleetMarquee(start, start);
         Notify();
     }
@@ -1075,57 +1013,19 @@ public sealed class FleetWorkbenchState : IDisposable
         ShowNotice($"{NameOf(target)}: {ReasonText(fit?.Reason ?? FleetFitReason.Offline)}", isError: true);
     }
 
-    /// <summary>Puts a machine down. On the canvas the point is its card's anchor, in the room any point of the floor.</summary>
+    /// <summary>Place the card at its canvas anchor and save the position relative to its zone.</summary>
     public void Place(string key, Vector2 at)
     {
         var beforeId = ZoneIdOf(key);
-        string? afterId;
-        if (IsRoom)
+        var afterId = Canvas.ZoneIdAt(at.X, at.Y);
+        var origin = Canvas.OriginOfZone(afterId);
+        Update(f =>
         {
-            var (column, row) = FleetGrid.CellAt(at);
-            if (!FleetLayout.CanStandOn(Room, column, row) || Cells.Any(c => c.Key != key && c.Value == (column, row)))
-            {
-                ShowNotice(AppLangResources.Get(AppLangResourceKind.FleetCellTaken), isError: true);
-                return;
-            }
-
-            var roomZone = FleetLayout.ZoneAt(Room, column, row);
-            afterId = roomZone switch
-            {
-                FleetZone.Production => FleetDeviceState.ProductionZone,
-                FleetZone.Lab => FleetDeviceState.LabZone,
-                _ => beforeId is not null and not (FleetDeviceState.ProductionZone or FleetDeviceState.LabZone) ? beforeId : null,
-            };
-            Update(f =>
-            {
-                KeepOthersWhereTheyAre(f, key);
-                var device = f.For(key);
-                if (!string.Equals(device.Zone, afterId, StringComparison.Ordinal))
-                {
-                    device.X = device.Y = null;
-                }
-
-                device.Zone = afterId;
-                (device.Column, device.Row) = (column, row);
-            });
-        }
-        else
-        {
-            afterId = Canvas.ZoneIdAt(at.X, at.Y);
-            var origin = Canvas.OriginOfZone(afterId);
-            Update(f =>
-            {
-                KeepOthersWhereTheyAre(f, key);
-                var device = f.For(key);
-                if (!string.Equals(device.Zone, afterId, StringComparison.Ordinal))
-                {
-                    device.Column = device.Row = null;
-                }
-
-                device.Zone = afterId;
-                (device.X, device.Y) = (at.X - origin.X, at.Y - origin.Y);
-            });
-        }
+            KeepOthersWhereTheyAre(f, key);
+            var device = f.For(key);
+            device.Zone = afterId;
+            (device.X, device.Y) = (at.X - origin.X, at.Y - origin.Y);
+        });
 
         if (!string.Equals(afterId, beforeId, StringComparison.Ordinal))
         {
@@ -1135,21 +1035,14 @@ public sealed class FleetWorkbenchState : IDisposable
 
     /// <summary>
     /// Machines nobody placed are laid out around the placed ones, so taking one away would shift the others into its gap.
-    /// Writing down where they stand now keeps them still. Only the scene on screen is touched: the other one is not affected.
+    /// Writing down where they stand now keeps them still.
     /// </summary>
     private void KeepOthersWhereTheyAre(FleetSettings settings, string moving)
     {
         foreach (var device in Snapshot.Devices.Where(d => d.Key != moving))
         {
             var state = settings.For(device.Key);
-            if (IsRoom)
-            {
-                if (state.Column is null || state.Row is null)
-                {
-                    if (Cells.TryGetValue(device.Key, out var cell)) (state.Column, state.Row) = cell;
-                }
-            }
-            else if ((state.X is null || state.Y is null) && Canvas.Cards.TryGetValue(device.Key, out var card))
+            if ((state.X is null || state.Y is null) && Canvas.Cards.TryGetValue(device.Key, out var card))
             {
                 var origin = Canvas.OriginOfZone(ZoneIdOf(device.Key));
                 (state.X, state.Y) = (card.X - origin.X, card.Y - origin.Y);
@@ -1157,18 +1050,9 @@ public sealed class FleetWorkbenchState : IDisposable
         }
     }
 
-    /// <summary>The machine under a point of the scene.</summary>
-    public string? DeviceAt(Vector2 at)
-    {
-        if (IsRoom)
-        {
-            // Front to back; a machine is taller than its cell.
-            return Cells.OrderByDescending(static c => c.Value.Column + c.Value.Row)
-                .Where(c => BoxOf(c.Key).Contains(at.X, at.Y)).Select(static c => c.Key).FirstOrDefault();
-        }
-
-        return Snapshot.Devices.Where(d => !IsInCollapsedZone(d.Key) && BoxOf(d.Key).Contains(at.X, at.Y)).Select(static d => d.Key).LastOrDefault();
-    }
+    /// <summary>The topmost visible card under a point on the canvas.</summary>
+    public string? DeviceAt(Vector2 at) =>
+        Snapshot.Devices.Where(d => !IsInCollapsedZone(d.Key) && BoxOf(d.Key).Contains(at.X, at.Y)).Select(static d => d.Key).LastOrDefault();
 
     /// <summary>Current rectangle of a visible canvas zone, including live move/resize preview.</summary>
     public FleetRect ZoneRectOf(string zoneId) =>
@@ -1176,23 +1060,9 @@ public sealed class FleetWorkbenchState : IDisposable
             ? zd.CurrentRect
             : Canvas.FindZone(zoneId)?.Rect ?? default;
 
-    /// <summary>The space a machine takes in the current scene.</summary>
+    /// <summary>The card bounds or the bounds of its collapsed zone.</summary>
     public FleetRect BoxOf(string key)
     {
-        if (IsRoom)
-        {
-            if (!Cells.TryGetValue(key, out var cell))
-            {
-                return default;
-            }
-
-            var asset = AssetOf(key);
-            var scale = LookOf(key).Scale;
-            var floor = FleetGrid.Project(cell.Column + .5, cell.Row + .5);
-            var height = (asset.Height ?? 90) * scale;
-            return new FleetRect(floor.X - (FleetGrid.TileX * scale), floor.Y - height, FleetGrid.TileX * 2 * scale, height + (FleetGrid.TileY * scale));
-        }
-
         if (ZoneIdOf(key) is { } zid && Canvas.FindZone(zid) is { IsCollapsed: true })
         {
             return ZoneRectOf(zid);
@@ -1268,28 +1138,6 @@ public sealed class FleetWorkbenchState : IDisposable
     public Task RemoveAsync(string key) => Device(key) is { } device ? RunAsync(() => _host.RemoveDeviceAsync(device, NameOf(key))) : System.Threading.Tasks.Task.CompletedTask;
 
     public void SetDefaultAgent(string key, string agentId) => Update(f => f.For(key).AgentId = agentId);
-
-    public void UseRoom(string roomKey) => Update(f =>
-    {
-        f.Room = roomKey;
-        f.Scene = FleetSettings.RoomScene;
-        foreach (var device in f.Devices.Values)
-        {
-            // Another room has its zones and walls elsewhere.
-            device.Column = device.Row = null;
-        }
-    });
-
-    public void SetRoomColor(string roomKey, string slot, string? color) => Update(f =>
-    {
-        if (!f.RoomColors.TryGetValue(roomKey, out var colors))
-        {
-            f.RoomColors[roomKey] = colors = [];
-        }
-
-        if (color is null) _ = colors.Remove(slot);
-        else colors[slot] = color;
-    });
 
     /// <summary>Saves the look with the changes made for one machine as an asset of its own.</summary>
     public async Task KeepLookAsync(string key, string copyName)

@@ -32,7 +32,8 @@
         @if (OnClose is not null)
         {
             <div data-slot="pairing-close-button" style="display: inline-flex; flex-shrink: 0;">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => OnClose?.Invoke())">
                     <Icon Document="@ArcIcons.X" Size="14px" />

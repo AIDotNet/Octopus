@@ -3713,14 +3713,9 @@
     <unit id="SessionDeviceFetchFailed"><segment><source>Fetch failed: {0}</source><target state="translated">取回失败：{0}</target></segment></unit>
     <unit id="Fleet"><segment><source>Device workbench</source><target state="translated">设备工作台</target></segment></unit>
     <unit id="FleetClosePage"><segment><source>Close the device workbench</source><target state="translated">关闭设备工作台</target></segment></unit>
-    <unit id="FleetScene"><segment><source>View</source><target state="translated">场景</target></segment></unit>
-    <unit id="FleetSceneCanvas"><segment><source>Canvas</source><target state="translated">画布</target></segment></unit>
-    <unit id="FleetSceneRoom"><segment><source>Room</source><target state="translated">房间</target></segment></unit>
     <unit id="FleetTasks"><segment><source>Tasks</source><target state="translated">任务</target></segment></unit>
     <unit id="FleetLibrary"><segment><source>Looks</source><target state="translated">资源</target></segment></unit>
-    <unit id="FleetLibraryHint"><segment><source>Device looks and rooms</source><target state="translated">设备外观和房间</target></segment></unit>
-    <unit id="FleetLibraryDevices"><segment><source>Devices</source><target state="translated">设备外观</target></segment></unit>
-    <unit id="FleetLibraryRooms"><segment><source>Rooms</source><target state="translated">房间</target></segment></unit>
+    <unit id="FleetLibraryHint"><segment><source>Device looks</source><target state="translated">设备外观</target></segment></unit>
     <unit id="FleetTidy"><segment><source>Tidy up</source><target state="translated">整理</target></segment></unit>
     <unit id="FleetTidyTip"><segment><source>Arrange all machines automatically. Zones stay as they are.</source><target state="translated">重新自动排列所有机器，所在区域不变</target></segment></unit>
     <unit id="FleetLock"><segment><source>Lock layout</source><target state="translated">锁定布局</target></segment></unit>
@@ -3878,10 +3873,9 @@
     <unit id="FleetMakeWithAi"><segment><source>Make one with AI</source><target state="translated">用 AI 做一个</target></segment></unit>
     <unit id="FleetMakeNeedsProject"><segment><source>Open a project on this computer first. The new files are saved in Octopus's own folder, not in the project.</source><target state="translated">请先在本机打开一个项目。新文件存在 Octopus 自己的目录里，不会写进项目。</target></segment></unit>
     <unit id="FleetMakeTabTitle"><segment><source>New look</source><target state="translated">制作资源</target></segment></unit>
-    <unit id="FleetMakeRoomDraft"><segment><source>Make a new room for the device workbench. It should look like: </source><target state="translated">给设备工作台做一个新房间，样子是：</target></segment></unit>
     <unit id="FleetMakeDeviceDraft"><segment><source>Make a new device look for the device workbench. It should look like: </source><target state="translated">给设备工作台做一个新的设备外观，样子是：</target></segment></unit>
     <unit id="FleetMakeDeviceDraftFor"><segment><source>Make a new device look for "{0}". It should look like: </source><target state="translated">给“{0}”做一个新的设备外观，样子是：</target></segment></unit>
-    <unit id="SkillFleetAssetsDescription"><segment><source>Make device looks and rooms for the device workbench</source><target state="translated">制作设备工作台的设备外观和房间</target></segment></unit>
+    <unit id="SkillFleetAssetsDescription"><segment><source>Make device looks for the device workbench</source><target state="translated">制作设备工作台的设备外观</target></segment></unit>
     <unit id="SkillPluginDescription"><segment><source>Make an Octopus plugin</source><target state="translated">制作 Octopus 插件</target></segment></unit>
     <unit id="SkillRemove"><segment><source>Remove {0}</source><target state="translated">移除 {0}</target></segment></unit>
     <unit id="FleetClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
@@ -3929,10 +3923,6 @@
     <unit id="FleetRemovePairedBody"><segment><source>This computer forgets the pairing. Files and sessions on that device stay. Pair it again to use it from here.</source><target state="translated">这台电脑会忘记与它的配对，那台设备上的文件和会话不受影响。以后要用，需要重新配对。</target></segment></unit>
     <unit id="FleetRemoveSshBody"><segment><source>The entry “{0}” is deleted from ~/.ssh/config, so other programs lose it too. Nothing on the host changes.</source><target state="translated">会从 ~/.ssh/config 中删除“{0}”这一条，其他程序也将无法再用这个名称连接。主机上的内容不受影响。</target></segment></unit>
     <unit id="FleetRemoveProjects"><segment><source>Projects here that use this device: {0}. They can no longer be opened.</source><target state="translated">这里有 {0} 个项目使用这台设备，移除后将无法打开。</target></segment></unit>
-    <unit id="FleetRoomGrow"><segment><source>Extend the room on this side</source><target state="translated">在这一侧扩建房间</target></segment></unit>
-    <unit id="FleetRoomShrink"><segment><source>Take the empty part on this side back</source><target state="translated">收回这一侧空着的部分</target></segment></unit>
-    <unit id="FleetRoomFull"><segment><source>{0} machines do not fit in the room</source><target state="translated">{0} 台设备在房间里放不下</target></segment></unit>
-    <unit id="FleetRoomFullTip"><segment><source>The room is as large as it can get. The canvas shows every machine.</source><target state="translated">房间已经最大。画布会显示所有设备。</target></segment></unit>
     <unit id="FleetNewProjectTaskTip"><segment><source>Send a task for {0}</source><target state="translated">给 {0} 派任务</target></segment></unit>
     <unit id="FleetDispatchOtherMachine"><segment><source>Other machine</source><target state="translated">换一台</target></segment></unit>
     <unit id="FleetWorkIn"><segment><source>Work in</source><target state="translated">位置</target></segment></unit>
@@ -4207,5 +4197,62 @@
     <unit id="AgentGuiImpactedTrayNext"><segment><source>Next file</source><target state="translated">下一个文件</target></segment></unit>
     <unit id="DevicePopoverWallet"><segment><source>Wallet</source><target state="translated">钱包</target></segment></unit>
     <unit id="DevicePopoverWalletView"><segment><source>View billing</source><target state="translated">查看账单</target></segment></unit>
+    <unit id="BotRemoveAuthorizedFolder"><segment><source>Remove folder access</source><target state="translated">移除目录授权</target></segment></unit>
+    <unit id="BotManageAuthorizedFolders"><segment><source>Manage folder access</source><target state="translated">管理目录授权</target></segment></unit>
+    <unit id="BotRemoveUser"><segment><source>Remove user</source><target state="translated">移除用户</target></segment></unit>
+    <unit id="ComposerRemoveAttachment"><segment><source>Remove attachment</source><target state="translated">移除附件</target></segment></unit>
+    <unit id="ComposerStopRecording"><segment><source>Stop recording</source><target state="translated">停止录音</target></segment></unit>
+    <unit id="OnboardingProjectInvalidFolder"><segment><source>Choose an accessible local folder or enter its full path and try again.</source><target state="translated">请选择可访问的本地文件夹，或输入完整路径后重试。</target></segment></unit>
+    <unit id="ComposerStartRecording"><segment><source>Start recording</source><target state="translated">开始录音</target></segment></unit>
+    <unit id="PluginMarketplaceRefresh"><segment><source>Refresh plugin catalog</source><target state="translated">刷新插件目录</target></segment></unit>
+    <unit id="PluginMarketplaceInstallLocal"><segment><source>Install plugin from file</source><target state="translated">从文件安装插件</target></segment></unit>
+    <unit id="FleetZoneSetIcon"><segment><source>Set zone icon</source><target state="translated">设为区域图标</target></segment></unit>
+    <unit id="FleetZoneRemoveIcon"><segment><source>Remove zone icon</source><target state="translated">移除区域图标</target></segment></unit>
+    <unit id="TipCollapseDetails"><segment><source>Collapse details</source><target state="translated">收起详情</target></segment></unit>
+    <unit id="TipExpandDetails"><segment><source>Expand details</source><target state="translated">展开详情</target></segment></unit>
+    <unit id="TipOpenAgentRegistry"><segment><source>Open agent registry</source><target state="translated">打开智能体注册表</target></segment></unit>
+    <unit id="TipRemoveProvider"><segment><source>Remove provider</source><target state="translated">移除供应商</target></segment></unit>
+    <unit id="TipRemoveRow"><segment><source>Remove row</source><target state="translated">移除此行</target></segment></unit>
+    <unit id="TipOpenPluginsFolder"><segment><source>Open plugins folder</source><target state="translated">打开插件目录</target></segment></unit>
+    <unit id="TipRemoveEndpoint"><segment><source>Remove endpoint</source><target state="translated">移除端点</target></segment></unit>
+    <unit id="TipRemoveSandboxProfile"><segment><source>Remove sandbox profile</source><target state="translated">移除沙箱配置</target></segment></unit>
+    <unit id="TipClearShortcut"><segment><source>Clear shortcut</source><target state="translated">清除快捷键</target></segment></unit>
+    <unit id="TipResetShortcut"><segment><source>Reset shortcut</source><target state="translated">重置快捷键</target></segment></unit>
+    <unit id="TipRemoveLocation"><segment><source>Remove location</source><target state="translated">移除目录</target></segment></unit>
+    <unit id="TipDeleteSkill"><segment><source>Delete skill</source><target state="translated">删除技能</target></segment></unit>
+    <unit id="TipSwitchTheme"><segment><source>Switch theme</source><target state="translated">切换主题</target></segment></unit>
+    <unit id="TipSelectPath"><segment><source>Select path</source><target state="translated">选择路径</target></segment></unit>
+    <unit id="TipPluginAction"><segment><source>Plugin action</source><target state="translated">插件操作</target></segment></unit>
+    <unit id="BotAddAllowedUser"><segment><source>Add user to allowlist</source><target state="translated">将用户加入白名单</target></segment></unit>
+    <unit id="BotAddAuthorizedFolder"><segment><source>Grant folder access</source><target state="translated">授权访问文件夹</target></segment></unit>
+    <unit id="SidebarExpandProject"><segment><source>Expand project</source><target state="translated">展开项目</target></segment></unit>
+    <unit id="SidebarCollapseProject"><segment><source>Collapse project</source><target state="translated">折叠项目</target></segment></unit>
+    <unit id="TipEnterFolder"><segment><source>Open folder</source><target state="translated">进入文件夹</target></segment></unit>
+    <unit id="TipGoToLine"><segment><source>Go to line</source><target state="translated">跳转到行</target></segment></unit>
+    <unit id="TipDismissCompletion"><segment><source>Dismiss suggestion</source><target state="translated">关闭补全建议</target></segment></unit>
+    <unit id="TipRemoveReviewComment"><segment><source>Remove review comment</source><target state="translated">移除审阅评论</target></segment></unit>
+    <unit id="TipStartRun"><segment><source>Start configuration</source><target state="translated">启动运行配置</target></segment></unit>
+    <unit id="TipStopRun"><segment><source>Stop running</source><target state="translated">停止运行</target></segment></unit>
+    <unit id="TipMarkSecret"><segment><source>Mark as secret</source><target state="translated">标记为机密</target></segment></unit>
+    <unit id="TipUnmarkSecret"><segment><source>Remove secret flag</source><target state="translated">取消机密标记</target></segment></unit>
+    <unit id="TipChooseIcon"><segment><source>Choose icon {0}</source><target state="translated">选择图标 {0}</target></segment></unit>
+    <unit id="SettingsBudgetDailyCap"><segment><source>Daily Budget Cap (USD)</source><target state="translated">每日预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetDailyCapHint"><segment><source>Set the daily spending limit in US dollars. Leave it blank to skip the daily limit.</source><target state="translated">按美元设置每天的消费上限。留空则不限制每天的消费。</target></segment></unit>
+    <unit id="SettingsBudgetWeeklyCap"><segment><source>Weekly Budget Cap (USD)</source><target state="translated">每周预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetWeeklyCapHint"><segment><source>Leave this blank to skip the weekly limit. Daily and monthly limits still apply.</source><target state="translated">留空则不限制每周消费，已设置的每日和每月上限仍生效。</target></segment></unit>
+    <unit id="SettingsBudgetMonthlyCap"><segment><source>Monthly Budget Cap (USD)</source><target state="translated">每月预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetMonthlyCapHint"><segment><source>Leave this blank to skip the monthly limit. Daily and weekly limits still apply.</source><target state="translated">留空则不限制每月消费，已设置的每日和每周上限仍生效。</target></segment></unit>
+    <unit id="SettingsBudgetLimitAction"><segment><source>Action When Limit Reached</source><target state="translated">到达上限时的动作</target></segment></unit>
+    <unit id="SettingsBudgetLimitActionHint"><segment><source>Choose what happens when any active limit is reached. Warn only lets work continue.</source><target state="translated">任一限额用尽时执行所选动作。选择“仅发出提醒”可让任务继续运行。</target></segment></unit>
+    <unit id="SettingsBudgetFallbackModel"><segment><source>Fallback Model ID</source><target state="translated">降级备选模型</target></segment></unit>
+    <unit id="SettingsBudgetFallbackModelHint"><segment><source>First select the fallback model action. Enter a model ID the agent supports. A blank ID blocks new requests at the limit.</source><target state="translated">先选择“降级到备选模型”，再填写智能体支持的模型 ID。留空时，达到上限会阻止新请求。</target></segment></unit>
+    <unit id="SettingsSandboxBaseImage"><segment><source>Default Base Image</source><target state="translated">默认基础镜像</target></segment></unit>
+    <unit id="SettingsSandboxBaseImageHint"><segment><source>New containers using the default profile start from this image. Clear the field to use the built-in default.</source><target state="translated">使用默认配置新建容器时，以此镜像为基础。留空使用内置默认镜像。</target></segment></unit>
+    <unit id="SettingsSandboxNetworkPolicy"><segment><source>Network Policy</source><target state="translated">网络访问策略</target></segment></unit>
+    <unit id="SettingsSandboxNetworkPolicyHint"><segment><source>Choose whether containers using the default profile can access the network. Outbound access depends on the container runtime.</source><target state="translated">控制默认配置下的容器能否联网。仅出站模式的支持情况取决于容器运行时。</target></segment></unit>
+    <unit id="SettingsSandboxMemoryLimit"><segment><source>Memory Limit (GB)</source><target state="translated">内存上限 (GB)</target></segment></unit>
+    <unit id="SettingsSandboxMemoryLimitHint"><segment><source>Set the memory limit for a container using the default profile, from 1 to 64 GB. A low limit may interrupt large builds.</source><target state="translated">限制使用默认配置的单个容器可用的内存，范围为 1 到 64 GB。上限太低可能导致大型构建中断。</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounce"><segment><source>Inline completion debounce (ms)</source><target state="translated">触发防抖延迟 (ms)</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounceHint"><segment><source>Enable the code editor and inline completion first. A longer delay after typing sends fewer completion requests.</source><target state="translated">先启用代码编辑器和行内补全。这里设置停止输入后等待多久才请求补全，延迟越长，请求越少。</target></segment></unit>
   </file>
 </xliff>

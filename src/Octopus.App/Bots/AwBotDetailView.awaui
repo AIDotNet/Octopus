@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::Octopus.App.AgentGui
 @using global::Octopus.App.Appearance
 @using global::Octopus.App.Bots.Live
@@ -63,10 +64,12 @@
                     </div>
                 </div>
                 <div class="octo-row-inline" style="gap: 4px;">
-                    <div class="octo-bots-icon-btn" @onclick="@(() => OnShareRequested?.Invoke())">
+                    <div title="@AppLangResources.Get(AppLangResourceKind.BotSettingsShare)"
+                         class="octo-bots-icon-btn" @onclick="@(() => OnShareRequested?.Invoke())">
                         <Icon Document="@ArcIcons.Share2" Size="14px" />
                     </div>
-                    <div class="@(ShowRightPanel ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                    <div title="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
+                         class="@(ShowRightPanel ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
                          @onclick="@(() => ShowRightPanel = !ShowRightPanel)">
                         <Icon Document="@ArcIcons.PanelRight" Size="14px" />
                     </div>
@@ -137,7 +140,9 @@
                                    Placeholder="@AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)"
                                    Size="ControlSize.Small" />
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small"
+                                title="@AwBotUiHelpers.L(AppLangResourceKind.AgentGuiSend)"
+                                OnClick="OnSend">
                     <Icon Document="@ArcIcons.Send" Size="13px" />
                 </AwA.Arc.Button>
             </div>

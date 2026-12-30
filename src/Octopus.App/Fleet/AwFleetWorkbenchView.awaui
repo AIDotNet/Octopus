@@ -3,10 +3,10 @@
 @using AwAUI.Platform
 @using K = global::Octopus.App.Localization.AppLangResourceKind
 @using System.Numerics
-@* The fleet workbench: every machine on one canvas, or in one room. Everything else opens as a panel on top of it. *@
+@* Every machine is a card on the canvas. Panels open above it. *@
 <div class="@Cx("octo-fleet", ("dark", IsDark))"
      data-slot="fleet-workbench"
-     data-scene="@(State?.IsRoom == true ? "room" : "canvas")"
+     data-scene="canvas"
      @onkeydown="@OnKey">
     <AwWindowDragStrip Chrome="@Chrome" Class="fl-topbar" DataSlot="fleet-topbar">
         <div class="fl-topbar-lead">
@@ -31,10 +31,6 @@
     @if (State is { } state)
     {
         <div class="fl-bar" data-slot="fleet-toolbar">
-            <div class="fl-seg" role="group" aria-label="@FleetText.T(K.FleetScene)">
-                <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", !state.IsRoom))" data-action="fleet-scene-canvas" aria-pressed="@(state.IsRoom ? "false" : "true")" @onclick="@(() => SetScene(FleetSettings.CanvasScene))">@FleetText.T(K.FleetSceneCanvas)</div>
-                <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", state.IsRoom))" data-action="fleet-scene-room" aria-pressed="@(state.IsRoom ? "true" : "false")" @onclick="@(() => SetScene(FleetSettings.RoomScene))">@FleetText.T(K.FleetSceneRoom)</div>
-            </div>
             @foreach (var need in Needs)
             {
                 var count = state.Count(need);
@@ -52,13 +48,10 @@
                 <text>@FleetText.T(K.FleetTasks)</text>
             </div>
             <div class="fl-grow"></div>
-            @if (!state.IsRoom)
-            {
-                <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetZoneListPanel or FleetZonePanel))" data-action="fleet-zones" title="@FleetText.T(K.FleetZonesTip)" @onclick="@(() => Toggle(new FleetZoneListPanel()))">
-                    <Icon Document="@ArcIcons.Layers" Size="13px" />
-                    <text>@FleetText.T(K.FleetZones)</text>
-                </div>
-            }
+            <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetZoneListPanel or FleetZonePanel))" data-action="fleet-zones" title="@FleetText.T(K.FleetZonesTip)" @onclick="@(() => Toggle(new FleetZoneListPanel()))">
+                <Icon Document="@ArcIcons.Layers" Size="13px" />
+                <text>@FleetText.T(K.FleetZones)</text>
+            </div>
             <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetLibraryPanel))" data-action="fleet-library" @onclick="@ToggleLibrary">
                 <Icon Document="@ArcIcons.Box" Size="13px" />
                 <text>@FleetText.T(K.FleetLibrary)</text>
@@ -85,222 +78,148 @@
              @onwheel="@OnWheel">
             <AwA.Arc.ContextMenu Items="@_menu">
             <div class="fl-scene" data-slot="fleet-scene" @onpointerdown="@AimMenu">
-            <AwFleetSceneSurface State="@state" Camera="@_camera" Glide="@_glide" Ambience="@_ambience" Revision="@_revision" OnSized="@OnSized" />
+            <AwFleetSceneSurface State="@state" Camera="@_camera" Glide="@_glide" Revision="@_revision" OnSized="@OnSized" />
             <div @ref="_world" class="fl-world" style="@($"transform: {WorldTransform};")">
                 <AwFleetMotionView State="@state" Glide="@_glide" Revision="@_revision" />
-                @if (state.IsRoom)
+                @foreach (var cz in state.Canvas.Zones)
                 {
-                    <AwFleetAmbientView Pulse="@state.Pulse" Ambience="@_ambience" />
-                    @if (!state.IsLocked && state.Drag is null)
-                    {
-                        @foreach (var (columns, rows) in RoomSides)
+                    var cfg = state.FindZone(cz.Id);
+                    if (cfg is null) continue;
+                    var rect = state.ZoneRectOf(cz.Id);
+                    var isHazard = cfg.Border == FleetZoneBorder.Hazard;
+                    var zoneTasks = cz.IsCollapsed ? state.TasksInZone(cz.Id) : [];
+                    var runningCount = zoneTasks.Count(static t => t.State is FleetTaskState.Running or FleetTaskState.Fetching);
+                    var failedCount = zoneTasks.Count(static t => t.State == FleetTaskState.Failed);
+                    <div @key="@($"zone {cz.Id}")"
+                         class="@Cx("fl-zone-head", ("collapsed", cz.IsCollapsed), ("selected", state.AnchorZoneId == cz.Id), ("locked", cfg.IsLocked), ("hazard", isHazard), ("paused", cfg.DispatchPaused))"
+                         data-slot="fleet-zone"
+                         data-zone="@cz.Id"
+                         style="@ZoneHeadStyle(rect, isHazard, cz.IsCollapsed)"
+                         @onpointerdown="@(e => BeginZoneMove(e, cz.Id))">
+                        @if (!isHazard && cfg.Icon is not null)
                         {
-                            <div @key="@($"side {columns}{rows}")" class="fl-side" style="@SideStyle(columns)" data-slot="fleet-room-side" data-side="@(columns > 0 ? "right" : "left")">
-                                @if (state.RoomAfter(columns, rows) is not null)
-                                {
-                                    <div role="button" tabindex="0" class="fl-side-btn" data-action="fleet-room-grow" title="@FleetText.T(K.FleetRoomGrow)" aria-label="@FleetText.T(K.FleetRoomGrow)" @onpointerdown="@KeepClick" @onclick="@(() => state.ResizeRoom(columns, rows))"><Icon Document="@ArcIcons.Plus" Size="14px" /></div>
-                                }
-                                @if (state.RoomAfter(-columns, -rows) is not null)
-                                {
-                                    <div role="button" tabindex="0" class="fl-side-btn" data-action="fleet-room-shrink" title="@FleetText.T(K.FleetRoomShrink)" aria-label="@FleetText.T(K.FleetRoomShrink)" @onpointerdown="@KeepClick" @onclick="@(() => state.ResizeRoom(-columns, -rows))"><Icon Document="@ArcIcons.Minus" Size="14px" /></div>
-                                }
-                            </div>
+                            <div class="fl-zone-icon" style="@(cfg.Color is { } c ? $"color: {c};" : "")"><Icon Document="@FleetText.ZoneIcon(cfg)" Size="13px" /></div>
                         }
-                    }
-                    var plates = Plates();
-                    @foreach (var device in state.Snapshot.Devices.Where(d => plates.ContainsKey(d.Key)))
-                    {
-                        <div @key="@device.Key"
-                             @ref="@BoxRef(device.Key)"
-                             class="@Cx("fl-plate", ("off", !device.IsOnline), ("selected", state.AnchorKey == device.Key), ("drop", IsDrop(device)), ("advised", IsAdvised(device)), ("refuse", IsRefused(device)))"
-                             data-slot="fleet-plate"
-                             data-device="@device.Key"
-                             role="button"
-                             tabindex="0"
-                             style="@PlateStyle(plates[device.Key])"
-                             @onkeydown="@(e => OnDeviceKey(e, device.Key))"
-                             @onpointerdown="@(e => BeginDevice(e, device.Key))">
-                            <div class="fl-plate-name">
-                                <div class="@DotClass(device)"></div>
-                                <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
-                                @if (state.ZoneConfigOf(device.Key) is { IsBuiltIn: false } roomCustomZone)
-                                {
-                                    <text class="fl-zone-pill" style="@ZonePillStyle(roomCustomZone)">@FleetText.ZoneName(roomCustomZone)</text>
-                                }
-                                @if (device.IsLocal)
-                                {
-                                    <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
-                                    <div role="button" tabindex="0" class="fl-plus" title="@FleetText.T(K.FleetNewTaskTip)" aria-label="@FleetText.T(K.FleetNewTask)" data-action="fleet-new-task" @onpointerdown="@(e => BeginWork(e, null))"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
-                                }
-                                else if (CanTakeTask(device))
-                                {
-                                    <div role="button" tabindex="0" class="fl-plus" title="@FleetText.T(K.FleetDispatchHere)" aria-label="@FleetText.T(K.FleetDispatchHere)" data-action="fleet-new-task" @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDispatch(device.Key))"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
-                                }
-                            </div>
-                            @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
+                        <text class="fl-zone-name fl-ellipsis">@FleetText.ZoneName(cfg)</text>
+                        @if (cfg.IsLocked)
+                        {
+                            <div class="fl-zone-badge-icon" title="@FleetText.T(K.FleetZoneLock)"><Icon Document="@ArcIcons.Lock" Size="11px" /></div>
+                        }
+                        @if (cfg.DispatchPaused)
+                        {
+                            <text class="fl-tag fl-tag-prod">@FleetText.T(K.FleetZonePausedTag)</text>
+                        }
+                        <div class="fl-grow"></div>
+                        @if (cz.IsCollapsed)
+                        {
+                            <text class="fl-tag">@cz.DeviceCount</text>
+                            @if (runningCount > 0)
                             {
-                                <div class="fl-chips">
-                                    @foreach (var task in tasks.Take(4))
-                                    {
-                                        <div @key="@task.Id" class="fl-chip" role="button" title="@($"{task.Title} · {FleetText.State(task.State)}")" data-task-id="@task.Id"
-                                             @onpointerdown="@(e => BeginTask(e, task.Id))">
-                                            <AgentIcon AgentId="@(task.AgentId ?? "")" AgentName="@(task.AgentId ?? "")" Size="12" />
-                                            <div class="@($"fl-tone fl-tone-{FleetText.Tone(task.State)}")"><AwFleetStateIcon Value="@task.State" Size="11" /></div>
-                                        </div>
-                                    }
-                                    @if (tasks.Count > 4)
-                                    {
-                                        <text class="fl-dim">+@(tasks.Count - 4)</text>
-                                    }
-                                </div>
+                                <text class="fl-dim fl-tone-run">@FleetText.F(K.FleetZoneCollapsedRunning, runningCount)</text>
                             }
+                            @if (failedCount > 0)
+                            {
+                                <text class="fl-dim fl-tone-bad">@FleetText.F(K.FleetZoneCollapsedFailed, failedCount)</text>
+                            }
+                        }
+                        else
+                        {
+                            <text class="fl-dim fl-ellipsis fl-zone-rule">@FleetText.ZoneShortRule(cfg)</text>
+                        }
+                        <div class="fl-zone-tools" @onpointerdown="@KeepClick">
+                            <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-collapse" title="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" aria-label="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" @onclick="@(() => state.ToggleZoneCollapsed(cz.Id))">
+                                <Icon Document="@(cz.IsCollapsed ? ArcIcons.ChevronRight : ArcIcons.ChevronDown)" Size="12px" />
+                            </div>
+                            <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-edit" title="@FleetText.T(K.FleetZoneMenuEdit)" aria-label="@FleetText.T(K.FleetZoneMenuEdit)" @onclick="@(() => state.OpenZone(cz.Id))">
+                                <Icon Document="@ArcIcons.SlidersHorizontal" Size="11px" />
+                            </div>
+                        </div>
+                    </div>
+                    @if (!cz.IsCollapsed && !state.IsLocked && !cfg.IsLocked)
+                    {
+                        <div @key="@($"zone-resize {cz.Id}")"
+                             class="fl-zone-resize"
+                             data-slot="fleet-zone-resize"
+                             data-zone="@cz.Id"
+                             title="@FleetText.T(K.FleetZoneResizeTip)"
+                             style="@ZoneResizeStyle(rect)"
+                             @onpointerdown="@(e => BeginZoneResize(e, cz.Id))"
+                             @ondblclick="@(() => state.FitZoneSize(cz.Id))">
                         </div>
                     }
                 }
-                else
+                @foreach (var device in state.Snapshot.Devices.Where(d => !state.IsInCollapsedZone(d.Key)))
                 {
-                    @foreach (var cz in state.Canvas.Zones)
-                    {
-                        var cfg = state.FindZone(cz.Id);
-                        if (cfg is null) continue;
-                        var rect = state.ZoneRectOf(cz.Id);
-                        var isHazard = cfg.Border == FleetZoneBorder.Hazard;
-                        var zoneTasks = cz.IsCollapsed ? state.TasksInZone(cz.Id) : [];
-                        var runningCount = zoneTasks.Count(static t => t.State is FleetTaskState.Running or FleetTaskState.Fetching);
-                        var failedCount = zoneTasks.Count(static t => t.State == FleetTaskState.Failed);
-                        <div @key="@($"zone {cz.Id}")"
-                             class="@Cx("fl-zone-head", ("collapsed", cz.IsCollapsed), ("selected", state.AnchorZoneId == cz.Id), ("locked", cfg.IsLocked), ("hazard", isHazard), ("paused", cfg.DispatchPaused))"
-                             data-slot="fleet-zone"
-                             data-zone="@cz.Id"
-                             style="@ZoneHeadStyle(rect, isHazard, cz.IsCollapsed)"
-                             @onpointerdown="@(e => BeginZoneMove(e, cz.Id))">
-                            @if (!isHazard && cfg.Icon is not null)
-                            {
-                                <div class="fl-zone-icon" style="@(cfg.Color is { } c ? $"color: {c};" : "")"><Icon Document="@FleetText.ZoneIcon(cfg)" Size="13px" /></div>
-                            }
-                            <text class="fl-zone-name fl-ellipsis">@FleetText.ZoneName(cfg)</text>
-                            @if (cfg.IsLocked)
-                            {
-                                <div class="fl-zone-badge-icon" title="@FleetText.T(K.FleetZoneLock)"><Icon Document="@ArcIcons.Lock" Size="11px" /></div>
-                            }
-                            @if (cfg.DispatchPaused)
-                            {
-                                <text class="fl-tag fl-tag-prod">@FleetText.T(K.FleetZonePausedTag)</text>
-                            }
-                            <div class="fl-grow"></div>
-                            @if (cz.IsCollapsed)
-                            {
-                                <text class="fl-tag">@cz.DeviceCount</text>
-                                @if (runningCount > 0)
-                                {
-                                    <text class="fl-dim fl-tone-run">@FleetText.F(K.FleetZoneCollapsedRunning, runningCount)</text>
-                                }
-                                @if (failedCount > 0)
-                                {
-                                    <text class="fl-dim fl-tone-bad">@FleetText.F(K.FleetZoneCollapsedFailed, failedCount)</text>
-                                }
-                            }
-                            else
-                            {
-                                <text class="fl-dim fl-ellipsis fl-zone-rule">@FleetText.ZoneShortRule(cfg)</text>
-                            }
-                            <div class="fl-zone-tools" @onpointerdown="@KeepClick">
-                                <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-collapse" title="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" aria-label="@FleetText.T(cz.IsCollapsed ? K.FleetZoneExpand : K.FleetZoneCollapse)" @onclick="@(() => state.ToggleZoneCollapsed(cz.Id))">
-                                    <Icon Document="@(cz.IsCollapsed ? ArcIcons.ChevronRight : ArcIcons.ChevronDown)" Size="12px" />
+                    <div @key="@device.Key"
+                         @ref="@BoxRef(device.Key)"
+                         class="@Cx("fl-card", ("off", !device.IsOnline), ("selected", state.AnchorKey == device.Key), ("drop", IsDrop(device)), ("advised", IsAdvised(device)), ("refuse", IsRefused(device)), ("dragged", state.Drag?.DeviceKey == device.Key))"
+                         data-slot="fleet-card"
+                         data-device="@device.Key"
+                         style="@CardStyle(device)"
+                         @onpointerdown="@(e => BeginDevice(e, device.Key))">
+                        <div class="fl-card-head" role="button" tabindex="0" @onkeydown="@(e => OnDeviceKey(e, device.Key))">
+                            <AwFleetLookView Asset="@state.AssetOf(device.Key)" Look="@state.LookOf(device.Key)" State="@state.DrawStateOf(device.Key, IsDark)" Detail="@LookDetail" Pulse="@state.Pulse" />
+                            <div class="fl-card-names">
+                                <div class="fl-card-name">
+                                    <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
+                                    @if (device.IsLocal)
+                                    {
+                                        <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
+                                    }
                                 </div>
-                                <div role="button" tabindex="0" class="fl-zone-tool" data-action="fleet-zone-edit" title="@FleetText.T(K.FleetZoneMenuEdit)" aria-label="@FleetText.T(K.FleetZoneMenuEdit)" @onclick="@(() => state.OpenZone(cz.Id))">
-                                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="11px" />
-                                </div>
+                                <text class="fl-ellipsis fl-dim">@(FitHint(device) ?? FleetText.Subtitle(device))</text>
                             </div>
+                            <div class="@DotClass(device)"></div>
                         </div>
-                        @if (!cz.IsCollapsed && !state.IsLocked && !cfg.IsLocked)
-                        {
-                            <div @key="@($"zone-resize {cz.Id}")"
-                                 class="fl-zone-resize"
-                                 data-slot="fleet-zone-resize"
-                                 data-zone="@cz.Id"
-                                 title="@FleetText.T(K.FleetZoneResizeTip)"
-                                 style="@ZoneResizeStyle(rect)"
-                                 @onpointerdown="@(e => BeginZoneResize(e, cz.Id))"
-                                 @ondblclick="@(() => state.FitZoneSize(cz.Id))">
-                            </div>
-                        }
-                    }
-                    @foreach (var device in state.Snapshot.Devices.Where(d => !state.IsInCollapsedZone(d.Key)))
-                    {
-                        <div @key="@device.Key"
-                             @ref="@BoxRef(device.Key)"
-                             class="@Cx("fl-card", ("off", !device.IsOnline), ("selected", state.AnchorKey == device.Key), ("drop", IsDrop(device)), ("advised", IsAdvised(device)), ("refuse", IsRefused(device)), ("dragged", state.Drag?.DeviceKey == device.Key))"
-                             data-slot="fleet-card"
-                             data-device="@device.Key"
-                             style="@CardStyle(device)"
-                             @onpointerdown="@(e => BeginDevice(e, device.Key))">
-                            <div class="fl-card-head" role="button" tabindex="0" @onkeydown="@(e => OnDeviceKey(e, device.Key))">
-                                <AwFleetLookView Asset="@state.AssetOf(device.Key)" Look="@state.LookOf(device.Key)" State="@state.DrawStateOf(device.Key, IsDark)" Detail="@LookDetail" Pulse="@state.Pulse" />
-                                <div class="fl-card-names">
-                                    <div class="fl-card-name">
-                                        <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
-                                        @if (device.IsLocal)
-                                        {
-                                            <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
-                                        }
+                        <div class="fl-card-body">
+                            @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
+                            {
+                                @foreach (var task in tasks.Take(FleetWorkbenchState.MaxTaskRows))
+                                {
+                                    <AwFleetTaskRow @key="@task.Id" State="@state" Task="@task" OnGrab="@(e => BeginTask(e, task.Id))" Revision="@_revision" />
+                                }
+                                @if (tasks.Count > FleetWorkbenchState.MaxTaskRows)
+                                {
+                                    <div role="button" tabindex="0" class="fl-more" @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDevice(device.Key))">@FleetText.F(K.FleetMoreTasks, tasks.Count - FleetWorkbenchState.MaxTaskRows)</div>
+                                }
+                            }
+                            else if (!device.IsLocal)
+                            {
+                                <text class="fl-more fl-dim">@FleetText.T(device.IsOnline ? K.FleetIdle : K.FleetNotConnected)</text>
+                            }
+                            @if (device.IsLocal)
+                            {
+                                @foreach (var session in state.Snapshot.Sessions.Take(FleetWorkbenchState.MaxSessionRows))
+                                {
+                                    <div @key="@session.Id" class="fl-session" data-slot="fleet-session" data-session-id="@session.Id" role="button" tabindex="0" title="@FleetText.T(K.FleetDragSessionTip)"
+                                         @onkeydown="@(e => OnWorkKey(e, session.Id))" @onpointerdown="@(e => BeginWork(e, session.Id))">
+                                        <AgentIcon AgentId="@(session.AgentId ?? "")" AgentName="@(session.AgentId ?? "")" Size="13" />
+                                        <text class="fl-ellipsis fl-grow">@session.Title</text>
+                                        <text class="fl-ellipsis fl-dim fl-session-project">@session.ProjectName</text>
                                     </div>
-                                    <text class="fl-ellipsis fl-dim">@(FitHint(device) ?? FleetText.Subtitle(device))</text>
+                                }
+                                <div class="fl-session" data-slot="fleet-new-task" role="button" tabindex="0" @onkeydown="@(e => OnWorkKey(e, null))" @onpointerdown="@(e => BeginWork(e, null))">
+                                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                                    <text class="fl-grow">@FleetText.T(K.FleetNewTask)</text>
+                                    <text class="fl-dim">@FleetText.T(K.FleetNewTaskHint)</text>
                                 </div>
-                                <div class="@DotClass(device)"></div>
-                            </div>
-                            <div class="fl-card-body">
-                                @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
-                                {
-                                    @foreach (var task in tasks.Take(FleetWorkbenchState.MaxTaskRows))
-                                    {
-                                        <AwFleetTaskRow @key="@task.Id" State="@state" Task="@task" OnGrab="@(e => BeginTask(e, task.Id))" Revision="@_revision" />
-                                    }
-                                    @if (tasks.Count > FleetWorkbenchState.MaxTaskRows)
-                                    {
-                                        <div role="button" tabindex="0" class="fl-more" @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDevice(device.Key))">@FleetText.F(K.FleetMoreTasks, tasks.Count - FleetWorkbenchState.MaxTaskRows)</div>
-                                    }
-                                }
-                                else if (!device.IsLocal)
-                                {
-                                    <text class="fl-more fl-dim">@FleetText.T(device.IsOnline ? K.FleetIdle : K.FleetNotConnected)</text>
-                                }
-                                @if (device.IsLocal)
-                                {
-                                    @foreach (var session in state.Snapshot.Sessions.Take(FleetWorkbenchState.MaxSessionRows))
-                                    {
-                                        <div @key="@session.Id" class="fl-session" data-slot="fleet-session" data-session-id="@session.Id" role="button" tabindex="0" title="@FleetText.T(K.FleetDragSessionTip)"
-                                             @onkeydown="@(e => OnWorkKey(e, session.Id))" @onpointerdown="@(e => BeginWork(e, session.Id))">
-                                            <AgentIcon AgentId="@(session.AgentId ?? "")" AgentName="@(session.AgentId ?? "")" Size="13" />
-                                            <text class="fl-ellipsis fl-grow">@session.Title</text>
-                                            <text class="fl-ellipsis fl-dim fl-session-project">@session.ProjectName</text>
-                                        </div>
-                                    }
-                                    <div class="fl-session" data-slot="fleet-new-task" role="button" tabindex="0" @onkeydown="@(e => OnWorkKey(e, null))" @onpointerdown="@(e => BeginWork(e, null))">
-                                        <Icon Document="@ArcIcons.Plus" Size="13px" />
-                                        <text class="fl-grow">@FleetText.T(K.FleetNewTask)</text>
-                                        <text class="fl-dim">@FleetText.T(K.FleetNewTaskHint)</text>
-                                    </div>
-                                }
-                                @foreach (var project in FleetWorkbenchState.CardProjects(device))
-                                {
-                                    <div @key="@($"project {project.Id}")" class="fl-project" data-slot="fleet-card-project" data-project="@project.Id" role="button" tabindex="0"
-                                         title="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)" aria-label="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)"
-                                         @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDispatch(device.Key, projectId: project.LocalProjectId ?? project.Id))">
-                                        <Icon Document="@ArcIcons.Folder" Size="13px" />
-                                        <text class="fl-ellipsis fl-grow">@project.Name</text>
-                                        <div class="fl-plus"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
-                                    </div>
-                                }
-                            </div>
+                            }
+                            @foreach (var project in FleetWorkbenchState.CardProjects(device))
+                            {
+                                <div @key="@($"project {project.Id}")" class="fl-project" data-slot="fleet-card-project" data-project="@project.Id" role="button" tabindex="0"
+                                     title="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)" aria-label="@FleetText.F(K.FleetNewProjectTaskTip, project.Name)"
+                                     @onpointerdown="@KeepClick" @onclick="@(() => state.OpenDispatch(device.Key, projectId: project.LocalProjectId ?? project.Id))">
+                                    <Icon Document="@ArcIcons.Folder" Size="13px" />
+                                    <text class="fl-ellipsis fl-grow">@project.Name</text>
+                                    <div class="fl-plus"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
+                                </div>
+                            }
                         </div>
-                    }
+                    </div>
                 }
             </div>
             </div>
             </AwA.Arc.ContextMenu>
-
-            <AwFleetCurtain Scene="@(state.IsRoom ? state.RoomKey : "")" IsRoom="@state.IsRoom" Ambience="@_ambience" />
 
             @if (state.Drag is { IsWork: true } drag)
             {
@@ -357,10 +276,6 @@
                 <AwFleetZoomLabel Camera="@_camera" />
                 <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-zoom-in" aria-label="@FleetText.T(K.FleetZoomIn)" @onclick="@(() => ZoomBy(1.2))"><Icon Document="@ArcIcons.Plus" Size="12px" /></div>
                 <div role="button" tabindex="0" class="fl-bar-btn" data-action="fleet-zoom-fit" @onclick="@Fit">@FleetText.T(K.FleetZoomFit)</div>
-                @if (state.HiddenCount > 0)
-                {
-                    <div role="button" tabindex="0" class="fl-bar-btn fl-warning" data-action="fleet-hidden" title="@FleetText.T(K.FleetRoomFullTip)" @onclick="@(() => SetScene(FleetSettings.CanvasScene))">@FleetText.F(K.FleetRoomFull, state.HiddenCount)</div>
-                }
             </div>
 
             @if (state.Notice is { } notice)
@@ -385,8 +300,6 @@
     private const double FlightSeconds = .24;
     private static readonly FleetTaskState[] Needs = [FleetTaskState.NeedsApproval, FleetTaskState.Failed, FleetTaskState.ToFetch, FleetTaskState.ToMerge];
 
-    // The room grows at its two outer sides; the other two are walls.
-    private static readonly (int Columns, int Rows)[] RoomSides = [(1, 0), (0, 1)];
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(6);
 
@@ -414,16 +327,13 @@
     private readonly FleetCamera _camera = new();
     private readonly FleetTween _flight = new();
     private readonly FleetGlide _glide = new();
-    private readonly FleetAmbience _ambience = new();
     private readonly HashSet<string> _gliding = [];
     private Dictionary<string, Vector2> _places = [];
-    private string? _dragged;
     private FleetWorkbenchState? _subscribed;
     private FleetViewport _destination;
     private Size _size;
     private (double X, double Y) _rest;
     private bool _isFitted = true;
-    private bool _wasRoom;
     private Gesture? _gesture;
     private PanelDrag? _panelDrag;
     private (double Left, double Top)? _panelPosition;
@@ -469,7 +379,7 @@
         _glide.Moved -= OnGlide;
         _subscribed?.Changed -= OnChanged;
         _subscribed = null;
-        // The pictures of the machines and rooms are only needed here.
+        // Device pictures only live as long as the workbench.
         FleetPainter.Clear();
     }
 
@@ -483,7 +393,6 @@
         _subscribed?.Changed -= OnChanged;
         _subscribed = State;
         _subscribed?.Changed += OnChanged;
-        _wasRoom = State?.IsRoom == true;
         _places = State is { } state ? PlacesOf(state) : [];
     }
 
@@ -494,16 +403,8 @@
             return;
         }
 
-        var isOtherScene = _wasRoom != state.IsRoom;
-        if (isOtherScene)
-        {
-            _wasRoom = state.IsRoom;
-            _isFitted = true;
-            _ambience.Show([]);
-        }
-
-        Glide(state, isOtherScene);
-        if (_isFitted && !state.IsAnyDragging) Fly(Fitted(), isOtherScene);
+        Glide(state);
+        if (_isFitted && !state.IsAnyDragging) Fly(Fitted());
         if (PanelIdentity(state.Panel) != _panelPositionKey)
         {
             CancelPanelDrag();
@@ -568,10 +469,10 @@
     }
 
     /// <summary>Looks somewhere else, and shows the way there. The user can take over at any moment.</summary>
-    private void Fly(FleetViewport to, bool isJump = false)
+    private void Fly(FleetViewport to)
     {
         var from = _camera.Viewport;
-        if (isJump || !FleetMotionPolicy.IsFull || _size.Width == 0)
+        if (!FleetMotionPolicy.IsFull || _size.Width == 0)
         {
             _flight.Stop();
             Look(to);
@@ -594,29 +495,24 @@
 
     private static Dictionary<string, Vector2> PlacesOf(FleetWorkbenchState state)
     {
-        var places = state.IsRoom
-            ? state.Cells.ToDictionary(static c => c.Key, static c => FleetGrid.Project(c.Value.Column, c.Value.Row))
-            : state.Canvas.Cards.ToDictionary(static c => c.Key, static c => c.Value);
-        if (state.Drag is { DeviceKey: { } key } drag) places[key] = state.IsRoom ? drag.At - new Vector2(0, FleetGrid.TileY) : drag.At;
+        var places = state.Canvas.Cards.ToDictionary(static c => c.Key, static c => c.Value);
+        if (state.Drag is { DeviceKey: { } key } drag) places[key] = drag.At;
         return places;
     }
 
     /// <summary>Lets machines that have a new place slide there from where they are seen now.</summary>
-    private void Glide(FleetWorkbenchState state, bool isJump)
+    private void Glide(FleetWorkbenchState state)
     {
         var (before, places) = (_places, PlacesOf(state));
         _places = places;
-        var dropped = state.Drag is null ? _dragged : null;
-        _dragged = state.Drag?.DeviceKey;
-        if (isJump || !FleetMotionPolicy.IsFull || state.Drag is { DeviceKey: not null } || state.ZoneDrag is not null)
+        if (!FleetMotionPolicy.IsFull || state.Drag is { DeviceKey: not null } || state.ZoneDrag is not null)
         {
             _glide.Stop();
             return;
         }
 
         if (places.Count == before.Count && places.All(p => before.TryGetValue(p.Key, out var old) && old == p.Value)) return;
-        // The room is one picture, so only the machine that was held can move by itself in it.
-        var away = places.Where(p => before.ContainsKey(p.Key) && (!state.IsRoom || p.Key == dropped))
+        var away = places.Where(p => before.ContainsKey(p.Key))
             .Select(p => (p.Key, Offset: before[p.Key] + _glide.Of(p.Key) - p.Value))
             .Where(static p => p.Offset.LengthSquared() > .25f)
             .ToDictionary(static p => p.Key, static p => p.Offset);
@@ -644,12 +540,6 @@
     // Enlarged cards need larger pictures.
     private int LookDetail => _camera.Viewport.Zoom > 1.1 ? 2 : 1;
 
-    private void SetScene(string scene)
-    {
-        _isFitted = true;
-        State!.SetScene(scene);
-    }
-
     private void Tidy()
     {
         _isFitted = true;
@@ -670,16 +560,10 @@
         }
 
         var box = state.Canvas.Bounds;
-        if (state.IsRoom)
-        {
-            var floor = FleetPainter.Room(state.Room, state.RoomColors, IsDark).Floor;
-            box = new FleetRect(floor.Min.X, floor.Min.Y, floor.Max.X - floor.Min.X, floor.Max.Y - floor.Min.Y);
-        }
-
         const double margin = 36;
         // The zoom controls keep the lower edge.
         double width = _size.Width - (margin * 2), height = _size.Height - (margin * 2) - 20;
-        var zoom = Math.Clamp(Math.Min(width / box.Width, height / box.Height), FleetViewport.MinZoom, state.IsRoom ? 1.25 : 1);
+        var zoom = Math.Clamp(Math.Min(width / box.Width, height / box.Height), FleetViewport.MinZoom, 1);
         return new FleetViewport(
             margin + ((width - (box.Width * zoom)) / 2) - (box.X * zoom),
             margin + ((height - (box.Height * zoom)) / 2) - (box.Y * zoom),
@@ -763,22 +647,15 @@
             return;
         }
 
-        if (!state.IsRoom)
+        if ((ZoneUnder(e) ?? state.Canvas.ZoneIdAtPoint(scene.X, scene.Y)) is { } zid && state.FindZone(zid) is { } zone)
         {
-            if ((ZoneUnder(e) ?? state.Canvas.ZoneIdAtPoint(scene.X, scene.Y)) is { } zid && state.FindZone(zid) is { } zone)
-            {
-                _menu = FleetZoneMenu.ForZone(state, zone);
-                Invalidate();
-                return;
-            }
-
-            _menu = FleetZoneMenu.ForCanvas(state, scene);
+            _menu = FleetZoneMenu.ForZone(state, zone);
             Invalidate();
             return;
         }
 
-        // The menu does not open for a press that is already handled.
-        e.PreventDefault();
+        _menu = FleetZoneMenu.ForCanvas(state, scene);
+        Invalidate();
     }
 
     private static string? DeviceUnder(PointerEvent e)
@@ -819,13 +696,7 @@
 
         e.StopPropagation();
         _flight.Stop();
-        if (gesture.Kind == GestureKind.Pan && State is { IsRoom: true } room && room.DeviceAt(Scene(e.Position)) is { } key)
-        {
-            BeginDevice(e, key);
-            return;
-        }
-
-        if (gesture.Kind == GestureKind.Pan && State is { IsRoom: false, IsLocked: false } && (e.Modifiers & KeyModifiers.Shift) != 0)
+        if (gesture.Kind == GestureKind.Pan && State is { IsLocked: false } && (e.Modifiers & KeyModifiers.Shift) != 0)
         {
             var startScene = Scene(e.Position);
             gesture = new Gesture(GestureKind.Marquee, null, e.Position, startScene);
@@ -847,9 +718,7 @@
     {
         var state = State!;
         var at = Scene(e.Position);
-        var anchor = state.IsRoom && state.Cells.TryGetValue(key, out var cell) ? FleetGrid.Project(cell.Column + .5, cell.Row + .5)
-            : state.Canvas.Cards.TryGetValue(key, out var card) ? card
-            : at;
+        var anchor = state.Canvas.Cards.TryGetValue(key, out var card) ? card : at;
         Begin(e, new Gesture(GestureKind.Device, key, e.Position, anchor - at));
     }
 
@@ -1057,8 +926,6 @@
         _ => FleetText.T(K.FleetCanTake),
     };
 
-    private static bool CanTakeTask(FleetDevice device) => device is { HostId: not null, IsOnline: true, Agents.Count: > 0 };
-
     private string? DragHint(FleetDrag drag) => drag.OverKey is { } key && State!.Device(key) is { } device && FitHint(device) is not null
         ? $"{State.NameOf(key)}: {FitHint(device)}"
         : null;
@@ -1077,56 +944,12 @@
     private static string ZoneResizeStyle(FleetRect rect) =>
         FormattableString.Invariant($"left: {rect.Right - 14:0.##}px; top: {rect.Bottom - 14:0.##}px;");
 
-    private static string ZonePillStyle(FleetZoneConfig zone) => zone.Color is { } color
-        ? $"border-color: {color}; color: {color};"
-        : "";
-
     private string CardStyle(FleetDevice device)
     {
         var box = State!.BoxOf(device.Key);
         if (State.Drag is { DeviceKey: { } key } drag && key == device.Key) box = box with { X = drag.At.X - (box.Width / 2), Y = drag.At.Y };
         return FormattableString.Invariant($"left: {box.X:0.##}px; top: {box.Y:0.##}px; width: {box.Width:0.##}px; height: {box.Height:0.##}px;");
     }
-
-    private string SideStyle(int columns)
-    {
-        var (wide, deep) = State!.Room.Size;
-        const double away = .75;
-        var at = columns > 0 ? FleetGrid.Project(wide + away, deep / 2.0) : FleetGrid.Project(wide / 2.0, deep + away);
-        return FormattableString.Invariant($"left: {at.X:0.##}px; top: {at.Y:0.##}px;");
-    }
-
-    // Every plate is centered above its machine, then moved aside where two would cover each other.
-    private Dictionary<string, FleetRect> Plates()
-    {
-        var state = State!;
-        var devices = state.Snapshot.Devices.Where(d => state.Cells.ContainsKey(d.Key)).ToArray();
-        var places = FleetPlates.Separate([.. devices.Select(PlateOf)]);
-        return devices.Zip(places).ToDictionary(static p => p.First.Key, static p => p.Second);
-    }
-
-    private FleetRect PlateOf(FleetDevice device)
-    {
-        var box = State!.BoxOf(device.Key);
-        double x = box.X + (box.Width / 2), y = box.Y;
-        if (State.Drag is { DeviceKey: { } key } drag && key == device.Key)
-        {
-            var height = (State.AssetOf(key).Height ?? 90) * State.LookOf(key).Scale;
-            (x, y) = (drag.At.X, drag.At.Y - height);
-        }
-
-        // The sizes come from the style sheet. Close is enough: they only decide which plates are in each other's way.
-        var tasks = State.TasksOn(device.Key).Count;
-        var name = 32 + TextWidth(State.NameOf(device.Key)) + (device.IsLocal ? 30 + TextWidth(FleetText.T(K.FleetThisComputer)) : CanTakeTask(device) ? 24 : 0);
-        var chips = tasks == 0 ? 0 : 12 + (Math.Min(tasks, 4) * 50) + (tasks > 4 ? 22 : 0);
-        double wide = Math.Min(220, Math.Max(name, chips)), high = tasks == 0 ? 32 : 59;
-        return new FleetRect(x - (wide / 2), y - 8 - high, wide, high);
-    }
-
-    private static double TextWidth(string text) => text.Sum(static c => c < 0x2E80 ? 7.2 : 13);
-
-    private static string PlateStyle(FleetRect plate) =>
-        FormattableString.Invariant($"left: {plate.X + (plate.Width / 2):0.##}px; top: {plate.Bottom:0.##}px; transform: translate(-50%, -100%);");
 
     private string DragStyle(FleetDrag drag)
     {
@@ -1322,6 +1145,6 @@
     private void ToggleLibrary()
     {
         if (State!.Panel is FleetLibraryPanel) State.ClosePanel();
-        else State.OpenLibrary(State.IsRoom ? FleetAsset.RoomKind : FleetAsset.DeviceKind);
+        else State.OpenLibrary();
     }
 }

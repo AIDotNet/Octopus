@@ -95,6 +95,14 @@ internal sealed record PairedDeviceOutput(
 
 internal sealed record SimpleOkOutput(bool Ok, string Message);
 
+internal sealed record TeamValidationOutput(
+    bool Valid,
+    int AgentDefaults,
+    int McpServers,
+    int RunConfigurations,
+    bool RequiresWorkspaceTrust,
+    string[] Issues);
+
 internal sealed record TeamSummaryOutput(
     string Id,
     string Name,
@@ -254,6 +262,7 @@ internal sealed record ImportExecutionOutput(
 [JsonSerializable(typeof(ServiceStatusOutput))]
 [JsonSerializable(typeof(PairedDeviceOutput[]))]
 [JsonSerializable(typeof(SimpleOkOutput))]
+[JsonSerializable(typeof(TeamValidationOutput))]
 [JsonSerializable(typeof(TeamSummaryOutput[]))]
 [JsonSerializable(typeof(TeamMachineOutput[]))]
 [JsonSerializable(typeof(TeamUsageOutput))]

@@ -2286,6 +2286,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
+                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2314,6 +2315,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
+                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2345,6 +2347,7 @@ public sealed class AwAppearanceDialogView : Component
                     _imagePath = null;
                     Invalidate();
                 },
+                Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), pixel.Name) },
                 Children = [new PixelIconView { Key = stored, Icon = pixel, Size = 18, Foreground = Color.White }],
             });
         }
@@ -2761,7 +2764,11 @@ public sealed class AwAccessPasswordDialogView : Component
                 _showPassword = !_showPassword;
                 Invalidate();
             },
-            Rest = new AttributeDictionary { ["data-dialog-action"] = "toggle-password-visibility" },
+            Rest = new AttributeDictionary
+            {
+                ["data-dialog-action"] = "toggle-password-visibility",
+                ["aria-label"] = AppLangResources.Get(_showPassword ? AppLangResourceKind.SshPasswordDialogHidePassword : AppLangResourceKind.SshPasswordDialogShowPassword),
+            },
             Children = [new Svg(_showPassword ? ArcIcons.EyeOff : ArcIcons.Eye) { Style = "width:14px;height:14px;" }],
         };
 

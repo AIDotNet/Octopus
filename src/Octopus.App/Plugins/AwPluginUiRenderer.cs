@@ -1288,13 +1288,25 @@ public sealed class AwPluginUiRenderer
             children.Add(new Icon { Document = AwPluginIconCatalog.Resolve(iconName), Size = "14px" });
         }
 
-        if (!isIcon && (Str(p, "label") ?? Str(p, "text")) is { Length: > 0 } label)
+        var label = Str(p, "label") ?? Str(p, "text");
+        var attributes = new AttributeDictionary { ["data-plugin-type"] = isIcon ? "IconButton" : "Button" };
+        if (!isIcon && !string.IsNullOrWhiteSpace(label))
         {
             children.Add(new Span
             {
                 Style = children.Count > 0 ? "margin-left: 4px;" : string.Empty,
                 Children = { new Text(label) },
             });
+        }
+        else if (string.IsNullOrWhiteSpace(Str(p, "tooltip")))
+        {
+            var hint = Str(p, "ariaLabel") ?? Str(p, "aria-label") ?? Str(p, "title") ?? label;
+            if (string.IsNullOrWhiteSpace(hint))
+            {
+                hint = Str(p, "command") ?? Str(p, "icon");
+            }
+
+            attributes["title"] = string.IsNullOrWhiteSpace(hint) ? AppLangResources.Get(AppLangResourceKind.TipPluginAction) : hint;
         }
 
         return new ArcButton
@@ -1305,7 +1317,7 @@ public sealed class AwPluginUiRenderer
             IsLoading = Bool(p, "loading") ?? false,
             Class = isIcon ? "octopus-plugin-icon-btn" : null,
             OnClick = _ => FireEvent(p, "onClick"),
-            Rest = new AttributeDictionary { ["data-plugin-type"] = isIcon ? "IconButton" : "Button" },
+            Rest = attributes,
             Children = children,
         };
     }
@@ -1538,7 +1550,7 @@ public sealed class AwPluginUiRenderer
     private Node RenderPathPicker(JsonObject p)
     {
         var isFolder = Bool(p, "folder") ?? false;
-        var title = Str(p, "title") ?? "Select path";
+        var title = Str(p, "title") ?? AppLangResources.Get(AppLangResourceKind.TipSelectPath);
         return new Div
         {
             Attributes = { ["data-plugin-type"] = "PathPicker" },
@@ -1557,6 +1569,7 @@ public sealed class AwPluginUiRenderer
                 {
                     Variant = ButtonVariant.Secondary,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["title"] = title },
                     OnClick = e =>
                     {
                         _ = PickPathAndFireAsync(p, isFolder, title);

@@ -29,6 +29,7 @@ using Octopus.App.Services;
 using Octopus.App.Settings.Agents;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.App.Updates;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Updates;
@@ -243,7 +244,17 @@ internal static class AwAppRegistration
 
         // Resolve RemoteHostRuntime (and its 38-dependency HeadlessHostWorkspace) lazily on demand so cold startup
         // skips it completely when both LAN and Relay hosting are disabled.
-        services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(sp.GetRequiredService<RemoteHostRuntime>));
+        services.AddSingleton(static sp => new RemoteUpdateCoordinator(
+            sp.GetRequiredService<IUpdateService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher,
+            static () => global::AwAUI.UI.Application.Current is OctopusAwApplication app && app.RequestExplicitQuit()));
+        services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(() =>
+        {
+            var host = sp.GetRequiredService<RemoteHostRuntime>();
+            sp.GetRequiredService<RemoteUpdateCoordinator>().Start(host);
+            return host;
+        }));
         services.AddSingleton(static sp => new AwRemoteHostBridge(
             sp.GetRequiredService<Lazy<RemoteHostRuntime>>(),
             sp.GetRequiredService<RemoteIdentityProvider>(),

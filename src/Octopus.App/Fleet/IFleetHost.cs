@@ -97,7 +97,7 @@ public interface IFleetHost
     /// <summary>Copies the repository of a project of this computer to a machine that lacks it.</summary>
     Task<string?> SendProjectAsync(string projectId, FleetDevice device);
 
-    /// <summary>Opens an agent tab prepared to model a new look or room.</summary>
+    /// <summary>Opens an agent tab prepared to model a new device look.</summary>
     Task MakeAssetAsync(string kind, string? deviceName);
 
     Task<string?> ExportAssetAsync(Core.Fleet.FleetAsset asset);

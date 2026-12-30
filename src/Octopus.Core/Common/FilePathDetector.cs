@@ -16,6 +16,18 @@ public static class FilePathDetector
     ];
     private static readonly char[] TrailingPunctuation = ['.', ',', ';', '!', '?', ')', ']', '}'];
 
+    public static string? TokenAt(string text, int offset)
+    {
+        if ((uint)offset >= (uint)text.Length || Array.IndexOf(Delimiters, text[offset]) >= 0) return null;
+
+        var start = offset;
+        var end = offset + 1;
+        while (start > 0 && Array.IndexOf(Delimiters, text[start - 1]) < 0) start--;
+        while (end < text.Length && Array.IndexOf(Delimiters, text[end]) < 0) end++;
+        var token = text[start..end].TrimEnd(TrailingPunctuation);
+        return LooksLikePath(token) ? token : null;
+    }
+
     /// <summary>Returns the first resolved path accepted by the optional existence check.</summary>
     public static FilePathReference? FindFirst(string? text, string? workingDirectory, Func<string, bool>? exists = null)
     {

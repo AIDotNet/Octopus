@@ -353,6 +353,7 @@ public sealed class AwRunConfigsView : Component
                     OnClick = _ => State.ToggleRun(configId),
                     Rest = new AttributeDictionary
                     {
+                        ["aria-label"] = AppLangResources.Get(running ? AppLangResourceKind.TipStopRun : AppLangResourceKind.TipStartRun),
                         ["data-slot"] = running ? "run-config-stop-btn" : "run-config-start-btn",
                         ["data-config-id"] = configId,
                     },
@@ -596,6 +597,10 @@ public sealed class AwRunConfigsView : Component
                     new ArcButton
                     {
                         Key = $"env-secret-{i}",
+                        Rest = new AttributeDictionary
+                        {
+                            ["aria-label"] = AppLangResources.Get(row.IsSecret ? AppLangResourceKind.TipUnmarkSecret : AppLangResourceKind.TipMarkSecret),
+                        },
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
                         OnClick = _ =>
@@ -610,6 +615,7 @@ public sealed class AwRunConfigsView : Component
                         Key = $"env-remove-{i}",
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
+                        Rest = new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipRemoveRow) },
                         OnClick = _ => State.RemoveEnvRow(row),
                         Children = new NodeList { new Icon { Key = $"env-remove-icon-{i}", Document = ArcIcons.X, Size = "12px" } },
                     },

@@ -16,11 +16,6 @@ internal sealed class AwFleetMotionView : Component
 {
     private const double Seconds = 3.2;
     private const int DotsPerLine = 3;
-    private const float ParcelWidth = 28;
-    private const float ParcelHeight = 30;
-
-    // The point of the parcel that follows the line.
-    private const float ParcelFoot = 22;
 
     private readonly AwOverlayTicker _ticker;
     private readonly Ref<Element> _root = new();
@@ -101,7 +96,7 @@ internal sealed class AwFleetMotionView : Component
                 }
                 else if (status == FleetTaskState.Fetching)
                 {
-                    Add(wire, 0, at => state.IsRoom ? Parcel(at - new Vector2(ParcelWidth / 2, ParcelFoot)) : Shape(at - new Vector2(6), 12, 2.5f, color));
+                    Add(wire, 0, at => Shape(at - new Vector2(6), 12, 2.5f, color));
                 }
             }
         }
@@ -123,16 +118,5 @@ internal sealed class AwFleetMotionView : Component
     private static Div Shape(Vector2 corner, float size, float radius, Color color) => new()
     {
         Style = FormattableString.Invariant($"position:absolute;left:{corner.X:0.##}px;top:{corner.Y:0.##}px;width:{size}px;height:{size}px;border-radius:{radius}px;background-color:{AwThemeChoices.ToCssHex(color)};"),
-    };
-
-    private static DrawingSurface Parcel(Vector2 corner) => new(static context =>
-    {
-        var box = context.ContentBox;
-        AwFleetSceneSurface.PaintParcel(context.DrawingContext, new Vector2(box.Left + (box.Width / 2), box.Top + ParcelFoot));
-    })
-    {
-        Width = ParcelWidth,
-        Height = ParcelHeight,
-        Style = FormattableString.Invariant($"position:absolute;left:{corner.X:0.##}px;top:{corner.Y:0.##}px;width:{ParcelWidth}px;height:{ParcelHeight}px;"),
     };
 }

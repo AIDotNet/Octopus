@@ -10,7 +10,9 @@
             <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateTitle)</text>
             <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateDescription)</text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
@@ -33,7 +35,9 @@
                                    Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
                                    Size="ControlSize.Small" />
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleBrowseFolder())">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                title="@AwBotUiHelpers.L(AppLangResourceKind.FolderBrowserSelect)"
+                                OnClick="@(_ => HandleBrowseFolder())">
                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                 </AwA.Arc.Button>
             </div>

@@ -703,6 +703,16 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.WorkspaceCreate, request, RemoteJsonContext.Default.CreateWorkspaceMessage, RemoteJsonContext.Default.WorkspaceMessage, cancellationToken);
 
+    public bool SupportsProjectSessions => _sharedCapabilities.Contains(RemoteMethods.CapabilityProjectSessions);
+
+    public Task<ProjectSessionsMessage> ListProjectSessionsAsync(string projectId, CancellationToken cancellationToken) =>
+        CallAsync(RemoteMethods.ProjectSessions, new ProjectSessionsRequest { ProjectId = projectId },
+            RemoteJsonContext.Default.ProjectSessionsRequest, RemoteJsonContext.Default.ProjectSessionsMessage, cancellationToken);
+
+    public Task<ItemMessage> ResumeProjectSessionAsync(ResumeProjectSessionRequest request, CancellationToken cancellationToken) =>
+        CallAsync(RemoteMethods.ResumeProjectSession, request,
+            RemoteJsonContext.Default.ResumeProjectSessionRequest, RemoteJsonContext.Default.ItemMessage, cancellationToken);
+
     public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(CancellationToken cancellationToken = default) =>
         ListAgentsAsync(rescan: false, cancellationToken);
 

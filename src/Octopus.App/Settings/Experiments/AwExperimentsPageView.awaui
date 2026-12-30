@@ -56,7 +56,8 @@
         </AwSettingsRow>
         @if (CodeEditor && AutoCompleteEnabled)
         {
-            <AwSettingsRow Header="@AwSettingsText.Bi("触发防抖延迟 (ms)", "Inline completion debounce (ms)")">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsInlineCompletionDebounce)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsInlineCompletionDebounceHint)">
                 <div style="width: 220px;">
                     <AwA.Arc.Slider Value="@DebounceMs"
                                     ValueChanged="OnDebounceChanged"

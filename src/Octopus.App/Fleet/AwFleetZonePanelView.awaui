@@ -55,7 +55,7 @@
                 <div role="button" tabindex="0" class="@Cx("fl-swatch-default", ("on", zone.Color is null))" @onclick="@(() => SetColor(null))">@FleetText.T(K.FleetColorDefault)</div>
                 @foreach (var swatch in FleetZoneColors.Swatches)
                 {
-                    <div @key="@swatch" role="button" tabindex="0" class="@Cx("fl-swatch", ("on", string.Equals(zone.Color, swatch, StringComparison.OrdinalIgnoreCase)))" style="@($"background-color: {swatch};")" @onclick="@(() => SetColor(swatch))"></div>
+                    <div @key="@swatch" title="@swatch" role="button" tabindex="0" class="@Cx("fl-swatch", ("on", string.Equals(zone.Color, swatch, StringComparison.OrdinalIgnoreCase)))" style="@($"background-color: {swatch};")" @onclick="@(() => SetColor(swatch))"></div>
                 }
                 <input class="fl-hex" value="@(_hex ?? zone.Color ?? "")" placeholder="#rrggbb" aria-label="@FleetText.T(K.FleetColorOwn)"
                        @oninput="@(e => OnHex(e.Value))" @onblur="@(_ => { _hex = null; Invalidate(); })" />
@@ -66,9 +66,12 @@
                 {
                     if (FleetText.ZoneIconByKey(iconKey) is { } doc)
                     {
-                        <div @key="@iconKey" role="button" tabindex="0" class="@Cx("fl-icon-pick", ("on", zone.Icon == iconKey))" data-action="@($"fleet-zone-icon-{iconKey}")" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Icon = z.Icon == iconKey ? null : iconKey))">
-                            <Icon Document="@doc" Size="13px" />
-                        </div>
+                        var iconTip = FleetText.T(zone.Icon == iconKey ? K.FleetZoneRemoveIcon : K.FleetZoneSetIcon);
+                        <AwA.Arc.Tooltip @key="@iconKey" Content="@iconTip">
+                            <div title="@iconTip" role="button" tabindex="0" class="@Cx("fl-icon-pick", ("on", zone.Icon == iconKey))" data-action="@($"fleet-zone-icon-{iconKey}")" @onclick="@(() => State.UpdateZone(ZoneId, z => z.Icon = z.Icon == iconKey ? null : iconKey))">
+                                <Icon Document="@doc" Size="13px" />
+                            </div>
+                        </AwA.Arc.Tooltip>
                     }
                 }
             </div>

@@ -803,19 +803,34 @@ public class AwConversationAdapter : IDisposable
             }
         }
 
-        if (entry.Permission is { } permission)
-        {
-            item.Approval = BuildPermissionApprovalCard(entryId, permission);
-        }
-        else if (entry.Question is { } question)
-        {
-            item.Approval = BuildQuestionApprovalCard(entryId, question);
-        }
-
+        item.Approval = BuildApprovalCard(entry, entryId, State, ItemId,
+            answer => Discard(InvokeAsync(ct => Endpoint.RespondAsync(answer, ct))),
+            payload => Discard(SendPromptAsync(payload, immediate: false)));
         return item;
     }
 
-    private AwApprovalCardState BuildPermissionApprovalCard(string entryId, AcpPermissionMessage permission)
+    internal static AwApprovalCardState? BuildApprovalCard(
+        AcpEntryMessage entry,
+        string entryId,
+        AwAgentGuiTabState state,
+        string itemId,
+        Action<AcpRespondMessage> respond,
+        Action<AwComposerSendPayload> sendPrompt)
+    {
+        if (entry.Permission is { } permission)
+        {
+            return BuildPermissionApprovalCard(entryId, permission, state,
+                option => respond(new AcpRespondMessage { ItemId = itemId, EntryId = entryId, OptionId = option }), sendPrompt);
+        }
+
+        return entry.Question is { } question
+            ? BuildQuestionApprovalCard(entryId, question,
+                answers => respond(new AcpRespondMessage { ItemId = itemId, EntryId = entryId, Answers = answers }))
+            : null;
+    }
+
+    private static AwApprovalCardState BuildPermissionApprovalCard(
+        string entryId, AcpPermissionMessage permission, AwAgentGuiTabState state, Action<string?> respond, Action<AwComposerSendPayload> sendPrompt)
     {
         var allowOptionId = permission.Options.FirstOrDefault(static o =>
                 string.Equals(o.Detail, "allow_once", StringComparison.OrdinalIgnoreCase)
@@ -860,48 +875,47 @@ public class AwConversationAdapter : IDisposable
             }
         }
 
-        card.OnSelectActionOption = (_, optionId) => Discard(RespondPermissionAsync(entryId, optionId));
+        card.OnSelectActionOption = (_, optionId) => respond(optionId);
         card.OnApprove = c =>
         {
-            State.ClosePlanPreviewForApproval(c);
-            Discard(RespondPermissionAsync(entryId, allowOptionId));
+            state.ClosePlanPreviewForApproval(c);
+            respond(allowOptionId);
         };
         card.OnApproveAlways = c =>
         {
-            State.ClosePlanPreviewForApproval(c);
-            Discard(RespondPermissionAsync(entryId, allowAlwaysOptionId ?? allowOptionId));
+            state.ClosePlanPreviewForApproval(c);
+            respond(allowAlwaysOptionId ?? allowOptionId);
         };
         card.OnReject = c =>
         {
-            State.ClosePlanPreviewForApproval(c);
-            Discard(RespondPermissionAsync(entryId, rejectOptionId));
+            state.ClosePlanPreviewForApproval(c);
+            respond(rejectOptionId);
         };
         card.OnDecline = c =>
         {
-            State.ClosePlanPreviewForApproval(c);
-            Discard(RespondPermissionAsync(entryId, rejectOptionId));
+            state.ClosePlanPreviewForApproval(c);
+            respond(rejectOptionId);
         };
         if (isPlan)
         {
             card.OnRequestRevisions = (c, feedback) =>
             {
-                State.ClosePlanPreviewForApproval(c);
-                Discard(RespondPermissionAsync(entryId, rejectOptionId));
+                state.ClosePlanPreviewForApproval(c);
+                respond(rejectOptionId);
                 var trimmed = feedback?.Trim() ?? string.Empty;
                 if (!string.IsNullOrWhiteSpace(trimmed))
                 {
-                    Discard(SendPromptAsync(
+                    sendPrompt(
                         new AwComposerSendPayload(
                             Text: trimmed,
                             Attachments: [],
-                            ModeId: State.Composer.SelectedModeId,
-                            CustomAgentId: State.Composer.SelectedCustomAgentId,
-                            ModelId: State.Composer.SelectedModelId,
-                            PermissionId: State.Composer.SelectedPermissionId,
-                            EffortIndex: State.Composer.SelectedEffortIndex,
-                            FastMode: State.Composer.FastMode,
-                            ThinkingEnabled: State.Composer.ThinkingEnabled),
-                        immediate: false));
+                            ModeId: state.Composer.SelectedModeId,
+                            CustomAgentId: state.Composer.SelectedCustomAgentId,
+                            ModelId: state.Composer.SelectedModelId,
+                            PermissionId: state.Composer.SelectedPermissionId,
+                            EffortIndex: state.Composer.SelectedEffortIndex,
+                            FastMode: state.Composer.FastMode,
+                            ThinkingEnabled: state.Composer.ThinkingEnabled));
                 }
             };
         }
@@ -909,7 +923,8 @@ public class AwConversationAdapter : IDisposable
         return card;
     }
 
-    private AwApprovalCardState BuildQuestionApprovalCard(string entryId, AcpQuestionMessage question)
+    private static AwApprovalCardState BuildQuestionApprovalCard(
+        string entryId, AcpQuestionMessage question, Action<Dictionary<string, List<string>>?> respond)
     {
         var card = new AwApprovalCardState
         {
@@ -953,7 +968,7 @@ public class AwConversationAdapter : IDisposable
                 answers[question.Fields[0].Id] = [answer];
             }
 
-            Discard(RespondQuestionAsync(entryId, answers));
+            respond(answers);
         };
         card.OnSubmitAnswers = (_, answers) =>
         {
@@ -963,10 +978,10 @@ public class AwConversationAdapter : IDisposable
                 converted[k] = [.. v];
             }
 
-            Discard(RespondQuestionAsync(entryId, converted));
+            respond(converted);
         };
-        card.OnReject = _ => Discard(RespondQuestionAsync(entryId, answers: null));
-        card.OnDecline = _ => Discard(RespondQuestionAsync(entryId, answers: null));
+        card.OnReject = _ => respond(null);
+        card.OnDecline = _ => respond(null);
         return card;
     }
 
@@ -1410,16 +1425,6 @@ public class AwConversationAdapter : IDisposable
                 break;
         }
     }
-
-    private Task RespondPermissionAsync(string entryId, string? optionId) =>
-        InvokeAsync(ct => Endpoint.RespondAsync(
-            new AcpRespondMessage { ItemId = ItemId, EntryId = entryId, OptionId = optionId },
-            ct));
-
-    private Task RespondQuestionAsync(string entryId, Dictionary<string, List<string>>? answers) =>
-        InvokeAsync(ct => Endpoint.RespondAsync(
-            new AcpRespondMessage { ItemId = ItemId, EntryId = entryId, Answers = answers },
-            ct));
 
     private Task SetOptionAsync(string kind, string value, string? configId = null) =>
         string.IsNullOrWhiteSpace(value)

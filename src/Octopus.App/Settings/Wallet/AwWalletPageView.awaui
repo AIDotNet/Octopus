@@ -480,7 +480,8 @@
                                             <span>@AwSettingsText.Bi("重新打开收银台", "Reopen Checkout")</span>
                                         </AwA.Arc.Button>
                                     }
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissOrder">
+                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CommonDismiss) })"
+                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissOrder">
                                         <Icon Document="@ArcIcons.X" Size="12px" />
                                     </AwA.Arc.Button>
                                 </div>

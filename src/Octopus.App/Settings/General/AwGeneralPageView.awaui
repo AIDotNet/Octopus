@@ -129,7 +129,8 @@
                     <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@CacheSummary</text>
                     <text class="octo-settings-row-desc">@CacheDetail</text>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsCacheRefresh) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="OnRefreshCache">
                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
@@ -215,7 +216,8 @@
                         <AwA.Arc.Badge Variant="BadgeVariant.Danger">@AwSettingsText.Bi("校验失败", "Invalid Checksum")</AwA.Arc.Badge>
                     }
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -276,7 +278,8 @@
         <div class="octo-settings-card-muted" style="gap: 8px;" data-slot="general-backup-reauth-checklist">
             <div class="octo-row-between">
                 <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsBackupChecklistTitle)</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _lastRestoreResult = null; Revision++; })">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CommonDismiss) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _lastRestoreResult = null; Revision++; })">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -296,7 +299,8 @@
         <div class="octo-settings-card" style="border-color: var(--arc-accent); gap: 10px;" data-slot="general-team-config-preview">
             <div class="octo-row-between">
                 <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.TeamConfigExportPreviewTitle)</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>

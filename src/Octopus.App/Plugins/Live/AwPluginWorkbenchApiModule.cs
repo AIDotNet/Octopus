@@ -1255,7 +1255,7 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     {
         var agentId = call.RequiredString("agentId");
         AgentSurface? surface = null;
-        if (requireSurface)
+        if (requireSurface || call["surface"] is not null)
         {
             surface = call.String("surface") switch
             {
@@ -1269,13 +1269,40 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         var handler = (requireSurface ? LaunchAgentOnSurfaceHandler : LaunchAgentHandler)
             ?? throw PluginApiException.Unsupported(requireSurface ? "agents.launchOnSurface" : "agents.launch");
 
+        var projectId = call["projectId"] is null ? null : call.RequiredString("projectId").Trim();
+        var accountId = call["accountId"] is null ? null : call.RequiredString("accountId").Trim();
+        if (projectId is "" || accountId is "")
+        {
+            throw PluginApiException.Invalid("Project and account ids cannot be blank.");
+        }
+
+        var backend = call["backendRef"] is null ? null
+            : call.String("backendRef")?.Trim() ?? throw PluginApiException.Invalid("Expected a backend reference.");
+        backend = backend switch
+        {
+            "" => AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            "pool" => AgentBackendRefs.PoolBackendRef,
+            null when accountId is not null => AgentBackendRefs.Account(accountId),
+            _ => backend,
+        };
+        if (backend is not null && !AgentBackendRefs.IsPool(backend)
+            && !AgentBackendRefs.TryParseAccount(backend, out _) && !AgentBackendRefs.TryParseProvider(backend, out _))
+        {
+            throw PluginApiException.Invalid("Expected an account, provider, pool or empty backend reference.");
+        }
+
         var request = new AwPluginAgentLaunchRequest(
             agentId,
             surface,
             call.String("model"),
             call.String("effort"),
             call.String("prompt"),
-            call.String("workingDirectory"));
+            call.String("workingDirectory"),
+            projectId,
+            backend,
+            accountId,
+            call.Bool("backendPinned"),
+            call.Bool("modelPinned", fallback: backend == AgentBackendRefs.Account(AgentAccountRecord.DefaultId)));
 
         await _agentLaunchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try

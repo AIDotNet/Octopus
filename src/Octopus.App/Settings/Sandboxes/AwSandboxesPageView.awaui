@@ -83,15 +83,18 @@
         {
             <!-- Default Policy Quick Controls -->
             <AwSettingsGroup Header="@AwSettingsText.Bi("默认沙盒策略", "Default Sandbox Policy")">
-                <AwSettingsRow Header="@AwSettingsText.Bi("默认基础镜像", "Default Base Image")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxBaseImage)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxBaseImageHint)">
                     <div style="width: 260px;">
                         <AwA.Arc.Input Value="@DefaultImage" ValueChanged="OnDefaultImageChanged" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
                     </div>
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AwSettingsText.Bi("网络访问策略", "Network Policy")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxNetworkPolicy)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxNetworkPolicyHint)">
                     <AwA.Arc.SegmentedControl Value="@NetworkPolicy" ValueChanged="OnNetworkPolicyChanged" Options="@NetworkOptions" Size="ControlSize.Small" />
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AwSettingsText.Bi("内存上限 (GB)", "Memory Limit (GB)")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxMemoryLimit)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSandboxMemoryLimitHint)">
                     <AwA.Arc.NumberField Value="@MemoryLimitGb" ValueChanged="OnMemoryLimitChanged" Min="1" Max="64" Step="1" Size="ControlSize.Small" />
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AwSettingsText.Bi("隔离敏感宿主凭证目录", "Block Sensitive Host Credentials")"
@@ -146,7 +149,8 @@
                                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DuplicateProfile(captured))">
                                     @AwSettingsText.Bi("复制", "Duplicate")
                                 </AwA.Arc.Button>
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProfile(captured.Id))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveSandboxProfile) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProfile(captured.Id))">
                                     <Icon Document="@ArcIcons.Trash2" Size="13px" />
                                 </AwA.Arc.Button>
                             </div>

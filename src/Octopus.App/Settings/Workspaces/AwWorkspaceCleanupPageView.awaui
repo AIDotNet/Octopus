@@ -48,7 +48,8 @@
                         @AppLangResources.Get(AppLangResourceKind.SettingsReset)
                     </AwA.Arc.Button>
                 }
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnRevealWorkspacesFolder">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnRevealWorkspacesFolder">
                     <Icon Document="@ArcIcons.FolderOpen" Size="14px" />
                 </AwA.Arc.Button>
             </div>
@@ -92,7 +93,8 @@
                                 </div>
                                 <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.FullPath</text>
                             </div>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPath(captured.FullPath))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPath(captured.FullPath))">
                                 <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                             </AwA.Arc.Button>
                         </div>

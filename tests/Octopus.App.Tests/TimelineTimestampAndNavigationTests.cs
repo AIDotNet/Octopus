@@ -31,6 +31,87 @@ public sealed class TimelineTimestampAndNavigationTests
     }
 
     [Fact]
+    public void Middle_scroll_uses_a_dead_zone_and_speed_increases_in_both_directions()
+    {
+        Assert.Equal(0, AwMiddleScroll.Speed(-8));
+        Assert.Equal(0, AwMiddleScroll.Speed(8));
+        Assert.True(AwMiddleScroll.Speed(60) > AwMiddleScroll.Speed(20));
+        Assert.Equal(-AwMiddleScroll.Speed(60), AwMiddleScroll.Speed(-60));
+        Assert.Equal(2400, AwMiddleScroll.Speed(5000));
+    }
+
+    [Fact]
+    public void Middle_scroll_selects_the_nearest_scrollable_ancestor()
+    {
+        using var session = AwTestApp.Fresh();
+        var scroll = new ScrollController();
+        var child = new Ref<Element>();
+        var view = new Div
+        {
+            Style = "height:100px;overflow-y:scroll;",
+            ScrollController = scroll,
+            Children = { new Div { Ref = child, Style = "height:600px;flex-shrink:0;" } },
+        };
+        using var mounted = session.MountNode(view, new Size(300, 100));
+        session.PumpFrames(4);
+        Assert.Same(scroll, AwMiddleScroll.FindTarget(child.Current));
+        Assert.Null(AwMiddleScroll.FindTarget(mounted.Root.RootElement));
+    }
+
+    [Fact]
+    public void Middle_scroll_keeps_moving_between_pointer_events_and_stops_on_click()
+    {
+        using var session = AwTestApp.Fresh();
+        var scroll = new ScrollController();
+        var closed = false;
+        var overlay = new AwMiddleScroll
+        {
+            Controller = scroll,
+            Origin = new Point(100, 40),
+            Close = () => closed = true,
+        };
+        var view = new Div
+        {
+            Style = "position:relative;width:300px;height:200px;",
+            Children =
+            {
+                new Div
+                {
+                    Style = "height:200px;overflow-y:scroll;",
+                    ScrollController = scroll,
+                    Children = { new Div { Style = "height:12000px;flex-shrink:0;" } },
+                },
+                overlay,
+            },
+        };
+        using var mounted = session.MountNode(view, new Size(300, 200));
+        session.PumpFrames(4);
+        var point = new Point(100, 100);
+        var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, point,
+            PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+        mounted.Window.SendPointer(in move);
+
+        void WaitForMovement(double previous)
+        {
+            // The coalesced UI clock can use wall time even when the platform pumps virtual frames.
+            for (var i = 0; i < 30 && scroll.OffsetY <= previous; i++)
+            {
+                Thread.Sleep(16);
+                session.PumpFrames(2);
+            }
+            Assert.True(scroll.OffsetY > previous, $"Offset {previous} -> {scroll.OffsetY}, max {scroll.MaxOffset.Y}, closed {closed}");
+        }
+
+        WaitForMovement(0);
+        WaitForMovement(scroll.OffsetY);
+        Assert.False(closed);
+        var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, point,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(300));
+        mounted.Window.SendPointer(in down);
+        Assert.True(closed);
+    }
+
+    [Fact]
     public void Turn_bridge_formats_date_and_time_and_saved_timeline_preserves_per_entry_timestamps()
     {
         var zone = TimeZoneInfo.Utc;

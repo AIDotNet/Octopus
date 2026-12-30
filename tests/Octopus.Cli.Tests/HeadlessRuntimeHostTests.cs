@@ -67,6 +67,13 @@ public sealed class HeadlessRuntimeHostTests
             Assert.Single(projects.Projects);
             Assert.Equal(createdProject.Id, projects.Projects[0].Id);
 
+            var gitDir = Directory.CreateDirectory(Path.Combine(projectDir, ".git"));
+            File.WriteAllText(Path.Combine(gitDir.FullName, "config"),
+                "[remote \"origin\"]\n  url = https://user@example.org/Org/Repo.git?query=example#fragment\n");
+            var listed = Assert.Single(await workspace.ListProjectsAsync());
+            Assert.Equal("https://example.org/Org/Repo.git", listed.OriginUrl);
+            Assert.Equal(Octopus.Git.RepoIdentity.Normalize("git@example.org:Org/Repo.git"), listed.RepoKey);
+
             // Team Mode policy clamping + export guardrails + loopback proxy env injection
             const string teamId = "team-headless-1";
             workspace.HostTeamId = teamId;

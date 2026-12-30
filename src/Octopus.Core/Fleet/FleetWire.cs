@@ -47,27 +47,6 @@ public sealed class FleetWire
         static float Middle(FleetRect rect) => (float)(rect.Y + Math.Min(HeaderMiddle, rect.Height / 2));
     }
 
-    /// <summary>A cable on the floor that follows the tiles and has a rounded corner.</summary>
-    public static FleetWire OnFloor((int Column, int Row) from, (int Column, int Row) to)
-    {
-        const double bend = .45;
-        double ax = from.Column + .5, ay = from.Row + .5, bx = to.Column + .5, by = to.Row + .5;
-        if (from.Column == to.Column || from.Row == to.Row)
-        {
-            return new FleetWire([FleetGrid.Project(ax, ay), FleetGrid.Project(bx, by)]);
-        }
-
-        var before = FleetGrid.Project(bx - (Math.Sign(bx - ax) * bend), ay);
-        var corner = FleetGrid.Project(bx, ay);
-        var after = FleetGrid.Project(bx, ay + (Math.Sign(by - ay) * bend));
-        var turn = Enumerable.Range(0, 9).Select(i =>
-        {
-            var t = i / 8f;
-            return Vector2.Lerp(Vector2.Lerp(before, corner, t), Vector2.Lerp(corner, after, t), t);
-        });
-        return new FleetWire([FleetGrid.Project(ax, ay), .. turn, FleetGrid.Project(bx, by)]);
-    }
-
     /// <summary>The point after <paramref name="fraction"/> of the way, and the direction there.</summary>
     public (Vector2 Point, Vector2 Direction) At(double fraction)
     {

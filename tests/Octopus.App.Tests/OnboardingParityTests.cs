@@ -1,13 +1,16 @@
 using System.Runtime.ExceptionServices;
 using AwA.Arc.Special.Ai;
 using AwAUI;
+using AwAUI.Headless;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Appearance.Overlays;
+using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Onboarding;
 using Octopus.App.Runtime;
+using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -26,6 +29,92 @@ namespace Octopus.App.Tests;
 /// </summary>
 public sealed class OnboardingParityTests
 {
+    [Fact]
+    public async Task Folder_picker_distinguishes_cancel_from_missing_path_and_preserves_the_exact_directory_through_launch()
+    {
+        using var session = AwTestApp.Fresh();
+        var projects = new ProjectService(new JsonProjectStore(session.Paths), new PathComparer(false), session.Settings);
+        var path = Directory.CreateDirectory(Path.Combine(session.Paths.Root, "project\u3000")).FullName;
+        Directory.CreateDirectory(path.TrimEnd());
+        var view = new AwOnboardingView { ProjectService = projects, Settings = session.Settings, PlatformServices = session.PlatformServices };
+        using var mounted = session.MountNode(view, new Size(1280, 820));
+        view.GoToStep(AwOnboardingView.StepProject);
+        session.PumpFrames(10);
+        var root = mounted.Root.RootElement;
+
+        void Browse(HeadlessStorageFolder? folder)
+        {
+            session.Platform.HeadlessStorageProvider.EnqueueOpenFolder(folder);
+            var button = FindBySlot(root, "onboarding-browse-folder");
+            Assert.NotNull(button);
+            mounted.Click(button);
+            session.PumpFrames(4);
+            Assert.Equal(0, session.Platform.HeadlessStorageProvider.PendingFolders);
+        }
+
+        Element? ProjectAlert()
+        {
+            var stage = FindBySlot(root, "onboarding-project-stage");
+            Assert.NotNull(stage);
+            return FindBySlot(stage, "arc-alert");
+        }
+
+        Browse(null);
+        Assert.Null(ProjectAlert());
+        Browse(new HeadlessStorageFolder("virtual"));
+        Assert.Equal("danger", ProjectAlert()?.GetAttribute("data-tone"));
+        Assert.Empty(projects.Projects);
+
+        Browse(HeadlessStorageFolder.FromTempPath(path));
+        Assert.Null(ProjectAlert());
+        Assert.NotNull(FindBySlot(root, "onboarding-project-row"));
+        Assert.Equal(path, view.CurrentProjectPath);
+        Assert.Equal(path, Assert.Single(projects.Projects).Path);
+
+        view.GoToStep(AwOnboardingView.StepLaunch);
+        var request = await view.CompleteOnboardingAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(request);
+        Assert.Equal(path, request.ProjectPath);
+        Assert.Equal(Assert.Single(projects.Projects).Id, request.ProjectId);
+        await projects.FlushAsync();
+    }
+
+    [Fact]
+    public async Task Project_step_rejects_empty_or_missing_folders_and_restores_a_hidden_local_project()
+    {
+        using var session = AwTestApp.Fresh();
+        var projects = new ProjectService(new JsonProjectStore(session.Paths), new PathComparer(false), session.Settings);
+        var path = Directory.CreateDirectory(Path.Combine(session.Paths.Root, "project space")).FullName;
+        var hidden = projects.AddProject(path);
+        projects.SetProjectHidden(hidden.Id, true);
+        var view = new AwOnboardingView { ProjectService = projects, Settings = session.Settings, PlatformServices = session.PlatformServices };
+        using var mounted = session.MountNode(view, new Size(1280, 820));
+        view.GoToStep(AwOnboardingView.StepProject);
+        session.PumpFrames(10);
+
+        void Next()
+        {
+            var footer = FindBySlot(mounted.Root.RootElement, "onboarding-footer");
+            Assert.NotNull(footer);
+            mounted.Click(footer.Children.Last().Children.Last());
+            session.PumpFrames(4);
+        }
+
+        Next();
+        Assert.Equal(AwOnboardingView.StepProject, view.CurrentStepIndex);
+        view.OnProjectPathChanged(Path.Combine(path, "missing"));
+        Next();
+        Assert.Equal(AwOnboardingView.StepProject, view.CurrentStepIndex);
+        Assert.True(hidden.IsHidden);
+
+        view.OnProjectPathChanged(path);
+        Next();
+        Assert.Equal(AwOnboardingView.StepAgent, view.CurrentStepIndex);
+        Assert.False(Assert.Single(projects.Projects).IsHidden);
+        Assert.Equal(path, view.CurrentProjectPath);
+        await projects.FlushAsync();
+    }
+
     [Fact]
     public void WelcomeStage_MountsFluidBackdrop_OrbitShowcase_FullSizeMascot_And3GlassCards()
     {
@@ -144,6 +233,8 @@ public sealed class OnboardingParityTests
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-project-stage"));
         Assert.NotNull(FindBySlot(root, "onboarding-browse-folder"));
+
+        view.OnProjectPathChanged(projectDir);
 
         // Stage 3: Agent CLI (MorphLoader + TextShimmer scan bar)
         view.GoToStep(AwOnboardingView.StepAgent);

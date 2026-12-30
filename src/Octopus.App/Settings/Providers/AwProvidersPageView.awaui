@@ -227,7 +227,8 @@
                         @(!string.IsNullOrWhiteSpace(CoWorkBalanceDisplay) ? CoWorkBalanceDisplay : CoWorkBadgeText)
                     </text>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 IsLoading="@IsCoWorkBusy"
                                 Disabled="@IsCoWorkBusy"
@@ -355,7 +356,8 @@
                 <div class="octo-prov-detail-hd">
                     @if (IsNarrowMode)
                     {
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.OnboardingBack) })"
+                                        Variant="ButtonVariant.Ghost"
                                         Size="ControlSize.Small"
                                         OnClick="@(_ => IsDrilledIn = false)">
                             <Icon Document="@ArcIcons.ArrowLeft" Size="15px" />
@@ -709,7 +711,8 @@
                                 <span>@AppLangResources.Get(AppLangResourceKind.GatewayManage)</span>
                             </AwA.Arc.Button>
                         }
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissToast())">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CommonDismiss) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissToast())">
                             <Icon Document="@ArcIcons.X" Size="12px" />
                         </AwA.Arc.Button>
                     </div>
@@ -888,7 +891,8 @@
                                         </AwA.Arc.Button>
                                         @if (!isManaged && effectiveEndpoints.Count > 1)
                                         {
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveEndpoint) })"
+                                                            Variant="ButtonVariant.Ghost"
                                                             Size="ControlSize.Small"
                                                             OnClick="@(_ => RemoveProtocolEndpoint(selected.Id, capturedProto))">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />

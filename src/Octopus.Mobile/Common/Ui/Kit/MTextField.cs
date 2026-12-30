@@ -75,7 +75,7 @@ public sealed partial class MTextField : Component
                 Children = [KitParts.Icon(ArcIcons.CircleX, "m-field-icon")],
             });
         }
-        return new Div { Children = parts, OnClick = _ => (Ref ?? _input).Current?.Focus() }
+        return new Div { Children = parts, OnClick = _ => MobileInput.Focus((Ref ?? _input).Current) }
             .With(Disabled ? "m-field disabled" : "m-field", Class, Name, Style);
     }
 
@@ -127,7 +127,7 @@ public sealed partial class MTextArea : Component
 
     protected override Node Build() => new Div
     {
-        OnClick = _ => (Ref ?? _input).Current?.Focus(),
+        OnClick = _ => MobileInput.Focus((Ref ?? _input).Current),
         Children =
         [
             new TextArea
@@ -156,4 +156,19 @@ public sealed partial class MTextArea : Component
             },
         ],
     }.With(Disabled ? "m-area disabled" : "m-area", Class, Name, Style);
+}
+
+internal static class MobileInput
+{
+    public static void Focus(Element? element)
+    {
+        // Dismissing the IME can leave its editable client focused, so Focus alone will do nothing.
+        if (element is InputElement { IsFocused: true, ReadOnly: false, IsDisabled: false })
+        {
+            element.Root?.Input.TextInputMethod?.Show();
+            return;
+        }
+
+        element?.Focus();
+    }
 }

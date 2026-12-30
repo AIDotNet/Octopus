@@ -287,10 +287,12 @@
                                           CheckedChanged="@(v => ToggleSidebarSection(sec.Id, v))"
                                           Label="@sec.Label" />
                         <div class="octo-row-inline" style="gap: 2px;">
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveSidebarSection(sec.Id, -1))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveUp) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveSidebarSection(sec.Id, -1))">
                                 <Icon Document="@ArcIcons.ArrowUp" Size="12px" />
                             </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == _sidebarSections.Count - 1)" OnClick="@(_ => MoveSidebarSection(sec.Id, 1))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveDown) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == _sidebarSections.Count - 1)" OnClick="@(_ => MoveSidebarSection(sec.Id, 1))">
                                 <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
                             </AwA.Arc.Button>
                         </div>

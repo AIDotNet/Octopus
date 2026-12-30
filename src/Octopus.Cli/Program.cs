@@ -138,6 +138,7 @@ static void PrintHelp()
           cloud list|status|start|stop [machine]          Manage Octopus Cloud machines
 
         TEAM
+          team validate [workspace]                       Check .octopus/team.json offline
           team list                                       List teams and your role
           team machines <team-id>                         List shared team cloud machines & access levels
           team usage <team-id> [--days 7]                 Show team and member usage summary

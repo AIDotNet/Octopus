@@ -34,7 +34,7 @@ public sealed partial class HeadlessAcpConversation
     {
         get
         {
-            lock (_gate) { return string.IsNullOrWhiteSpace(_title) ? _definition.Name : _title; }
+            lock (_gate) { return Blank(_item.CustomTitle) ?? Blank(_title) ?? _definition.Name; }
         }
     }
 

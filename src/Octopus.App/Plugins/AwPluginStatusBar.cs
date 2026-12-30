@@ -156,12 +156,18 @@ public sealed class AwPluginStatusBar : Component
             },
         };
 
-        if (!string.IsNullOrWhiteSpace(item.Tooltip))
+        var tip = item.Tooltip;
+        if (string.IsNullOrWhiteSpace(tip) && string.IsNullOrWhiteSpace(item.Text))
+        {
+            tip = string.IsNullOrWhiteSpace(item.CommandId) ? item.PluginId : item.CommandId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(tip))
         {
             return new Tooltip
             {
                 Key = $"tip-{item.Id}",
-                Content = item.Tooltip!,
+                Content = tip,
                 Children = new NodeList { button },
             };
         }

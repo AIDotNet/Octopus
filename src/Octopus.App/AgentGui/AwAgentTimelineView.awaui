@@ -28,15 +28,21 @@
             <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); flex-shrink: 0;">
                 @(matches.Count == 0 ? "0/0" : $"{Math.Clamp(State.ActiveSearchMatchIndex, 0, matches.Count - 1) + 1}/{matches.Count}")
             </text>
-            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(-1))">
-                <Icon Document="@ArcIcons.ChevronUp" Size="12px" />
-            </ArcButton>
-            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(1))">
-                <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
-            </ArcButton>
-            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleCloseSearchBar">
-                <Icon Document="@ArcIcons.X" Size="12px" />
-            </ArcButton>
+            <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPrevious)">
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(-1))">
+                    <Icon Document="@ArcIcons.ChevronUp" Size="12px" />
+                </ArcButton>
+            </span>
+            <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchNext)">
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(1))">
+                    <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
+                </ArcButton>
+            </span>
+            <span title="@AppLangResources.Get(AppLangResourceKind.TerminalSearchClose)">
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleCloseSearchBar">
+                    <Icon Document="@ArcIcons.X" Size="12px" />
+                </ArcButton>
+            </span>
         </div>
     }
 

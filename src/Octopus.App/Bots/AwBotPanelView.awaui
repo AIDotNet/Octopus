@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @using global::Octopus.App.Bots.Groups
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
@@ -266,10 +267,12 @@
                                                                ValueChanged="@(v => RenameDraft = v)"
                                                                Size="ControlSize.Small" />
                                             </div>
-                                            <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                            <div title="@AppLangResources.Get(AppLangResourceKind.CommonConfirm)"
+                                                 class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
                                                 <Icon Document="@ArcIcons.Check" Size="12px" />
                                             </div>
-                                            <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                            <div title="@AppLangResources.Get(AppLangResourceKind.Cancel)"
+                                                 class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />
                                             </div>
                                         </div>
@@ -433,10 +436,12 @@
                                                                    ValueChanged="@(v => RenameDraft = v)"
                                                                    Size="ControlSize.Small" />
                                                 </div>
-                                                <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                                <div title="@AppLangResources.Get(AppLangResourceKind.CommonConfirm)"
+                                                     class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
                                                     <Icon Document="@ArcIcons.Check" Size="12px" />
                                                 </div>
-                                                <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                                <div title="@AppLangResources.Get(AppLangResourceKind.Cancel)"
+                                                     class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
                                                     <Icon Document="@ArcIcons.X" Size="12px" />
                                                 </div>
                                             </div>
@@ -542,10 +547,12 @@
                                                                                ValueChanged="@(v => RenameDraft = v)"
                                                                                Size="ControlSize.Small" />
                                                             </div>
-                                                            <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                                            <div title="@AppLangResources.Get(AppLangResourceKind.CommonConfirm)"
+                                                                 class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
                                                                 <Icon Document="@ArcIcons.Check" Size="11px" />
                                                             </div>
-                                                            <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                                            <div title="@AppLangResources.Get(AppLangResourceKind.Cancel)"
+                                                                 class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
                                                                 <Icon Document="@ArcIcons.X" Size="11px" />
                                                             </div>
                                                         </div>
@@ -606,7 +613,8 @@
                                                             }
                                                         </div>
 
-                                                        <div class="octo-bot-row-hover-action"
+                                                        <div title="@AppLangResources.Get(AppLangResourceKind.BotChatClose)"
+                                                             class="octo-bot-row-hover-action"
                                                              data-action="close-bot-chat"
                                                              @onclick="@(e => { e.StopPropagation(); HandleCloseChat(capturedOwner.Id, capturedChat.Id); })">
                                                             <Icon Document="@ArcIcons.X" Size="11px" />

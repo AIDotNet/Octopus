@@ -14,6 +14,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Customizations;
 using Octopus.Storage;
@@ -1396,6 +1397,63 @@ public sealed class LiveAcpSessionTests
 
         transport.Emit(new AcpPromptSuggestionsUpdatedEvent(["   ", "Run unit tests"]) { IsReplay = false });
         Assert.Equal("Run unit tests", state.Composer.PromptSuggestion);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bot_model_changes_apply_before_the_next_prompt_unless_overridden(bool explicitChoice)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var chat = new BotChat { Model = explicitChoice ? "claude-sonnet-4-5" : null };
+        var bot = new BotDefinition { AgentId = "claude", Model = "claude-sonnet-4-5", Chats = [chat] };
+        var item = new ProjectItem { Id = chat.Id, Launch = new AgentLaunchOptions { Model = bot.Model } };
+        await using var controller = new AwAcpSessionController(state, transport, new AgentCatalog(session.Paths), itemId: item.Id);
+        controller.FollowBotDefaults(item, () => bot);
+        await controller.StartAsync(cancellationToken: ct);
+        var expected = explicitChoice ? "claude-sonnet-4-5" : "claude-opus-4-5";
+        bot.Model = "claude-opus-4-5";
+        string? modelAtSend = null;
+        transport.OnPrompt = (_, _, written, _) =>
+        {
+            modelAtSend = transport.LastSetModelId ?? transport.Models?.CurrentModelId;
+            written?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        await controller.SendPromptAsync("continue", cancellationToken: ct);
+        Assert.Equal(expected, modelAtSend);
+        Assert.Equal(expected, item.Launch.Model);
+        Assert.Equal(1, transport.StartCalledCount);
+    }
+
+    [Fact]
+    public async Task Bot_backend_change_reopens_the_same_session_and_preserves_its_model_override()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transports = new List<InMemoryFakeAgentTransport>();
+        var factory = new DelegateTransportFactory(_ =>
+        {
+            var transport = new InMemoryFakeAgentTransport();
+            transports.Add(transport);
+            return transport;
+        });
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var chat = new BotChat { Model = "claude-opus-4-5" };
+        var bot = new BotDefinition { AgentId = "claude", Model = "claude-sonnet-4-5", Chats = [chat] };
+        var item = new ProjectItem { Id = chat.Id, Launch = new AgentLaunchOptions { Model = chat.Model } };
+        await using var controller = new AwAcpSessionController(state, factory, new AgentCatalog(session.Paths), itemId: item.Id);
+        controller.FollowBotDefaults(item, () => bot);
+        var started = await controller.StartAsync(cancellationToken: ct);
+        bot.BackendRef = "provider:new";
+        await controller.SendPromptAsync("continue", cancellationToken: ct);
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(started.SessionId, transports[1].LastStartRequest?.ResumeSessionId);
+        Assert.Equal(chat.Model, transports[1].LastStartRequest?.InitialModelId);
+        Assert.Equal(bot.BackendRef, controller.ConfiguredBackendRef);
     }
 
     private sealed class DelegateTransportFactory(Func<string, IAwAgentTransport> create) : IAwAgentTransportFactory

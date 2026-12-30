@@ -6,8 +6,6 @@ namespace Octopus.Core.Tests.Fleet;
 
 public sealed class FleetLayoutTests
 {
-    private static readonly FleetAsset Studio = FleetAssetCatalog.Builtin.Single(static e => e.Key == "studio").Asset!;
-
     private static FleetPlacedDevice Machine(string key, FleetZone zone = FleetZone.Standard, FleetDeviceState? state = null) =>
         new(key, key == "local", zone, 120, state);
 
@@ -46,56 +44,12 @@ public sealed class FleetLayoutTests
     }
 
     [Fact]
-    public void Room_EveryMachineHasItsOwnFreeCellInItsZone()
-    {
-        var devices = Enumerable.Range(0, 9).Select(static i => Machine("m" + i, (FleetZone)(i % 3))).Prepend(Machine("local")).ToList();
-        var cells = FleetLayout.Room(devices, Studio);
-        Assert.Equal(devices.Count, cells.Count);
-        Assert.Equal(cells.Count, cells.Values.Distinct().Count());
-        Assert.All(devices, d =>
-        {
-            var (column, row) = cells[d.Key];
-            Assert.True(FleetLayout.CanStandOn(Studio, column, row));
-            Assert.Equal(d.Zone, FleetLayout.ZoneAt(Studio, column, row));
-        });
-    }
-
-    [Fact]
-    public void Room_IgnoresASavedCellThatIsNotInTheZoneOfTheMachine()
-    {
-        var lab = Studio.Zones!.Lab;
-        var state = new FleetDeviceState { Column = lab[0], Row = lab[1] };
-        var cell = FleetLayout.Room([Machine("p", FleetZone.Production, state)], Studio)["p"];
-        Assert.Equal(FleetZone.Production, FleetLayout.ZoneAt(Studio, cell.Column, cell.Row));
-    }
-
-    [Fact]
-    public void Plates_AreMovedApartAndFreeOnesStay()
-    {
-        FleetRect[] plates = [new(0, 100, 100, 50), new(80, 110, 100, 50), new(-80, 105, 100, 50), new(400, 0, 60, 30), new(0, 100, 100, 50)];
-        var result = FleetPlates.Separate(plates);
-        for (var i = 0; i < result.Count; i++)
-        {
-            Assert.DoesNotContain(result.Skip(i + 1), other => Overlap(result[i], other));
-            Assert.True(Math.Abs(result[i].X - plates[i].X) <= plates[i].Width / 2);
-            Assert.True(result[i].Y <= plates[i].Y);
-        }
-
-        Assert.Equal(plates[1], result[1]);
-        Assert.Equal(plates[3], result[3]);
-    }
-
-    [Fact]
     public void Settings_NormalizeRepairsADamagedFile()
     {
         var settings = FleetSettings.Normalize(new FleetSettings
         {
-            Scene = "3d",
             Devices = new() { ["a"] = null!, ["b"] = new() { X = double.NaN, Y = 1, Zone = "moon", Look = new() { AssetId = null!, Colors = null! } } },
-            RoomColors = new() { ["studio"] = null! },
         });
-        Assert.Equal(FleetSettings.CanvasScene, settings.Scene);
-        Assert.Empty(settings.RoomColors);
         var (key, device) = Assert.Single(settings.Devices);
         Assert.Equal(("b", FleetZone.Standard), (key, device.ZoneValue));
         Assert.Null(device.X);
@@ -130,7 +84,7 @@ public sealed class FleetLayoutTests
     }
 
     [Fact]
-    public void Wire_RunsFromSideToSideAndAlongTheFloor()
+    public void Wire_ConnectsCardsHorizontallyAndVertically()
     {
         FleetRect left = new(0, 0, 100, 80), right = new(300, 200, 100, 80);
         var wire = FleetWire.Between(left, right);
@@ -138,77 +92,9 @@ public sealed class FleetLayoutTests
         Assert.Equal(new Vector2(300, 228), wire.At(1).Point);
         Assert.Equal(new Vector2(0, 100), FleetWire.Between(left with { X = -50 }, new FleetRect(-50, 100, 100, 80)).At(1).Point);
 
-        var cable = FleetWire.OnFloor((1, 1), (4, 3));
-        Assert.Equal(FleetGrid.Project(1.5, 1.5), cable.At(0).Point);
-        Assert.Equal(FleetGrid.Project(4.5, 3.5), cable.At(1).Point);
-        Assert.True(cable.Length > 0);
-        // A machine sent work to itself, or two on one cell: no length, and still a point to draw at.
-        Assert.True(float.IsFinite(FleetWire.OnFloor((2, 2), (2, 2)).At(.5).Point.X));
-    }
-
-    public static TheoryData<string> Rooms() => [.. FleetAssetCatalog.Builtin.Where(static e => e.Asset is { IsRoom: true }).Select(static e => e.Key)];
-
-    [Theory]
-    [MemberData(nameof(Rooms))]
-    public void Plan_EveryRoomGrowsWithItsZonesAndKeepsWhatWasBlocked(string key)
-    {
-        var room = FleetAssetCatalog.Builtin.Single(e => e.Key == key).Asset!;
-        Assert.Same(room, FleetRoomPlan.Grow(room, FleetRoomSize.Smallest));
-        foreach (var size in new[] { new FleetRoomSize(10, 6), new FleetRoomSize(8, 8), FleetRoomSize.Largest })
-        {
-            var grown = FleetRoomPlan.Grow(room, size);
-            Assert.Same(grown, FleetRoomPlan.Grow(room, size));
-            Assert.Equal(size, grown.Size);
-            Assert.True(CellsOf(grown).Count > CellsOf(room).Count);
-            Assert.Equal(room.Blocked?.Count ?? 0, grown.Blocked?.Count ?? 0);
-            Assert.All(grown.Blocked ?? [], b => Assert.True(size.Contains(b[0], b[1])));
-            foreach (var zone in new[] { FleetZone.Production, FleetZone.Lab })
-            {
-                Assert.True(CellsOf(grown).Count(c => FleetLayout.ZoneAt(grown, c.Column, c.Row) == zone) >= CellsOf(room).Count(c => FleetLayout.ZoneAt(room, c.Column, c.Row) == zone));
-            }
-        }
-
-        static List<(int Column, int Row)> CellsOf(FleetAsset asset) =>
-        [
-            .. from column in Enumerable.Range(0, asset.Size.Columns)
-               from row in Enumerable.Range(0, asset.Size.Rows)
-               where FleetLayout.CanStandOn(asset, column, row)
-               select (column, row),
-        ];
-    }
-
-    [Theory]
-    [MemberData(nameof(Rooms))]
-    public void Plan_NoMachineIsHiddenWhileTheRoomCanGrow(string key)
-    {
-        var room = FleetAssetCatalog.Builtin.Single(e => e.Key == key).Asset!;
-        foreach (var count in new[] { 3, 24, 40 })
-        {
-            var devices = Enumerable.Range(0, count).Select(static i => Machine("m" + i, (FleetZone)(i % 3))).Prepend(Machine("local")).ToList();
-            var (grown, cells) = FleetRoomPlan.Fit(devices, room, FleetRoomSize.Smallest);
-            Assert.Equal(devices.Count, cells.Count);
-            Assert.Equal(cells.Count, cells.Values.Distinct().Count());
-            Assert.All(cells.Values, c => Assert.True(FleetLayout.CanStandOn(grown, c.Column, c.Row)));
-            if (count == 3) Assert.Same(room, grown);
-        }
-
-        // More than there are cells: as many as possible, and no error.
-        var (full, shown) = FleetRoomPlan.Fit([.. Enumerable.Range(0, 200).Select(static i => Machine("m" + i))], room, FleetRoomSize.Smallest);
-        Assert.InRange(shown.Count, 40, 199);
-        Assert.True(full.Size.Columns * full.Size.Rows > 48);
-    }
-
-    [Fact]
-    public void Plan_KeepsACellInThePartThatWasAdded()
-    {
-        var far = Machine("far", state: new FleetDeviceState { Column = 9, Row = 3 });
-        var (room, cells) = FleetRoomPlan.Fit([Machine("local"), far], Studio, FleetRoomSize.Smallest);
-        Assert.Equal(new FleetRoomSize(10, 6), room.Size);
-        Assert.Equal((9, 3), cells["far"]);
-        // A damaged file asks for a cell no room has.
-        Assert.Equal(FleetRoomSize.Smallest, FleetRoomPlan.Fit([Machine("local"), Machine("x", state: new FleetDeviceState { Column = 900, Row = -4 })], Studio, new FleetRoomSize(-1, 0)).Room.Size);
-        Assert.Equal(FleetRoomSize.Largest, new FleetRoomSize(int.MaxValue, 99).Valid());
-        Assert.Equal(new FleetRoomSize(10, 8), new FleetRoomSize(9, 7).Valid());
+        Assert.True(wire.Length > 0);
+        var touching = FleetWire.Between(left, left with { Y = left.Bottom });
+        Assert.True(float.IsFinite(touching.At(.5).Point.X));
     }
 
     [Fact]

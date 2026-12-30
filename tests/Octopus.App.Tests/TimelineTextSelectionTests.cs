@@ -2,12 +2,44 @@ using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using StreamMark.AwAUI.Selection;
 using Xunit;
 
 namespace Octopus.App.Tests;
 
 public sealed class TimelineTextSelectionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Right_click_on_second_plain_path_targets_only_that_local_file(bool local)
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState { AgentId = "codex", LocalPathActionsEnabled = local, WorkingDirectory = session.Paths.Root };
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "paths",
+            Kind = AwTimelineItemKind.Assistant,
+            MarkdownText = "./first.txt    ./second.txt",
+        });
+        using var mounted = session.MountNode(
+            new AwAgentTimelineView { State = state, PathExistsCheck = _ => true }, new Size(760, 420));
+        session.PumpFrames(8);
+        var body = Find(mounted.Root.RootElement, "timeline-markdown-body");
+        var host = FindSelectionHost(body);
+        Assert.NotNull(host);
+        var segment = Assert.Single(host.RealizedSegments(), part => part.Text.Contains("second", StringComparison.Ordinal));
+        Assert.NotNull(segment.Element);
+        var bounds = segment.Element.GetBoundingClientRect();
+        var character = segment.GetCharacterBounds(segment.Text.IndexOf("second", StringComparison.Ordinal) + 2);
+        RightClickAt(mounted, new Point(bounds.X + character.X, bounds.Y + character.Y + character.Height / 2), baseMs: 120);
+        session.PumpFrames(5);
+        var text = mounted.Root.RootElement.TextContent;
+        if (local) Assert.Contains("(second.txt)", text, StringComparison.Ordinal);
+        else Assert.DoesNotContain("(second.txt)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("(first.txt)", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Dragging_over_a_user_message_selects_its_text()
     {
@@ -342,6 +374,16 @@ public sealed class TimelineTextSelectionTests
             }
         }
 
+        return null;
+    }
+
+    private static ISelectionHost? FindSelectionHost(Element node)
+    {
+        if (node.Owner is ISelectionHost host) return host;
+        foreach (var child in node.Children)
+        {
+            if (FindSelectionHost(child) is { } found) return found;
+        }
         return null;
     }
 

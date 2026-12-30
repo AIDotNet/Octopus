@@ -1059,9 +1059,11 @@ public sealed partial class TerminalControl : Component
         // macOS voice/IME utilities inject Unicode bursts via CGEventKeyboardSetUnicodeString with keyCode 0 (KeyA).
         // Route non-ASCII or multi-char injected text directly as text so it is never mis-encoded as Alt+A (\x1ba) (#545).
         if (IsRunning
-            && IsSyntheticUnicodeTextKeyEvent(key, mods, e.Text))
+            && e.Text is { } injectedText
+            && IsSyntheticUnicodeTextKeyEvent(key, mods, injectedText))
         {
-            TypeText(e.Text!);
+            RecordCommittedText(injectedText);
+            TypeText(injectedText);
             _suppressNextSingleCharCommit = true;
             _suppressedCommitText = e.Text;
             _suppressCommitTick = Environment.TickCount64;
@@ -1578,6 +1580,8 @@ public sealed partial class TerminalControl : Component
 
     private void DetachSession()
     {
+        _recentCommittedText = string.Empty;
+        _imeClient.Selection = TextInputRange.Caret(0);
         if (_session is { } session)
         {
             session.FrameReady -= OnFrame;
@@ -2259,9 +2263,17 @@ public sealed partial class TerminalControl : Component
             ShowSuggestions = false,
         };
 
-        public int Length => owner._imeCompositionText.Length;
+        // AppKit replacement ranges are clamped to Length before ReplaceRange. Keep a short,
+        // masked document between commits so dictation can extend a previous phrase (#545).
+        public int Length => owner._imeCompositionText.Length > 0
+            ? owner._imeCompositionText.Length
+            : owner.RecentCommitLength;
 
-        public TextInputRange Selection { get; set; }
+        public TextInputRange Selection
+        {
+            get => field.Clamp(Length);
+            set => field = value.Clamp(Length);
+        }
 
         public TextInputRange? Composition => owner._imeCompositionText.Length > 0
             ? new TextInputRange(0, owner._imeCompositionText.Length)
@@ -2270,8 +2282,10 @@ public sealed partial class TerminalControl : Component
         public string GetText(TextInputRange range)
         {
             var text = owner._imeCompositionText;
-            var clamped = range.Clamp(text.Length);
-            return clamped.IsEmpty ? string.Empty : text.Substring(clamped.Start, clamped.Length);
+            var clamped = range.Clamp(Length);
+            if (clamped.IsEmpty) return string.Empty;
+            // A terminal may be reading a password. Never expose previously sent characters.
+            return text.Length == 0 ? new string('•', clamped.Length) : text.Substring(clamped.Start, clamped.Length);
         }
 
         public Rect GetCaretRect()
@@ -2289,7 +2303,7 @@ public sealed partial class TerminalControl : Component
         {
             owner._suppressNextSingleCharCommit = false;
             owner._imeCompositionText = text ?? string.Empty;
-            Selection = selection.Clamp(owner._imeCompositionText.Length);
+            Selection = owner._imeCompositionText.Length == 0 ? TextInputRange.Caret(Length) : selection.Clamp(Length);
             owner.InvalidateSurface();
         }
 
@@ -2297,7 +2311,7 @@ public sealed partial class TerminalControl : Component
         {
             var wasComposing = owner._imeCompositionText.Length > 0;
             owner._imeCompositionText = string.Empty;
-            Selection = TextInputRange.Caret(0);
+            Selection = TextInputRange.Caret(Length);
             owner.InvalidateSurface();
             if (!wasComposing && !string.IsNullOrEmpty(text) && owner.ConsumeSuppressedCommit(text))
             {
@@ -2324,15 +2338,18 @@ public sealed partial class TerminalControl : Component
                 return;
             }
 
-            if (range.Length > 0)
+            if (range.Length > 0 && range.End == Length)
             {
                 // macOS Dictation / voice IMEs call insertText:replacementRange: to revise text already sent to the PTY.
                 // Strip any already-committed overlapping prefix instead of blindly duplicating characters (#545).
-                var deduped = owner.DeduplicateReplacementText(replacement);
-                if (deduped.Length == 0)
+                var deduped = owner.DeduplicateReplacementText(replacement, range.Length);
+                if (deduped.Length < replacement.Length)
                 {
-                    return;
+                    // A one-character extension is new input, not the synthetic keydown's duplicate commit.
+                    owner._suppressNextSingleCharCommit = false;
+                    owner._suppressedCommitText = null;
                 }
+                if (deduped.Length == 0) return;
                 Commit(deduped);
                 return;
             }
@@ -2341,9 +2358,12 @@ public sealed partial class TerminalControl : Component
         }
     }
 
+    private int RecentCommitLength => Environment.TickCount64 - _recentCommitTick <= 3000 ? _recentCommittedText.Length : 0;
+
     internal void RecordCommittedText(string text)
     {
-        const int maxHistory = 64;
+        // A single dictation update can already contain hundreds of UTF-16 code units.
+        const int maxHistory = 2048;
         var now = Environment.TickCount64;
         if (now - _recentCommitTick > 3000)
         {
@@ -2352,24 +2372,14 @@ public sealed partial class TerminalControl : Component
         _recentCommitTick = now;
         var combined = _recentCommittedText + text;
         _recentCommittedText = combined.Length > maxHistory ? combined[^maxHistory..] : combined;
+        _imeClient.Selection = TextInputRange.Caret(_recentCommittedText.Length);
     }
 
-    internal string DeduplicateReplacementText(string replacement)
+    internal string DeduplicateReplacementText(string replacement, int replacedLength = int.MaxValue)
     {
         if (string.IsNullOrEmpty(replacement)) return string.Empty;
-        var now = Environment.TickCount64;
-        if (string.IsNullOrEmpty(_recentCommittedText) || now - _recentCommitTick > 3000)
-        {
-            return replacement;
-        }
-
-        if (_recentCommittedText.EndsWith(replacement, StringComparison.Ordinal))
-        {
-            return string.Empty;
-        }
-
-        // Find the longest suffix of _recentCommittedText that matches a prefix of replacement.
-        var maxOverlap = Math.Min(_recentCommittedText.Length, replacement.Length);
+        // Only the replaced suffix can overlap. Identical text beyond it is intentional input.
+        var maxOverlap = Math.Min(replacedLength, Math.Min(RecentCommitLength, replacement.Length));
         for (var len = maxOverlap; len > 0; len--)
         {
             if (_recentCommittedText.AsSpan(_recentCommittedText.Length - len).SequenceEqual(replacement.AsSpan(0, len)))

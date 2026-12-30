@@ -366,6 +366,7 @@ public sealed class QuickJumpPalette : Component
                 {
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) },
                     OnClick = _ => state.Close(),
                     Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" }],
                 },

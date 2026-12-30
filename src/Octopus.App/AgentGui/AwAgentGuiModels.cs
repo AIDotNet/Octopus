@@ -1859,7 +1859,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         BumpSegments();
     }
 
-    internal void AppendNotice(string text)
+    internal AwNoticeSegment AppendNotice(string text)
     {
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
@@ -1875,6 +1875,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         }
 
         BumpSegments();
+        return notice;
     }
 
     /// <summary>Appends a reasoning delta: continues the trailing thought step or opens a new one in the tail cluster.</summary>
@@ -5010,6 +5011,11 @@ public sealed partial class AwComposerState : ObservableObject
             return AppLangResources.Format(AppLangResourceKind.AgentGuiPromptSuggestionsUnsupportedHint, (object?)name);
         }
     }
+
+    internal static string FormatTelemetrySpeed(double? tps, bool estimated) =>
+        tps is > 0 and { } value
+            ? string.Create(CultureInfo.InvariantCulture, $"{(estimated ? "~" : string.Empty)}{value:0.#} tok/s")
+            : string.Empty;
 
     public string FooterTelemetryText
     {

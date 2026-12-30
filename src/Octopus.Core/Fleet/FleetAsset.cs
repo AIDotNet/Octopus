@@ -4,8 +4,7 @@ using System.Text.Json.Serialization;
 namespace Octopus.Core.Fleet;
 
 /// <summary>
-/// One look for the fleet workbench: a device model or a room. An asset is pure data (numbers, colors and SVG path
-/// strings), so assets shared by other people can never run code.
+/// Device artwork for the fleet canvas. The standalone asset checker also reads legacy room files.
 /// </summary>
 public sealed record FleetAsset
 {
@@ -65,10 +64,6 @@ public sealed record FleetAsset
     /// <summary>Where the file was read from; its pictures lie beside it. Null for built-in assets.</summary>
     [JsonIgnore]
     public string? Folder { get; init; }
-
-    /// <summary>Room only: a file always describes the smallest room, see <see cref="FleetRoomPlan"/>.</summary>
-    [JsonIgnore]
-    public FleetRoomSize Size { get; init; } = FleetRoomSize.Smallest;
 
     [JsonIgnore]
     public bool IsRoom => Kind == RoomKind;

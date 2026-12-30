@@ -17,9 +17,6 @@ internal sealed class AwFleetLookView : Component
 
     public FleetDeviceLook? Look { get; set; }
 
-    /// <summary>Rooms only.</summary>
-    public IReadOnlyDictionary<string, string>? Colors { get; set; }
-
     public FleetDrawState State { get; set; } = new(Dark: false);
 
     public float Width { get; set; } = 44;
@@ -33,9 +30,9 @@ internal sealed class AwFleetLookView : Component
     public int Detail { get; set; } = 1;
 
     // Looks are changed in place, so what they said the last time has to be kept to notice it.
-    private string LookKey => Asset?.IsRoom == true ? $"{State.Dark}|{FleetPainter.Signature(Colors)}" : FleetPainter.KeyOf(Look, State);
+    private string LookKey => FleetPainter.KeyOf(Look, State);
 
-    private bool IsLively => Pulse is not null && FleetMotionPolicy.IsFull && Asset is { IsRoom: false };
+    private bool IsLively => Pulse is not null && FleetMotionPolicy.IsFull && Asset is not null;
 
     protected override bool PropsEqual(Component other)
     {
@@ -47,7 +44,7 @@ internal sealed class AwFleetLookView : Component
     protected override void AdoptProps(Component other)
     {
         var next = (AwFleetLookView)other;
-        (Asset, Look, Colors, State) = (next.Asset, next.Look, next.Colors, next.State);
+        (Asset, Look, State) = (next.Asset, next.Look, next.State);
         (Width, Height, Pulse, Detail) = (next.Width, next.Height, next.Pulse, next.Detail);
         _version++;
     }
@@ -136,24 +133,14 @@ internal sealed class AwFleetLookView : Component
 
     private void Draw(DrawingContext dc, FleetAsset asset)
     {
-        if (asset.IsRoom)
-        {
-            var room = FleetPainter.Room(asset, Colors, State.Dark);
-            dc.FillRect(new Rect(0, 0, Width, Height), FleetPainter.ToColor(FleetRgba.Parse(asset.Outside!.For(State.Dark))));
-            dc.Transform(Fit(room.Floor.Min, room.Floor.Max, float.MaxValue));
-            room.Floor.Draw(dc);
-            foreach (var (_, prop) in room.Props) prop.Draw(dc);
-            return;
-        }
-
         var picture = FleetPainter.Device(asset, Look, State);
         DrawFitted(dc, picture, () => picture.Draw(dc));
     }
 
-    private Matrix3x2 Fit(Vector2 min, Vector2 max, float maxScale = 1.6f)
+    private Matrix3x2 Fit(Vector2 min, Vector2 max)
     {
         var size = Vector2.Max(max - min, Vector2.One);
-        var scale = Math.Min(maxScale, Math.Min(Width / size.X, Height / size.Y));
+        var scale = Math.Min(1.6f, Math.Min(Width / size.X, Height / size.Y));
         return Matrix3x2.CreateTranslation(-(min + max) / 2) * Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(Width / 2, Height / 2);
     }
 }

@@ -314,6 +314,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private string _title;
     private string _permissionMode;
     private string? _selectedModelId;
+    private string? _lastLaunchModel;
     private string? _selectedModeId;
     private string? _selectedEffortId;
     private bool _fastMode;
@@ -387,6 +388,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         _resumeSessionId = Blank(item.AcpSessionId) ?? Blank(item.Launch?.SessionId);
         var profile = settings.Current.Agents.ProfileOf(definition.Id);
         _permissionMode = NormalizePermissionMode(item.Launch?.Permission ?? profile.Permission ?? settings.Current.Agents.DefaultPermission);
+        _lastLaunchModel = Blank(item.Launch?.Model);
         _selectedModelId = item.Launch?.ModelPinned == true
             ? Blank(item.Launch.Model)
             : Blank(item.Launch?.Model) ?? Blank(profile.Model) ?? Blank(settings.Current.Agents.DefaultModel);
@@ -931,7 +933,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     ItemId = _item.Id,
                     ProjectId = _project.Id,
                     ProjectName = _project.Name,
-                    SessionTitle = _title,
+                    SessionTitle = _item.CustomTitle ?? _title,
                     AgentId = _definition.Id,
                     EntryId = entryId,
                     Kind = kind,
@@ -1595,6 +1597,17 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private async Task ExecuteTurnAsync(IAcpSession session, QueuedPromptItem prompt)
     {
+        // Bot settings update the backing item in place. Apply changed defaults between turns
+        // so a long-lived session keeps its explicit picker choice until the default changes.
+        var launch = _item.Launch;
+        var launchModel = Blank(launch?.Model);
+        var refreshModel = launch?.ModelPinned != true && !string.Equals(launchModel, _lastLaunchModel, StringComparison.Ordinal);
+        var nextModel = launchModel;
+        if (refreshModel && nextModel is null)
+        {
+            var settings = _settings.Current.Agents;
+            nextModel = Blank(settings.ProfileOf(_definition.Id).Model) ?? Blank(settings.DefaultModel);
+        }
         var attachments = BuildPromptAttachments(prompt.Attachments);
         var attachmentNames = attachments.Count > 0 ? attachments.Select(static a => a.DisplayName).ToList() : null;
 
@@ -1609,12 +1622,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
         lock (_gate)
         {
+            _tasks = null;
             _activeTurnCts = turnCts;
             _activePrompt = prompt;
             _activeTurnWatch = Stopwatch.StartNew();
             _lastTurnStreamTickMs = 0;
             _lastTelemetryStreamTickMs = 0;
-            selectedModel = _selectedModelId ?? _composer.Model;
+            selectedModel = refreshModel && nextModel is not null ? nextModel : _selectedModelId ?? _composer.Model;
             if (!string.IsNullOrWhiteSpace(prompt.PermissionOverride))
             {
                 previousPermission = _permissionMode;
@@ -1666,6 +1680,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 startUpdate = new AcpUpdateMessage
                 {
                     ItemId = _item.Id,
+                    Tasks = [],
                     Upserts = [CloneEntry(userEntry), CloneEntry(assistantEntry)],
                     State = AcpStates.Working,
                     StatusDetail = "",
@@ -1676,6 +1691,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
         }
 
+        if (prompt.OperationId is null && prompt.CollabTaskId is null && prompt.CollabThreadId is null)
+        {
+            UpdateTitle(prompt.Text, fromPrompt: true);
+        }
         BeginSubagentTurn();
         _telemetry?.RecordTurnStart(_item.Id, _definition.Id, _definition.Name, selectedModel);
         if (startUpdate is not null)
@@ -1697,6 +1716,20 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
         try
         {
+            if (refreshModel)
+            {
+                if (nextModel is not null)
+                {
+                    await SetOptionAsync(new AcpSetOptionMessage
+                    {
+                        ItemId = _item.Id,
+                        Kind = AcpOptionKinds.Model,
+                        Value = nextModel,
+                    }).ConfigureAwait(false);
+                }
+                _lastLaunchModel = launchModel;
+            }
+
             var promptGeneration = Volatile.Read(ref _sessionGeneration);
             Action? onPromptWritten = _collabHandler is { } collabForWrite
                 && !string.IsNullOrWhiteSpace(prompt.CollabTaskId)
@@ -1731,6 +1764,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             RestoreHandoff(handoff, userEntry);
         }
 
+        List<AcpWorkflowTaskMessage>? settledTasks;
         AcpEntryMessage? finishedSnapshot = null;
         string nextState;
         string? finalMarkdown;
@@ -1773,6 +1807,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 }
             }
 
+            settledTasks = SettleTasksLocked();
             _activeAssistant = null;
             finalMarkdown = ExtractFinalMarkdown(assistantEntry);
             if (_subscribers.Count > 0)
@@ -1810,6 +1845,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             Broadcast(new AcpUpdateMessage
             {
                 ItemId = _item.Id,
+                Tasks = settledTasks,
                 Upserts = [finishedSnapshot],
                 State = nextState,
                 ErrorText = nextState == AcpStates.Error ? (_errorText ?? "") : null,
@@ -1945,21 +1981,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 HandlePromptSuggestionsUpdated(suggestions);
                 break;
 
-            case AcpTitleUpdatedEvent titleEvt when !string.IsNullOrWhiteSpace(titleEvt.Title):
-                var cleanTitle = titleEvt.Title.Trim();
-                var changed = false;
-                lock (_gate)
-                {
-                    if (!string.Equals(_title, cleanTitle, StringComparison.Ordinal))
-                    {
-                        _title = cleanTitle;
-                        changed = true;
-                    }
-                }
-                if (changed)
-                {
-                    TitleChanged?.Invoke(cleanTitle);
-                }
+            case AcpTitleUpdatedEvent titleEvt:
+                UpdateTitle(titleEvt.Title, fromPrompt: false);
+                break;
+
+            case AcpSessionInfoUpdatedEvent info:
+                UpdateTitle(info.Info.Title, fromPrompt: false);
                 break;
 
             case AcpSessionNoticeEvent noticeEvt:
@@ -2053,7 +2080,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
             // The agent has not seen the seeded entries of a fork yet, so its history cannot replace them.
             var keepsEntries = _entries.Count == 0 || (_pendingHandoff is not null && !_handoffTried);
-            if (keepsEntries && clearedComposer is null) return;
+            if (keepsEntries && clearedComposer is null && _tasks is null) return;
+            _tasks = null;
             removed = [];
             if (!keepsEntries)
             {
@@ -2068,6 +2096,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             ItemId = _item.Id,
             Removed = removed,
+            Tasks = [],
             Composer = clearedComposer,
         });
     }
@@ -2156,8 +2185,25 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         return "";
     }
 
+    private void UpdateTitle(string? text, bool fromPrompt)
+    {
+        string title;
+        lock (_gate)
+        {
+            title = fromPrompt
+                ? SessionName.FromGuiPrompt(_item, _title, _definition.Id, _definition.Name, text)
+                : text?.Trim() ?? "";
+            if (SessionName.IsAgentLabel(title, _definition.Id, _definition.Name) || _title == title) return;
+            _title = title;
+        }
+
+        _bots?.SetChatTitle(_item.Id, title);
+        TitleChanged?.Invoke(title);
+    }
+
     private void HandleReplayedUserMessage(string text)
     {
+        UpdateTitle(WithoutHandoff(text), fromPrompt: true);
         AcpEntryMessage entry;
         lock (_gate)
         {
@@ -2169,6 +2215,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 AfterId = afterId,
                 Text = TruncateText(WithoutHandoff(text), AcpLimits.TextChars),
             };
+            _tasks = null;
             AppendEntryLocked(entry);
             _activeAssistant = null;
         }
@@ -2176,6 +2223,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         Broadcast(new AcpUpdateMessage
         {
             ItemId = _item.Id,
+            Tasks = [],
             Upserts = [CloneEntry(entry)],
         });
     }
@@ -2448,6 +2496,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             if (toolUpdate.WorkflowTasks.Count > 0)
             {
                 _tasks = MapWorkflowTasks(toolUpdate.WorkflowTasks);
+                if (!_isTurnActive) SettleTasksLocked(copy: false);
                 if (_subscribers.Count > 0)
                 {
                     tasksUpdate = [.. _tasks.Select(CloneWorkflowTask)];
@@ -2517,6 +2566,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
 
             _tasks = MapWorkflowTasks(evt.Entries);
+            if (!_isTurnActive) SettleTasksLocked(copy: false);
             tasksUpdate = [.. _tasks.Select(CloneWorkflowTask)];
             snapshot = CloneEntry(entry);
         }
@@ -2547,6 +2597,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     {
         List<PendingPermission> permissions;
         List<PendingQuestion> questions;
+        List<AcpWorkflowTaskMessage>? settledTasks;
         AcpEntryMessage? finishedEntry = null;
         AcpComposerMessage? clearedComposer = null;
         var errorMessage = Blank(reason.Message) ?? "Agent connection closed.";
@@ -2579,6 +2630,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _state = AcpStates.Error;
             _statusDetail = null;
             _hasRetryStatusDetail = false;
+            settledTasks = SettleTasksLocked();
             _errorText = errorMessage;
         }
 
@@ -2594,6 +2646,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             ItemId = _item.Id,
             State = AcpStates.Error,
             StatusDetail = "",
+            Tasks = settledTasks,
             ErrorText = errorMessage,
             Composer = clearedComposer,
         };
@@ -3776,6 +3829,20 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
         }
         return result;
+    }
+
+    private List<AcpWorkflowTaskMessage>? SettleTasksLocked(bool copy = true)
+    {
+        if (_tasks is null) return null;
+
+        // An unfinished step is still outstanding when a turn stops, including after history replay.
+        foreach (var task in _tasks)
+        {
+            if (!string.Equals(task.Status, "in_progress", StringComparison.OrdinalIgnoreCase)) continue;
+            task.Status = "pending";
+            task.ActiveForm = null;
+        }
+        return copy && _subscribers.Count > 0 ? [.. _tasks.Select(CloneWorkflowTask)] : null;
     }
 
     private static List<AcpWorkflowTaskMessage> MapWorkflowTasks(IReadOnlyList<AcpPlanEntry> entries)

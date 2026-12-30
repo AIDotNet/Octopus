@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Sessions;
 using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
@@ -151,8 +152,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         ICloudDesktopHostService? desktop = null,
         CrossHostBotDelegationService? crossHostDelegation = null,
         AgentGatewayService? gateways = null,
-        AgentTakeoverService? takeovers = null)
+        AgentTakeoverService? takeovers = null,
+        IAgentSessionService? sessions = null)
     {
+        _agentSessions = sessions;
         _projectsStore = projectsStore;
         _settings = settings;
         _catalog = catalog;
@@ -459,7 +462,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) =>
         CreateItemAsync(request, teamProxy: null);
 
-    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy)
+    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy) =>
+        CreateItemCoreAsync(request, teamProxy, null);
+
+    private async Task<ItemMessage> CreateItemCoreAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy, AgentSessionInfo? saved)
     {
         var isAgent = string.Equals(request.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(request.AgentId);
@@ -495,6 +501,19 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     ?? project.Workspaces.FirstOrDefault(w => string.Equals(w.Id, workspaceId, StringComparison.Ordinal)));
             var workingDirectory = !string.IsNullOrWhiteSpace(workspace?.Path) ? workspace.Path : null;
 
+            if (saved is not null)
+            {
+                // A second click can finish reading the same transcript while the first request creates its item.
+                if (!ProjectLocation.IsOnThisComputer(project) || (workspaceId is not null && workspace is not { Device: null }))
+                {
+                    throw new RemoteException(RemoteMethods.NotFound, "Workspace unavailable.");
+                }
+                if (FindSessionItem(project, saved.AgentId, workspaceId, saved.SessionId) is { } existing)
+                {
+                    return ToItemMessage(project, existing);
+                }
+            }
+
             if (isAgent)
             {
                 var agent = _catalog.Find(request.AgentId!);
@@ -518,6 +537,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     Kind = ProjectItemKind.Agent,
                     Title = string.IsNullOrWhiteSpace(request.Title) ? (agent?.Name ?? request.AgentId!) : request.Title.Trim(),
                     AgentId = request.AgentId,
+                    AcpSessionId = requestedSurface == AgentSurface.Gui ? saved?.SessionId : null,
                     CollabOriginDevice = originDevice,
                     CollabOriginDeviceId = originDevice is null ? null : BlankString(request.OriginDeviceId),
                     CollabOriginSession = originDevice is null ? null : BlankString(request.OriginSession),
@@ -527,6 +547,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     Surface = requestedSurface,
                     Launch = new AgentLaunchOptions
                     {
+                        SessionId = saved?.SessionId,
+                        Env = saved is not null && agent is not null ? _agentSessions?.AccountEnvironment(agent, saved.AccountDirectory, null) : null,
                         Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
                         Effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
                         // Only work delegated by an agent is held back; the user's own remote sessions choose freely.
@@ -603,7 +625,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(itemId);
-            item.Title = string.IsNullOrWhiteSpace(title) ? item.Title : title.Trim();
+            item.CustomTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
             message = ToItemMessage(project, item);
         }
 
@@ -2398,16 +2420,28 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         await _projectsStore.SaveAsync(existing).ConfigureAwait(false);
     }
 
-    private ProjectMessage ToProjectMessage(Project project) => new()
+    private static ProjectMessage ToProjectMessage(Project project)
     {
-        Id = project.Id,
-        Name = project.Name,
-        Path = project.Path,
-        Color = project.Color,
-        Icon = project.Icon,
-        Image = project.Image,
-        GroupId = project.GroupId,
-    };
+        var origin = RepoIdentity.ReadOriginUrl(project.Path);
+        // Query strings and fragments can carry credentials and never participate in repository matching.
+        if (origin is not null && origin.Contains("://", StringComparison.Ordinal))
+        {
+            origin = Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Path) : null;
+        }
+
+        return new()
+        {
+            Id = project.Id,
+            Name = project.Name,
+            Path = project.Path,
+            Color = project.Color,
+            Icon = project.Icon,
+            Image = project.Image,
+            GroupId = project.GroupId,
+            OriginUrl = origin,
+            RepoKey = RepoIdentity.Normalize(origin),
+        };
+    }
 
     private ItemMessage ToItemMessage(Project project, ProjectItem item, bool includeEmptySubagents = false)
     {

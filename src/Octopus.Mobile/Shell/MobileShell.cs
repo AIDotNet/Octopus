@@ -39,6 +39,7 @@ public sealed partial class MobileShell : Component, INavigator
     private readonly bool _useMainTabsRoot;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Component> _pages = [];
+    private readonly MobileIconTooltip _iconTip = new();
     private MobileNavigationStack? _stack;
     private int _stackId;
     private IDisposable? _back;
@@ -113,7 +114,12 @@ public sealed partial class MobileShell : Component, INavigator
     protected override Node Build() => new Div
     {
         Class = MobilePreferences.Current.CompactDensity ? "m-shell compact" : "m-shell",
-        Children = _stack is null ? [] : [_stack],
+        OnPointerMoveCapture = _iconTip.Track,
+        OnPointerLeave = _ => _iconTip.Hide(),
+        OnPointerDownCapture = _ => _iconTip.Hide(),
+        OnWheel = _ => _iconTip.Hide(),
+        OnKeyDownCapture = _ => _iconTip.Hide(),
+        Children = _stack is null ? [] : [_stack, _iconTip],
     };
 
     private void OnPreferencesChanged() => UiDispatcher.Run(() =>

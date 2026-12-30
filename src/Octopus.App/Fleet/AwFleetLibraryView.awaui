@@ -2,17 +2,12 @@
 @using AwAUI.Graphics
 @using AwAUI.Platform
 @using K = global::Octopus.App.Localization.AppLangResourceKind
-@using System.Globalization
 <AwFleetPanelHead State="@State" Title="@FleetText.T(K.FleetLibrary)" Subtitle="@FleetText.T(K.FleetLibraryHint)" Revision="@Revision" />
-<div class="fl-tabs" role="tablist">
-    <div tabindex="0" class="@Cx("fl-tab", ("on", !IsRooms))" role="tab" aria-selected="@(IsRooms ? "false" : "true")" data-action="fleet-library-devices" @onclick="@(() => State!.OpenLibrary())">@FleetText.T(K.FleetLibraryDevices)</div>
-    <div tabindex="0" class="@Cx("fl-tab", ("on", IsRooms))" role="tab" aria-selected="@(IsRooms ? "true" : "false")" data-action="fleet-library-rooms" @onclick="@(() => State!.OpenLibrary(FleetAsset.RoomKind))">@FleetText.T(K.FleetLibraryRooms)</div>
-</div>
 <div class="fl-panel-body" data-slot="fleet-library">
     @if (Panel!.Draft is not null && Picked is { } edited)
     {
         <div class="fl-preview">
-            <AwFleetLookView Asset="@(_draftAsset ?? edited.Asset)" State="@Light" Width="@(IsRooms ? 280 : 120)" Height="@(IsRooms ? 170 : 120)" />
+            <AwFleetLookView Asset="@(_draftAsset ?? edited.Asset)" State="@Light" Width="120" Height="120" />
         </div>
         <textarea class="fl-textarea fl-json" data-slot="fleet-json" value="@_draft" aria-label="asset.json" @oninput="@(e => Type(edited, e.Value ?? ""))" />
         @foreach (var error in _errors.Take(3))
@@ -31,40 +26,33 @@
     else
     {
         <text class="fl-heading">@FleetText.T(K.FleetBuiltIn)</text>
-        <AwFleetGallery Entries="@EntriesOf(FleetAssetCatalog.Builtin)" IsRooms="@IsRooms" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
+        <AwFleetGallery Entries="@EntriesOf(FleetAssetCatalog.Builtin)" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
         @foreach (var plugin in EntriesOf(State!.Assets.Plugins).GroupBy(static e => e.PluginName))
         {
             <text class="fl-heading" @key="@($"title {plugin.Key}")">@plugin.Key</text>
-            <AwFleetGallery @key="@plugin.Key" Entries="@plugin.ToList()" IsRooms="@IsRooms" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
+            <AwFleetGallery @key="@plugin.Key" Entries="@plugin.ToList()" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
         }
         <text class="fl-heading">@FleetText.T(K.FleetMine)</text>
         @if (EntriesOf(State!.Assets.User) is { Count: > 0 } mine)
         {
-            <AwFleetGallery Entries="@mine" IsRooms="@IsRooms" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
+            <AwFleetGallery Entries="@mine" Selected="@PickedKey" OnPick="@Pick" Revision="@Revision" />
         }
         else
         {
             <text class="fl-note">@FleetText.T(K.FleetMineEmpty)</text>
         }
         <div class="fl-row fl-actions">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-make-asset" OnClick="@(e => _ = State!.Host.MakeAssetAsync(Panel.Kind, null))"><Icon Document="@ArcIcons.Sparkles" Size="13px" /><text>@FleetText.T(K.FleetMakeWithAi)</text></AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-make-asset" OnClick="@(e => _ = State!.Host.MakeAssetAsync(FleetAsset.DeviceKind, null))"><Icon Document="@ArcIcons.Sparkles" Size="13px" /><text>@FleetText.T(K.FleetMakeWithAi)</text></AwA.Arc.Button>
         </div>
         @if (Picked is { } entry)
         {
             <text class="fl-heading">@AwFleetGallery.NameOf(entry)</text>
-            @if (entry.Asset is { } asset)
+            @if (entry.Asset is not null)
             {
-                @if (IsRooms)
-                {
-                    <AwFleetColorSlots Asset="@asset" Colors="@State.Settings.RoomColors.GetValueOrDefault(entry.Key)" OnChange="@((slot, color) => State.SetRoomColor(entry.Key, slot, color))" Revision="@Revision" />
-                }
-                else
-                {
-                    <div class="fl-row">
-                        <div class="fl-grow"><AwA.Arc.Select Value="@(_target ?? DeviceKeys.Local)" ValueChanged="@(v => { _target = v; Invalidate(); })" Options="@(State.Snapshot.Devices.Select(d => new SelectOption(d.Key, State.NameOf(d.Key))).ToList())" Size="ControlSize.Small" /></div>
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Apply(entry.Key))">@FleetText.T(K.FleetUseOnDevice)</AwA.Arc.Button>
-                    </div>
-                }
+                <div class="fl-row">
+                    <div class="fl-grow"><AwA.Arc.Select Value="@(_target ?? DeviceKeys.Local)" ValueChanged="@(v => { _target = v; Invalidate(); })" Options="@(State.Snapshot.Devices.Select(d => new SelectOption(d.Key, State.NameOf(d.Key))).ToList())" Size="ControlSize.Small" /></div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Apply(entry.Key))">@FleetText.T(K.FleetUseOnDevice)</AwA.Arc.Button>
+                </div>
             }
             else
             {
@@ -106,23 +94,21 @@
 
     public int Revision { get; set; }
 
-    private bool IsRooms => Panel!.Kind == FleetAsset.RoomKind;
-
     private static FleetDrawState Light => new(ArcThemeManager.Appearance == ArcAppearance.Dark);
 
     private string PickedKey => Picked?.Key ?? "";
 
-    private FleetAssetEntry? Picked => State!.Assets.All.FirstOrDefault(e => e.Key == Panel!.Pick)
-        ?? State.Assets.All.FirstOrDefault(e => e.Asset?.Kind == Panel!.Kind);
+    private FleetAssetEntry? Picked => State!.Assets.All.FirstOrDefault(e => e.Key == Panel!.Pick && IsDevice(e))
+        ?? State.Assets.All.FirstOrDefault(static e => e.Asset?.Kind == FleetAsset.DeviceKind);
 
-    /// <summary>A file that does not load does not tell its kind, so it is shown with the devices.</summary>
-    private List<FleetAssetEntry> EntriesOf(IEnumerable<FleetAssetEntry> entries) =>
-        [.. entries.Where(e => (e.Asset?.Kind ?? FleetAsset.DeviceKind) == Panel!.Kind)];
+    // Keep broken files accessible so they can be repaired in the editor.
+    private static bool IsDevice(FleetAssetEntry entry) => entry.Asset is null || entry.Asset.Kind == FleetAsset.DeviceKind;
+
+    private static List<FleetAssetEntry> EntriesOf(IEnumerable<FleetAssetEntry> entries) => [.. entries.Where(IsDevice)];
 
     private void Pick(string key)
     {
         _deleting = null;
-        if (IsRooms && State!.Assets.Find(key, FleetAsset.RoomKind) is not null) State.UseRoom(key);
         State!.Show(Panel! with { Pick = key });
     }
 
@@ -143,13 +129,7 @@
         try
         {
             var asset = entry.Asset!;
-            if (IsRooms && State!.Settings.RoomColors.GetValueOrDefault(entry.Key) is { } colors)
-            {
-                asset = asset with { Colors = asset.Colors.ToDictionary(static p => p.Key, p => colors.TryGetValue(p.Key, out var c) ? p.Value with { Value = new FleetColor(c) } : p.Value) };
-            }
-
             var key = await State!.Assets.SaveCopyAsync(asset.Renamed(name) with { Id = "my-" + asset.Id });
-            if (IsRooms) State.UseRoom(key);
             await EditAsync(State.Assets.All.First(e => e.Key == key));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -209,7 +189,7 @@
         {
             await State!.Assets.DeleteAsync(entry);
             await State.ReloadAssetsAsync();
-            State.OpenLibrary(Panel!.Kind);
+            State.OpenLibrary();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

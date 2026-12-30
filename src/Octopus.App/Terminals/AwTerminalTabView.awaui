@@ -130,11 +130,13 @@
 
                 @if (State.HasTaskUrl)
                 {
-                    <ArcButton Variant="ButtonVariant.Ghost"
-                            Size="ControlSize.Small"
-                            OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
-                        <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
-                    </ArcButton>
+                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiUrlElicitationOpen)">
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                        </ArcButton>
+                    </span>
                 }
             </div>
         </div>

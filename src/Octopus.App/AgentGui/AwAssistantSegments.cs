@@ -364,7 +364,7 @@ public abstract class AwAssistantSegment
 
 public sealed class AwNoticeSegment : AwAssistantSegment
 {
-    public required string Text { get; init; }
+    public required string Text { get; set; }
 }
 
 /// <summary>

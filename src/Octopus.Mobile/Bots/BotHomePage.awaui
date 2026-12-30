@@ -299,7 +299,7 @@
                         <text class="t" style="margin: 0 18px; font-size: 24px; font-weight: 700;">@L(MobileLangResourceKind.BotWorkspaceTabCapabilities)</text>
                         @* Apple Liquid Glass 2-way Segmented: 连接器 | 技能 *@
                         <div data-name="CapabilitiesSubTabSegmented" class="glass-segments appleSubSeg" style="margin: 0 16px;">
-                            <AwA.Arc.Special.GlassSegmented Items="@Vm.CapabilitiesSubTabLabels" SelectedIndex="@Vm.CapabilitiesSubTab" OnSelect="@((i, _) => Vm.CapabilitiesSubTab = i)" />
+                            <AwA.Arc.Special.GlassSegmented NoBackdrop="@MobileHost.PreferReducedGlassEffects" Items="@Vm.CapabilitiesSubTabLabels" SelectedIndex="@Vm.CapabilitiesSubTab" OnSelect="@((i, _) => Vm.CapabilitiesSubTab = i)" />
                         </div>
                         @* Sub-tab 0: Remote MCP Connectors *@
                         @if (activeBotDetail is not null && Vm.IsConnectorsSubTab)
@@ -516,7 +516,7 @@
                             <div class="v" style="margin: 92px 16px 98px; gap: 18px;">
                                 @* Apple Liquid Glass 2-way Segmented: 文件 | 影音内容 (图5 & 图6) *@
                                 <div data-name="SpaceSubTabSegmented" class="glass-segments appleSubSeg">
-                                    <AwA.Arc.Special.GlassSegmented Items="@Vm.SpaceSubTabLabels" SelectedIndex="@Vm.SpaceSubTab" OnSelect="@((i, _) => Vm.SpaceSubTab = i)" />
+                                    <AwA.Arc.Special.GlassSegmented NoBackdrop="@MobileHost.PreferReducedGlassEffects" Items="@Vm.SpaceSubTabLabels" SelectedIndex="@Vm.SpaceSubTab" OnSelect="@((i, _) => Vm.SpaceSubTab = i)" />
                                 </div>
                                 @if (Vm.IsSpaceBusy)
                                 {
@@ -806,7 +806,7 @@
                 @if (Vm.ShowBottomWorkspaceDock)
                 {
                     <div data-name="WorkspaceBottomDock" class="glass-tabs appleBotDock @(Vm.IsSecondaryWorkspace ? "labeled" : "")" style="align-self: end; margin: 0 16px 8px;">
-                        <AwA.Arc.Special.GlassTabBar Tabs="@([.. dock.Select(tab => tab.View)])" SelectedIndex="@(dock.FindIndex(tab => tab.Tab == Vm.SelectedWorkspaceTab))" OnSelect="@((i, _) => Vm.SelectedWorkspaceTab = dock[i].Tab)" ShowLabels="@Vm.IsSecondaryWorkspace" />
+                        <AwA.Arc.Special.GlassTabBar NoBackdrop="@MobileHost.PreferReducedGlassEffects" Tabs="@([.. dock.Select(tab => tab.View)])" SelectedIndex="@(dock.FindIndex(tab => tab.Tab == Vm.SelectedWorkspaceTab))" OnSelect="@((i, _) => Vm.SelectedWorkspaceTab = dock[i].Tab)" ShowLabels="@Vm.IsSecondaryWorkspace" />
                     </div>
                 }
             </div>

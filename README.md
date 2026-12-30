@@ -137,7 +137,7 @@ The gateway stays available in the tray. If you quit, managed clients need Octop
   - Independent judges require known, distinct model vendors (configure the actual vendor for a single-vendor route under **Settings → Providers → Advanced**). Verified artifact reads with `read_delegated_artifact` are available on macOS arm64/x64 and Linux x64; Windows and other Linux architectures return `artifact_unavailable`.
 - **Fleet Workbench**:
   - Interactive zoomable canvas showing your connected computers and cloud hosts, live tasks, and running sessions in one place.
-  - Dispatch tasks across machines, manage any connected device from its right-click menu, and customize visual room looks and avatars (validated with `octopus assets check`).
+  - Dispatch tasks across machines, manage any connected device from its right-click menu, and customize device appearances (validated with `octopus assets check`).
 
 ### Bots, IM Channels & Scheduled Automation
 - **Persistent Bots & Bot Groups**: Create long-lived Bots with `SOUL.md` / `MEMORY.md`, per-bot agent, provider & default model overrides, authorized project roots, multi-bot group coordination, cross-host delegation with audit logs, and an embedded **Cloud Desktop** tab for cloud bots (including browser login handoff).
@@ -181,6 +181,7 @@ Enable **Prefer direct LAN connections** per paired desktop under **Settings →
 
 ### Headless CLI, Daemon & Cloud Host
 - **`octopus` CLI (`Octopus.Cli`)**: Standalone NativeAOT binary for running a headless remote host (`octopus daemon`, `octopus service install`), attaching local TTYs or executing commands on remote/cloud hosts (`octopus attach`, `octopus exec`), managing cloud machines and teams (`octopus cloud`, `octopus team`), scheduling tasks (`octopus schedule`), importing workspaces (`octopus import`), running diagnostics (`octopus doctor`), and applying signed CLI updates (`octopus update`).
+  - Run `octopus team validate [workspace] --json` in CI to check `.octopus/team.json` offline. Missing files, errors and warnings return exit code 1. Validation never executes workspace commands or grants trust.
 - **`octopus-host` (`Octopus.Host`)**: Headless cloud container runtime (`ghcr.io/aidotnet/octopus-cloud-host`) powering cloud workspaces, cloud bots, cloud browser handoff, and ODP/VNC Cloud Desktops.
 
 ### Plugin Ecosystem, Usage Billing & Signed Updates
@@ -202,7 +203,7 @@ Download installers and binaries from [GitHub Releases](https://github.com/AIDot
 | --- | --- | --- |
 | **macOS** | `Octopus-<ver>-osx-arm64.dmg`<br>`Octopus-<ver>-osx-x64.dmg` | **macOS 13+** (Apple Silicon & Intel), signed & notarized. Drag into Applications. Matching `.zip` packages power auto-updates. Optionally run `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` before uninstalling. |
 | **Windows** | `Octopus-<ver>-win-x64-setup.exe`<br>`Octopus-<ver>-win-x64.zip` | **Windows 10/11 (64-bit)**, Authenticode signed. Inno Setup installer supports custom directories, per-user/all-users install, and automatic hook cleanup on uninstall. Portable `.zip` also provided. |
-| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-arm64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64 (glibc 2.28+)**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and ships `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. |
+| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-arm64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64 (glibc 2.28+)**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and ships `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. See the [NixOS packaging instructions](packaging/nix/README.md) for x64 and ARM64. |
 | **Android** | `Octopus-<ver>-android.apk` | **Android 7.0+ (API 24+)**, release-signed, included in `update.json` for in-place and in-app updates. *(Unsigned dry-run builds produce `*-android-debug.apk`.)* |
 | **HarmonyOS NEXT** | `Octopus-<ver>-ohos-arm64.hap` | **HarmonyOS NEXT (arm64-v8a)**, built natively on `AwAUI.HarmonyOS` (`libAwAUIApp.so`). |
 | **Octopus CLI** | `Octopus-Cli-<ver>-osx-{arm64,x64}.tar.gz`<br>`Octopus-Cli-<ver>-linux-{x64,arm64}.tar.gz`<br>`Octopus-Cli-<ver>-win-{x64,arm64}.zip` | Standalone headless CLI & daemon (`octopus`) with signed self-updates (`octopus update`). |

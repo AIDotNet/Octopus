@@ -337,7 +337,7 @@ public sealed class AwFileHeaderBar : Component
                 Variant = ButtonVariant.Ghost,
                 Size = ControlSize.Small,
                 OnClick = _ => OnGoToLine?.Invoke(),
-                Rest = new AttributeDictionary { ["data-slot"] = "file-goto-line-btn" },
+                Rest = new AttributeDictionary { ["data-slot"] = "file-goto-line-btn", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipGoToLine) },
                 Children = new NodeList { new Icon { Document = ArcIcons.Hash, Size = "14px" } },
             });
         }

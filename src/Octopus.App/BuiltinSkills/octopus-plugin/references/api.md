@@ -195,7 +195,7 @@ ctx.subscriptions.push(
 
 ### 3.5 Fleet Workbench Looks (`contributes.fleetAssets` — Pure Declarative)
 
-Device looks and rooms for the fleet workbench (the page with all of the user's machines). Every entry points to an `asset.json`; id, name and kind (`"device"` or `"room"`) are in that file. They appear in the resource library under the plugin's name and disappear when the plugin is disabled (machines then fall back to a built-in look).
+Each device look for the fleet canvas points to an `asset.json` file that defines its id, name and kind (`"device"`). They appear in the resource library under the plugin's name and disappear when the plugin is disabled (machines then fall back to a built-in look).
 
 ```json
 "contributes": {

@@ -31,6 +31,7 @@ public sealed partial class MGlass : Component
         var pane = new GlassCard
         {
             Class = "glass-pane",
+            NoBackdrop = MobileHost.PreferReducedGlassEffects,
             MaxTilt = 0,
             SheenIntensity = Sheen,
             CornerRadius = Radius,

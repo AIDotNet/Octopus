@@ -29,6 +29,29 @@ namespace Octopus.App.Tests;
 public sealed class FleetWorkbenchTests
 {
     [Fact]
+    public void Workbench_opens_directly_on_the_canvas_with_only_device_looks_in_the_library()
+    {
+        using var page = new Page();
+        Assert.All(page.State.Snapshot.Devices, device => Assert.NotNull(page.TryCard(device.Key)));
+        var toolbar = page.Need("fleet-toolbar");
+        Assert.DoesNotContain(All(toolbar), static element =>
+            element.GetAttribute("data-action") is "fleet-scene-canvas" or "fleet-scene-room" or "office-toggle");
+        Assert.Single(FindAll(toolbar, "data-action", "fleet-zones"));
+        Assert.Single(FindAll(toolbar, "data-action", "fleet-tidy"));
+        Assert.Single(FindAll(toolbar, "data-action", "fleet-lock"));
+
+        page.Click(page.Need("fleet-toolbar", action: "fleet-library"));
+        Assert.Empty(FindAll(page.Need("fleet-panel"), "role", "tab"));
+        var gallery = page.Need("fleet-gallery");
+        Assert.Single(FindAll(gallery, "data-asset", FleetAssetCatalog.DefaultDevice));
+        Assert.All(FleetAssetCatalog.Builtin, entry =>
+        {
+            Assert.Equal(FleetAsset.DeviceKind, entry.Asset?.Kind);
+            Assert.Single(FindAll(gallery, "data-asset", entry.Key));
+        });
+    }
+
+    [Fact]
     public void Clicking_a_machine_opens_its_panel_and_a_click_beside_it_closes_the_panel()
     {
         using var page = new Page();
@@ -44,21 +67,17 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
-    public void Panels_stay_inside_the_window_next_to_every_machine_in_both_scenes()
+    public void Panels_stay_inside_the_window_next_to_every_machine()
     {
         using var page = new Page(new Size(900, 600));
-        foreach (var scene in new[] { FleetSettings.CanvasScene, FleetSettings.RoomScene })
+        foreach (var device in page.State.Snapshot.Devices)
         {
-            page.State.SetScene(scene);
-            foreach (var device in page.State.Snapshot.Devices)
-            {
-                page.State.OpenDevice(device.Key);
-                page.Pump();
-                var box = page.Need("fleet-panel").GetBoundingClientRect();
-                Assert.InRange(box.Left, 0, 900 - box.Width);
-                Assert.InRange(box.Top, 0, 600 - box.Height);
-                Assert.True(box.Height > 300);
-            }
+            page.State.OpenDevice(device.Key);
+            page.Pump();
+            var box = page.Need("fleet-panel").GetBoundingClientRect();
+            Assert.InRange(box.Left, 0, 900 - box.Width);
+            Assert.InRange(box.Top, 0, 600 - box.Height);
+            Assert.True(box.Height > 300);
         }
     }
 
@@ -259,14 +278,10 @@ public sealed class FleetWorkbenchTests
         Assert.Equal(FakeFleetHost.Mini, Assert.IsType<FleetDevicePanel>(page.State.Panel).Key);
     }
 
-    [Theory]
-    [InlineData(FleetSettings.CanvasScene)]
-    [InlineData(FleetSettings.RoomScene)]
-    public void Pinching_zooms_around_the_pointer_and_two_fingers_move_the_page(string scene)
+    [Fact]
+    public void Pinching_zooms_around_the_pointer_and_two_fingers_move_the_page()
     {
         using var page = new Page();
-        page.State.SetScene(scene);
-        page.Pump();
         var at = new Point(720, 700);
         // Only the number: a test beside this one may change the language in between.
         string Zoom() => TextOf(page.Need("fleet-zoom")).Split('%')[0];
@@ -302,17 +317,14 @@ public sealed class FleetWorkbenchTests
         Assert.True(LookOf("t-fail").IsIdentity);
     }
 
-    [Theory]
-    [InlineData(FleetSettings.CanvasScene)]
-    [InlineData(FleetSettings.RoomScene)]
-    public void Lights_blink_on_a_patch_of_their_own_and_stand_still_without_animations(string scene)
+    [Fact]
+    public void Lights_blink_on_a_patch_of_their_own_and_stand_still_without_animations()
     {
         using (var page = new Page(motion: ArcMotionLevel.Full))
         {
             // Without running work the lights are all that moves.
             page.Host.Snapshot = page.Host.Snapshot with { Tasks = [] };
             page.State.Refresh();
-            page.State.SetScene(scene);
             Assert.True(page.WaitFor(() => page.Every("fleet-part").Count > 3), "Nothing moves.");
             Assert.True(page.State.Pulse.IsBeating);
             page.Run(900);
@@ -328,7 +340,6 @@ public sealed class FleetWorkbenchTests
         }
 
         using var still = new Page();
-        still.State.SetScene(scene);
         still.Run(400);
         Assert.Empty(still.Every("fleet-part"));
         // The time of the running task is news, not decoration.
@@ -342,15 +353,14 @@ public sealed class FleetWorkbenchTests
         var tasks = page.Host.Snapshot.Tasks;
         page.Host.Snapshot = page.Host.Snapshot with { Tasks = [tasks.Single(static t => t.State == FleetTaskState.Running) with { DeviceKey = DeviceKeys.Local }] };
         page.State.Refresh();
-        page.State.SetScene(FleetSettings.RoomScene);
         Assert.True(page.WaitFor(() => page.Every("fleet-part").Count > 3), "Nothing moves.");
         page.Run(900);
 
         // The patch without the first line lies on the others, which still show the lines before their own.
         var orders = new List<int>();
-        for (var i = 0; i < page.Every("fleet-part").Count; i++)
+        foreach (var part in FindAll(page.Card(DeviceKeys.Local), "data-slot", "fleet-part"))
         {
-            if (page.Every("fleet-part")[i].GetAttribute("data-part") is { } name && name.StartsWith("Type", StringComparison.Ordinal))
+            if (part.GetAttribute("data-part") is { } name && name.StartsWith("Type", StringComparison.Ordinal))
             {
                 orders.Add(int.Parse(name["Type".Length..], System.Globalization.CultureInfo.InvariantCulture));
             }
@@ -448,22 +458,6 @@ public sealed class FleetWorkbenchTests
             inner.Translate(30, 40);
             FleetPainter.Device(FleetAssetCatalog.Builtin[0].Asset!, null, new FleetDrawState(true)).Draw(inner);
             return inner.Finish();
-        }
-    }
-
-    [Fact]
-    public void Curtain_opens_in_both_scenes()
-    {
-        using var page = new Page(motion: ArcMotionLevel.Full);
-        foreach (var scene in new[] { FleetSettings.RoomScene, FleetSettings.CanvasScene })
-        {
-            page.Run(700);
-            page.State.SetScene(scene);
-            // Frame by frame: on a busy computer the curtain is open again after a few slow frames.
-            var closed = 0f;
-            page.Run(200, () => closed = Math.Max(closed, page.Need("fleet-curtain").VisualOverride.Opacity));
-            Assert.True(closed > .3f, $"The curtain was never more closed than {closed}.");
-            Assert.True(page.WaitFor(() => page.Need("fleet-curtain").VisualOverride.Opacity == 0));
         }
     }
 
@@ -597,24 +591,7 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
-    public void Room_is_painted_with_every_machine_and_again_when_one_moves()
-    {
-        using var page = new Page();
-        page.State.SetScene(FleetSettings.RoomScene);
-        Assert.True(page.WaitFor(() => page.ColorsIn("fleet-view") > 40), "The room did not appear.");
-
-        var cell = page.State.Cells[FakeFleetHost.Mini];
-        var before = page.Shot("fleet-view");
-        page.State.Place(FakeFleetHost.Mini, Enumerable.Range(0, FleetGrid.Columns * FleetGrid.Rows)
-            .Select(static i => (Column: i % FleetGrid.Columns, Row: i / FleetGrid.Columns))
-            .Where(c => c != cell && FleetLayout.CanStandOn(page.State.Room, c.Column, c.Row) && !page.State.Cells.Values.Contains(c))
-            .Select(static c => FleetGrid.Project(c.Column + .5, c.Row + .5)).First());
-        Assert.NotEqual(cell, page.State.Cells[FakeFleetHost.Mini]);
-        Assert.True(page.WaitFor(() => !page.Shot("fleet-view").AsSpan().SequenceEqual(before)));
-    }
-
-    [Fact]
-    public void Moving_one_machine_leaves_every_other_one_where_it_was_on_the_canvas_and_in_the_room()
+    public void Moving_one_machine_leaves_every_other_one_where_it_was_on_the_canvas()
     {
         using var page = new Page();
         var mover = FakeFleetHost.Mini;
@@ -622,17 +599,6 @@ public sealed class FleetWorkbenchTests
         var cards = page.State.Canvas.Cards.Where(c => c.Key != mover).ToDictionary();
         page.State.Place(mover, page.State.Canvas.Cards[mover] + new System.Numerics.Vector2(0, 300));
         Assert.All(cards, c => Assert.Equal(c.Value, page.State.Canvas.Cards[c.Key]));
-
-        page.State.SetScene(FleetSettings.RoomScene);
-        var cells = page.State.Cells.Where(c => c.Key != mover).ToDictionary();
-        var cell = page.State.Cells[mover];
-        // A cell the other machines would drift into if the mover left a gap in their order.
-        var target = Enumerable.Range(0, FleetGrid.Columns * FleetGrid.Rows)
-            .Select(static i => (Column: i % FleetGrid.Columns, Row: i / FleetGrid.Columns))
-            .First(c => c != cell && FleetLayout.CanStandOn(page.State.Room, c.Column, c.Row) && !page.State.Cells.Values.Contains(c));
-        page.State.Place(mover, FleetGrid.Project(target.Column + .5, target.Row + .5));
-        Assert.Equal(target, page.State.Cells[mover]);
-        Assert.All(cells, c => Assert.Equal(c.Value, page.State.Cells[c.Key]));
     }
 
     [Fact]
@@ -903,70 +869,13 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
-    public void Room_is_extended_and_taken_back_at_its_sides()
+    public void Right_click_on_any_machine_opens_its_menu()
     {
         using var page = new Page();
-        page.State.SetScene(FleetSettings.RoomScene);
-        page.Pump();
-        Element Button(string side, string action) => page.Need("fleet-room-side", "data-side", side, action);
-        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-shrink"));
-
-        var before = page.State.Cells.ToDictionary();
-        page.Click(Button("right", "fleet-room-grow"));
-        Assert.Equal(new FleetRoomSize(10, 6), page.State.Room.Size);
-        Assert.Equal(before, page.State.Cells);
-        page.Click(Button("left", "fleet-room-grow"));
-        page.Click(Button("right", "fleet-room-grow"));
-        Assert.Equal(new FleetRoomSize(12, 8), page.State.Room.Size);
-        // Building moves only the machine whose cell now belongs to a zone; it would get that zone's rules there.
-        var moved = Assert.Single(before, c => page.State.Cells[c.Key] != c.Value);
-        Assert.NotEqual(FleetZone.Standard, FleetLayout.ZoneAt(page.State.Room, moved.Value.Column, moved.Value.Row));
-        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-grow"));
-
-        // What a machine stands on cannot be taken away.
-        page.State.Place(FakeFleetHost.Mini, FleetGrid.Project(11.5, 4.5));
-        Assert.Equal((11, 4), page.State.Cells[FakeFleetHost.Mini]);
-        page.Pump();
-        Assert.Empty(FindAll(page.Need("fleet-room-side", "data-side", "right"), "data-action", "fleet-room-shrink"));
-        page.Click(Button("left", "fleet-room-shrink"));
-        Assert.Equal(new FleetRoomSize(12, 6), page.State.Room.Size);
-
-        page.State.SetLocked(true);
-        page.Pump();
-        Assert.Null(page.Find("fleet-room-side"));
-    }
-
-    [Fact]
-    public void Room_grows_by_itself_when_the_machines_do_not_fit()
-    {
-        using var page = new Page();
-        page.State.SetScene(FleetSettings.RoomScene);
-        page.Host.Snapshot = page.Host.Snapshot with
-        {
-            Devices = [.. page.Host.Snapshot.Devices, .. Enumerable.Range(0, 40).Select(static i => new FleetDevice(
-                DeviceKeys.Remote("m" + i), "m" + i, AwDeviceKind.Remote, AwDeviceConnectionStatus.Online, "LAN", "linux", null, true, [], []))],
-        };
-        page.State.Refresh();
-        Assert.Equal(46, page.State.Cells.Count);
-        Assert.Equal(0, page.State.HiddenCount);
-        Assert.True(page.State.Room.Size.Columns > 8 || page.State.Room.Size.Rows > 6);
-        // Only what the user chose is kept.
-        Assert.Equal(FleetRoomSize.Smallest, page.State.Settings.RoomSize);
-    }
-
-    [Theory]
-    [InlineData(FleetSettings.CanvasScene)]
-    [InlineData(FleetSettings.RoomScene)]
-    public void Right_click_on_any_machine_opens_its_menu(string scene)
-    {
-        using var page = new Page();
-        page.State.SetScene(scene);
-        page.Pump();
         foreach (var device in page.State.Snapshot.Devices)
         {
             page.OpenMenu(device.Key);
             Assert.Null(page.State.Panel);
-            // Painting the room starts the services of the app, which choose the language again.
             page.Choose(page.Menu()[0]);
             Assert.Equal(new FleetDevicePanel(device.Key, FleetDeviceTab.Overview), page.State.Panel);
             page.State.ClosePanel();
@@ -975,7 +884,7 @@ public sealed class FleetWorkbenchTests
     }
 
     [Fact]
-    public void Right_click_reaches_a_machine_painted_in_the_room_and_a_task_on_a_card_but_nothing_beside_them()
+    public void Right_click_distinguishes_a_task_on_a_card_from_the_canvas_beside_it()
     {
         using var page = new Page();
         page.RightClick(Center(page.Card(FakeFleetHost.Mini).Children[1].Children[0]));
@@ -987,15 +896,6 @@ public sealed class FleetWorkbenchTests
         Assert.Contains("Manage zones…", page.Menu());
         page.Mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
         Assert.True(page.WaitFor(() => page.Menu().Count == 0));
-
-        page.State.SetScene(FleetSettings.RoomScene);
-        page.Pump();
-        var plate = page.Need("fleet-plate", "data-device", FakeFleetHost.Server).GetBoundingClientRect();
-        // The machine stands below its plate.
-        page.RightClick(new Point(plate.Left + (plate.Width / 2), plate.Bottom + 30));
-        Assert.Null(page.State.Drag);
-        page.Choose(page.Menu()[0]);
-        Assert.Equal(new FleetDevicePanel(FakeFleetHost.Server, FleetDeviceTab.Overview), page.State.Panel);
     }
 
     [Fact]
@@ -1333,12 +1233,11 @@ public sealed class FleetWorkbenchTests
 
         public Element Card(string key) => TryCard(key)!;
 
-        public bool WaitFor(Func<bool> condition)
+        public bool WaitFor(Func<bool> condition, int attempts = 200)
         {
-            for (var i = 0; i < 200; i++)
+            for (var i = 0; i < attempts; i++)
             {
                 if (condition()) return true;
-                // The room is painted on another thread and handed back through the dispatcher.
                 Thread.Sleep(20);
                 Pump();
             }
@@ -1352,9 +1251,7 @@ public sealed class FleetWorkbenchTests
             return bitmap.ToRgbaUnpremultiplied();
         }
 
-        public int ColorsIn(string slot) => System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(Shot(slot)).ToArray().Distinct().Count();
-
-        /// <summary>A point of the scene in the window, from where a known card is drawn.</summary>
+        /// <summary>A point on the canvas in window coordinates, relative to a known card.</summary>
         public Point Screen(double x, double y)
         {
             var card = Card(DeviceKeys.Local).GetBoundingClientRect();
@@ -1385,8 +1282,7 @@ public sealed class FleetWorkbenchTests
             Pump();
         }
 
-        public void OpenMenu(string key) =>
-            RightClick(State.IsRoom ? Center(Need("fleet-plate", "data-device", key)) : Head(Card(key)));
+        public void OpenMenu(string key) => RightClick(Head(Card(key)));
 
         // Arc can retain the closed popup's cached children after it stops accepting input.
         private IEnumerable<Element> MenuItems => FindAll(Root, "data-slot", "arc-menu-content")

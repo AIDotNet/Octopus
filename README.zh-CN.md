@@ -137,7 +137,7 @@
   - 独立裁判要求双方使用已知且不同的模型供应商（单一供应商路由可在「设置 → 服务商 → 高级」填写实际供应商）。`read_delegated_artifact` 的产物验证读取目前在 macOS arm64/x64 与 Linux x64 上可用，Windows 与其他 Linux 架构返回 `artifact_unavailable`。
 - **Fleet 设备工作台**：
   - 可缩放的可视化画布，一屏总览所有已连接电脑与云主机、进行中的任务与活跃会话。
-  - 支持跨设备派发任务、右键直接管理任意设备，以及自定义设备房间与外观素材（可通过 `octopus assets check` 校验与预览）。
+  - 支持跨设备派发任务、右键直接管理任意设备，以及自定义设备外观素材（可通过 `octopus assets check` 校验与预览）。
 
 ### Bot、IM 渠道与定时自动化
 - **常驻 Bot 与 Bot 群组**：创建自带 `SOUL.md` / `MEMORY.md` 的常驻 Bot，按 Bot 独立配置智能体、接口平台与默认模型、授权工作目录、多 Bot 群组协作、带审计日志的跨主机委派；云主机 Bot 右侧栏还内嵌**云桌面**标签页，支持浏览器登录接管。
@@ -181,6 +181,7 @@
 
 ### 无头 CLI、守护进程与云主机
 - **`octopus` CLI（`Octopus.Cli`）**：独立 NativeAOT 命令行工具，支持运行无头远程宿主与后台服务（`octopus daemon`、`octopus service install`）、接入远程终端或执行命令（`octopus attach`、`octopus exec`）、管理云主机与团队（`octopus cloud`、`octopus team`）、管理定时任务（`octopus schedule`）、导入工作区（`octopus import`）、环境诊断（`octopus doctor`）及签名自更新（`octopus update`）。
+  - 在 CI 中运行 `octopus team validate [workspace] --json` 可离线检查 `.octopus/team.json`。文件缺失、错误或警告均返回退出码 1。校验不会执行工作区命令或授予信任。
 - **`octopus-host`（`Octopus.Host`）**：无头云容器运行时（`ghcr.io/aidotnet/octopus-cloud-host`），驱动云端工作区、云端 Bot、浏览器接管与 ODP/VNC 云桌面。
 
 ### 插件生态、用量账单与签名更新
@@ -202,7 +203,7 @@
 | --- | --- | --- |
 | **macOS** | `Octopus-<版本>-osx-arm64.dmg`<br>`Octopus-<版本>-osx-x64.dmg` | **macOS 13+**（Apple 芯片 / Intel），已完成签名与公证。拖入应用程序目录即可；匹配 `.zip` 供自动更新。卸载前可选运行 `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` 清理外部智能体钩子。 |
 | **Windows** | `Octopus-<版本>-win-x64-setup.exe`<br>`Octopus-<版本>-win-x64.zip` | **Windows 10/11（64 位）**，已完成 Authenticode 代码签名。Inno Setup 安装向导支持自定义目录与多用户安装，卸载时自动清理外部智能体钩子；另提供便携 `.zip`。 |
-| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-arm64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64（glibc 2.28+）**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时清理钩子；另提供便携 `.tar.gz`。 |
+| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-arm64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` / `linux-arm64.tar.gz` | **Linux x64 / ARM64（glibc 2.28+）**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时清理钩子；另提供便携 `.tar.gz`。 x64 和 ARM64 用户可参考 [NixOS 打包说明](packaging/nix/README.md)。 |
 | **Android** | `Octopus-<版本>-android.apk` | **Android 7.0+（API 24+）**，发布密钥签名并纳入 `update.json`，支持覆盖升级与应用内自动更新。*（未配置签名的 dry-run 构建产物为 `*-android-debug.apk`。）* |
 | **HarmonyOS NEXT** | `Octopus-<版本>-ohos-arm64.hap` | **HarmonyOS NEXT（arm64-v8a）**，基于 `AwAUI.HarmonyOS` 原生编译为 `libAwAUIApp.so`。 |
 | **Octopus CLI** | `Octopus-Cli-<版本>-osx-{arm64,x64}.tar.gz`<br>`Octopus-Cli-<版本>-linux-{x64,arm64}.tar.gz`<br>`Octopus-Cli-<版本>-win-{x64,arm64}.zip` | 独立无头 CLI 与守护进程（`octopus`），支持签名自更新（`octopus update`）。 |

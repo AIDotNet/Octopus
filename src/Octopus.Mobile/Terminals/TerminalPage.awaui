@@ -26,7 +26,7 @@
             </div>
         }
         <div class="p fill" style="grid-column: 1; grid-row: 2;">
-            <MArea Name="Terminal" HoldKey="screen" Class="terminal-host" Ref="@_surface" OnPress="@OnTerminalPressed" OnMove="@OnTerminalMoved" OnRelease="@OnTerminalReleased" OnCancel="@OnTerminalReleased" OnLongPress="@_hold.OnLongPress">
+            <MArea Name="Terminal" HoldKey="screen" Class="terminal-host" Ref="@_surface" OnPress="@OnTerminalPressed" OnMove="@OnTerminalMoved" OnRelease="@OnTerminalReleased" OnCancel="@(_ => ResetTouch())" OnLongPress="@_hold.OnLongPress">
                 @_terminal
             </MArea>
             @if (Vm.IsInitialLoading)

@@ -20,7 +20,9 @@
             <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTitle)</text>
             <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogDescription)</text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
@@ -178,6 +180,7 @@
                 </div>
                 <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                 Size="ControlSize.Small"
+                                title="@AwBotUiHelpers.L(AppLangResourceKind.FolderBrowserSelect)"
                                 OnClick="@(_ => HandleBrowseWorkingDir())">
                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                 </AwA.Arc.Button>

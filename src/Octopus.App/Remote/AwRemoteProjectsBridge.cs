@@ -5,6 +5,7 @@ using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
@@ -346,6 +347,39 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         return mirrored;
     }
 
+    internal async Task<IReadOnlyList<AwSessionAgentRow>> ListSessionRowsAsync(Project project, CancellationToken cancellationToken)
+    {
+        if (project.RemoteHost is not { Length: > 0 } hostId) return [];
+        var client = await RequireConnectedClientAsync(hostId, cancellationToken).ConfigureAwait(false);
+        var agents = await client.ListAgentsAsync(cancellationToken).ConfigureAwait(false);
+        var history = new ProjectSessionsMessage();
+        if (client.SupportsProjectSessions && project.RemoteId is { Length: > 0 } projectId)
+        {
+            history = await client.ListProjectSessionsAsync(projectId, cancellationToken).ConfigureAwait(false);
+        }
+
+        return BuildSessionRows(project.Id, agents, history);
+    }
+
+    internal static IReadOnlyList<AwSessionAgentRow> BuildSessionRows(
+        string projectId, IReadOnlyList<AgentMessage> agents, ProjectSessionsMessage history)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var groups = history.Sessions.OrderByDescending(s => s.UpdatedAt).ToLookup(s => s.AgentId, StringComparer.OrdinalIgnoreCase);
+        var rows = new List<AwSessionAgentRow>();
+        foreach (var agent in agents)
+        {
+            var items = groups[agent.Id].Select(s => new AwSessionItemRow(
+                s.SessionId, agent.Id, string.IsNullOrWhiteSpace(s.Title) ? s.SessionId : s.Title,
+                AwRelativeTime.Format(s.UpdatedAt, now), s.Model ?? agent.Name,
+                WorkspaceLabel: s.WorkspaceLabel, IsWorktree: s.WorkspaceId is not null,
+                WorkspaceId: s.WorkspaceId, RemoteProjectKey: projectId)).ToList();
+            var summary = AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryCount, items.Count);
+            rows.Add(new AwSessionAgentRow(agent.Id, agent.Name, summary, Sessions: items));
+        }
+        return rows;
+    }
+
     private async Task<RemoteHostClient> RequireConnectedClientAsync(string hostId, CancellationToken cancellationToken)
     {
         var normalizedHostId = hostId.Trim();
@@ -392,10 +426,6 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 _explorerState.SearchResults.Clear();
                 _explorerState.SearchError = null;
                 _explorerState.IsSearchTruncated = false;
-                _explorerState.Sessions.Agents.Clear();
-                _explorerState.Sessions.QuietAgents.Clear();
-                _explorerState.Sessions.SelectedAgentId = null;
-                _explorerState.Sessions.IsLoading = false;
                 if (_explorerState.Subagent.HasTarget)
                 {
                     _explorerState.Subagent.Clear();
@@ -701,20 +731,35 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         }
 
-        var created = await client.CreateItemAsync(new CreateItemMessage
+        ItemMessage created;
+        if (launch?.SessionId is { Length: > 0 } sessionId && normalizedAgentId is not null)
         {
-            ProjectId = remoteProjectId,
-            WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim(),
-            Kind = normalizedAgentId is null ? ItemKinds.Terminal : ItemKinds.Agent,
-            AgentId = normalizedAgentId,
-            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
-            Model = launch?.Model,
-            Effort = launch?.Effort,
-            Permission = launch?.Permission,
-            Prompt = launch?.Prompt,
-            Surface = requestedSurface,
-            BackendRef = hostBackendRef,
-        }, ct).ConfigureAwait(false);
+            created = await client.ResumeProjectSessionAsync(new ResumeProjectSessionRequest
+            {
+                ProjectId = remoteProjectId,
+                AgentId = normalizedAgentId,
+                SessionId = sessionId,
+                WorkspaceId = workspaceId,
+                BackendRef = hostBackendRef,
+            }, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            created = await client.CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = remoteProjectId,
+                WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim(),
+                Kind = normalizedAgentId is null ? ItemKinds.Terminal : ItemKinds.Agent,
+                AgentId = normalizedAgentId,
+                Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+                Model = launch?.Model,
+                Effort = launch?.Effort,
+                Permission = launch?.Permission,
+                Prompt = launch?.Prompt,
+                Surface = requestedSurface,
+                BackendRef = hostBackendRef,
+            }, ct).ConfigureAwait(false);
+        }
 
         ProjectItem? mirrored = null;
         await RunOnUiAsync(() =>
@@ -2605,7 +2650,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.Messages.Clear();
             foreach (var entry in snapshot.Entries)
             {
-                session.Messages.Add(CreateTimelineMessage(entry, session));
+                session.Messages.Add(CreateTimelineMessage(entry, sessionEntry));
             }
         }
         finally
@@ -2720,7 +2765,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         {
             foreach (var upsert in update.Upserts)
             {
-                UpsertTimelineMessage(session, upsert);
+                UpsertTimelineMessage(sessionEntry, upsert);
             }
         }
 
@@ -3156,8 +3201,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private static void UpsertTimelineMessage(AwAgentGuiTabState session, AcpEntryMessage entry)
+    private void UpsertTimelineMessage(RemoteAgentSessionEntry sessionEntry, AcpEntryMessage entry)
     {
+        var session = sessionEntry.State.Session;
         var existingIndex = -1;
         for (var i = 0; i < session.Messages.Count; i++)
         {
@@ -3168,7 +3214,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         }
 
-        var mapped = CreateTimelineMessage(entry, session);
+        var mapped = CreateTimelineMessage(entry, sessionEntry);
         if (existingIndex >= 0)
         {
             session.Messages[existingIndex] = mapped;
@@ -3227,7 +3273,48 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private static AwTimelineMessageItem CreateTimelineMessage(AcpEntryMessage entry, AwAgentGuiTabState session)
+    private async Task RespondToApprovalAsync(RemoteAgentSessionEntry sessionEntry, AcpRespondMessage answer)
+    {
+        var session = sessionEntry.State.Session;
+        var card = session.Messages.FirstOrDefault(m => m.Id == answer.EntryId)?.Approval;
+        if (_disposed || card is null || !sessionEntry.Responding.Add(answer.EntryId)) return;
+
+        card.IsResolved = true;
+        try
+        {
+            var ct = _disposeCts.Token;
+            var client = await EnsureConnectedClientAsync(
+                sessionEntry.HostId, _clientRuntime.IsCloudHost(sessionEntry.HostId), ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected));
+
+            await client.RespondAsync(answer, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (Exception ex)
+        {
+            RunOnUi(() =>
+            {
+                if (_disposed) return;
+                card.IsResolved = false;
+                card.ResolutionText = string.Empty;
+                session.ErrorBanner = ex.Message;
+            });
+        }
+        finally
+        {
+            RunOnUi(() => sessionEntry.Responding.Remove(answer.EntryId));
+        }
+    }
+
+    private AwTimelineMessageItem CreateTimelineMessage(AcpEntryMessage entry, RemoteAgentSessionEntry sessionEntry) =>
+        CreateTimelineMessage(entry, sessionEntry.State.Session, sessionEntry.ItemId,
+            answer => _ = RespondToApprovalAsync(sessionEntry, answer),
+            payload => _ = SendRemotePromptAsync(sessionEntry, payload));
+
+    internal static AwTimelineMessageItem CreateTimelineMessage(
+        AcpEntryMessage entry, AwAgentGuiTabState session, string itemId, Action<AcpRespondMessage> respond, Action<AwComposerSendPayload> sendPrompt)
     {
         var kind = entry.Kind switch
         {
@@ -3250,6 +3337,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             ThinkingText = thinking,
             IsStreaming = entry.IsStreaming,
             LiveStatusText = entry.Duration ?? string.Empty,
+            Approval = AwConversationAdapter.BuildApprovalCard(entry, entry.Id, session, itemId, respond, sendPrompt),
         };
     }
 
@@ -3421,6 +3509,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         public string ItemId { get; } = itemId;
 
         public AwRemoteAgentGuiTabState State { get; } = state;
+
+        public HashSet<string> Responding { get; } = new(StringComparer.Ordinal);
 
         public bool SyncingComposer { get; set; }
 

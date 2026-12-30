@@ -6,6 +6,7 @@ using AwAUI.UI;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
+using Octopus.App.Common;
 using Octopus.App.Explorer;
 using Octopus.App.Localization;
 using Octopus.App.Settings;
@@ -686,7 +687,9 @@ public sealed class AgentGuiParityTests
         using var mountedPerm = session.MountNode(permPanel, new Size(300, 120));
         var permRoot = mountedPerm.Root.RootElement;
         Assert.NotNull(FindByAttr(permRoot, "data-slot", "permission-thumb"));
-        Assert.Equal(3, FindAllByAttr(permRoot, "data-slot", "permission-stop").Count);
+        var stops = FindAllByAttr(permRoot, "data-slot", "permission-stop");
+        Assert.Equal(permPanel.Stops.Select(stop => stop.Label), stops.Select(stop => stop.GetAttribute("title")));
+        Assert.All(stops, stop => Assert.NotNull(FindByAttr(stop, "data-slot", "arc-tooltip-trigger")));
 
         permPanel.SelectStop("bypassPermissions");
         var permDeadline = Environment.TickCount64 + 2_000;
@@ -2123,6 +2126,68 @@ public sealed class AgentGuiParityTests
             el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("title", false)]
+    [InlineData("aria-label", false)]
+    [InlineData("title", true)]
+    public void Window_icon_tips_show_once_then_dismiss_without_blocking_clicks(string attribute, bool explicitTip)
+    {
+        using var session = AwTestApp.Fresh();
+        var tips = new AwIconTips();
+        var clicks = 0;
+        var button = new Div
+        {
+            Role = Role.Button,
+            Style = "width:40px;height:40px;",
+            Attributes = { [attribute] = "Refresh", ["data-slot"] = "test-icon" },
+            Children = { new Icon { Document = ArcIcons.RotateCw, Size = "16px" } },
+            OnClick = _ => clicks++,
+        };
+        Node action = explicitTip ? new Tooltip { Content = "Reload", Children = [button] } : button;
+        var view = new Div
+        {
+            Style = "width:480px;height:320px;padding:80px;",
+            OnPointerMove = tips.Move,
+            OnPointerLeave = tips.Leave,
+            Children = { tips, action },
+        };
+        using var mounted = session.MountNode(view, new Size(480, 320));
+        session.PumpFrames(4);
+        var root = mounted.Root.RootElement;
+        var target = Assert.Single(FindAllByAttr(root, "data-slot", "test-icon"));
+        var rect = target.GetBoundingRect();
+        var point = new Point(rect.X + 6, rect.Y + 6);
+
+        void Move(Point at, PointerType type)
+        {
+            var move = new RawPointerEvent(RawPointerEventType.Move, type, 1, at, PointerButtons.None,
+                PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+            mounted.Window.SendPointer(in move);
+            session.PumpFrames(2);
+        }
+
+        List<Element> OpenTips() => FindAllByAttr(root, "data-slot", "arc-tooltip-content")
+            .Where(el => el.GetAttribute("data-state") == "open").ToList();
+
+        Move(point, PointerType.Mouse);
+        Assert.Empty(OpenTips());
+        Thread.Sleep(320);
+        session.PumpFrames(24);
+        var tip = Assert.Single(OpenTips());
+        Assert.Equal(explicitTip ? "Reload" : "Refresh", ExtractText(tip));
+        mounted.Click(target);
+        session.PumpFrames(4);
+        Assert.Equal(1, clicks);
+        Assert.Empty(OpenTips());
+
+        Move(new Point(400, 250), PointerType.Mouse);
+        Move(point, PointerType.Mouse);
+        Move(new Point(400, 250), PointerType.Mouse);
+        Thread.Sleep(320);
+        session.PumpFrames(24);
+        Assert.Empty(OpenTips());
+    }
+
     [Fact]
     public void AgentTimeline_hovering_message_and_composer_icon_buttons_shows_top_tooltip()
     {
@@ -2135,6 +2200,7 @@ public sealed class AgentGuiParityTests
             WorkingDirectory = "/tmp/octopus",
         };
         tabState.Composer.SupportsImageAttachments = true;
+        tabState.Composer.SupportsVoiceInput = true;
         tabState.Composer.ShowFanOutDispatch = true;
         tabState.Messages.Add(new AwTimelineMessageItem
         {
@@ -2183,6 +2249,7 @@ public sealed class AgentGuiParityTests
             "timeline-copy-user-message",
             "composer-attach-btn",
             "composer-fanout-btn",
+            "composer-voice-btn",
             "composer-send-btn",
             "composer-settings-btn",
         };

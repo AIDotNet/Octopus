@@ -749,6 +749,7 @@ public sealed class AwFolderBrowserDialogView : Component
                     },
                     Children = [new Svg(ArcIcons.ChevronRight) { Style = "width:13px;height:13px;" }],
                 };
+                openSubBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.TipEnterFolder);
                 openSubBtn.Attributes["data-fb-enter"] = captured.Path;
                 rowChildren.Add(openSubBtn);
 

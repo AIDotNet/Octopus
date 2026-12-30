@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Localization;
 using Octopus.App.Plugins.Live;
 using Octopus.Plugins.Runtime;
 using ArcButton = AwA.Arc.Button;
@@ -146,6 +147,7 @@ public sealed class AwPluginSidebarSectionsView : Component
         {
             Variant = ButtonVariant.Ghost,
             Size = ControlSize.Small,
+            Rest = new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh) },
             OnClick = evt =>
             {
                 _ = evt;

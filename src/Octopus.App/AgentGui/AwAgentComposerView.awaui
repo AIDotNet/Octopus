@@ -192,7 +192,8 @@
                     <div @key="@capturedSkill" class="aw-skill-tag" data-slot="composer-skill-tag" data-skill="@capturedSkill" title="@AwBuiltinSkills.Describe(capturedSkill)">
                         <Icon Document="@ArcIcons.Sparkles" Size="11px" />
                         <text>@capturedSkill</text>
-                        <div role="button" tabindex="0" class="aw-skill-tag-remove"
+                        <div title="@AppLangResources.Format(AppLangResourceKind.SkillRemove, capturedSkill)"
+                             role="button" tabindex="0" class="aw-skill-tag-remove"
                                 data-slot="composer-skill-remove"
                                 aria-label="@AppLangResources.Format(AppLangResourceKind.SkillRemove, capturedSkill)"
                                 @onclick="@(_ => State.RemoveSkill(capturedSkill))">
@@ -224,9 +225,11 @@
                                 <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@chip.Label</text>
                                 @if (chip.CanRemove)
                                 {
-                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleRemoveAttachment(chip.Id))">
-                                        <Icon Document="@ArcIcons.X" Size="10px" />
-                                    </ArcButton>
+                                    <Tooltip Content="@AppLangResources.Get(AppLangResourceKind.ComposerRemoveAttachment)">
+                                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleRemoveAttachment(chip.Id))">
+                                            <Icon Document="@ArcIcons.X" Size="10px" />
+                                        </ArcButton>
+                                    </Tooltip>
                                 }
                             </div>
                         }
@@ -242,9 +245,11 @@
                     <Icon Document="@ArcIcons.Mic" Size="12px" />
                     <text>@(string.IsNullOrWhiteSpace(State.VoiceTranscriptPreview) ? AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking) : State.VoiceTranscriptPreview)</text>
                 </span>
-                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleVoice">
-                    <Icon Document="@ArcIcons.Square" Size="11px" />
-                </ArcButton>
+                <Tooltip Content="@AppLangResources.Get(AppLangResourceKind.ComposerStopRecording)">
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleVoice">
+                        <Icon Document="@ArcIcons.Square" Size="11px" />
+                    </ArcButton>
+                </Tooltip>
             </div>
         }
 
@@ -709,11 +714,16 @@
 
                 @if (!IsCompact && State.SupportsVoiceInput)
                 {
-                    <span class="aw-composer-icon-btn"
-                          data-slot="composer-voice-btn"
-                          @onclick="HandleToggleVoice">
-                        <Icon Document="@ArcIcons.Mic" Size="13px" />
-                    </span>
+                    var voiceTip = VoiceButtonTooltip;
+                    <Tooltip @key="@("composer-voice-tip")" Content="@voiceTip" SideOffset="6f">
+                        <span class="aw-composer-icon-btn"
+                              data-slot="composer-voice-btn"
+                              title="@voiceTip"
+                              aria-label="@voiceTip"
+                              @onclick="HandleToggleVoice">
+                            <Icon Document="@ArcIcons.Mic" Size="13px" />
+                        </span>
+                    </Tooltip>
                 }
 
                 <Tooltip @key="@("composer-send-tip")"
@@ -1224,6 +1234,10 @@
     private string EnhancePromptButtonTooltip => State.IsEnhancingPrompt
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptCancelTooltip)
         : AppLangResources.Format(AppLangResourceKind.AgentGuiEnhancePromptTooltip, EnhanceShortcutLabel);
+
+    private string VoiceButtonTooltip => AppLangResources.Get(State.IsVoiceRecording
+        ? AppLangResourceKind.ComposerStopRecording
+        : AppLangResourceKind.ComposerStartRecording);
 
     private string SendButtonTooltip
     {

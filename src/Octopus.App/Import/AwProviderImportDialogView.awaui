@@ -28,7 +28,7 @@
         </div>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                         Size="ControlSize.Small"
-                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-close" })"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-close", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose) })"
                         OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>

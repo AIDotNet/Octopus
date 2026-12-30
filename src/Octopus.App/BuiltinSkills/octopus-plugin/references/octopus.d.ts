@@ -644,6 +644,17 @@ declare module 'octopus' {
   }
 
   export interface AgentLaunchOptions {
+    /** Open local or Octopus-hosted project id. Omit for the current project. SSH-only projects cannot run agents. */
+    projectId?: string;
+    surface?: 'gui' | 'terminal';
+    /** Omit to inherit project/profile defaults (possibly CoWork). Empty or account:default selects native login. */
+    backendRef?: '' | `account:${string}` | `provider:${string}` | 'pool' | 'pool:octopus';
+    /** Account shorthand when backendRef is omitted. */
+    accountId?: string;
+    /** Local launches only. Prevent fallback to an inherited backend. */
+    backendPinned?: boolean;
+    /** Local launches only. Skip inherited model defaults. Defaults to true for explicit native login. */
+    modelPinned?: boolean;
     model?: string;
     effort?: string;
     prompt?: string;

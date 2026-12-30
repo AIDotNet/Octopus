@@ -106,11 +106,36 @@ public sealed class PluginAgentBridgeRegressionTests
             var termIdNode = await pluginHost.Manager.ExecuteCommandAsync("demo.autofix.launchTerminal", new JsonArray(), ct);
             var termItemId = termIdNode?.GetValue<string>();
             Assert.False(string.IsNullOrWhiteSpace(termItemId));
-            Assert.Equal(AgentSurface.Terminal, projects.FindItem(termItemId!)?.Surface);
+            var terminal = projects.FindItem(termItemId!);
+            Assert.NotNull(terminal);
+            Assert.Equal(AgentSurface.Terminal, terminal.Surface);
+            Assert.NotNull(terminal.Launch);
+            Assert.Equal("default", terminal.Launch.AccountId);
+            Assert.True(terminal.Launch.BackendPinned);
+            Assert.Equal("test-model", terminal.Launch.Model);
 
             // workingDirectory outside project root must be rejected.
             await Assert.ThrowsAsync<PluginInvokeException>(() =>
                 pluginHost.Manager.ExecuteCommandAsync("demo.autofix.launchOutside", new JsonArray(), ct));
+
+            // Explicit targets must not depend on whichever project is currently selected.
+            var otherDir = Directory.CreateDirectory(Path.Combine(session.Paths.Root, "other-project")).FullName;
+            var other = await runtime.AddProjectAsync(otherDir, activate: false, cancellationToken: ct);
+            var targetArgs = new JsonArray(other.Id, otherDir);
+            var targeted = await pluginHost.Manager.ExecuteCommandAsync("demo.autofix.launchTarget", targetArgs, ct);
+            Assert.NotNull(targeted);
+            var targetedId = targeted.GetValue<string>();
+            var targetItem = Assert.Single(other.Items, i => i.Id == targetedId);
+            Assert.Equal(project.Id, projects.Current?.Id);
+            Assert.Equal(AgentSurface.Gui, targetItem.Surface);
+            Assert.NotNull(targetItem.Launch);
+            Assert.Equal("account:default", targetItem.Launch.BackendRef);
+            Assert.True(targetItem.Launch.ModelPinned);
+            Assert.Null(targetItem.Launch.Model);
+            await Assert.ThrowsAsync<PluginInvokeException>(() =>
+                pluginHost.Manager.ExecuteCommandAsync("demo.autofix.launchTarget", new JsonArray(other.Id, projectDir), ct));
+            await Assert.ThrowsAsync<PluginInvokeException>(() =>
+                pluginHost.Manager.ExecuteCommandAsync("demo.autofix.launchTarget", new JsonArray("missing", projectDir), ct));
 
             // 3. sessions.list() returns rich 1.x-compatible fields alongside id.
             var sessionsNode = await pluginHost.Manager.ExecuteCommandAsync("demo.autofix.listSessions", new JsonArray(), ct);
@@ -365,6 +390,7 @@ public sealed class PluginAgentBridgeRegressionTests
                 "commands": [
                   { "id": "demo.autofix.launchGui", "title": "Launch GUI" },
                   { "id": "demo.autofix.launchTerminal", "title": "Launch Terminal" },
+                  { "id": "demo.autofix.launchTarget", "title": "Launch in Project" },
                   { "id": "demo.autofix.launchDefault", "title": "Launch Default" },
                   { "id": "demo.autofix.launchOutside", "title": "Launch Outside" },
                   { "id": "demo.autofix.listSessions", "title": "List Sessions" },
@@ -431,9 +457,13 @@ public sealed class PluginAgentBridgeRegressionTests
                 }),
               );
 
+              commands.register('demo.autofix.launchTarget', (projectId, workingDirectory) =>
+                agents.launchOnSurface('claude', { projectId, workingDirectory, surface: 'gui', backendRef: '' }));
               commands.register('demo.autofix.launchDefault', () => agents.launch('claude', { prompt: 'hello' }));
               commands.register('demo.autofix.launchGui', () => agents.launchOnSurface('claude', { surface: 'gui' }));
-              commands.register('demo.autofix.launchTerminal', () => agents.launchOnSurface('claude', { surface: 'terminal' }));
+              commands.register('demo.autofix.launchTerminal', () => agents.launchOnSurface('claude', {
+                surface: 'terminal', accountId: 'default', backendPinned: true, model: 'test-model',
+              }));
               commands.register('demo.autofix.launchOutside', () => agents.launch('claude', { workingDirectory: '/nonexistent-outside-root' }));
               commands.register('demo.autofix.listSessions', () => sessions.list());
               commands.register('demo.autofix.activeSession', () => sessions.active ?? null);

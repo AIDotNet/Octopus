@@ -139,7 +139,8 @@
                     <div @key="@capturedKey" class="octo-row-inline">
                         <text class="octo-settings-mono" style="min-width: 120px;">@capturedKey</text>
                         <text class="octo-settings-mono" style="flex: 1; overflow: hidden; text-overflow: ellipsis;">=@kv.Value</text>
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsEnvRemove) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
                             <Icon Document="@ArcIcons.X" Size="12px" />
                         </AwA.Arc.Button>
                     </div>

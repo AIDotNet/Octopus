@@ -280,6 +280,7 @@ public sealed class AcpSessionNotice
 public sealed class AcpCompactionUpdate
 {
     public string CompactionId { get; set; } = "";
+    public bool IsSummaryChunk { get; set; }
     /// <summary><c>started</c>, <c>in_progress</c>, <c>completed</c>, or <c>failed</c>.</summary>
     public string Status { get; set; } = "in_progress";
     public string? Summary { get; set; }

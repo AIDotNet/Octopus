@@ -137,7 +137,7 @@
                         var captured = hit;
                         <div @key="@($"{captured.SectionKey}:{captured.Title}")"
                              class="octo-settings-search-hit"
-                             @onclick="@(() => ActivateSearchHit(captured.SectionKey))">
+                             @onclick="@(() => ActivateSearchHit(captured))">
                             <div class="octo-settings-search-hit-section">
                                 <Icon Document="@captured.Icon" Size="12px" />
                                 <text>@captured.SectionTitle</text>
@@ -399,7 +399,8 @@
                     <text style="font-weight: 600; font-size: var(--arc-type-lg);">
                         @AwSettingsText.Bi($"推送本机配置到「{CurrentDevice.Name}」", $"Push settings to \"{CurrentDevice.Name}\"")
                     </text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
                         <Icon Document="@ArcIcons.X" Size="14px" />
                     </AwA.Arc.Button>
                 </div>
@@ -525,6 +526,7 @@
 
     [State]
     private string _searchQuery = "";
+    private string? _pendingSearchTitle;
 
     [State]
     private bool _isSyncModalOpen;
@@ -597,7 +599,7 @@
         _allNavItems =
         [
             new("agents", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAgents), ArcIcons.Cpu, true, "agents claude codex gemini acp accounts 智能体 账户"),
-            new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator 提供商 模型"),
+            new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator gateway 提供商 模型 统一网关 接管"),
             new("mcp", () => AwSettingsText.Bi("MCP 服务", "MCP Servers"), ArcIcons.Layers, true, "mcp stdio sse http tools 服务"),
             new("skills", () => AwSettingsText.Bi("技能与记忆", "Skills & Memory"), ArcIcons.Sparkles, true, "skills memory locations sync custom agents 技能 记忆 路径 同步"),
             new("budget", () => AwSettingsText.Bi("用量预算", "Usage Budget"), ArcIcons.Shield, true, "budget tokens spend limit 预算 用量"),
@@ -916,10 +918,26 @@
         _scrollLayoutRoot = null;
     }
 
-    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot _)
+    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot root)
     {
         DisableScrollAnchoring(_navScrollRef.Current);
         DisableScrollAnchoring(_contentScrollRef.Current);
+        if (_pendingSearchTitle is { } title && _contentScrollRef.Current is { IsAttached: true } pane)
+        {
+            // A conditional row may be hidden. Do not unexpectedly jump if it appears later.
+            _pendingSearchTitle = null;
+            if (FindSetting(pane, title) is { } row) _ = pane.ScrollController.ScrollIntoView(row);
+        }
+    }
+
+    private static global::AwAUI.UI.Element? FindSetting(global::AwAUI.UI.Element node, string title)
+    {
+        if (node.GetAttribute("data-setting-title") == title) return node;
+        foreach (var child in node.Children)
+        {
+            if (FindSetting(child, title) is { } found) return found;
+        }
+        return null;
     }
 
     private static void DisableScrollAnchoring(global::AwAUI.UI.Element? element)
@@ -1057,6 +1075,7 @@
 
     public void SelectSection(string key)
     {
+        _pendingSearchTitle = null;
         var resolved = key switch
         {
             "wallet" when !IsSignedIn => "account-devices",
@@ -1354,10 +1373,11 @@
         }
     }
 
-    private void ActivateSearchHit(string key)
+    internal void ActivateSearchHit(AwSettingsSearchResult hit)
     {
         SearchQuery = "";
-        SelectSection(key);
+        SelectSection(hit.SectionKey);
+        if (hit.IsOption && SelectedKey == hit.SectionKey) _pendingSearchTitle = hit.Title;
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;

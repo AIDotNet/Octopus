@@ -24,14 +24,12 @@ public sealed class FleetAssetCatalog(string userDirectory, Func<IReadOnlyList<F
     public const string UserPrefix = "user:";
     public const string PluginPrefix = "plugin:";
     public const string FileName = "asset.json";
-    public const string DefaultRoom = "studio";
     public const string DefaultDevice = "laptop";
     private const int MaxUserAssets = 200;
     private const int MaxPluginAssets = 100;
 
     // Gallery order.
     private static readonly string[] DeviceIds = ["laptop", "mini", "aio", "tower", "rack", "nas", "cloud", "container", "board"];
-    private static readonly string[] RoomIds = [DefaultRoom, "server", "terrace"];
     private static readonly Lazy<IReadOnlyList<FleetAssetEntry>> LazyBuiltin = new(LoadBuiltin);
 
     private IReadOnlyList<FleetAssetEntry> _user = [];
@@ -50,8 +48,6 @@ public sealed class FleetAssetCatalog(string userDirectory, Func<IReadOnlyList<F
 
     /// <summary>The asset for a stored key, or the default one when it was deleted or no longer loads.</summary>
     public FleetAsset Device(string? key) => Find(key, FleetAsset.DeviceKind) ?? Find(DefaultDevice, FleetAsset.DeviceKind)!;
-
-    public FleetAsset Room(string? key) => Find(key, FleetAsset.RoomKind) ?? Find(DefaultRoom, FleetAsset.RoomKind)!;
 
     public FleetAsset? Find(string? key, string kind) => All.FirstOrDefault(e => e.Key == key && e.Asset?.Kind == kind)?.Asset;
 
@@ -82,6 +78,7 @@ public sealed class FleetAssetCatalog(string userDirectory, Func<IReadOnlyList<F
 
             var name = Path.GetFileName(folder);
             var result = await FleetAssetReader.ReadAsync(path, cancellationToken).ConfigureAwait(false);
+            if (result.Asset?.IsRoom == true) continue;
             var errors = result.Errors;
             if (result.IsValid && result.Asset!.Id != name)
             {
@@ -95,6 +92,7 @@ public sealed class FleetAssetCatalog(string userDirectory, Func<IReadOnlyList<F
         foreach (var file in ListPluginAssets())
         {
             var result = await FleetAssetReader.ReadAsync(file.FilePath, cancellationToken).ConfigureAwait(false);
+            if (result.Asset?.IsRoom == true) continue;
             var id = result.Asset?.Id is { Length: > 0 } known ? known : Path.GetFileName(Path.GetDirectoryName(file.FilePath)) ?? "";
             var key = $"{PluginPrefix}{file.PluginId}/{id}";
             if (contributed.TrueForAll(e => e.Key != key))
@@ -205,7 +203,7 @@ public sealed class FleetAssetCatalog(string userDirectory, Func<IReadOnlyList<F
     }
 
     private static FleetAssetEntry[] LoadBuiltin() =>
-        [.. DeviceIds.Select(static id => Load(FleetAsset.DeviceKind, id)), .. RoomIds.Select(static id => Load(FleetAsset.RoomKind, id))];
+        [.. DeviceIds.Select(static id => Load(FleetAsset.DeviceKind, id))];
 
     private static FleetAssetEntry Load(string kind, string id)
     {

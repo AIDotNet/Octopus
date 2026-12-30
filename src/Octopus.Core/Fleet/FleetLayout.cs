@@ -167,10 +167,6 @@ public static class FleetLayout
     private const double ZoneCardGapY = 16;
     private const double ZoneX = 212;
 
-    // The first machines of a new layout, spread so that nameplates and cables stay readable.
-    private static readonly (int Column, int Row)[] FirstCells = [(3, 0), (5, 3), (3, 5), (1, 5), (6, 4), (2, 2)];
-    private static readonly (int Column, int Row) LocalCell = (3, 3);
-
     public static int ColumnsForWidth(double width) =>
         width < (ZonePadX * 2) + (CardWidth * 2) + ZoneCardGapX
             ? 1
@@ -446,79 +442,6 @@ public static class FleetLayout
         }
 
         return best;
-    }
-
-    /// <summary>Cells of the machines in a room. A machine without a free cell in its zone is left out.</summary>
-    public static IReadOnlyDictionary<string, (int Column, int Row)> Room(IReadOnlyList<FleetPlacedDevice> devices, FleetAsset room)
-    {
-        ArgumentNullException.ThrowIfNull(devices);
-        ArgumentNullException.ThrowIfNull(room);
-        var cells = new Dictionary<string, (int Column, int Row)>(StringComparer.Ordinal);
-        var used = (room.Blocked ?? []).Select(static b => (b[0], b[1])).ToHashSet();
-        foreach (var device in devices)
-        {
-            if (device.State is { Column: { } column, Row: { } row } && ZoneAt(room, column, row) == device.Zone && used.Add((column, row)))
-            {
-                cells[device.Key] = (column, row);
-            }
-        }
-
-        foreach (var device in devices.Where(d => !cells.ContainsKey(d.Key)).OrderBy(static d => !d.IsLocal))
-        {
-            var wanted = device.Zone != FleetZone.Standard ? [] : device.IsLocal ? [LocalCell, .. FirstCells] : FirstCells;
-            var cell = wanted.Cast<(int Column, int Row)?>().FirstOrDefault(c => IsFree(c!.Value, device.Zone)) ?? Roomiest(device.Zone);
-            if (cell is { } found)
-            {
-                used.Add(found);
-                cells[device.Key] = found;
-            }
-        }
-
-        return cells;
-
-        bool IsFree((int Column, int Row) cell, FleetZone zone) => !used.Contains(cell) && ZoneAt(room, cell.Column, cell.Row) == zone;
-
-        (int Column, int Row)? Roomiest(FleetZone zone)
-        {
-            (int Column, int Row)? best = null;
-            var bestDistance = double.MinValue;
-            for (var row = 0; row < room.Size.Rows; row++)
-            {
-                for (var column = 0; column < room.Size.Columns; column++)
-                {
-                    if (!IsFree((column, row), zone))
-                    {
-                        continue;
-                    }
-
-                    var at = FleetGrid.Project(column, row);
-                    var distance = cells.Values.Select(c => FleetGrid.Project(c.Column, c.Row) - at)
-                        .Select(static d => Math.Sqrt((d.X * d.X) + (d.Y * d.Y * 2.5))).DefaultIfEmpty(0).Min();
-                    if (distance > bestDistance)
-                    {
-                        bestDistance = distance;
-                        best = (column, row);
-                    }
-                }
-            }
-
-            return best;
-        }
-    }
-
-    /// <summary>Whether a machine can be put on a cell nobody else stands on.</summary>
-    public static bool CanStandOn(FleetAsset room, int column, int row)
-    {
-        ArgumentNullException.ThrowIfNull(room);
-        return room.Size.Contains(column, row) && room.Blocked?.Any(b => b[0] == column && b[1] == row) != true;
-    }
-
-    public static FleetZone ZoneAt(FleetAsset room, int column, int row)
-    {
-        ArgumentNullException.ThrowIfNull(room);
-        return In(room.Zones?.Prod) ? FleetZone.Production : In(room.Zones?.Lab) ? FleetZone.Lab : FleetZone.Standard;
-
-        bool In(int[]? zone) => zone is [var x0, var y0, var x1, var y1] && column >= x0 && column < x1 && row >= y0 && row < y1;
     }
 
     private static bool IsPlaced(FleetPlacedDevice device) => device.State is { X: not null, Y: not null };

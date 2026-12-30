@@ -8,8 +8,7 @@ using Octopus.Platform;
 namespace Octopus.App.Fleet;
 
 /// <summary>
-/// Large pictures in memory of their own. A room is 10 to 25 MB and painted again after every zoom; the native heap keeps such blocks
-/// after they are freed, which was up to 70 MB. These go back to the system the moment they are released.
+/// Keep rasterized pictures in their own pages so their memory can return to the system when released.
 /// </summary>
 internal static class FleetPixels
 {

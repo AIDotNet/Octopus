@@ -1291,6 +1291,10 @@
         }
         </div>
     </ContextMenu>
+    @if (_pathTrigger is not null)
+    {
+        <DropdownMenu Trigger="@_pathTrigger" Items="@ContextMenuItems" Open="true" OpenChanged="HandlePathMenuChanged" />
+    }
 </div>
 
 @code {
@@ -1699,8 +1703,64 @@
         return string.IsNullOrWhiteSpace(planText) ? null : planText;
     }
 
+    private Div? _pathTrigger;
+
+    private void HandlePathMenuChanged(bool open)
+    {
+        if (open) return;
+        _pathTrigger = null;
+        HandleContextMenuOpenChanged(false);
+        Invalidate();
+    }
+
+    // StreamMark consumes secondary presses. Intercept only a resolved local target so normal
+    // text and selection menus retain StreamMark's copy-as-Markdown and find commands.
+    private void TryOpenMarkdownPathMenu(PointerEvent e)
+    {
+        if (!EffectiveLocalPathActionsEnabled || Item.Collab?.FromDevice is not null || e.Target is null) return;
+        foreach (var markdown in _mountedMarkdowns.Values)
+        {
+            if (markdown.View is not { } view || !view.Selection.IsEmpty
+                || view.GetRootElements() is not { Count: > 0 } roots || !roots[0].IsInclusiveAncestorOf(e.Target)) continue;
+
+            var target = _hoveredLinkUrl;
+            if (string.IsNullOrEmpty(target))
+            {
+                var host = (StreamMark.AwAUI.Selection.ISelectionHost)view;
+                foreach (var segment in host.RealizedSegments())
+                {
+                    if (segment.Element is not { } element) continue;
+                    var rect = element.GetBoundingClientRect();
+                    if (e.Position.X < rect.Left || e.Position.X > rect.Right || e.Position.Y < rect.Top || e.Position.Y > rect.Bottom) continue;
+                    var offset = segment.HitTest(new global::AwAUI.Point(e.Position.X - rect.X, e.Position.Y - rect.Y));
+                    target = FilePathDetector.TokenAt(segment.Text, offset);
+                    if (target is not null) break;
+                }
+            }
+
+            var exists = PathExistsCheck ?? (static path => File.Exists(path) || Directory.Exists(path));
+            if (FilePathDetector.ResolveTarget(target, EffectiveWorkingDirectory, exists) is null) return;
+
+            var row = GetRootElements()[0].GetBoundingClientRect();
+            var x = e.Position.X - row.X;
+            var y = e.Position.Y - row.Y;
+            _pathTrigger = new Div { Style = FormattableString.Invariant($"position:absolute;left:{x}px;top:{y}px;width:1px;height:1px;") };
+            HandleContextMenuOpenChanged(true);
+            _contextMenuHoveredLinkUrl = target;
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+    }
+
     private void HandleRootPreviewPointerDown(PointerEvent e)
     {
+        if (e.Button == global::AwAUI.Platform.PointerButtons.Right)
+        {
+            TryOpenMarkdownPathMenu(e);
+            return;
+        }
+
         if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
         {
             return;
@@ -1982,6 +2042,7 @@
         SnapshotMarkdownHeights();
         AwAgentChatTypographyRuntime.Changed -= HandleAgentChatTypographyChanged;
         UnsubscribeRootLayout();
+        _pathTrigger = null;
         _contextMenuOpened = false;
         _isContextMenuOpen = false;
         _cachedContextMenuItems = null;
@@ -2009,6 +2070,7 @@
             _mountedPlanMarkdown = null;
             _planMarkdownRendered = false;
             _layoutPassesSinceMount = 0;
+            _pathTrigger = null;
             _contextMenuOpened = false;
             _isContextMenuOpen = false;
             _cachedContextMenuItems = null;

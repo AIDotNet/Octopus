@@ -53,6 +53,9 @@ public static class RemoteMethods
     public const string WorkspaceMarkFetched = "workspace/markFetched";
     /// <summary>Asks a controller host (e.g. from Mobile) to fetch a remote device workspace back into its local repository (design/29).</summary>
     public const string WorkspaceFetchBack = "workspace/fetchBack";
+    public const string ProjectSessions = "project/sessions";
+    public const string ResumeProjectSession = "project/resumeSession";
+    public const string CapabilityProjectSessions = "project.sessions";
     public const string AgentCatalog = "agent/catalog";
     public const string AgentCatalogChanged = "agent/catalogChanged";
     public const string SessionAttach = "session/attach";
@@ -995,6 +998,36 @@ public sealed class RenameItemMessage
     public string ItemId { get; set; } = "";
     /// <summary>Null or empty goes back to the item's own title.</summary>
     public string? Title { get; set; }
+}
+
+public sealed class ProjectSessionsRequest
+{
+    public string ProjectId { get; set; } = "";
+}
+
+public sealed class ProjectSessionsMessage
+{
+    public List<ProjectSessionMessage> Sessions { get; set; } = [];
+}
+
+public sealed class ProjectSessionMessage
+{
+    public string AgentId { get; set; } = "";
+    public string SessionId { get; set; } = "";
+    public string? WorkspaceId { get; set; }
+    public string? WorkspaceLabel { get; set; }
+    public string Title { get; set; } = "";
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string? Model { get; set; }
+}
+
+public sealed class ResumeProjectSessionRequest
+{
+    public string ProjectId { get; set; } = "";
+    public string AgentId { get; set; } = "";
+    public string SessionId { get; set; } = "";
+    public string? WorkspaceId { get; set; }
+    public string? BackendRef { get; set; }
 }
 
 /// <summary>Parameters for <see cref="RemoteMethods.AgentCatalog"/>; empty JSON (<c>{}</c>) defaults <see cref="Rescan"/> to false.</summary>

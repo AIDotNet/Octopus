@@ -547,6 +547,7 @@ public sealed class AwDiffTabView : Component
                     Key = $"comment-remove:{commentId}",
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipRemoveReviewComment) },
                     OnClick = _ => State.RemovePendingReviewComment(commentId),
                     Children = new NodeList { new Icon { Key = $"comment-remove-icon:{commentId}", Document = ArcIcons.X, Size = "12px" } },
                 });

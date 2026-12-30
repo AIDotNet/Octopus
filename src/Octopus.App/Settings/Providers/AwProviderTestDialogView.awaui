@@ -32,7 +32,8 @@
                                       Size="ControlSize.Small" />
             <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                             Size="ControlSize.Small"
-                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-close" })"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "provider-test-close",
+                                                              ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
                             OnClick="@(_ => CloseDialog())">
                 <Icon Document="@ArcIcons.X" Size="14px" />
             </AwA.Arc.Button>

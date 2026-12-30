@@ -17,7 +17,7 @@ public static partial class AwBuiltinSkills
 
     public static IReadOnlyList<string> All { get; } = [FleetAssets, Plugin];
 
-    /// <summary>Where looks and rooms made with <see cref="FleetAssets"/> belong; set when the app starts.</summary>
+    /// <summary>Where device looks made with <see cref="FleetAssets"/> belong; set when the app starts.</summary>
     public static string? FleetAssetDirectory { get; set; }
 
     public static string Describe(string skill) => AppLangResources.Get(

@@ -12,6 +12,46 @@ namespace Octopus.App.Tests;
 public sealed class BackgroundShellConvergenceTests
 {
     [Fact]
+    public void Qoder_quiet_timeout_only_settles_unowned_continuations_after_tools_finish()
+    {
+        var clock = new FakeClock();
+        var state = new AwAgentGuiTabState { AgentId = "qoder", AgentName = "Qoder" };
+        using var bridge = new AwAgentTurnBridge(state, timeProvider: clock);
+        bridge.BeginSession(protocolVersion: 1);
+        var epoch = bridge.BeginUserTurn("Start");
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Started", null));
+        bridge.FlushPendingEvents();
+        bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+
+        bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "read", Title = "Read", Status = "pending" }));
+        bridge.FlushPendingEvents();
+        var continuation = state.Messages[^1];
+        clock.Advance(TimeSpan.FromSeconds(70));
+        Assert.True(continuation.IsStreaming);
+        bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "read", Status = "completed" }));
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Result", null));
+        bridge.FlushPendingEvents();
+        clock.Advance(TimeSpan.FromSeconds(59));
+        Assert.True(continuation.IsStreaming);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(continuation.IsStreaming);
+        Assert.Equal("Result", continuation.MarkdownText);
+
+        bridge.EnqueueEvent(new AcpTextDeltaEvent("assistant", "Late result", null));
+        bridge.FlushPendingEvents();
+        var late = state.Messages[^1];
+        Assert.NotSame(continuation, late);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.False(late.IsStreaming);
+        Assert.Equal("Late result", late.MarkdownText);
+
+        var next = bridge.BeginUserTurn("Long running");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(state.Messages[^1].IsStreaming);
+        bridge.EndUserTurn(next, new AcpPromptResult { StopReason = "end_turn" });
+    }
+
+    [Fact]
     public void TaskStop_converges_running_background_shell_to_stopped_and_clears_spinner()
     {
         using var session = AwTestApp.Fresh();

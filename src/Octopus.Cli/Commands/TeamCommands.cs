@@ -1,5 +1,6 @@
 using System.Globalization;
 using Octopus.Remote.Relay;
+using Octopus.Storage;
 
 namespace Octopus.Cli.Commands;
 
@@ -48,6 +49,7 @@ internal static partial class TeamCommands
 
         return sub switch
         {
+            "validate" => RunValidate(output, subArgs),
             "list" or "ls" => await RunListAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             "machines" => await RunMachinesAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             "hosts" => await RunHostsAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
@@ -61,6 +63,52 @@ internal static partial class TeamCommands
             "audit" => await RunAuditAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             _ => UnknownSubcommand(output, sub),
         };
+    }
+
+    private static int RunValidate(CliOutput output, string[] args)
+    {
+        const string usage = "Usage: octopus team validate [workspace]";
+        if (args is ["--help" or "-h"])
+        {
+            output.Info(usage);
+            output.Info("Checks .octopus/team.json in the workspace (default: current directory) without executing or trusting it.");
+            output.Info("Missing files, unknown or duplicate fields, and configuration warnings return exit code 1.");
+            return CliExitCodes.Success;
+        }
+
+        if (args.Length > 1 || (args.Length == 1 && (string.IsNullOrWhiteSpace(args[0]) || args[0].StartsWith('-'))))
+        {
+            output.Error(usage);
+            return CliExitCodes.Usage;
+        }
+
+        var result = TeamConfigService.ValidateFromRoot(args.Length == 0 ? Environment.CurrentDirectory : args[0]);
+        // Even warning locations can contain user-provided keys. Only expose stable diagnostic codes.
+        var issues = result.Exists
+            ? result.Warnings.Select(static warning => warning.Kind.ToString()).Distinct(StringComparer.Ordinal).ToArray()
+            : ["MissingOrEmptyFile"];
+        var valid = result.Exists && result.IsValid && issues.Length == 0;
+        if (output.IsJson)
+        {
+            output.WriteJson(new TeamValidationOutput(
+                valid, result.AgentDefaults.Count, result.ExecutableMcpCount, result.ExecutableRunConfigCount,
+                result.RequiresTrust, issues), CliJsonContext.Default.TeamValidationOutput);
+        }
+        else if (!valid)
+        {
+            output.Error($".octopus/team.json failed validation: {string.Join(", ", issues)}");
+        }
+        else
+        {
+            output.Ok($".octopus/team.json: {result.AgentDefaults.Count} agent presets, " +
+                $"{result.ExecutableMcpCount} MCP servers, {result.ExecutableRunConfigCount} run configurations.");
+            if (result.RequiresTrust)
+            {
+                output.Info("Executable entries require Workspace Trust. No trust was granted.");
+            }
+        }
+
+        return valid ? CliExitCodes.Success : CliExitCodes.Error;
     }
 
     private static async Task<int> RunListAsync(
@@ -520,6 +568,7 @@ internal static partial class TeamCommands
             Usage: octopus team <subcommand> [arguments]
 
             Subcommands:
+              validate [workspace]                       Check .octopus/team.json offline
               list                                       List teams and your role
               machines <team-id>                         List shared cloud machines and access levels
               hosts <team-id>                            List self-hosted team hosts

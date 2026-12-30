@@ -349,26 +349,7 @@ public sealed class FleetZoneConfig
 /// <summary>Everything the fleet workbench remembers. Devices use the canonical keys of <see cref="Projects.DeviceKeys"/>.</summary>
 public sealed class FleetSettings
 {
-    public const string CanvasScene = "canvas";
-    public const string RoomScene = "room";
     private const int MaxSentTasks = 200;
-
-    public string Scene { get; set; } = CanvasScene;
-
-    /// <summary>Key of the room asset; null uses the default room.</summary>
-    public string? Room { get; set; }
-
-    /// <summary>Cells of the room, when the user made it larger than its file says. It can be larger still when the machines need it.</summary>
-    public int? RoomColumns { get; set; }
-
-    public int? RoomRows { get; set; }
-
-    [JsonIgnore]
-    public FleetRoomSize RoomSize
-    {
-        get => new FleetRoomSize(RoomColumns ?? 0, RoomRows ?? 0).Valid();
-        set => (RoomColumns, RoomRows) = value == FleetRoomSize.Smallest ? ((int?)null, (int?)null) : (value.Columns, value.Rows);
-    }
 
     public bool IsLocked { get; set; }
 
@@ -385,9 +366,6 @@ public sealed class FleetSettings
     /// that; any other one would look like a session the user opened, and vanish from its machine when it is done.
     /// </summary>
     public List<string> SentTasks { get; set; } = [];
-
-    /// <summary>Room asset key to the colors changed in it (slot key to <c>#rrggbb</c>).</summary>
-    public Dictionary<string, Dictionary<string, string>> RoomColors { get; set; } = [];
 
     public static IReadOnlyList<FleetZoneConfig> DefaultZones() =>
     [
@@ -446,10 +424,8 @@ public sealed class FleetSettings
     public static FleetSettings Normalize(FleetSettings? settings)
     {
         settings ??= new FleetSettings();
-        settings.Scene = settings.Scene == RoomScene ? RoomScene : CanvasScene;
         settings.Devices = settings.Devices?.Where(static p => p.Value is not null).ToDictionary() ?? [];
         settings.SentTasks = settings.SentTasks?.Where(static t => !string.IsNullOrEmpty(t)).ToList() ?? [];
-        settings.RoomColors = settings.RoomColors?.Where(static p => p.Value is not null).ToDictionary() ?? [];
         var seenZones = new HashSet<string>(StringComparer.Ordinal);
         settings.Zones = (settings.Zones ?? [])
             .Where(static z => z is not null)
@@ -491,11 +467,6 @@ public sealed class FleetDeviceState
     public double? X { get; set; }
 
     public double? Y { get; set; }
-
-    /// <summary>Cell in the room; null while it is placed automatically.</summary>
-    public int? Column { get; set; }
-
-    public int? Row { get; set; }
 
     /// <summary>A name used only in the workbench; null shows the device's own name.</summary>
     public string? Label { get; set; }
