@@ -190,9 +190,10 @@ public sealed class AwDeviceSwitcherView : Component
             ? AccountRelayState
             : (state.IsRelayOnline ? "online" : state.IsRelayConnecting ? "connecting" : "off");
 
-        var local = state.Devices.Where(static d => d.Kind == AwDeviceKind.Local).ToList();
-        var remote = state.Devices.Where(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud).ToList();
-        var ssh = state.Devices.Where(static d => d.Kind == AwDeviceKind.Ssh).ToList();
+        var orderedDevices = AwDeviceOrdering.OnlineFirst(state.Devices);
+        var local = orderedDevices.Where(static d => d.Kind == AwDeviceKind.Local).ToList();
+        var remote = orderedDevices.Where(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud).ToList();
+        var ssh = orderedDevices.Where(static d => d.Kind == AwDeviceKind.Ssh).ToList();
 
         var sections = new NodeList();
         if (local.Count > 0)

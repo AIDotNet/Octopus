@@ -189,6 +189,23 @@ public sealed record AwDeviceEntry(
     }
 }
 
+/// <summary>Shared ordering for device pickers: reachable hosts first, without shuffling peers of equal state.</summary>
+public static class AwDeviceOrdering
+{
+    public static IEnumerable<AwDeviceEntry> OnlineFirst(IEnumerable<AwDeviceEntry> devices)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        return devices.OrderBy(static d => StatusRank(d.Status));
+    }
+
+    private static int StatusRank(AwDeviceConnectionStatus status) => status switch
+    {
+        AwDeviceConnectionStatus.Online or AwDeviceConnectionStatus.SshReady => 0,
+        AwDeviceConnectionStatus.Connecting => 1,
+        _ => 2,
+    };
+}
+
 public sealed record AwSubagentItem(
     string Id,
     string Type,

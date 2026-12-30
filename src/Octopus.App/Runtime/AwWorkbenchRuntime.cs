@@ -21092,7 +21092,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private List<AwNewProjectLocationOption> BuildNewProjectLocations()
+    internal List<AwNewProjectLocationOption> BuildNewProjectLocations()
     {
         var options = new List<AwNewProjectLocationOption>
         {
@@ -21101,7 +21101,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (_remoteHost is not null)
         {
-            foreach (var device in SidebarState.Devices)
+            foreach (var device in AwDeviceOrdering.OnlineFirst(SidebarState.Devices))
             {
                 if (device.Kind == AwDeviceKind.Remote || device.Kind == AwDeviceKind.Cloud)
                 {
