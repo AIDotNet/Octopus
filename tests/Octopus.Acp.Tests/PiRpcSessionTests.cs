@@ -1261,7 +1261,8 @@ public sealed class PiRpcSessionTests
             nodePath!,
             mockScriptPath,
             tempFolder.Path,
-            initTimeout: TimeSpan.FromMilliseconds(300));
+            // Allow slow Windows CI runners enough time for node.exe to launch and record argv.json before timing out.
+            initTimeout: TimeSpan.FromSeconds(2));
 
         var callbacks = new AcpSessionCallbacks
         {
@@ -1279,7 +1280,22 @@ public sealed class PiRpcSessionTests
         string? extDir = null;
         await WaitForConditionAsync(() =>
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(capturePath));
+            if (!File.Exists(capturePath))
+            {
+                return false;
+            }
+
+            string rawArgs;
+            try
+            {
+                rawArgs = File.ReadAllText(capturePath);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+
+            using var doc = JsonDocument.Parse(rawArgs);
             var args = doc.RootElement.GetProperty("args");
             for (var i = 0; i < args.GetArrayLength() - 1; i++)
             {
