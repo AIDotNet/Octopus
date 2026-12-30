@@ -331,6 +331,10 @@ public interface IGitService
     /// <summary>Full 40-character hash of <c>HEAD</c> in <paramref name="repositoryRoot"/>; null when unborn or unavailable.</summary>
     Task<string?> GetHeadHashAsync(string repositoryRoot, CancellationToken cancellationToken = default);
 
+    /// <summary>Resolves <paramref name="gitRef"/> (branch, tag, or commit) to its full commit hash; null when unresolved.</summary>
+    Task<string?> ResolveCommitHashAsync(string repositoryRoot, string gitRef, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     /// <summary>
     /// Probes a linked worktree's git status, merge relationship to the repository's default branch, unpushed commits,
     /// and last commit timestamp for workspace cleanup evaluation.

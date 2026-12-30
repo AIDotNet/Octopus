@@ -135,6 +135,7 @@ public sealed class CoordinatorLaneRecord
     public required string Branch { get; init; }
     public required LaneBrief Brief { get; init; }
     public CoordinatorLaneState State { get; set; } = CoordinatorLaneState.Planned;
+    public string? VerifiedHeadCommit { get; set; }
     public LaneScopeAudit? ScopeAudit { get; set; }
     public List<LaneCheckResult> CheckResults { get; set; } = [];
     public string? Summary { get; set; }

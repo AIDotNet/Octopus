@@ -31,6 +31,61 @@ public static class ProcessCommand
         return start;
     }
 
+    /// <summary>
+    /// Builds a redirected, non-interactive shell command <see cref="ProcessStartInfo"/> using <c>ArgumentList</c>
+    /// so callers (such as <see cref="OwnedProcess"/>) stay free of OS branching.
+    /// </summary>
+    public static ProcessStartInfo CreateShell(
+        string command,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string>? environment = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(command);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+
+        var fileName = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe")
+            : "/bin/sh";
+
+        var startInfo = new ProcessStartInfo(fileName)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.ArgumentList.Add("/d");
+            startInfo.ArgumentList.Add("/s");
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add(command);
+        }
+        else
+        {
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add(command);
+        }
+
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+            {
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    startInfo.Environment[key] = value;
+                }
+            }
+        }
+
+        return startInfo;
+    }
+
     internal static string QuoteBatchArgument(string value)
     {
         var command = new StringBuilder();

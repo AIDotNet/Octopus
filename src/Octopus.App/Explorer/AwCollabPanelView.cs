@@ -455,13 +455,13 @@ public sealed class AwCollabPanelView : Component
             new Span { Class = "octopus-ex-chip", Children = { new Text(task.AgentId) } },
         };
 
-        if (!string.IsNullOrWhiteSpace(task.VerificationStatusLabel))
+        if (task.VerificationStatusLabel is { Length: > 0 } verificationLabel && !string.IsNullOrWhiteSpace(verificationLabel))
         {
             metaChips.Add(new Span
             {
                 Class = ResolveVerificationPillClass(task.VerificationBadgeKind),
                 Attributes = { ["data-slot"] = "collab-task-verification-badge" },
-                Children = { new Text(task.VerificationStatusLabel!) },
+                Children = { new Text(verificationLabel) },
             });
         }
 
@@ -503,13 +503,13 @@ public sealed class AwCollabPanelView : Component
             },
         };
 
-        if (!string.IsNullOrWhiteSpace(task.VerificationSummary))
+        if (task.VerificationSummary is { Length: > 0 } verificationSummary && !string.IsNullOrWhiteSpace(verificationSummary))
         {
             children.Add(new Span
             {
                 Class = "octopus-explorer-hint",
                 Attributes = { ["data-slot"] = "collab-task-verification-summary" },
-                Children = { new Text(task.VerificationSummary!) },
+                Children = { new Text(verificationSummary) },
             });
         }
 
@@ -779,13 +779,14 @@ public sealed class AwCollabPanelView : Component
             new Span { Class = "octopus-ex-chip", Children = { new Text(batch.JoinPolicyText) } },
         };
 
-        if (!string.IsNullOrWhiteSpace(batch.VerificationStatusLabel))
+        if (batch.VerificationStatusLabel is { Length: > 0 } batchVerificationLabel
+            && !string.IsNullOrWhiteSpace(batchVerificationLabel))
         {
             chips.Add(new Span
             {
                 Class = ResolveVerificationPillClass(batch.VerificationBadgeKind),
                 Attributes = { ["data-slot"] = "collab-batch-verification-badge" },
-                Children = { new Text(batch.VerificationStatusLabel!) },
+                Children = { new Text(batchVerificationLabel) },
             });
         }
 

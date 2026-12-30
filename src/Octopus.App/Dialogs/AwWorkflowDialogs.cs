@@ -543,9 +543,15 @@ public sealed class AwFanOutDispatchDialogView : Component
 
         _initialized = true;
         _selectedAgentIds.Clear();
+        _guardrailsExpanded = false;
+        _allowedPathsText = string.Empty;
+        _forbiddenPathsText = string.Empty;
+        _checksText = string.Empty;
         var req = Request;
         if (req is null)
         {
+            _prompt = string.Empty;
+            _createWorktrees = true;
             return;
         }
 

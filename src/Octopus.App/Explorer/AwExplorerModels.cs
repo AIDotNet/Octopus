@@ -614,8 +614,14 @@ public static class AwCollabVerificationBadge
             (AppLangResources.Get(AppLangResourceKind.CollabVerifyIntegrationFailed), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
         Octopus.App.Collab.CoordinatorLaneState.Failed or Octopus.App.Collab.CoordinatorLaneState.Rejected =>
             (AppLangResources.Get(AppLangResourceKind.CollabVerifyFailed), Octopus.App.Collab.CoordinatorBadgeKinds.Error),
-        _ =>
+        Octopus.App.Collab.CoordinatorLaneState.Checking or Octopus.App.Collab.CoordinatorLaneState.IntegrationTesting =>
             (AppLangResources.Get(AppLangResourceKind.CollabVerifyChecking), Octopus.App.Collab.CoordinatorBadgeKinds.Pending),
+        Octopus.App.Collab.CoordinatorLaneState.Running =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyRunning), Octopus.App.Collab.CoordinatorBadgeKinds.Pending),
+        Octopus.App.Collab.CoordinatorLaneState.Cancelled =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyCancelled), Octopus.App.Collab.CoordinatorBadgeKinds.Pending),
+        _ =>
+            (AppLangResources.Get(AppLangResourceKind.CollabVerifyPending), Octopus.App.Collab.CoordinatorBadgeKinds.Pending),
     };
 }
 

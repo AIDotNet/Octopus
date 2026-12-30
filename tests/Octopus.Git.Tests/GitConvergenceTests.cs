@@ -96,6 +96,31 @@ public sealed class GitConvergenceTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_repo, "remove-me.txt")));
     }
 
+    [Fact]
+    public async Task BranchDiffSummary_HandlesNonAsciiAndRenamedPathsWithoutQuoting()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        Git("config core.quotepath true");
+        WriteAndCommit("src/秘密/旧密钥.txt", "secret\n", "init secret");
+
+        Git("checkout -b feat-i18n");
+        WriteAndCommit("src/功能/实现.txt", "line1\nline2\n", "add chinese file");
+        Directory.CreateDirectory(Path.Combine(_repo, "src", "功能"));
+        Git("mv \"src/秘密/旧密钥.txt\" \"src/功能/新密钥.txt\"");
+        Git("commit -m \"rename chinese file\"");
+
+        var summary = await _service.GetBranchDiffSummaryAsync(_repo, "main", "feat-i18n", useThreeDot: true, ct);
+        Assert.NotNull(summary);
+        Assert.Contains(summary.Files, f => f.Path == "src/功能/实现.txt" && f.Kind == GitChangeKind.Added && f.AddedLines == 2);
+        Assert.Contains(summary.Files, f =>
+            f.Path == "src/功能/新密钥.txt"
+            && f.Kind == GitChangeKind.Renamed
+            && f.OriginalPath == "src/秘密/旧密钥.txt");
+    }
+
     private void InitRepo()
     {
         Git("init -b main");

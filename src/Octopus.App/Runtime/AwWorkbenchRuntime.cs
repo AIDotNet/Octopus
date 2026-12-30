@@ -263,7 +263,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _fileAccess = fileAccess ?? throw new ArgumentNullException(nameof(fileAccess));
         _fileSearch = fileSearch ?? throw new ArgumentNullException(nameof(fileSearch));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
-        _coordinator = new CoordinatorService(_git, _paths);
+        var loginEnv = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<ILoginEnvironment>() : null;
+        var pathComparer = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<PathComparer>() : null;
+        _coordinator = new CoordinatorService(
+            _git,
+            _paths,
+            loginEnvironment: loginEnv,
+            pathComparer: pathComparer);
+        _coordinator.StateChanged += HandleCoordinatorStateChanged;
         _themeService = themeService ?? throw new ArgumentNullException(nameof(themeService));
         _platformServices = platformServices ?? throw new ArgumentNullException(nameof(platformServices));
         _botStore = botStore ?? botBridge?.BotStore;
@@ -4227,19 +4234,26 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         try
         {
-            var result = await _coordinator.VerifyLaneAsync(row.CoordinatorRunId, row.CoordinatorLaneId, cancellationToken).ConfigureAwait(false);
-            RefreshExplorerCollab();
-            return result;
+            return await _coordinator.VerifyLaneAsync(row.CoordinatorRunId, row.CoordinatorLaneId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is KeyNotFoundException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            RefreshExplorerCollab();
             return null;
+        }
+        finally
+        {
+            RefreshExplorerCollab();
         }
     }
 
     /// <summary>Runs disposable trial-branch merge and integration checks for all passing lanes in a Coordinator run.</summary>
-    public async Task<CoordinatorIntegrationResult?> VerifyCollabIntegrationAsync(AwCollabBatchRow batch, CancellationToken cancellationToken = default)
+    public async Task<CoordinatorIntegrationResult?> VerifyCollabIntegrationAsync(
+        AwCollabBatchRow batch,
+        CancellationToken cancellationToken = default)
     {
         if (_disposed || batch is null || string.IsNullOrWhiteSpace(batch.CoordinatorRunId))
         {
@@ -4268,19 +4282,32 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         try
         {
-            var result = await _coordinator.VerifyIntegrationAsync(
+            return await _coordinator.VerifyIntegrationAsync(
                 run.RunId,
                 laneIds,
                 run.BaseBranch,
                 checks,
                 cancellationToken).ConfigureAwait(false);
-            RefreshExplorerCollab();
-            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is KeyNotFoundException or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
-            RefreshExplorerCollab();
             return null;
+        }
+        finally
+        {
+            RefreshExplorerCollab();
+        }
+    }
+
+    private void HandleCoordinatorStateChanged()
+    {
+        if (!_disposed)
+        {
+            RefreshExplorerCollab();
         }
     }
 
@@ -4288,7 +4315,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         var currentProject = _projects.Current;
         var currentRoot = currentProject?.Path;
-        var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var pathComparer = Paths;
+        var guardrailsLabel = AppLangResources.Get(AppLangResourceKind.CollabVerifyGuardrails);
 
         foreach (var run in _coordinator.ListRuns())
         {
@@ -4298,20 +4326,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             if (!string.IsNullOrWhiteSpace(currentRoot)
-                && !string.Equals(
-                    Path.TrimEndingDirectorySeparator(run.RepositoryRoot),
-                    Path.TrimEndingDirectorySeparator(currentRoot),
-                    pathComparison))
+                && !pathComparer.IsUnderOrEqual(run.RepositoryRoot, currentRoot)
+                && !pathComparer.IsUnderOrEqual(currentRoot, run.RepositoryRoot))
             {
                 continue;
             }
 
             var memberRows = new List<AwCollabTaskRow>(run.Lanes.Count);
             var passedOrVerified = 0;
+            var anyBusy = false;
             var integrableIds = new List<string>();
             foreach (var lane in run.Lanes)
             {
                 var (badgeLabel, badgeKind) = AwCollabVerificationBadge.FromLaneState(lane.State);
+                var isBusy = lane.State is CoordinatorLaneState.Checking or CoordinatorLaneState.IntegrationTesting;
+                if (isBusy)
+                {
+                    anyBusy = true;
+                }
+
                 if (lane.CanIntegrate)
                 {
                     passedOrVerified++;
@@ -4329,7 +4362,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     TaskId: linkedTaskId,
                     Title: existing?.Title ?? $"{lane.LaneId} ({lane.Branch})",
                     AgentId: existing?.AgentId ?? lane.Branch,
-                    StatusLabel: existing?.StatusLabel ?? lane.State.ToString(),
+                    StatusLabel: existing?.StatusLabel ?? badgeLabel,
                     SummaryPreview: existing?.SummaryPreview ?? lane.Brief.Goal,
                     CanFocus: existing is not null,
                     CanCancel: existing?.CanCancel ?? false,
@@ -4339,7 +4372,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     VerificationSummary: lane.Summary,
                     CoordinatorRunId: run.RunId,
                     CoordinatorLaneId: lane.LaneId,
-                    CanVerifyLane: true));
+                    CanVerifyLane: !isBusy));
             }
 
             string? batchBadgeLabel = null;
@@ -4357,12 +4390,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Title: run.Title,
                 StateLabel: run.BaseBranch,
                 ProgressText: $"{passedOrVerified}/{run.Lanes.Count}",
-                JoinPolicyText: "guardrails",
+                JoinPolicyText: guardrailsLabel,
                 Members: memberRows,
                 VerificationStatusLabel: batchBadgeLabel,
                 VerificationBadgeKind: batchBadgeKind,
                 CoordinatorRunId: run.RunId,
-                CanVerifyIntegration: integrableIds.Count > 0,
+                CanVerifyIntegration: !anyBusy && integrableIds.Count > 0,
                 IntegrableLaneIds: integrableIds));
         }
     }
@@ -7589,6 +7622,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         _disposed = true;
+        _coordinator.StateChanged -= HandleCoordinatorStateChanged;
         LiveRuntimes.TryRemove(this, out _);
         NavigationPage = null;
         ExplorerState.PropertyChanged -= OnSearchWorkspaceChanged;
@@ -13783,7 +13817,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             && string.IsNullOrWhiteSpace(project.RemoteHost);
         string? coordRepoRoot = null;
         string? coordBaseCommit = null;
-        var coordBaseBranch = "main";
+        string? coordBaseBranch = null;
         var createdLanes = new List<(string LaneId, string? TaskId, string WorktreePath, string Branch)>();
 
         if (canTrackCoordinator)
@@ -13871,9 +13905,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             var checkSpecs = (result.Checks ?? [])
                 .Select(static (cmd, idx) => new LaneCheckSpec($"check-{idx + 1}", cmd))
                 .ToList();
+            var effectiveBaseBranch = !string.IsNullOrWhiteSpace(coordBaseBranch)
+                ? coordBaseBranch
+                : coordBaseCommit;
             var run = _coordinator.RegisterRun(
                 coordRepoRoot,
-                coordBaseBranch,
+                effectiveBaseBranch,
                 coordBaseCommit,
                 firstSlug.Trim());
             foreach (var lane in createdLanes)

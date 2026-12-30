@@ -1,8 +1,11 @@
+using System.Text.RegularExpressions;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Collab;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
+using Octopus.App.Localization;
 using Octopus.App.Runtime;
 using Octopus.Git;
 using Octopus.Platform;
@@ -68,32 +71,40 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
     }
 
     [Fact]
-    public void Ledger_preserves_legacy_batch_fields_and_reconciles_interrupted_lanes()
+    public void Coordinator_ledger_is_decoupled_from_collab_state_reconciles_interrupted_lanes_and_preserves_corrupt_file()
     {
-        var store = new CollabLedgerStore(_paths);
-        var legacyJson = """
-            {"version":1,"event_seq":42,"batches":[{"batch_id":"b-legacy","caller":"lead","title":"Legacy","state":"sealed"}],"tasks":[],"idempotency":[],"events":[]}
-            """;
+        var collabStore = new CollabLedgerStore(_paths);
         var collabDir = Path.Combine(_paths.DataDirectory, "collab");
         Directory.CreateDirectory(collabDir);
-        File.WriteAllText(Path.Combine(collabDir, "state.json"), legacyJson);
-
-        var loaded = store.TryLoad();
-        Assert.NotNull(loaded);
-        Assert.Equal(42, loaded.EventSeq);
-        Assert.Single(loaded.Batches);
-        Assert.Empty(loaded.CoordinatorRuns);
+        var legacyDoc = new CollabLedgerDocument
+        {
+            EventSeq = 42,
+            Batches = [new CollabBatchDocument { BatchId = "b-legacy", Caller = "lead", Title = "Legacy", State = "sealed" }],
+        };
+        Assert.True(collabStore.TrySave(legacyDoc));
 
         var git = CreateGitService();
         var service = new CoordinatorService(git, _paths);
         var run = service.RegisterRun(_repo, "main", "deadbeef", "Wave 1", batchId: "b-legacy", runId: "run-1");
         service.RegisterLane(run.RunId, "lane-a", _repo, "feat/a", new LaneBrief { Goal = "A", BaseCommit = "deadbeef" });
 
-        // Simulate a crash while Checking by rewriting persisted lane state directly.
-        Assert.True(store.TryUpdate(doc =>
+        // Saving collab state.json (as HeadlessCollabHandler does) must NEVER wipe coordinator.json.
+        Assert.True(collabStore.TrySave(new CollabLedgerDocument
         {
-            doc.CoordinatorRuns[0].Lanes[0].State = "checking";
+            EventSeq = 43,
+            Batches = [new CollabBatchDocument { BatchId = "b-legacy", Caller = "lead", Title = "Legacy", State = "settled" }],
         }));
+
+        var coordStore = new CoordinatorLedgerStore(_paths);
+        var loadedCoord = coordStore.TryLoad();
+        Assert.Equal(CoordinatorLedgerLoadStatus.Loaded, loadedCoord.Status);
+        Assert.NotNull(loadedCoord.Document);
+        var persistedRun = Assert.Single(loadedCoord.Document.Runs);
+        Assert.Equal("run-1", persistedRun.RunId);
+
+        // Simulate a crash while Checking by rewriting persisted lane state directly in coordinator.json.
+        persistedRun.Lanes[0].State = "checking";
+        Assert.True(coordStore.TrySave(loadedCoord.Document));
 
         var reloaded = new CoordinatorService(git, _paths);
         var afterRestart = reloaded.GetRun("run-1");
@@ -101,11 +112,21 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.Equal(CoordinatorLaneState.Failed, afterRestart.Lanes[0].State);
         Assert.Contains("Interrupted", afterRestart.Lanes[0].Summary, StringComparison.Ordinal);
 
-        // Legacy batch state must remain intact.
-        var docAfter = store.TryLoad();
-        Assert.NotNull(docAfter);
-        Assert.Equal(42, docAfter.EventSeq);
-        Assert.Equal("b-legacy", Assert.Single(docAfter.Batches).BatchId);
+        // Collab state.json must remain intact and independent.
+        var collabAfter = collabStore.TryLoad();
+        Assert.NotNull(collabAfter);
+        Assert.Equal(43, collabAfter.EventSeq);
+        Assert.Equal("settled", Assert.Single(collabAfter.Batches).State);
+
+        // Corrupted coordinator.json must NOT be silently overwritten when a new service starts up and writes.
+        var coordFile = Path.Combine(collabDir, "coordinator.json");
+        var corruptPayload = "{ not valid json !!!";
+        File.WriteAllText(coordFile, corruptPayload);
+
+        var corruptService = new CoordinatorService(git, _paths);
+        Assert.Empty(corruptService.ListRuns());
+        _ = corruptService.RegisterRun(_repo, "main", "deadbeef", "Should not clobber", runId: "run-2");
+        Assert.Equal(corruptPayload, File.ReadAllText(coordFile));
     }
 
     [Fact]
@@ -310,6 +331,10 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         File.WriteAllText(Path.Combine(wtB, "src", "app.txt"), "version B\n");
         CommitAll(wtB, "c2");
 
+        var wtC = AddWorktree("lane-c3", "feat/c3", baseCommit);
+        File.WriteAllText(Path.Combine(wtC, "src", "untouched.txt"), "version C\n");
+        CommitAll(wtC, "c3");
+
         var wtBad = AddWorktree("lane-violated", "feat/violated", baseCommit);
         File.WriteAllText(Path.Combine(wtBad, "README.md"), "forbidden\n");
         CommitAll(wtBad, "violated");
@@ -321,24 +346,31 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         var run = service.RegisterRun(_repo, "main", baseCommit, "Conflicts");
         service.RegisterLane(run.RunId, "c1", wtA, "feat/c1", new LaneBrief { Goal = "C1", BaseCommit = baseCommit, AllowedPaths = ["src/**"] });
         service.RegisterLane(run.RunId, "c2", wtB, "feat/c2", new LaneBrief { Goal = "C2", BaseCommit = baseCommit, AllowedPaths = ["src/**"] });
+        service.RegisterLane(run.RunId, "c3", wtC, "feat/c3", new LaneBrief { Goal = "C3", BaseCommit = baseCommit, AllowedPaths = ["src/**"] });
         service.RegisterLane(run.RunId, "bad", wtBad, "feat/violated", new LaneBrief { Goal = "Bad", BaseCommit = baseCommit, AllowedPaths = ["src/**"] });
 
         Assert.Equal(CoordinatorLaneState.Passed, (await service.VerifyLaneAsync(run.RunId, "c1", Ct)).State);
         Assert.Equal(CoordinatorLaneState.Passed, (await service.VerifyLaneAsync(run.RunId, "c2", Ct)).State);
+        Assert.Equal(CoordinatorLaneState.Passed, (await service.VerifyLaneAsync(run.RunId, "c3", Ct)).State);
         Assert.Equal(CoordinatorLaneState.ScopeViolated, (await service.VerifyLaneAsync(run.RunId, "bad", Ct)).State);
 
         var blocked = await service.VerifyIntegrationAsync(run.RunId, ["bad"], "main", cancellationToken: Ct);
         Assert.False(blocked.Succeeded);
         Assert.Contains("ScopeViolated", blocked.Error, StringComparison.Ordinal);
 
-        var conflict = await service.VerifyIntegrationAsync(run.RunId, ["c1", "c2"], "main", cancellationToken: Ct);
+        // Include duplicate lane id ("c1") and untouched trailing lane ("c3"):
+        // only the conflicting lane ("c2") should transition to Conflict.
+        var conflict = await service.VerifyIntegrationAsync(run.RunId, ["c1", "c1", "c2", "c3"], "main", cancellationToken: Ct);
         Assert.False(conflict.Succeeded);
         Assert.Contains("src/app.txt", conflict.ConflictedPaths);
-        Assert.Equal(CoordinatorLaneState.Conflict, service.GetRun(run.RunId)!.Lanes[0].State);
+        var afterConflict = service.GetRun(run.RunId);
+        Assert.NotNull(afterConflict);
+        Assert.Equal(CoordinatorLaneState.Passed, afterConflict.Lanes.Single(l => l.LaneId == "c1").State);
+        Assert.Equal(CoordinatorLaneState.Conflict, afterConflict.Lanes.Single(l => l.LaneId == "c2").State);
+        Assert.Equal(CoordinatorLaneState.Passed, afterConflict.Lanes.Single(l => l.LaneId == "c3").State);
         Assert.Equal(baseCommit, Git(_repo, "rev-parse", "main"));
 
-        // Re-verify c1 alone and fail the integration check.
-        Assert.Equal(CoordinatorLaneState.Passed, (await service.VerifyLaneAsync(run.RunId, "c1", Ct)).State);
+        // Verify c1 alone and fail the integration check.
         var e2eFail = await service.VerifyIntegrationAsync(
             run.RunId,
             ["c1"],
@@ -349,6 +381,218 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.Equal(CoordinatorLaneState.IntegrationFailed, service.GetRun(run.RunId)!.Lanes[0].State);
         Assert.Equal(baseCommit, Git(_repo, "rev-parse", "main"));
         Assert.True(string.IsNullOrWhiteSpace(Git(_repo, "branch", "--list", "coordinator/*")));
+    }
+
+    [Fact]
+    public async Task Verify_integration_blocks_toctou_branch_drift_after_lane_verification()
+    {
+        var baseCommit = InitRepo();
+        var git = CreateGitService();
+
+        var wt = AddWorktree("lane-drift", "feat/drift", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "safe.txt"), "safe\n");
+        CommitAll(wt, "safe change");
+
+        var service = new CoordinatorService(git, _paths, checkRunner: new FakeCheckRunner((_, s) =>
+            new LaneCheckResult(s.Name, s.Command, 0, 1, "ok", Passed: true)));
+        var run = service.RegisterRun(_repo, "main", baseCommit, "TOCTOU");
+        service.RegisterLane(run.RunId, "drift", wt, "feat/drift", new LaneBrief
+        {
+            Goal = "Only src",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        });
+
+        var verified = await service.VerifyLaneAsync(run.RunId, "drift", Ct);
+        Assert.Equal(CoordinatorLaneState.Passed, verified.State);
+        Assert.False(string.IsNullOrWhiteSpace(verified.VerifiedHeadCommit));
+
+        // After verification succeeds, commit an unaudited out-of-scope file onto the same branch.
+        File.WriteAllText(Path.Combine(wt, "README.md"), "sneaky drift\n");
+        CommitAll(wt, "unaudited commit");
+
+        var integration = await service.VerifyIntegrationAsync(run.RunId, ["drift"], "main", cancellationToken: Ct);
+        Assert.False(integration.Succeeded);
+        Assert.Contains("moved after verification", integration.Error, StringComparison.OrdinalIgnoreCase);
+
+        var afterDrift = service.GetRun(run.RunId);
+        Assert.NotNull(afterDrift);
+        Assert.Equal(CoordinatorLaneState.ScopeViolated, afterDrift.Lanes[0].State);
+        Assert.Null(afterDrift.Lanes[0].VerifiedHeadCommit);
+        Assert.Equal(baseCommit, Git(_repo, "rev-parse", "main"));
+        Assert.True(string.IsNullOrWhiteSpace(Git(_repo, "branch", "--list", "coordinator/*")));
+    }
+
+    [Fact]
+    public async Task Verify_lane_and_integration_recover_cleanly_on_cancel_exception_and_concurrent_reentry()
+    {
+        var baseCommit = InitRepo();
+        var git = CreateGitService();
+
+        var wt = AddWorktree("lane-recover", "feat/recover", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "recover.txt"), "ok\n");
+        CommitAll(wt, "recover");
+
+        // 1. Concurrent re-entry rejected while Checking; snapshots remain immutable.
+        var enteredCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gatedService = new CoordinatorService(git, _paths, checkRunner: new AsyncCheckRunner(async (_, spec, ct) =>
+        {
+            enteredCheck.TrySetResult();
+            await releaseCheck.Task.WaitAsync(ct).ConfigureAwait(false);
+            return new LaneCheckResult(spec.Name, spec.Command, 0, 1, "ok", Passed: true);
+        }));
+        var run = gatedService.RegisterRun(_repo, "main", baseCommit, "Recovery");
+        gatedService.RegisterLane(run.RunId, "r1", wt, "feat/recover", new LaneBrief
+        {
+            Goal = "Check",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            Checks = [new LaneCheckSpec("gate", "noop")],
+        });
+
+        var firstVerifyTask = gatedService.VerifyLaneAsync(run.RunId, "r1", Ct);
+        await enteredCheck.Task.WaitAsync(Ct);
+
+        // Concurrent re-entry on same lane must throw InvalidOperationException.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => gatedService.VerifyLaneAsync(run.RunId, "r1", Ct));
+
+        // Mutating returned snapshot must NOT mutate internal state.
+        var snapshot = gatedService.GetRun(run.RunId);
+        Assert.NotNull(snapshot);
+        Assert.Equal(CoordinatorLaneState.Checking, snapshot.Lanes[0].State);
+        snapshot.Lanes.Clear();
+        Assert.Single(gatedService.GetRun(run.RunId)!.Lanes);
+
+        releaseCheck.TrySetResult();
+        var passed = await firstVerifyTask;
+        Assert.Equal(CoordinatorLaneState.Passed, passed.State);
+
+        // 2. Cancellation during VerifyLaneAsync transitions cleanly to Cancelled (never stuck in Checking).
+        using var cancelCts = new CancellationTokenSource();
+        var cancelService = new CoordinatorService(git, _paths, checkRunner: new AsyncCheckRunner(async (_, _, ct) =>
+        {
+            cancelCts.Cancel();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            throw new InvalidOperationException("Unreachable");
+        }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelService.VerifyLaneAsync(run.RunId, "r1", cancelCts.Token));
+        Assert.Equal(CoordinatorLaneState.Cancelled, cancelService.GetRun(run.RunId)!.Lanes[0].State);
+
+        // 3. Unexpected exception during VerifyLaneAsync transitions cleanly to Failed (never stuck in Checking).
+        var throwingService = new CoordinatorService(git, _paths, checkRunner: new FakeCheckRunner((_, _) =>
+            throw new RegexMatchTimeoutException("input", "pattern", TimeSpan.FromMilliseconds(200))));
+        await Assert.ThrowsAsync<RegexMatchTimeoutException>(() => throwingService.VerifyLaneAsync(run.RunId, "r1", Ct));
+        Assert.Equal(CoordinatorLaneState.Failed, throwingService.GetRun(run.RunId)!.Lanes[0].State);
+
+        // 4. Cancellation and unexpected exception during VerifyIntegrationAsync recover state and clean up temp branch.
+        var passService = new CoordinatorService(git, _paths, checkRunner: new FakeCheckRunner((_, s) =>
+            new LaneCheckResult(s.Name, s.Command, 0, 1, "ok", Passed: true)));
+        Assert.Equal(CoordinatorLaneState.Passed, (await passService.VerifyLaneAsync(run.RunId, "r1", Ct)).State);
+
+        using var intCancelCts = new CancellationTokenSource();
+        var cancelIntService = new CoordinatorService(git, _paths, checkRunner: new AsyncCheckRunner(async (_, _, ct) =>
+        {
+            intCancelCts.Cancel();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            throw new InvalidOperationException("Unreachable");
+        }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelIntService.VerifyIntegrationAsync(
+            run.RunId,
+            ["r1"],
+            "main",
+            [new LaneCheckSpec("cancel-e2e", "noop")],
+            intCancelCts.Token));
+        Assert.Equal(CoordinatorLaneState.Passed, cancelIntService.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.True(string.IsNullOrWhiteSpace(Git(_repo, "branch", "--list", "coordinator/*")));
+
+        var throwIntService = new CoordinatorService(git, _paths, checkRunner: new FakeCheckRunner((_, _) =>
+            throw new InvalidOperationException("boom integration")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => throwIntService.VerifyIntegrationAsync(
+            run.RunId,
+            ["r1"],
+            "main",
+            [new LaneCheckSpec("throw-e2e", "noop")],
+            Ct));
+        Assert.Equal(CoordinatorLaneState.IntegrationFailed, throwIntService.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.True(string.IsNullOrWhiteSpace(Git(_repo, "branch", "--list", "coordinator/*")));
+    }
+
+    [Fact]
+    public async Task Scope_checker_hardens_traversal_trailing_slash_non_ascii_missing_worktree_and_regex_timeout()
+    {
+        // Path traversal escaping repo root fails closed even when AllowedPaths is empty.
+        var emptyAllowed = new LaneBrief { Goal = "Escape guard", BaseCommit = "abc1234" };
+        var escaped = LaneScopeChecker.EvaluatePaths(emptyAllowed, ["../outside.txt", "src/../../etc/passwd"]);
+        Assert.False(escaped.Passed);
+        Assert.Equal(2, escaped.OutOfScopeFiles.Count);
+        Assert.NotNull(escaped.Error);
+
+        // Internal .., ., // normalization and trailing slash directory patterns (src/feature/ -> src/feature/**).
+        var dirBrief = new LaneBrief
+        {
+            Goal = "Directory patterns",
+            BaseCommit = "abc1234",
+            AllowedPaths = ["src/feature/"],
+            ForbiddenPaths = ["src/feature/generated/"],
+        };
+        var dirPassed = LaneScopeChecker.EvaluatePaths(dirBrief, ["src//feature/./sub/../a.cs", "src/feature/nested/b.cs"]);
+        Assert.True(dirPassed.Passed);
+
+        var dirBypassAttempt = LaneScopeChecker.EvaluatePaths(dirBrief, ["src/feature/sub/../generated/x.cs"]);
+        Assert.False(dirBypassAttempt.Passed);
+        Assert.Equal(["src/feature/generated/x.cs"], dirBypassAttempt.ForbiddenHits);
+
+        // RegexMatchTimeoutException must be caught and fail closed.
+        var timeoutBrief = new LaneBrief
+        {
+            Goal = "Timeout guard",
+            BaseCommit = "abc1234",
+            AllowedPaths = ["*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b"],
+        };
+        var timedOutAudit = LaneScopeChecker.EvaluatePaths(timeoutBrief, [new string('a', 64) + "c"]);
+        Assert.False(timedOutAudit.Passed);
+        Assert.Contains("timed out", timedOutAudit.Error, StringComparison.OrdinalIgnoreCase);
+
+        // Missing worktree directory must fail closed instead of falling back to repositoryRoot.
+        var baseCommit = InitRepo();
+        var git = CreateGitService();
+        var missingPath = Path.Combine(_paths.Root, "missing-worktree");
+        var missingAudit = await LaneScopeChecker.CheckWorktreeAsync(
+            git,
+            _repo,
+            missingPath,
+            "HEAD",
+            new LaneBrief { Goal = "Missing wt", BaseCommit = baseCommit, AllowedPaths = ["src/**"] },
+            Ct);
+        Assert.False(missingAudit.Passed);
+        Assert.Contains("does not exist", missingAudit.Error, StringComparison.OrdinalIgnoreCase);
+
+        // Non-ASCII (Chinese) filenames must not be C-quoted or bypass ForbiddenPaths / AllowedPaths.
+        Git(_repo, "config", "core.quotepath", "true");
+        var i18nWt = AddWorktree("lane-i18n", "feat/i18n", baseCommit);
+        Directory.CreateDirectory(Path.Combine(i18nWt, "src", "功能"));
+        Directory.CreateDirectory(Path.Combine(i18nWt, "src", "秘密"));
+        File.WriteAllText(Path.Combine(i18nWt, "src", "功能", "实现.txt"), "ok\n");
+        File.WriteAllText(Path.Combine(i18nWt, "src", "秘密", "密钥.txt"), "secret\n");
+        CommitAll(i18nWt, "add non-ascii files");
+
+        var i18nAudit = await LaneScopeChecker.CheckWorktreeAsync(
+            git,
+            _repo,
+            i18nWt,
+            "feat/i18n",
+            new LaneBrief
+            {
+                Goal = "Chinese paths",
+                BaseCommit = baseCommit,
+                AllowedPaths = ["src/功能/"],
+                ForbiddenPaths = ["src/秘密/"],
+            },
+            Ct);
+        Assert.False(i18nAudit.Passed);
+        Assert.Contains("src/功能/实现.txt", i18nAudit.ChangedFiles);
+        Assert.Contains("src/秘密/密钥.txt", i18nAudit.ForbiddenHits);
     }
 
     [Fact]
@@ -448,6 +692,71 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.Equal(["src/feature/**", "tests/feature/*.cs"], submitted.AllowedPaths);
         Assert.Equal(["src/generated/**"], submitted.ForbiddenPaths);
         Assert.Equal(["dotnet build", "dotnet test"], submitted.Checks);
+
+        // Changing Request must reset guardrails expansion and input text.
+        var nextRequest = new AwFanOutDispatchRequest(
+            Agents: [new AwFanOutAgentOption("codex", "Codex", Preselected: true)],
+            DefaultCreateWorktrees: true,
+            ProjectName: "NextProject");
+        var updatedDialog = new AwFanOutDispatchDialogView
+        {
+            Request = nextRequest,
+            OnSubmit = r => submitted = r,
+        };
+        using var mountedUpdated = session.MountNode(updatedDialog, new Size(580, 720));
+        session.PumpFrames(2);
+        Assert.False(updatedDialog.GuardrailsExpanded);
+        Assert.Null(FindByAttr(mountedUpdated.Root.RootElement, "data-dialog-input", "fanout-allowed-paths"));
+
+        // Also verify in-place prop update on the same dialog instance via host re-render.
+        dialog.SetGuardrailsExpanded(true);
+        dialog.SetAllowedPaths("src/old/**");
+        dialog.Request = nextRequest;
+        // Re-opening with a new request through a wrapper component triggers AdoptProps + EnsureInitialized.
+        var host = new DialogRequestHost(nextRequest);
+        using var hostMounted = session.MountNode(host, new Size(580, 720));
+        session.PumpFrames(2);
+        Assert.NotNull(host.MountedDialog);
+        host.MountedDialog.SetGuardrailsExpanded(true);
+        host.MountedDialog.SetAllowedPaths("src/stale/**");
+        host.MountedDialog.SetForbiddenPaths("secret/**");
+        host.MountedDialog.SetChecks("echo stale");
+        session.PumpFrames(2);
+        Assert.True(host.MountedDialog.GuardrailsExpanded);
+
+        host.SetRequest(new AwFanOutDispatchRequest(
+            Agents: [new AwFanOutAgentOption("claude", "Claude Code", Preselected: true)],
+            DefaultCreateWorktrees: true,
+            ProjectName: "FreshProject"));
+        session.PumpFrames(2);
+        Assert.False(host.MountedDialog.GuardrailsExpanded);
+        AwFanOutDispatchResult? freshSubmitted = null;
+        host.MountedDialog.OnSubmit = r => freshSubmitted = r;
+        host.MountedDialog.SetPrompt("Fresh prompt");
+        Assert.True(host.MountedDialog.TrySubmit());
+        Assert.NotNull(freshSubmitted);
+        Assert.Null(freshSubmitted.AllowedPaths);
+        Assert.Null(freshSubmitted.ForbiddenPaths);
+        Assert.Null(freshSubmitted.Checks);
+    }
+
+    [Fact]
+    public void Verification_badge_distinguishes_planned_running_cancelled_from_checking()
+    {
+        var checking = AwCollabVerificationBadge.FromLaneState(CoordinatorLaneState.Checking);
+        var integrating = AwCollabVerificationBadge.FromLaneState(CoordinatorLaneState.IntegrationTesting);
+        var planned = AwCollabVerificationBadge.FromLaneState(CoordinatorLaneState.Planned);
+        var running = AwCollabVerificationBadge.FromLaneState(CoordinatorLaneState.Running);
+        var cancelled = AwCollabVerificationBadge.FromLaneState(CoordinatorLaneState.Cancelled);
+
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabVerifyChecking), checking.Label);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabVerifyChecking), integrating.Label);
+        Assert.NotEqual(checking.Label, planned.Label);
+        Assert.NotEqual(checking.Label, running.Label);
+        Assert.NotEqual(checking.Label, cancelled.Label);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabVerifyPending), planned.Label);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabVerifyRunning), running.Label);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabVerifyCancelled), cancelled.Label);
     }
 
     [Fact]
@@ -507,8 +816,8 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.NotNull(verifyBtn);
         Assert.NotNull(integrateBtn);
 
-        view.OnVerifyLane?.Invoke(state.Batches[0].Members[0]);
-        view.OnVerifyIntegration?.Invoke(state.Batches[0]);
+        Click(mounted, verifyBtn);
+        Click(mounted, integrateBtn);
         Assert.Equal("lane-1", verifiedTask?.CoordinatorLaneId);
         Assert.Equal("run-1", integratedBatch?.CoordinatorRunId);
     }
@@ -611,10 +920,73 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         }
     }
 
+    private static void Click(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        var point = new Point(rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f);
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        handle.Session.PumpFrames(2);
+    }
+
+    private sealed class DialogRequestHost(AwFanOutDispatchRequest initialRequest) : Component
+    {
+        private AwFanOutDispatchRequest? _currentRequest = initialRequest;
+
+        public AwFanOutDispatchDialogView? MountedDialog { get; private set; }
+
+        public void SetRequest(AwFanOutDispatchRequest request)
+        {
+            _currentRequest = request;
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            var dialog = new AwFanOutDispatchDialogView
+            {
+                Key = "fanout",
+                Request = _currentRequest,
+            };
+            MountedDialog ??= dialog;
+            return dialog;
+        }
+
+        protected override bool PropsEqual(Component other) => ReferenceEquals(this, other);
+
+        protected override void AdoptProps(Component other)
+        {
+        }
+    }
+
     private sealed class FakeCheckRunner(Func<string, LaneCheckSpec, LaneCheckResult> run) : ICoordinatorCheckRunner
     {
         public Task<LaneCheckResult> RunAsync(string workingDirectory, LaneCheckSpec spec, CancellationToken cancellationToken = default) =>
             Task.FromResult(run(workingDirectory, spec));
+    }
+
+    private sealed class AsyncCheckRunner(Func<string, LaneCheckSpec, CancellationToken, Task<LaneCheckResult>> run) : ICoordinatorCheckRunner
+    {
+        public Task<LaneCheckResult> RunAsync(string workingDirectory, LaneCheckSpec spec, CancellationToken cancellationToken = default) =>
+            run(workingDirectory, spec, cancellationToken);
     }
 
     private sealed class PathEnvironment : ILoginEnvironment

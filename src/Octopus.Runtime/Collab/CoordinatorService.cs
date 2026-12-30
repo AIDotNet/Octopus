@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Octopus.Git;
@@ -11,118 +12,156 @@ public interface ICoordinatorCheckRunner
     Task<LaneCheckResult> RunAsync(string workingDirectory, LaneCheckSpec spec, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Default shell-based check runner with timeout enforcement, process-tree kill, and capped output tail.</summary>
-public sealed class ProcessCoordinatorCheckRunner : ICoordinatorCheckRunner
+/// <summary>
+/// Default shell-based check runner backed by <see cref="OwnedProcess"/> and <see cref="ProcessCommand.CreateShell"/>
+/// with login PATH support, immediate stdin close, process-group kill on timeout, and bounded tail output capture.
+/// </summary>
+public sealed class ProcessCoordinatorCheckRunner(ILoginEnvironment? loginEnvironment = null) : ICoordinatorCheckRunner
 {
     private const int MaxSummaryChars = 500;
+    private const int MaxCapturedChars = 8192;
+    private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan TerminateGrace = TimeSpan.FromMilliseconds(200);
 
-    public async Task<LaneCheckResult> RunAsync(string workingDirectory, LaneCheckSpec spec, CancellationToken cancellationToken = default)
+    public async Task<LaneCheckResult> RunAsync(
+        string workingDirectory,
+        LaneCheckSpec spec,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+
         var timeoutSeconds = Math.Clamp(spec.TimeoutSeconds, 1, 3600);
         var started = Stopwatch.GetTimestamp();
 
-        var startInfo = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/d /s /c \"{spec.Command}\"",
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            }
-            : new ProcessStartInfo
-            {
-                FileName = "/bin/sh",
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-        if (!OperatingSystem.IsWindows())
+        IReadOnlyDictionary<string, string>? environment = null;
+        if (loginEnvironment is not null)
         {
-            startInfo.ArgumentList.Add("-c");
-            startInfo.ArgumentList.Add(spec.Command);
+            try
+            {
+                environment = await loginEnvironment.GetAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
+            {
+                environment = null;
+            }
         }
 
-        using var process = new Process { StartInfo = startInfo };
+        ProcessStartInfo startInfo;
         try
         {
-            if (!process.Start())
-            {
-                return new LaneCheckResult(spec.Name, spec.Command, -1, 0, "Failed to start check process.", Passed: false);
-            }
+            startInfo = ProcessCommand.CreateShell(spec.Command, workingDirectory, environment);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (ArgumentException ex)
         {
             return new LaneCheckResult(spec.Name, spec.Command, -1, 0, ex.Message, Passed: false);
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-        var timedOut = false;
+        OwnedProcess owned;
         try
         {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            owned = OwnedProcess.Start(startInfo, isolateSession: true);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or IOException or ArgumentException)
         {
-            timedOut = !cancellationToken.IsCancellationRequested;
-            TryKillTree(process);
-            if (cancellationToken.IsCancellationRequested)
+            return new LaneCheckResult(spec.Name, spec.Command, -1, 0, ex.Message, Passed: false);
+        }
+
+        using (owned)
+        {
+            // Close stdin immediately so commands that probe or wait on stdin EOF never stall.
+            owned.CloseStandardInput();
+
+            using var stdoutReader = new StreamReader(
+                owned.StandardOutput,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 4096,
+                leaveOpen: true);
+            using var stderrReader = new StreamReader(
+                owned.StandardError,
+                Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true,
+                bufferSize: 4096,
+                leaveOpen: true);
+
+            var stdoutTask = ReadBoundedTailAsync(stdoutReader);
+            var stderrTask = ReadBoundedTailAsync(stderrReader);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+            var timedOut = false;
+            try
             {
-                throw;
+                await owned.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             }
-        }
+            catch (OperationCanceledException)
+            {
+                await owned.TerminateGroupAsync(TerminateGrace, CancellationToken.None).ConfigureAwait(false);
+                _ = await WithGraceAsync(stdoutTask).ConfigureAwait(false);
+                _ = await WithGraceAsync(stderrTask).ConfigureAwait(false);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
 
-        string stdout;
-        string stderr;
+                timedOut = true;
+            }
+
+            var stdout = timedOut ? string.Empty : await WithGraceAsync(stdoutTask).ConfigureAwait(false);
+            var stderr = timedOut ? string.Empty : await WithGraceAsync(stderrTask).ConfigureAwait(false);
+
+            var durationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var exitCode = timedOut ? -1 : (owned.ExitCode ?? -1);
+            var summary = timedOut
+                ? $"Timed out after {timeoutSeconds}s."
+                : FormatOutputSummary(stdout, stderr, exitCode);
+
+            return new LaneCheckResult(
+                Name: spec.Name,
+                Command: spec.Command,
+                ExitCode: exitCode,
+                DurationMs: durationMs,
+                Summary: summary,
+                Passed: !timedOut && exitCode == 0,
+                TimedOut: timedOut);
+        }
+    }
+
+    private static async Task<string> ReadBoundedTailAsync(StreamReader reader)
+    {
+        var tail = new BoundedTailBuffer(MaxCapturedChars);
+        var chunk = new char[4096];
         try
         {
-            stdout = await stdoutTask.ConfigureAwait(false);
-            stderr = await stderrTask.ConfigureAwait(false);
+            while (true)
+            {
+                var read = await reader.ReadAsync(chunk.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                tail.Append(chunk.AsSpan(0, read));
+            }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
-            stdout = string.Empty;
-            stderr = string.Empty;
         }
 
-        var durationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        var exitCode = timedOut ? -1 : process.ExitCode;
-        var summary = timedOut
-            ? $"Timed out after {timeoutSeconds}s."
-            : FormatOutputSummary(stdout, stderr, exitCode);
-
-        return new LaneCheckResult(
-            Name: spec.Name,
-            Command: spec.Command,
-            ExitCode: exitCode,
-            DurationMs: durationMs,
-            Summary: summary,
-            Passed: !timedOut && exitCode == 0,
-            TimedOut: timedOut);
+        return tail.ToString();
     }
 
-    private static void TryKillTree(Process process)
+    private static async Task<string> WithGraceAsync(Task<string> readTask)
     {
         try
         {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
+            return await readTask.WaitAsync(DrainGrace).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (TimeoutException)
         {
+            return string.Empty;
         }
     }
 
@@ -148,34 +187,102 @@ public sealed class ProcessCoordinatorCheckRunner : ICoordinatorCheckRunner
             ? "…" + tail[(newline + 1)..]
             : "…" + tail;
     }
+
+    private sealed class BoundedTailBuffer(int capacity)
+    {
+        private readonly char[] _buffer = new char[capacity];
+        private int _writeIndex;
+        private long _totalWritten;
+
+        public void Append(ReadOnlySpan<char> chars)
+        {
+            if (chars.IsEmpty)
+            {
+                return;
+            }
+
+            _totalWritten += chars.Length;
+            if (chars.Length >= _buffer.Length)
+            {
+                chars[^_buffer.Length..].CopyTo(_buffer);
+                _writeIndex = 0;
+                return;
+            }
+
+            var firstPart = Math.Min(chars.Length, _buffer.Length - _writeIndex);
+            chars[..firstPart].CopyTo(_buffer.AsSpan(_writeIndex, firstPart));
+            var remaining = chars.Length - firstPart;
+            if (remaining > 0)
+            {
+                chars[firstPart..].CopyTo(_buffer.AsSpan(0, remaining));
+            }
+
+            _writeIndex = (_writeIndex + chars.Length) % _buffer.Length;
+        }
+
+        public override string ToString()
+        {
+            if (_totalWritten == 0)
+            {
+                return string.Empty;
+            }
+
+            if (_totalWritten < _buffer.Length)
+            {
+                return new string(_buffer, 0, (int)_totalWritten);
+            }
+
+            var result = new char[_buffer.Length];
+            var tailLen = _buffer.Length - _writeIndex;
+            Array.Copy(_buffer, _writeIndex, result, 0, tailLen);
+            if (_writeIndex > 0)
+            {
+                Array.Copy(_buffer, 0, result, tailLen, _writeIndex);
+            }
+
+            return new string(result);
+        }
+    }
 }
 
 /// <summary>
-/// Lean Coordinator guardrail service persisting runs/lanes inside <see cref="CollabLedgerStore"/>:
-/// deterministic scope auditing (<see cref="LaneScopeChecker"/>), automated check execution, and
-/// non-destructive temporary-branch integration verification that never modifies the target branch.
+/// Lean Coordinator guardrail service persisting runs/lanes in its own dedicated <see cref="CoordinatorLedgerStore"/>
+/// (<c>collab/coordinator.json</c>): deterministic scope auditing (<see cref="LaneScopeChecker"/>), automated check
+/// execution, and non-destructive temporary-branch integration verification that never modifies the target branch.
 /// </summary>
 public sealed class CoordinatorService
 {
     private readonly IGitService _git;
-    private readonly CollabLedgerStore _store;
+    private readonly CoordinatorLedgerStore _store;
+    private readonly string? _cacheDirectory;
     private readonly TimeProvider _time;
     private readonly ICoordinatorCheckRunner _checkRunner;
+    private readonly IEqualityComparer<string>? _pathComparer;
     private readonly Lock _gate = new();
+    private readonly KeyedAsyncGate _integrationGates = new();
     private readonly Dictionary<string, CoordinatorRunRecord> _runs = new(StringComparer.Ordinal);
 
     public CoordinatorService(
         IGitService git,
         IAppPaths? paths = null,
         TimeProvider? timeProvider = null,
-        ICoordinatorCheckRunner? checkRunner = null)
+        ICoordinatorCheckRunner? checkRunner = null,
+        ILoginEnvironment? loginEnvironment = null,
+        IEqualityComparer<string>? pathComparer = null)
     {
         _git = git ?? throw new ArgumentNullException(nameof(git));
-        _store = new CollabLedgerStore(paths);
+        _store = new CoordinatorLedgerStore(paths);
+        _cacheDirectory = paths is not null && !string.IsNullOrWhiteSpace(paths.CacheDirectory)
+            ? paths.CacheDirectory
+            : null;
         _time = timeProvider ?? TimeProvider.System;
-        _checkRunner = checkRunner ?? new ProcessCoordinatorCheckRunner();
+        _checkRunner = checkRunner ?? new ProcessCoordinatorCheckRunner(loginEnvironment);
+        _pathComparer = pathComparer;
         LoadPersistedRuns();
     }
+
+    /// <summary>Raised outside internal locks whenever a run or lane state changes.</summary>
+    public event Action? StateChanged;
 
     public CoordinatorRunRecord RegisterRun(
         string repositoryRoot,
@@ -203,13 +310,16 @@ public sealed class CoordinatorService
             UpdatedAt = now,
         };
 
+        CoordinatorRunRecord snapshot;
         lock (_gate)
         {
             _runs[record.RunId] = record;
             PersistLocked();
+            snapshot = CloneRun(record);
         }
 
-        return record;
+        NotifyStateChanged();
+        return snapshot;
     }
 
     public CoordinatorLaneRecord RegisterLane(
@@ -233,17 +343,24 @@ public sealed class CoordinatorService
             TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
             WorktreePath = Path.GetFullPath(worktreePath),
             Branch = branch.Trim(),
-            Brief = brief,
+            Brief = CloneBrief(brief),
             State = CoordinatorLaneState.Planned,
             UpdatedAt = now,
         };
 
+        CoordinatorLaneRecord snapshot;
         lock (_gate)
         {
             var run = RequireRunLocked(runId);
             var existingIndex = run.Lanes.FindIndex(l => string.Equals(l.LaneId, lane.LaneId, StringComparison.Ordinal));
             if (existingIndex >= 0)
             {
+                if (IsLaneActive(run.Lanes[existingIndex].State))
+                {
+                    throw new InvalidOperationException(
+                        $"Lane '{lane.LaneId}' cannot be replaced while in state '{run.Lanes[existingIndex].State}'.");
+                }
+
                 run.Lanes[existingIndex] = lane;
             }
             else
@@ -253,16 +370,18 @@ public sealed class CoordinatorService
 
             run.UpdatedAt = now;
             PersistLocked();
+            snapshot = CloneLane(lane);
         }
 
-        return lane;
+        NotifyStateChanged();
+        return snapshot;
     }
 
     public CoordinatorRunRecord? GetRun(string runId)
     {
         lock (_gate)
         {
-            return _runs.GetValueOrDefault(runId);
+            return _runs.TryGetValue(runId, out var run) ? CloneRun(run) : null;
         }
     }
 
@@ -270,12 +389,13 @@ public sealed class CoordinatorService
     {
         lock (_gate)
         {
-            return [.. _runs.Values.OrderByDescending(static r => r.UpdatedAt)];
+            return [.. _runs.Values.OrderByDescending(static r => r.UpdatedAt).Select(CloneRun)];
         }
     }
 
     /// <summary>
     /// Runs scope auditing against <see cref="LaneBrief"/> and, only if scope passes, executes all lane checks.
+    /// Records <see cref="CoordinatorLaneRecord.VerifiedHeadCommit"/> so trial integration cannot merge drifted commits.
     /// </summary>
     public async Task<CoordinatorLaneRecord> VerifyLaneAsync(
         string runId,
@@ -284,78 +404,204 @@ public sealed class CoordinatorService
     {
         CoordinatorRunRecord run;
         CoordinatorLaneRecord lane;
+        string repositoryRoot;
+        string worktreePath;
+        string branch;
+        LaneBrief briefSnapshot;
+
         lock (_gate)
         {
             run = RequireRunLocked(runId);
             lane = RequireLaneLocked(run, laneId);
+            if (IsLaneActive(lane.State))
+            {
+                throw new InvalidOperationException($"Lane '{lane.LaneId}' is already in state '{lane.State}'.");
+            }
+
             lane.State = CoordinatorLaneState.Checking;
+            lane.VerifiedHeadCommit = null;
             lane.ScopeAudit = null;
             lane.CheckResults = [];
             lane.Summary = "Checking scope and acceptance tests…";
             lane.UpdatedAt = _time.GetUtcNow();
             run.UpdatedAt = lane.UpdatedAt;
             PersistLocked();
+
+            repositoryRoot = run.RepositoryRoot;
+            worktreePath = lane.WorktreePath;
+            branch = lane.Branch;
+            briefSnapshot = CloneBrief(lane.Brief);
         }
 
-        var scope = await LaneScopeChecker.CheckWorktreeAsync(
-            _git,
-            run.RepositoryRoot,
-            lane.WorktreePath,
-            lane.Branch,
-            lane.Brief,
-            cancellationToken).ConfigureAwait(false);
+        NotifyStateChanged();
 
-        if (!scope.Passed)
+        var completed = false;
+        try
         {
+            var beforeCommit = await ResolveLaneCommitAsync(repositoryRoot, worktreePath, branch, cancellationToken)
+                .ConfigureAwait(false);
+            var diffTarget = !string.IsNullOrWhiteSpace(beforeCommit) ? beforeCommit : branch;
+
+            var scope = await LaneScopeChecker.CheckWorktreeAsync(
+                _git,
+                repositoryRoot,
+                worktreePath,
+                diffTarget,
+                briefSnapshot,
+                cancellationToken,
+                _pathComparer).ConfigureAwait(false);
+
+            if (!scope.Passed)
+            {
+                CoordinatorLaneRecord violatedSnapshot;
+                lock (_gate)
+                {
+                    lane.ScopeAudit = scope;
+                    lane.VerifiedHeadCommit = null;
+                    lane.State = CoordinatorLaneState.ScopeViolated;
+                    lane.Summary = FormatScopeFailure(scope);
+                    lane.UpdatedAt = _time.GetUtcNow();
+                    run.UpdatedAt = lane.UpdatedAt;
+                    PersistLocked();
+                    violatedSnapshot = CloneLane(lane);
+                }
+
+                completed = true;
+                NotifyStateChanged();
+                return violatedSnapshot;
+            }
+
+            var results = new List<LaneCheckResult>(briefSnapshot.Checks.Count);
+            foreach (var check in briefSnapshot.Checks)
+            {
+                var result = await _checkRunner.RunAsync(worktreePath, check, cancellationToken).ConfigureAwait(false);
+                results.Add(result);
+                if (!result.Passed)
+                {
+                    CoordinatorLaneRecord failedSnapshot;
+                    lock (_gate)
+                    {
+                        lane.ScopeAudit = scope;
+                        lane.CheckResults = results;
+                        lane.VerifiedHeadCommit = null;
+                        lane.State = CoordinatorLaneState.CheckFailed;
+                        lane.Summary = $"Check '{result.Name}' failed: {result.Summary}";
+                        lane.UpdatedAt = _time.GetUtcNow();
+                        run.UpdatedAt = lane.UpdatedAt;
+                        PersistLocked();
+                        failedSnapshot = CloneLane(lane);
+                    }
+
+                    completed = true;
+                    NotifyStateChanged();
+                    return failedSnapshot;
+                }
+            }
+
+            var afterCommit = await ResolveLaneCommitAsync(repositoryRoot, worktreePath, branch, cancellationToken)
+                .ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(beforeCommit)
+                || string.IsNullOrWhiteSpace(afterCommit)
+                || !string.Equals(beforeCommit, afterCommit, StringComparison.OrdinalIgnoreCase))
+            {
+                CoordinatorLaneRecord driftedSnapshot;
+                lock (_gate)
+                {
+                    lane.ScopeAudit = scope;
+                    lane.CheckResults = results;
+                    lane.VerifiedHeadCommit = null;
+                    lane.State = CoordinatorLaneState.ScopeViolated;
+                    lane.Summary = string.IsNullOrWhiteSpace(beforeCommit) || string.IsNullOrWhiteSpace(afterCommit)
+                        ? $"Failed to resolve commit hash for branch '{branch}'."
+                        : $"Branch '{branch}' moved during verification; please re-verify.";
+                    lane.UpdatedAt = _time.GetUtcNow();
+                    run.UpdatedAt = lane.UpdatedAt;
+                    PersistLocked();
+                    driftedSnapshot = CloneLane(lane);
+                }
+
+                completed = true;
+                NotifyStateChanged();
+                return driftedSnapshot;
+            }
+
+            CoordinatorLaneRecord passedSnapshot;
             lock (_gate)
             {
                 lane.ScopeAudit = scope;
-                lane.State = CoordinatorLaneState.ScopeViolated;
-                lane.Summary = FormatScopeFailure(scope);
+                lane.CheckResults = results;
+                lane.VerifiedHeadCommit = beforeCommit;
+                lane.State = CoordinatorLaneState.Passed;
+                lane.Summary = results.Count == 0
+                    ? $"Scope passed ({scope.ChangedFiles.Count} file(s))."
+                    : $"Scope passed ({scope.ChangedFiles.Count} file(s)); {results.Count}/{results.Count} check(s) passed.";
+                lane.UpdatedAt = _time.GetUtcNow();
+                run.UpdatedAt = lane.UpdatedAt;
+                PersistLocked();
+                passedSnapshot = CloneLane(lane);
+            }
+
+            completed = true;
+            NotifyStateChanged();
+            return passedSnapshot;
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_gate)
+            {
+                lane.VerifiedHeadCommit = null;
+                lane.State = CoordinatorLaneState.Cancelled;
+                lane.Summary = "Verification cancelled.";
                 lane.UpdatedAt = _time.GetUtcNow();
                 run.UpdatedAt = lane.UpdatedAt;
                 PersistLocked();
             }
 
-            return lane;
+            completed = true;
+            NotifyStateChanged();
+            throw;
         }
-
-        var results = new List<LaneCheckResult>(lane.Brief.Checks.Count);
-        foreach (var check in lane.Brief.Checks)
+        catch (Exception ex)
         {
-            var result = await _checkRunner.RunAsync(lane.WorktreePath, check, cancellationToken).ConfigureAwait(false);
-            results.Add(result);
-            if (!result.Passed)
+            lock (_gate)
             {
+                lane.VerifiedHeadCommit = null;
+                lane.State = CoordinatorLaneState.Failed;
+                lane.Summary = string.IsNullOrWhiteSpace(ex.Message) ? "Verification failed unexpectedly." : ex.Message;
+                lane.UpdatedAt = _time.GetUtcNow();
+                run.UpdatedAt = lane.UpdatedAt;
+                PersistLocked();
+            }
+
+            completed = true;
+            NotifyStateChanged();
+            throw;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                var recovered = false;
                 lock (_gate)
                 {
-                    lane.ScopeAudit = scope;
-                    lane.CheckResults = results;
-                    lane.State = CoordinatorLaneState.CheckFailed;
-                    lane.Summary = $"Check '{result.Name}' failed: {result.Summary}";
-                    lane.UpdatedAt = _time.GetUtcNow();
-                    run.UpdatedAt = lane.UpdatedAt;
-                    PersistLocked();
+                    if (lane.State == CoordinatorLaneState.Checking)
+                    {
+                        lane.VerifiedHeadCommit = null;
+                        lane.State = CoordinatorLaneState.Failed;
+                        lane.Summary = "Verification did not complete.";
+                        lane.UpdatedAt = _time.GetUtcNow();
+                        run.UpdatedAt = lane.UpdatedAt;
+                        PersistLocked();
+                        recovered = true;
+                    }
                 }
 
-                return lane;
+                if (recovered)
+                {
+                    NotifyStateChanged();
+                }
             }
         }
-
-        lock (_gate)
-        {
-            lane.ScopeAudit = scope;
-            lane.CheckResults = results;
-            lane.State = CoordinatorLaneState.Passed;
-            lane.Summary = results.Count == 0
-                ? $"Scope passed ({scope.ChangedFiles.Count} file(s))."
-                : $"Scope passed ({scope.ChangedFiles.Count} file(s)); {results.Count}/{results.Count} check(s) passed.";
-            lane.UpdatedAt = _time.GetUtcNow();
-            run.UpdatedAt = lane.UpdatedAt;
-            PersistLocked();
-        }
-
-        return lane;
     }
 
     /// <summary>
@@ -373,18 +619,35 @@ public sealed class CoordinatorService
         ArgumentNullException.ThrowIfNull(laneIds);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetBranch);
 
+        var deduplicatedIds = new List<string>(laneIds.Count);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var rawId in laneIds)
+        {
+            if (!string.IsNullOrWhiteSpace(rawId) && seenIds.Add(rawId.Trim()))
+            {
+                deduplicatedIds.Add(rawId.Trim());
+            }
+        }
+
+        if (deduplicatedIds.Count == 0)
+        {
+            throw new ArgumentException("At least one lane id is required for integration verification.", nameof(laneIds));
+        }
+
+        using var runGate = await _integrationGates.AcquireAsync(runId, cancellationToken).ConfigureAwait(false);
+
         CoordinatorRunRecord run;
         List<CoordinatorLaneRecord> selected;
+        Dictionary<string, (CoordinatorLaneState State, string? Summary)> previousStates;
+        List<(CoordinatorLaneRecord Lane, string Branch, string WorktreePath, string? VerifiedHeadCommit)> laneInputs;
+        string repositoryRoot;
+        var trimmedTarget = targetBranch.Trim();
+
         lock (_gate)
         {
             run = RequireRunLocked(runId);
-            if (laneIds.Count == 0)
-            {
-                throw new ArgumentException("At least one lane id is required for integration verification.", nameof(laneIds));
-            }
-
-            selected = new List<CoordinatorLaneRecord>(laneIds.Count);
-            foreach (var id in laneIds)
+            selected = new List<CoordinatorLaneRecord>(deduplicatedIds.Count);
+            foreach (var id in deduplicatedIds)
             {
                 var lane = RequireLaneLocked(run, id);
                 if (!lane.CanIntegrate)
@@ -392,7 +655,7 @@ public sealed class CoordinatorService
                     var blocked = new CoordinatorIntegrationResult(
                         RunId: run.RunId,
                         IntegrationBranch: string.Empty,
-                        TargetBranch: targetBranch.Trim(),
+                        TargetBranch: trimmedTarget,
                         MergedLaneIds: [],
                         ConflictedPaths: [],
                         CheckResults: [],
@@ -407,29 +670,103 @@ public sealed class CoordinatorService
                 selected.Add(lane);
             }
 
+            previousStates = new Dictionary<string, (CoordinatorLaneState State, string? Summary)>(
+                selected.Count,
+                StringComparer.Ordinal);
+            laneInputs = new List<(CoordinatorLaneRecord, string, string, string?)>(selected.Count);
             var now = _time.GetUtcNow();
             foreach (var lane in selected)
             {
+                previousStates[lane.LaneId] = (lane.State, lane.Summary);
+                laneInputs.Add((lane, lane.Branch, lane.WorktreePath, lane.VerifiedHeadCommit));
                 lane.State = CoordinatorLaneState.IntegrationTesting;
                 lane.UpdatedAt = now;
             }
 
             run.UpdatedAt = now;
             PersistLocked();
+            repositoryRoot = run.RepositoryRoot;
         }
 
-        var trimmedTarget = targetBranch.Trim();
-        var nonce = Guid.NewGuid().ToString("N")[..6];
-        var integrationBranch = $"coordinator/{SanitizeBranchSegment(run.RunId)}/integration-{nonce}";
-        var tempWorktreePath = Path.Combine(Path.GetTempPath(), $"octopus-coord-{nonce}");
+        NotifyStateChanged();
+
+        var fullNonce = Guid.NewGuid().ToString("N");
+        var integrationBranch = $"coordinator/{SanitizeBranchSegment(run.RunId)}/integration-{fullNonce}";
+        string? tempParentToDelete = null;
+        string tempWorktreePath;
+        if (!string.IsNullOrWhiteSpace(_cacheDirectory))
+        {
+            var trialRoot = Path.Combine(_cacheDirectory, "coordinator-trial");
+            Directory.CreateDirectory(trialRoot);
+            tempWorktreePath = Path.Combine(trialRoot, $"wt-{fullNonce}");
+        }
+        else
+        {
+            tempParentToDelete = Directory.CreateTempSubdirectory("octopus-coord-").FullName;
+            tempWorktreePath = Path.Combine(tempParentToDelete, $"wt-{fullNonce}");
+        }
+
         var merged = new List<string>(selected.Count);
         var checkResults = new List<LaneCheckResult>();
-        var createdWorktree = false;
+        var settled = false;
 
         try
         {
+            // TOCTOU guard: ensure every lane has a recorded VerifiedHeadCommit and its branch has not moved since VerifyLaneAsync.
+            foreach (var item in laneInputs)
+            {
+                if (string.IsNullOrWhiteSpace(item.VerifiedHeadCommit))
+                {
+                    var error = $"Lane '{item.Lane.LaneId}' has no verified commit snapshot; re-verify before trial merge.";
+                    var driftResult = CompleteSingleLaneIntegrationFailure(
+                        run,
+                        selected,
+                        previousStates,
+                        item.Lane,
+                        CoordinatorLaneState.ScopeViolated,
+                        clearVerifiedCommit: true,
+                        integrationBranch,
+                        trimmedTarget,
+                        merged,
+                        [],
+                        checkResults,
+                        error);
+                    settled = true;
+                    return driftResult;
+                }
+
+                var currentCommit = await ResolveLaneCommitAsync(
+                    repositoryRoot,
+                    item.WorktreePath,
+                    item.Branch,
+                    cancellationToken).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(currentCommit)
+                    || !string.Equals(currentCommit, item.VerifiedHeadCommit, StringComparison.OrdinalIgnoreCase))
+                {
+                    var expectedShort = ShortHash(item.VerifiedHeadCommit);
+                    var actualShort = string.IsNullOrWhiteSpace(currentCommit) ? "unknown" : ShortHash(currentCommit);
+                    var error = $"Lane '{item.Lane.LaneId}' branch '{item.Branch}' moved after verification "
+                        + $"(expected {expectedShort}, found {actualShort}); re-verify before trial merge.";
+                    var driftResult = CompleteSingleLaneIntegrationFailure(
+                        run,
+                        selected,
+                        previousStates,
+                        item.Lane,
+                        CoordinatorLaneState.ScopeViolated,
+                        clearVerifiedCommit: true,
+                        integrationBranch,
+                        trimmedTarget,
+                        merged,
+                        [],
+                        checkResults,
+                        error);
+                    settled = true;
+                    return driftResult;
+                }
+            }
+
             var addResult = await _git.AddWorktreeAsync(
-                run.RepositoryRoot,
+                repositoryRoot,
                 tempWorktreePath,
                 integrationBranch,
                 baseRef: trimmedTarget,
@@ -438,7 +775,7 @@ public sealed class CoordinatorService
                 cancellationToken).ConfigureAwait(false);
             if (!addResult.Succeeded)
             {
-                return CompleteIntegrationFailure(
+                var failed = CompleteIntegrationFailure(
                     run,
                     selected,
                     integrationBranch,
@@ -448,34 +785,41 @@ public sealed class CoordinatorService
                     checkResults,
                     CoordinatorLaneState.IntegrationFailed,
                     addResult.Error ?? $"Failed to create temporary integration worktree from '{trimmedTarget}'.");
+                settled = true;
+                return failed;
             }
 
-            createdWorktree = true;
-
-            foreach (var lane in selected)
+            foreach (var item in laneInputs)
             {
-                var mergeResult = await _git.MergeAsync(tempWorktreePath, lane.Branch, cancellationToken).ConfigureAwait(false);
+                // Merge the exact audited commit SHA so a concurrent branch update cannot smuggle unaudited commits.
+                var mergeTarget = item.VerifiedHeadCommit ?? item.Branch;
+                var mergeResult = await _git.MergeAsync(tempWorktreePath, mergeTarget, cancellationToken).ConfigureAwait(false);
                 if (!mergeResult.Succeeded)
                 {
                     var opState = await _git.GetOperationStateAsync(tempWorktreePath, cancellationToken).ConfigureAwait(false);
                     var conflicts = opState.ConflictedPaths;
                     _ = await _git.MergeAbortAsync(tempWorktreePath, CancellationToken.None).ConfigureAwait(false);
                     var error = conflicts.Count > 0
-                        ? $"Merge conflict integrating lane '{lane.LaneId}' ({conflicts.Count} file(s))."
-                        : (mergeResult.Error ?? $"Failed to merge lane '{lane.LaneId}'.");
-                    return CompleteIntegrationFailure(
+                        ? $"Merge conflict integrating lane '{item.Lane.LaneId}' ({conflicts.Count} file(s))."
+                        : (mergeResult.Error ?? $"Failed to merge lane '{item.Lane.LaneId}'.");
+                    var failed = CompleteSingleLaneIntegrationFailure(
                         run,
                         selected,
+                        previousStates,
+                        item.Lane,
+                        CoordinatorLaneState.Conflict,
+                        clearVerifiedCommit: false,
                         integrationBranch,
                         trimmedTarget,
                         merged,
                         conflicts,
                         checkResults,
-                        CoordinatorLaneState.Conflict,
                         error);
+                    settled = true;
+                    return failed;
                 }
 
-                merged.Add(lane.LaneId);
+                merged.Add(item.Lane.LaneId);
             }
 
             if (integrationChecks is { Count: > 0 })
@@ -486,7 +830,7 @@ public sealed class CoordinatorService
                     checkResults.Add(result);
                     if (!result.Passed)
                     {
-                        return CompleteIntegrationFailure(
+                        var failed = CompleteIntegrationFailure(
                             run,
                             selected,
                             integrationBranch,
@@ -496,6 +840,8 @@ public sealed class CoordinatorService
                             checkResults,
                             CoordinatorLaneState.IntegrationFailed,
                             $"Integration check '{result.Name}' failed: {result.Summary}");
+                        settled = true;
+                        return failed;
                     }
                 }
             }
@@ -505,9 +851,9 @@ public sealed class CoordinatorService
                 RunId: run.RunId,
                 IntegrationBranch: integrationBranch,
                 TargetBranch: trimmedTarget,
-                MergedLaneIds: merged,
+                MergedLaneIds: [.. merged],
                 ConflictedPaths: [],
-                CheckResults: checkResults,
+                CheckResults: [.. checkResults],
                 Succeeded: true,
                 Error: null,
                 VerifiedAt: verifiedAt);
@@ -528,18 +874,127 @@ public sealed class CoordinatorService
                 PersistLocked();
             }
 
+            settled = true;
+            NotifyStateChanged();
             return success;
+        }
+        catch (OperationCanceledException)
+        {
+            RestoreIntegrationStatesOnCancel(run, selected, previousStates);
+            settled = true;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var error = string.IsNullOrWhiteSpace(ex.Message) ? "Integration verification failed unexpectedly." : ex.Message;
+            _ = CompleteIntegrationFailure(
+                run,
+                selected,
+                integrationBranch,
+                trimmedTarget,
+                merged,
+                [],
+                checkResults,
+                CoordinatorLaneState.IntegrationFailed,
+                error);
+            settled = true;
+            throw;
         }
         finally
         {
-            if (createdWorktree)
+            if (!settled)
             {
-                _ = await _git.RemoveWorktreeAsync(run.RepositoryRoot, tempWorktreePath, force: true, CancellationToken.None).ConfigureAwait(false);
-                _ = await _git.DeleteBranchAsync(run.RepositoryRoot, integrationBranch, force: true, CancellationToken.None).ConfigureAwait(false);
+                RestoreIntegrationStatesOnCancel(run, selected, previousStates);
             }
 
-            TryDeleteDirectory(tempWorktreePath);
+            // Always attempt full cleanup even if AddWorktreeAsync failed partway or the operation was cancelled.
+            await TryCleanupTrialWorktreeAsync(repositoryRoot, tempWorktreePath, integrationBranch, tempParentToDelete)
+                .ConfigureAwait(false);
         }
+    }
+
+    private void RestoreIntegrationStatesOnCancel(
+        CoordinatorRunRecord run,
+        IReadOnlyList<CoordinatorLaneRecord> selected,
+        IReadOnlyDictionary<string, (CoordinatorLaneState State, string? Summary)> previousStates)
+    {
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            foreach (var lane in selected)
+            {
+                if (lane.State == CoordinatorLaneState.IntegrationTesting
+                    && previousStates.TryGetValue(lane.LaneId, out var prev))
+                {
+                    lane.State = prev.State;
+                    lane.Summary = prev.Summary;
+                    lane.UpdatedAt = now;
+                }
+            }
+
+            run.UpdatedAt = now;
+            PersistLocked();
+        }
+
+        NotifyStateChanged();
+    }
+
+    private CoordinatorIntegrationResult CompleteSingleLaneIntegrationFailure(
+        CoordinatorRunRecord run,
+        IReadOnlyList<CoordinatorLaneRecord> selected,
+        IReadOnlyDictionary<string, (CoordinatorLaneState State, string? Summary)> previousStates,
+        CoordinatorLaneRecord failingLane,
+        CoordinatorLaneState failureState,
+        bool clearVerifiedCommit,
+        string integrationBranch,
+        string targetBranch,
+        IReadOnlyList<string> mergedLaneIds,
+        IReadOnlyList<string> conflictedPaths,
+        IReadOnlyList<LaneCheckResult> checkResults,
+        string error)
+    {
+        var now = _time.GetUtcNow();
+        var failed = new CoordinatorIntegrationResult(
+            RunId: run.RunId,
+            IntegrationBranch: integrationBranch,
+            TargetBranch: targetBranch,
+            MergedLaneIds: [.. mergedLaneIds],
+            ConflictedPaths: [.. conflictedPaths],
+            CheckResults: [.. checkResults],
+            Succeeded: false,
+            Error: error,
+            VerifiedAt: null);
+
+        lock (_gate)
+        {
+            foreach (var lane in selected)
+            {
+                if (ReferenceEquals(lane, failingLane))
+                {
+                    lane.State = failureState;
+                    if (clearVerifiedCommit)
+                    {
+                        lane.VerifiedHeadCommit = null;
+                    }
+
+                    lane.Summary = error;
+                    lane.UpdatedAt = now;
+                }
+                else if (previousStates.TryGetValue(lane.LaneId, out var prev))
+                {
+                    lane.State = prev.State;
+                    lane.Summary = prev.Summary;
+                    lane.UpdatedAt = now;
+                }
+            }
+
+            run.LastIntegration = failed;
+            run.UpdatedAt = now;
+            PersistLocked();
+        }
+
+        NotifyStateChanged();
+        return failed;
     }
 
     private CoordinatorIntegrationResult CompleteIntegrationFailure(
@@ -558,9 +1013,9 @@ public sealed class CoordinatorService
             RunId: run.RunId,
             IntegrationBranch: integrationBranch,
             TargetBranch: targetBranch,
-            MergedLaneIds: mergedLaneIds,
-            ConflictedPaths: conflictedPaths,
-            CheckResults: checkResults,
+            MergedLaneIds: [.. mergedLaneIds],
+            ConflictedPaths: [.. conflictedPaths],
+            CheckResults: [.. checkResults],
             Succeeded: false,
             Error: error,
             VerifiedAt: null);
@@ -579,8 +1034,85 @@ public sealed class CoordinatorService
             PersistLocked();
         }
 
+        NotifyStateChanged();
         return failed;
     }
+
+    private async Task<string?> ResolveLaneCommitAsync(
+        string repositoryRoot,
+        string worktreePath,
+        string branch,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await _git.ResolveCommitHashAsync(repositoryRoot, branch, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(resolved))
+        {
+            return resolved;
+        }
+
+        return await _git.GetHeadHashAsync(worktreePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task TryCleanupTrialWorktreeAsync(
+        string repositoryRoot,
+        string tempWorktreePath,
+        string integrationBranch,
+        string? tempParentToDelete)
+    {
+        try
+        {
+            _ = await _git.RemoveWorktreeAsync(repositoryRoot, tempWorktreePath, force: true, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+
+        try
+        {
+            _ = await _git.PruneWorktreesAsync(repositoryRoot, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+
+        try
+        {
+            _ = await _git.DeleteBranchAsync(repositoryRoot, integrationBranch, force: true, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+
+        TryDeleteDirectory(tempWorktreePath);
+        if (!string.IsNullOrWhiteSpace(tempParentToDelete))
+        {
+            TryDeleteDirectory(tempParentToDelete);
+        }
+    }
+
+    private void NotifyStateChanged()
+    {
+        var handler = StateChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static bool IsLaneActive(CoordinatorLaneState state) =>
+        state is CoordinatorLaneState.Checking or CoordinatorLaneState.IntegrationTesting;
+
+    private static string ShortHash(string hash) => hash.Length > 8 ? hash[..8] : hash;
 
     private CoordinatorRunRecord RequireRunLocked(string runId) =>
         _runs.TryGetValue(runId, out var run)
@@ -593,8 +1125,8 @@ public sealed class CoordinatorService
 
     private void LoadPersistedRuns()
     {
-        var doc = _store.TryLoad();
-        if (doc is null || doc.CoordinatorRuns.Count == 0)
+        var load = _store.TryLoad();
+        if (load.Status != CoordinatorLedgerLoadStatus.Loaded || load.Document is null || load.Document.Runs.Count == 0)
         {
             return;
         }
@@ -603,7 +1135,7 @@ public sealed class CoordinatorService
         var reconciled = false;
         lock (_gate)
         {
-            foreach (var runDoc in doc.CoordinatorRuns)
+            foreach (var runDoc in load.Document.Runs)
             {
                 if (string.IsNullOrWhiteSpace(runDoc.RunId))
                 {
@@ -616,6 +1148,7 @@ public sealed class CoordinatorService
                     if (lane.State is CoordinatorLaneState.Running or CoordinatorLaneState.Checking or CoordinatorLaneState.IntegrationTesting)
                     {
                         lane.State = CoordinatorLaneState.Failed;
+                        lane.VerifiedHeadCommit = null;
                         lane.Summary = "Interrupted before verification completed.";
                         lane.UpdatedAt = now;
                         run.UpdatedAt = now;
@@ -635,9 +1168,70 @@ public sealed class CoordinatorService
 
     private void PersistLocked()
     {
-        var snapshot = _runs.Values.Select(ToDocument).ToList();
-        _ = _store.TryUpdate(doc => doc.CoordinatorRuns = snapshot);
+        var doc = new CoordinatorLedgerDocument
+        {
+            Version = CoordinatorLedgerDocument.CurrentVersion,
+            Runs = _runs.Values.Select(ToDocument).ToList(),
+        };
+        _ = _store.TrySave(doc);
     }
+
+    private static CoordinatorRunRecord CloneRun(CoordinatorRunRecord run) => new()
+    {
+        RunId = run.RunId,
+        BatchId = run.BatchId,
+        Title = run.Title,
+        RepositoryRoot = run.RepositoryRoot,
+        BaseBranch = run.BaseBranch,
+        BaseCommit = run.BaseCommit,
+        Lanes = run.Lanes.Select(CloneLane).ToList(),
+        LastIntegration = run.LastIntegration is null
+            ? null
+            : new CoordinatorIntegrationResult(
+                run.LastIntegration.RunId,
+                run.LastIntegration.IntegrationBranch,
+                run.LastIntegration.TargetBranch,
+                [.. run.LastIntegration.MergedLaneIds],
+                [.. run.LastIntegration.ConflictedPaths],
+                [.. run.LastIntegration.CheckResults],
+                run.LastIntegration.Succeeded,
+                run.LastIntegration.Error,
+                run.LastIntegration.VerifiedAt),
+        CreatedAt = run.CreatedAt,
+        UpdatedAt = run.UpdatedAt,
+    };
+
+    private static CoordinatorLaneRecord CloneLane(CoordinatorLaneRecord lane) => new()
+    {
+        LaneId = lane.LaneId,
+        TaskId = lane.TaskId,
+        WorktreePath = lane.WorktreePath,
+        Branch = lane.Branch,
+        Brief = CloneBrief(lane.Brief),
+        State = lane.State,
+        VerifiedHeadCommit = lane.VerifiedHeadCommit,
+        ScopeAudit = lane.ScopeAudit is null
+            ? null
+            : new LaneScopeAudit(
+                [.. lane.ScopeAudit.ChangedFiles],
+                [.. lane.ScopeAudit.OutOfScopeFiles],
+                [.. lane.ScopeAudit.ForbiddenHits],
+                lane.ScopeAudit.Passed,
+                lane.ScopeAudit.Error),
+        CheckResults = [.. lane.CheckResults],
+        Summary = lane.Summary,
+        UpdatedAt = lane.UpdatedAt,
+    };
+
+    private static LaneBrief CloneBrief(LaneBrief brief) => new()
+    {
+        Goal = brief.Goal,
+        BaseCommit = brief.BaseCommit,
+        AllowedPaths = [.. brief.AllowedPaths],
+        ForbiddenPaths = [.. brief.ForbiddenPaths],
+        Checks = [.. brief.Checks],
+        RequireCleanWorkingTree = brief.RequireCleanWorkingTree,
+    };
 
     private static string FormatScopeFailure(LaneScopeAudit scope)
     {
@@ -716,6 +1310,7 @@ public sealed class CoordinatorService
                 RequireCleanWorkingTree = l.Brief.RequireCleanWorkingTree,
             },
             State = l.State.ToKey(),
+            VerifiedHeadCommit = l.VerifiedHeadCommit,
             ScopeAudit = l.ScopeAudit is null
                 ? null
                 : new LaneScopeAuditDocument
@@ -790,12 +1385,13 @@ public sealed class CoordinatorService
                 RequireCleanWorkingTree = l.Brief.RequireCleanWorkingTree,
             },
             State = CoordinatorLaneStateKeys.Parse(l.State),
+            VerifiedHeadCommit = l.VerifiedHeadCommit,
             ScopeAudit = l.ScopeAudit is null
                 ? null
                 : new LaneScopeAudit(
-                    l.ScopeAudit.ChangedFiles,
-                    l.ScopeAudit.OutOfScopeFiles,
-                    l.ScopeAudit.ForbiddenHits,
+                    [.. l.ScopeAudit.ChangedFiles],
+                    [.. l.ScopeAudit.OutOfScopeFiles],
+                    [.. l.ScopeAudit.ForbiddenHits],
                     l.ScopeAudit.Passed,
                     l.ScopeAudit.Error),
             CheckResults = l.CheckResults.Select(static r => new LaneCheckResult(
@@ -809,8 +1405,8 @@ public sealed class CoordinatorService
                 doc.LastIntegration.RunId,
                 doc.LastIntegration.IntegrationBranch,
                 doc.LastIntegration.TargetBranch,
-                doc.LastIntegration.MergedLaneIds,
-                doc.LastIntegration.ConflictedPaths,
+                [.. doc.LastIntegration.MergedLaneIds],
+                [.. doc.LastIntegration.ConflictedPaths],
                 doc.LastIntegration.CheckResults.Select(static r => new LaneCheckResult(
                     r.Name, r.Command, r.ExitCode, r.DurationMs, r.Summary, r.Passed, r.TimedOut)).ToList(),
                 doc.LastIntegration.Succeeded,
@@ -819,4 +1415,80 @@ public sealed class CoordinatorService
         CreatedAt = doc.CreatedAt,
         UpdatedAt = doc.UpdatedAt,
     };
+
+    private sealed class KeyedAsyncGate
+    {
+        private readonly Lock _lock = new();
+        private readonly Dictionary<string, GateEntry> _entries = new(StringComparer.Ordinal);
+
+        private sealed class GateEntry
+        {
+            public SemaphoreSlim Semaphore { get; } = new(1, 1);
+            public int RefCount;
+        }
+
+        private sealed class Releaser(KeyedAsyncGate owner, string key, GateEntry entry) : IDisposable
+        {
+            private int _disposed;
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                {
+                    return;
+                }
+
+                owner.Release(key, entry);
+            }
+        }
+
+        public async Task<IDisposable> AcquireAsync(string key, CancellationToken cancellationToken)
+        {
+            GateEntry entry;
+            lock (_lock)
+            {
+                if (!_entries.TryGetValue(key, out var existing))
+                {
+                    entry = new GateEntry();
+                    _entries[key] = entry;
+                }
+                else
+                {
+                    entry = existing;
+                }
+
+                entry.RefCount++;
+            }
+
+            try
+            {
+                await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return new Releaser(this, key, entry);
+            }
+            catch
+            {
+                DecrementWithoutRelease(key, entry);
+                throw;
+            }
+        }
+
+        private void Release(string key, GateEntry entry)
+        {
+            entry.Semaphore.Release();
+            DecrementWithoutRelease(key, entry);
+        }
+
+        private void DecrementWithoutRelease(string key, GateEntry entry)
+        {
+            lock (_lock)
+            {
+                entry.RefCount--;
+                if (entry.RefCount == 0 && _entries.TryGetValue(key, out var current) && ReferenceEquals(current, entry))
+                {
+                    _entries.Remove(key);
+                    entry.Semaphore.Dispose();
+                }
+            }
+        }
+    }
 }

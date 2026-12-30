@@ -3010,6 +3010,8 @@
     <unit id="CollabDiagInspect"><segment><source>Inspect</source></segment></unit>
     <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source></segment></unit>
     <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source></segment></unit>
+    <unit id="CollabVerifyPending"><segment><source>Pending</source></segment></unit>
+    <unit id="CollabVerifyRunning"><segment><source>Running</source></segment></unit>
     <unit id="CollabVerifyChecking"><segment><source>Checking</source></segment></unit>
     <unit id="CollabVerifyPassed"><segment><source>Passed</source></segment></unit>
     <unit id="CollabVerifyVerified"><segment><source>Verified</source></segment></unit>
@@ -3019,6 +3021,8 @@
     <unit id="CollabVerifyIntegrationFailed"><segment><source>Integration failed</source></segment></unit>
     <unit id="CollabVerifyMerged"><segment><source>Merged</source></segment></unit>
     <unit id="CollabVerifyFailed"><segment><source>Failed</source></segment></unit>
+    <unit id="CollabVerifyCancelled"><segment><source>Cancelled</source></segment></unit>
+    <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source></segment></unit>

@@ -3011,6 +3011,8 @@
     <unit id="CollabDiagInspect"><segment><source>Inspect</source><target state="translated">查看</target></segment></unit>
     <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source><target state="translated">并行派发</target></segment></unit>
     <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source><target state="translated">聚合收敛</target></segment></unit>
+    <unit id="CollabVerifyPending"><segment><source>Pending</source><target state="translated">待验收</target></segment></unit>
+    <unit id="CollabVerifyRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
     <unit id="CollabVerifyChecking"><segment><source>Checking</source><target state="translated">验收中</target></segment></unit>
     <unit id="CollabVerifyPassed"><segment><source>Passed</source><target state="translated">通过</target></segment></unit>
     <unit id="CollabVerifyVerified"><segment><source>Verified</source><target state="translated">已验证</target></segment></unit>
@@ -3020,6 +3022,8 @@
     <unit id="CollabVerifyIntegrationFailed"><segment><source>Integration failed</source><target state="translated">集成失败</target></segment></unit>
     <unit id="CollabVerifyMerged"><segment><source>Merged</source><target state="translated">已合并</target></segment></unit>
     <unit id="CollabVerifyFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="CollabVerifyCancelled"><segment><source>Cancelled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source><target state="translated">守卫规则</target></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source><target state="translated">验收</target></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source><target state="translated">试合并验证</target></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source><target state="translated">范围约束与验收检查（可选）</target></segment></unit>
