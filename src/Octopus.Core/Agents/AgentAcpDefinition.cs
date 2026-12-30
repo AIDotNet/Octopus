@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Octopus.Core.Settings;
 
 namespace Octopus.Core.Agents;
@@ -63,6 +64,16 @@ public sealed class AgentAcpDefinition
 
     /// <summary>Optional minimum CLI version known to support ACP.</summary>
     public string? MinVersion { get; set; }
+
+    /// <summary>
+    /// True when the agent's own CLI has a shared Host mode for its RPC sessions (rpi's <c>--host &lt;area&gt;</c>):
+    /// the ACP server's per-session <c>rpc</c> children are routed into one Host process per config directory.
+    /// </summary>
+    public bool HostMode { get; set; }
+
+    /// <summary>Whether the shared Host mode applies on this OS (rpi's Host areas are Unix-only).</summary>
+    [JsonIgnore]
+    public bool UsesSharedHost => HostMode && !OperatingSystem.IsWindows();
 
     /// <summary>Whether permission modes are handled client-side or via native session modes.</summary>
     public AcpPermissionStrategy PermissionStrategy { get; set; } = AcpPermissionStrategy.ClientApproval;

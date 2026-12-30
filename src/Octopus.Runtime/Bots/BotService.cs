@@ -29,6 +29,7 @@ public sealed class BotService : IBotService
     public const string BackingProjectPrefix = "bot:";
 
     private readonly IBotStore _store;
+    private readonly TimeProvider _clock;
     private readonly IAgentCatalog _catalog;
     private readonly IAgentScanner _scanner;
     private readonly ISettingsStore _settings;
@@ -48,8 +49,10 @@ public sealed class BotService : IBotService
         BotHomeManager home,
         IItemActivityService? activity = null,
         BotConnectorRuntime? connectorRuntime = null,
-        Func<IRuntimeSessionHost?>? tabs = null)
+        Func<IRuntimeSessionHost?>? tabs = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _store = store;
         _catalog = catalog;
         _scanner = scanner;
@@ -149,12 +152,14 @@ public sealed class BotService : IBotService
         Dictionary<string, string> replacedHomes = [with(StringComparer.Ordinal)];
         _store.TryUpdate(document =>
         {
+            var repaired = false;
             foreach (var bot in document.Bots)
             {
+                repaired |= NormalizeHomes(document, bot);
                 if (ReplaceMismatchedHome(document, bot) is { } oldHomeId)
                     replacedHomes.Add(bot.Id, oldHomeId);
             }
-            return replacedHomes.Count > 0;
+            return repaired || replacedHomes.Count > 0;
         });
         foreach (var bot in _store.Current.Bots)
         {
@@ -223,7 +228,7 @@ public sealed class BotService : IBotService
             : request.Color.Trim();
 
         var botId = Guid.NewGuid().ToString("N");
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
         var homeChat = new BotChat
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -255,6 +260,7 @@ public sealed class BotService : IBotService
             WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory),
             Group = NormalizeGroup(request.Group),
             Color = color,
+            Icon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim(),
             Image = string.IsNullOrWhiteSpace(request.Image) ? null : request.Image.Trim(),
             TemplateId = request.TemplateId,
             Soul = string.IsNullOrWhiteSpace(request.Soul) ? null : request.Soul.Trim(),
@@ -264,12 +270,16 @@ public sealed class BotService : IBotService
             IsPaused = false,
             IsExpanded = true,
             LookAroundEnabled = request.LookAroundEnabled,
+            LookAroundIntervalHours = Math.Clamp(request.LookAroundIntervalHours, 1, 24),
             TidyUpMemoryEnabled = request.TidyUpMemoryEnabled,
             HomeChatId = homeChat.Id,
             ActiveChatId = homeChat.Id,
             Chats = [homeChat],
             CreatedAt = now,
         };
+
+        // Validate and attach the complete setup before publishing the bot to observers or writing its home.
+        request.Starter?.ApplyToNewBot(bot, _clock);
 
         _store.Update(d =>
         {
@@ -533,12 +543,81 @@ public sealed class BotService : IBotService
         if (replacedHomeId is not null)
         {
             var backing = EnsureBackingProject(updated);
+            if (backing.Items.FirstOrDefault(i => i.Id == replacedHomeId) is { } oldItem)
+            {
+                if (updated.Chats.Find(c => c.Id == replacedHomeId) is { } archived)
+                    oldItem.Title = archived.Title;
+                else
+                    RetireAndMutate([replacedHomeId], () => backing.Items.Remove(oldItem));
+            }
             if (backing.ActiveItemId == replacedHomeId) backing.ActiveItemId = updated.HomeChatId;
         }
         SyncBackingItemModels(updated);
+        SyncBackingItemPermissions(updated);
         SyncBackingItemWorkingDirectories(updated);
         Home.SyncManagedFiles(updated);
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updated));
+    }
+
+    private bool NormalizeHomes(BotsDocument document, BotDefinition bot)
+    {
+        var home = bot.Chats.Find(c => c.Id == bot.HomeChatId) ?? bot.Chats.Find(c => c.Kind == BotChatKind.Home);
+        if (home is null)
+        {
+            home = CreateHome(bot);
+            bot.Chats.Insert(0, home);
+        }
+        var changed = home.Kind != BotChatKind.Home || bot.HomeChatId != home.Id;
+        home.Kind = BotChatKind.Home;
+        bot.HomeChatId = home.Id;
+
+        // Older versions demoted Home on agent switches but kept its generated title and greeting.
+        foreach (var chat in bot.Chats.ToArray())
+        {
+            if (chat == home) continue;
+            var legacyHome = chat.Kind == BotChatKind.Chat && chat.Title == "Home Chat"
+                && chat.Subtitle?.StartsWith("Home chat with ", StringComparison.Ordinal) == true;
+            if (chat.Kind != BotChatKind.Home && !legacyHome) continue;
+            ArchiveHome(document, bot, chat, home);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static void ArchiveHome(BotsDocument document, BotDefinition bot, BotChat chat, BotChat home)
+    {
+        var greeting = chat.Subtitle == BotServiceStrings.HomeChatSubtitle(bot.Name)
+            || chat.Subtitle?.StartsWith("Home chat with ", StringComparison.Ordinal) == true;
+        if (greeting && chat.Title == "Home Chat" && chat.CustomTitle is null && chat.SessionId is null && chat.AcpSessionId is null
+            && chat.Status is BotChatStatus.Idle or BotChatStatus.Closed && chat.CreatedAt == chat.LastActivityAt
+            && !bot.Items.Any(i => i.ChatId == chat.Id) && !bot.Schedules.Any(s => s.ChatId == chat.Id)
+            && !document.Bots.Any(b => b.Chats.Any(c => c.ParentChatId == chat.Id || c.DelegatedFromChatId == chat.Id)))
+        {
+            bot.Chats.Remove(chat);
+            if (bot.ActiveChatId == chat.Id) bot.ActiveChatId = home.Id;
+            if (document.ActiveBotId == bot.Id && document.ActiveChatId == chat.Id) document.ActiveChatId = home.Id;
+            return;
+        }
+
+        chat.Kind = BotChatKind.Chat;
+        if (chat.Title == "Home Chat")
+            chat.Title = FormattableString.Invariant($"{chat.AgentId ?? bot.AgentId} · {chat.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm}");
+        if (greeting) chat.Subtitle = null;
+    }
+
+    private BotChat CreateHome(BotDefinition bot)
+    {
+        var now = _clock.GetUtcNow();
+        return new BotChat
+        {
+            Kind = BotChatKind.Home,
+            Title = "Home Chat",
+            Subtitle = BotServiceStrings.HomeChatSubtitle(bot.Name),
+            AgentId = bot.AgentId,
+            Surface = ResolveSurface(bot.AgentId),
+            CreatedAt = now,
+            LastActivityAt = now,
+        };
     }
 
     private string? ReplaceMismatchedHome(BotsDocument document, BotDefinition bot, string? previousAgent = null, string? previousModel = null, string? previousBackend = null)
@@ -552,17 +631,7 @@ public sealed class BotService : IBotService
         }
 
         // Preserve the original provider's session, including any in-flight turn, as an ordinary chat.
-        var now = DateTimeOffset.UtcNow;
-        var newHome = new BotChat
-        {
-            Kind = BotChatKind.Home,
-            Title = "Home Chat",
-            Subtitle = BotServiceStrings.HomeChatSubtitle(bot.Name),
-            AgentId = bot.AgentId,
-            Surface = ResolveSurface(bot.AgentId),
-            CreatedAt = now,
-            LastActivityAt = now,
-        };
+        var newHome = CreateHome(bot);
         if (string.IsNullOrWhiteSpace(oldHome.Model)
             && string.Equals(oldHome.AgentId, previousAgent, StringComparison.OrdinalIgnoreCase))
         {
@@ -574,7 +643,7 @@ public sealed class BotService : IBotService
         {
             oldHome.BackendRef = previousBackend;
         }
-        oldHome.Kind = BotChatKind.Chat;
+        ArchiveHome(document, bot, oldHome, newHome);
         bot.Chats.Insert(0, newHome);
         bot.HomeChatId = newHome.Id;
         if (bot.ActiveChatId == oldHome.Id) bot.ActiveChatId = newHome.Id;
@@ -680,6 +749,7 @@ public sealed class BotService : IBotService
             Fast = launch?.Fast,
             Permission = string.IsNullOrWhiteSpace(launch?.Permission) ? null : launch!.Permission.Trim(),
             AccountId = string.IsNullOrWhiteSpace(launch?.AccountId) ? null : launch!.AccountId.Trim(),
+            GatewayDeviceId = launch?.GatewayDeviceId,
             BackendRef = launch?.BackendRef is { } br && AgentBackendRefs.TryParseTunnel(br, out _) ? null : launch?.BackendRef,
             Env = launch?.Env is { Count: > 0 } launchEnv ? new Dictionary<string, string>(launchEnv, StringComparer.Ordinal) : null,
             AcpSessionId = surface == AgentSurface.Gui && !string.IsNullOrWhiteSpace(launch?.SessionId) ? launch!.SessionId.Trim() : null,
@@ -1145,7 +1215,7 @@ public sealed class BotService : IBotService
         EnsureLoaded();
         var bot = FindBot(botId);
         var chat = bot?.Chats.FirstOrDefault(c => c.Id == chatId);
-        if (bot is null || chat is null || chat.Kind == BotChatKind.Home) return;
+        if (bot is null || chat is null || chat.Kind == BotChatKind.Home || chatId == bot.HomeChatId) return;
 
         RetireAndMutate(
             [chatId],
@@ -1348,22 +1418,8 @@ public sealed class BotService : IBotService
             return existing;
         }
 
-        var resolvedUrl = BotCatalog.ResolveMcpUrl(app);
-        var binding = new BotConnectorBinding
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            AppId = app.Id,
-            DisplayName = app.Name,
-            Category = app.CategoryId,
-            Description = app.DescriptionZh,
-            Url = resolvedUrl,
-            Transport = app.Transport,
-            AuthMode = app.AuthMode,
-            VariableValue = app.UrlVariable?.DefaultValue,
-            Enabled = true,
-            StatusText = BotServiceStrings.ConnectorConnected(),
-            ConnectedAt = DateTimeOffset.UtcNow,
-        };
+        var binding = BotStarterSetup.CreateBinding(app, _clock.GetUtcNow());
+        binding.StatusText = BotServiceStrings.ConnectorConnected();
 
         _store.Update(d =>
         {
@@ -1420,7 +1476,7 @@ public sealed class BotService : IBotService
             Description = app.DescriptionZh,
             Url = resolvedUrl,
             Transport = app.Transport,
-            AuthMode = hasToken ? "bearer" : app.AuthMode,
+            AuthMode = hasToken ? GoogleWorkspaceOAuth.AuthMode(app.Id, bearerToken) : app.AuthMode,
             HasSecret = hasToken,
             VariableValue = string.IsNullOrWhiteSpace(variableValue) ? app.UrlVariable?.DefaultValue : variableValue.Trim(),
             Enabled = true,
@@ -1583,7 +1639,7 @@ public sealed class BotService : IBotService
             else if (!string.IsNullOrWhiteSpace(bearerToken))
             {
                 target.HasSecret = true;
-                target.AuthMode = "bearer";
+                target.AuthMode = GoogleWorkspaceOAuth.AuthMode(target.AppId, bearerToken);
             }
         });
 
@@ -2693,6 +2749,7 @@ public sealed class BotService : IBotService
             || effectivePermission is not null
             || accountId is not null
             || backendRef is not null
+            || chat.GatewayDeviceId is not null
             || sessionId is not null
             || env is not null
             || chat.McpServers is not null;
@@ -2709,6 +2766,7 @@ public sealed class BotService : IBotService
         item.Launch.Permission = effectivePermission;
         item.Launch.AccountId = accountId;
         item.Launch.BackendRef = backendRef;
+        item.Launch.GatewayDeviceId = chat.GatewayDeviceId;
         item.Launch.McpServers = chat.McpServers is { } mcps ? [.. mcps] : null;
         if (sessionId is not null)
         {
@@ -2721,6 +2779,7 @@ public sealed class BotService : IBotService
         if (!hasPersistedFields
             && item.Launch.Surface is null
             && item.Launch.Env is null
+            && item.Launch.GatewayDeviceId is null
             && item.Launch.TunnelProvider is null
             && string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && !item.Launch.ModelPinned
@@ -2745,6 +2804,7 @@ public sealed class BotService : IBotService
     {
         if (string.IsNullOrWhiteSpace(providerId)) return null;
         var trimmed = providerId.Trim();
+        if (AgentBackendRefs.IsPool(trimmed)) return AgentBackendRefs.PoolBackendRef;
         return trimmed.StartsWith(AgentBackendRefs.ProviderPrefix, StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith(AgentBackendRefs.AccountPrefix, StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith(AgentBackendRefs.TunnelPrefix, StringComparison.OrdinalIgnoreCase)
@@ -2815,6 +2875,47 @@ public sealed class BotService : IBotService
         return null;
     }
 
+    private void SyncBackingItemPermissions(BotDefinition bot)
+    {
+        if (_backingProjects.TryGetValue(bot.Id, out var backing))
+        {
+            foreach (var item in backing.Items)
+            {
+                if (item.Kind != ProjectItemKind.Agent) continue;
+                SyncItemPermission(bot, item);
+            }
+        }
+        foreach (var chat in bot.Chats)
+        {
+            if (_groupMemberItems.TryGetValue(chat.Id, out var groupItem))
+            {
+                SyncItemPermission(bot, groupItem, chat);
+            }
+        }
+    }
+
+    private static void SyncItemPermission(BotDefinition bot, ProjectItem item, BotChat? knownChat = null)
+    {
+        var chat = knownChat ?? bot.Chats.FirstOrDefault(c => c.Id == item.Id);
+        if (chat is null || !string.IsNullOrWhiteSpace(chat.Permission))
+        {
+            return;
+        }
+
+        var effectivePermission = string.Equals(bot.PermissionMode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+            ? PermissionModes.DontAsk
+            : BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
+        if (effectivePermission is not null)
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Permission = effectivePermission;
+        }
+        else
+        {
+            item.Launch?.Permission = null;
+        }
+    }
+
     private void SyncBackingItemModels(BotDefinition bot)
     {
         if (_backingProjects.TryGetValue(bot.Id, out var backing))
@@ -2875,6 +2976,7 @@ public sealed class BotService : IBotService
             && item.Launch.BackendRef is null
             && item.Launch.Surface is null
             && item.Launch.Env is null
+            && item.Launch.GatewayDeviceId is null
             && item.Launch.TunnelProvider is null)
         {
             item.Launch = null;

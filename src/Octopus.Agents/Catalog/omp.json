@@ -4,6 +4,7 @@
   "name": "omp",
   "homepage": "https://omp.sh",
   "verified": true,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["omp"],
     "versionArgs": ["--version"],

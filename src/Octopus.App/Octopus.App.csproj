@@ -71,7 +71,6 @@
         <PackageReference Include="AwAUI.DevTools" Condition="'$(PublishAot)' != 'true'" />
         <PackageReference Include="AwAUI.Imaging" />
         <PackageReference Include="AwAUI.Svg" />
-        <PackageReference Include="AwAUI.Charts" />
         <PackageReference Include="AwAUI.WebView" />
         <PackageReference Include="AwAUI.WebView.Desktop" />
         <PackageReference Include="AwAUI.WebView.MacOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
@@ -89,7 +88,9 @@
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
         <PackageReference Include="AwAUI.Arc.Fonts" />
         <PackageReference Include="AwAUI.Arc.Dock" />
+        <PackageReference Include="AwAUI.Arc.Charts" />
         <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.Highlighting" />
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
         <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
@@ -98,6 +99,7 @@
         <PackageReference Include="AwAUI.Arc.Editor.Controls.Lsp" />
         <PackageReference Include="AwAUI.Arc.Terminal" />
         <PackageReference Include="AwAUI.Arc.Video" />
+        <PackageReference Include="AwAUI.Bloub" />
         <PackageReference Include="AwAUI.Arc.QrCode" />
         <PackageReference Include="AwAUI.Arc.Special.Motion" />
         <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
@@ -159,6 +161,8 @@
                           LogicalName="Octopus.App.Assets.ConnectorIcons.connector-icons.json" />
         <EmbeddedResource Include="Assets/Icon/*.png"
                           LogicalName="Octopus.App.Assets.Icon.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Assets/Grammars/*.json"
+                          LogicalName="Octopus.App.Assets.Grammars.%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>
@@ -166,6 +170,12 @@
         <None Include="BuiltinPlugins/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <!-- Built-in plugin authoring Skill bundle for offline fallback & atomic overwrite installation. -->
         <None Include="BuiltinSkills/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <!-- Windows toast notification IconUri needs a standalone icon file beside Octopus.exe. -->
+        <None Include="Assets/Icon/octopus.ico"
+              Link="octopus.ico"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest"
+              Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
     </ItemGroup>
 
     <Target Name="CopySignalForwarder" AfterTargets="Build">

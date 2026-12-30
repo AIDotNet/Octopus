@@ -47,10 +47,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml,*.dbg,*.lib,*.exp,*.a"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Octopus"; Filename: "{app}\Octopus.exe"
-Name: "{autodesktop}\Octopus"; Filename: "{app}\Octopus.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Octopus"; Filename: "{app}\Octopus.exe"; AppUserModelID: "dev.octopus.desktop"
+Name: "{autodesktop}\Octopus"; Filename: "{app}\Octopus.exe"; AppUserModelID: "dev.octopus.desktop"; Tasks: desktopicon
 
 [Registry]
+; Register the AUMID so Windows 10/11 displays Octopus toast notifications and lists Octopus in Settings -> Notifications.
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\dev.octopus.desktop"; ValueType: string; ValueName: "DisplayName"; ValueData: "Octopus"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\dev.octopus.desktop"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\octopus.ico"
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\dev.octopus.desktop"; ValueType: string; ValueName: "IconBackgroundColor"; ValueData: "0"
 ; Register the octopus:// custom URL protocol (e.g. octopus://auth-done after browser sign-in).
 Root: HKA; Subkey: "Software\Classes\octopus"; ValueType: string; ValueName: ""; ValueData: "URL:Octopus Protocol"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\octopus"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""

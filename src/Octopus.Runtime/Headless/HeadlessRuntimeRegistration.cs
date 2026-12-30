@@ -29,6 +29,7 @@ using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Protocol;
 using Octopus.Runtime.Activity;
+using Octopus.Runtime.Import;
 using Octopus.Runtime.Plugins;
 using Octopus.Runtime.Services;
 using Octopus.Sandbox;
@@ -101,6 +102,10 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityFileStream,
             RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume,
+            RemoteMethods.CapabilityWorkspaceSyncV2,
+            RemoteMethods.CapabilityProjectSessions,
+            RemoteMethods.CapabilityAcpResume,
+            RemoteMethods.CapabilityBotGroupDelta,
             RemoteMethods.CapabilityTransportQuic,
             RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate,
@@ -108,7 +113,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots,
             RemoteMethods.CapabilityBotGroups,
-            RemoteMethods.CapabilityLlmTunnel,
+            RemoteMethods.CapabilityLlmTunnel, RemoteMethods.CapabilityLlmGateway,
             RemoteMethods.CapabilityAcpInbox,
             RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityUsageSummary,
@@ -121,7 +126,9 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityConditionalBotFileWrite,
             RemoteMethods.CapabilityBotWorkItems,
             RemoteMethods.CapabilityBotChannels,
+            RemoteMethods.CapabilityBotDelegation,
             RemoteMethods.CapabilityCrossHostBotGroups,
+            RemoteMethods.CapabilityPeerReverse,
         ],
         TerminalBuild = null,
         Transport = TransportNegotiation.CreateDefault(),
@@ -177,6 +184,7 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton<ICoWorkWalletService>(sp => sp.GetRequiredService<CoWorkIntegrationService>());
         services.AddSingleton<ICoWorkProviderBridge>(sp => sp.GetRequiredService<CoWorkIntegrationService>());
         services.AddSingleton<RemoteClientRuntime>();
+        services.AddSingleton<IRemoteAgentGateway>(sp => sp.GetRequiredService<RemoteClientRuntime>());
 
         // Activity, telemetry & subagents
         services.AddSingleton<IItemActivityService>(sp => new ItemActivityService(
@@ -300,7 +308,10 @@ public static class HeadlessRuntimeRegistration
             git: sp.GetService<IGitService>(),
             paths: sp.GetService<IAppPaths>(),
             devices: sp.GetService<ICollabDevices>(),
-            deviceWorkspaces: sp.GetService<IDeviceWorkspaces>()));
+            deviceWorkspaces: sp.GetService<IDeviceWorkspaces>(),
+            dispatchGate: sp.GetService<IDeviceDispatchGate>(),
+            modelProviders: sp.GetService<Octopus.Agents.Providers.IModelProviderService>(),
+            backendResolver: sp.GetService<IAgentBackendResolver>()));
 
         // Bots, Bot Groups (local + cross-host), Bot Scheduler, IM Channels, and Bot Schedule MCP server
         services.AddSingleton<BotHomeManager>();
@@ -381,7 +392,8 @@ public static class HeadlessRuntimeRegistration
             botScheduleMcp: () => sp.GetService<BotScheduleMcpServer>(),
             pluginMcp: () => sp.GetService<PluginMcpServer>(),
             collabMcp: () => sp.GetService<CollabMcpServer>(),
-            telemetry: sp.GetService<ISessionTelemetryService>()));
+            telemetry: sp.GetService<ISessionTelemetryService>(),
+            collabHandler: () => sp.GetService<HeadlessCollabHandler>()));
 
         services.AddSingleton<IRuntimeSessionHost>(sp =>
         {
@@ -404,8 +416,22 @@ public static class HeadlessRuntimeRegistration
             hello: HeadlessHostHello.Build(),
             isDark: static () => true,
             appNapInhibitor: sp.GetService<IAppNapInhibitor>(),
-            connectivityMonitor: sp.GetService<SystemConnectivityMonitor>()));
+            connectivityMonitor: sp.GetService<SystemConnectivityMonitor>())
+        {
+            // Resolved at the first offer, not now: the host runtime is made lazily and must not drag the client in.
+            ReverseAccessOffered = (key, description, addresses) =>
+                sp.GetRequiredService<RemoteClientRuntime>().AcceptReverseAccess(key, description, addresses),
+        });
         services.AddSingleton<HeadlessRuntimeBootstrapper>();
+
+        services.TryAddSingleton<IExternalImportService>(sp => new ExternalImportService(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IExternalToolPaths>(),
+            sp.GetRequiredService<PathComparer>(),
+            sp.GetService<IGitService>(),
+            sp.GetService<IBotService>(),
+            sp.GetService<TimeProvider>()));
 
         return services;
     }

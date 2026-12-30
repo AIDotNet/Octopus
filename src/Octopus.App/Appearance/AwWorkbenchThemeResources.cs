@@ -104,7 +104,8 @@ public static class AwWorkbenchThemeResources
         IDictionary<string, string> target,
         ArcDesignTokens tokens,
         ComposedTheme? theme,
-        AwWindowGlassRuntime glassRuntime = default)
+        AwWindowGlassRuntime glassRuntime = default,
+        bool inset = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(tokens);
@@ -183,7 +184,57 @@ public static class AwWorkbenchThemeResources
 
         target["--octopus-theme-status-bar-hover-background"] = statusHover;
 
+        WriteScrollbarColors(target, tokens, theme, workbench);
+
         WriteChromeMetrics(target, tokens, theme?.Chrome);
+
+        // A plugin theme pairs its colors with Arc's defaults, so the inset palette would only clash with it.
+        if (inset && theme?.Colors is not { Count: > 0 } && workbench is not { Count: > 0 })
+        {
+            foreach (var (name, value) in AwInsetPalette.Variables(tokens.IsDark))
+            {
+                target[name] = value;
+            }
+        }
+    }
+
+    private static void WriteScrollbarColors(
+        IDictionary<string, string> target,
+        ArcDesignTokens tokens,
+        ComposedTheme? theme,
+        IReadOnlyDictionary<string, string>? workbench)
+    {
+        const double defaultThumbAlpha = 0.24;
+
+        string thumbColor;
+        if (workbench is not null
+            && workbench.TryGetValue("scrollbarSlider.background", out var sliderHex)
+            && ThemeColor.TryParse(sliderHex, out var sliderColor))
+        {
+            thumbColor = sliderColor.ToString();
+        }
+        else if (theme?.Colors is not null
+            && theme.Colors.TryGetValue("Foreground", out var pluginForegroundHex)
+            && ThemeColor.TryParse(pluginForegroundHex, out var pluginForeground))
+        {
+            var alpha = (byte)Math.Round(pluginForeground.A * defaultThumbAlpha);
+            thumbColor = new ThemeColor(pluginForeground.R, pluginForeground.G, pluginForeground.B, alpha).ToString();
+        }
+        else
+        {
+            thumbColor = AwThemeChoices.ToCssHex(tokens.Foreground.WithAlpha((float)defaultThumbAlpha));
+        }
+
+        var trackColor = "transparent";
+        if (workbench is not null
+            && workbench.TryGetValue("scrollbar.background", out var trackHex)
+            && ThemeColor.TryParse(trackHex, out var parsedTrack))
+        {
+            trackColor = parsedTrack.ToString();
+        }
+
+        target["--octopus-theme-scrollbar-thumb"] = thumbColor;
+        target["--octopus-theme-scrollbar-track"] = trackColor;
     }
 
     private static void WriteChromeMetrics(

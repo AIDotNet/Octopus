@@ -416,6 +416,47 @@ public sealed class MobileUiPolishAndPlatformTests
         return count;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Usage_refresh_spins_until_the_request_finishes(bool fail)
+    {
+        var workspace = new PendingUsageWorkspace();
+        using var vm = new UsageViewModel(workspace, new NoopNavigator());
+        using var screen = new Screen(new UsagePage { Vm = vm });
+        const string button = "UsageRefreshButton";
+        Assert.True(vm.HasAgents);
+        Assert.Empty(screen.Get(button).WithClass("spinner"));
+        screen.TapWhenReady(button);
+        Assert.True(Phone.Until(() => vm.IsLoading && screen.Get(button).IsDisabled));
+        Assert.Single(screen.Get(button).WithClass("spinner"));
+        Assert.False(vm.ShowLoadingPlaceholder);
+        Phone.Settle();
+        Assert.True(screen.Host.Pipeline.HasRunningAnimations);
+
+        if (fail) workspace.Pending.SetException(new IOException("Refresh failed"));
+        else workspace.Pending.SetResult(RemoteUsageSummary.Empty);
+        Assert.True(Phone.Until(() => !vm.IsLoading && !screen.Get(button).WithClass("spinner").Any()));
+        Assert.Equal(fail, vm.HasError);
+        Assert.True(Phone.Until(() => !screen.Get(button).IsDisabled));
+        Assert.True(Phone.Until(() => !screen.Host.Pipeline.HasRunningAnimations));
+        screen.TapWhenReady(button);
+        Assert.Equal(2, workspace.RefreshCount);
+    }
+
+    private sealed class PendingUsageWorkspace : DelegatingWorkspace, IRemoteWorkspace
+    {
+        public int RefreshCount { get; private set; }
+        public TaskCompletionSource<RemoteUsageSummary> Pending { get; } = new();
+
+        public Task<RemoteUsageSummary> GetUsageSummaryAsync(RemoteHost host, bool forceRefresh = false, CancellationToken cancellationToken = default)
+        {
+            if (!forceRefresh) return Inner.GetUsageSummaryAsync(host, forceRefresh, cancellationToken);
+            RefreshCount++;
+            return Pending.Task;
+        }
+    }
+
     private abstract class DelegatingWorkspace : IRemoteWorkspace
     {
         protected readonly DemoWorkspace Inner = new();

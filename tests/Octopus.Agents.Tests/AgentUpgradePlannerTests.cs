@@ -59,10 +59,32 @@ public sealed class AgentUpgradePlannerTests
     [InlineData("v0.170.0", "0.177.4", true)]
     [InlineData("2.1.11", "2.1.11", false)]
     [InlineData("2.2.0", "2.1.99", false)]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.2", true)]
+    [InlineData("0.1.0-rc.2", "0.1.0-rc.10", true)]
+    [InlineData("0.1.0-rc.10", "0.1.0", true)]
+    [InlineData("0.1.0-alpha", "0.1.0-alpha.1", true)]
+    [InlineData("0.1.0-alpha.1", "0.1.0-beta", true)]
+    [InlineData("0.1.0", "0.1.0-rc.1", false)]
+    [InlineData("0.1.0-rc.2", "0.1.0-rc.2", false)]
     [InlineData(null, "1.0.0", false)]
     [InlineData("1.0.0", null, false)]
     public void IsNewerVersion_compares_semver_safely(string? installed, string? latest, bool expected)
     {
         Assert.Equal(expected, AgentUpgradePlanner.IsNewerVersion(installed, latest));
+    }
+
+    [Theory]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.1", null, AgentUpgradeVerification.Verified)]
+    [InlineData("1.0.0", "1.0.0", null, AgentUpgradeVerification.Verified)]
+    [InlineData("0.1.0-rc.2", "0.1.0-rc.1", null, AgentUpgradeVerification.NoIncrease)]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.1", "0.1.0-rc.2", AgentUpgradeVerification.NoIncrease)]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.2", AgentUpgradeVerification.Verified)]
+    [InlineData("0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.3", AgentUpgradeVerification.BelowTarget)]
+    [InlineData("0.1.0-rc.1", "0.1.0", "0.1.0", AgentUpgradeVerification.Verified)]
+    [InlineData("nightly", "0.1.0", "0.1.0", AgentUpgradeVerification.VersionUnavailable)]
+    public void GetVerificationFailure_handles_prereleases_and_reinstalls(
+        string? previous, string? after, string? target, AgentUpgradeVerification expected)
+    {
+        Assert.Equal(expected, AgentUpgradePlanner.GetVerificationFailure(previous, after, target));
     }
 }

@@ -248,7 +248,11 @@ public sealed class McpJsonRpcClient : IMcpClient, IDisposable
 
         if (!resp.IsSuccessStatusCode)
         {
-            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}: {Truncate(text, 240)}");
+            var code = (int)resp.StatusCode;
+            var authHint = code is 401 or 403
+                ? " (check Authorization header / API key / OAuth token)"
+                : "";
+            throw new InvalidOperationException($"HTTP {code} {resp.ReasonPhrase}{authHint}: {Truncate(text, 220)}");
         }
 
         var parsed = ParseJsonOrSse(text);
@@ -282,9 +286,13 @@ public sealed class McpJsonRpcClient : IMcpClient, IDisposable
 
     private static Process StartStdioProcess(McpServerRecord server)
     {
+        var rawCommand = server.Command!.Trim();
+        var mergedPath = BuildEnrichedPath(server.Env);
+        var resolvedCommand = ResolveStdioExecutable(rawCommand, mergedPath);
+
         var psi = new ProcessStartInfo
         {
-            FileName = server.Command!.Trim(),
+            FileName = resolvedCommand,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -294,6 +302,10 @@ public sealed class McpJsonRpcClient : IMcpClient, IDisposable
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        if (!string.IsNullOrWhiteSpace(mergedPath))
+        {
+            psi.Environment["PATH"] = mergedPath;
+        }
         foreach (var arg in server.Args)
         {
             psi.ArgumentList.Add(arg);
@@ -305,8 +317,91 @@ public sealed class McpJsonRpcClient : IMcpClient, IDisposable
                 psi.Environment[k.Trim()] = v ?? "";
             }
         }
-        var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start '{server.Command}'.");
-        return process;
+        try
+        {
+            var process = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start '{rawCommand}'.");
+            return process;
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            throw new InvalidOperationException($"Executable '{rawCommand}' could not be started ({ex.Message}). Check PATH or use an absolute path.", ex);
+        }
+    }
+
+    private static string? BuildEnrichedPath(IReadOnlyDictionary<string, string> serverEnv)
+    {
+        var current = Environment.GetEnvironmentVariable("PATH") ?? "";
+        var extras = AgentSearchPaths.ForThisMachine();
+        var seen = new HashSet<string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var entries = new List<string>();
+
+        void AddSplit(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            foreach (var part in raw.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (seen.Add(part))
+                {
+                    entries.Add(part);
+                }
+            }
+        }
+
+        if (serverEnv.TryGetValue("PATH", out var customPath))
+        {
+            AddSplit(customPath);
+        }
+
+        AddSplit(current);
+        foreach (var dir in extras)
+        {
+            if (!string.IsNullOrWhiteSpace(dir) && seen.Add(dir))
+            {
+                entries.Add(dir);
+            }
+        }
+
+        return entries.Count == 0 ? null : string.Join(Path.PathSeparator, entries);
+    }
+
+    private static string ResolveStdioExecutable(string command, string? searchPath)
+    {
+        if (command.StartsWith("~/", StringComparison.Ordinal) || command.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(home))
+            {
+                return Path.Combine(home, command[2..]);
+            }
+        }
+
+        if (Path.IsPathFullyQualified(command) || command.AsSpan().IndexOfAny('/', '\\') >= 0 || string.IsNullOrWhiteSpace(searchPath))
+        {
+            return command;
+        }
+
+        var extensions = OperatingSystem.IsWindows()
+            ? new[] { "", ".exe", ".cmd", ".bat", ".com" }
+            : new[] { "" };
+
+        foreach (var dir in searchPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            foreach (var ext in extensions)
+            {
+                var candidate = Path.Combine(dir, command + ext);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return command;
     }
 
     private static async Task SendStdioNotificationAsync(Process process, string method, CancellationToken ct)

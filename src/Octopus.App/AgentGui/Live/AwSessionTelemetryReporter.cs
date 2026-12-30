@@ -14,6 +14,7 @@ internal sealed class AwSessionTelemetryReporter(
     TimeProvider timeProvider)
 {
     private long _turnStarted;
+    private long? _lastSpeedUpdate;
     private bool _turnOpen;
 
     public void Register() => telemetry.RegisterSession(itemId, state.AgentId, state.AgentName, state.Composer.SelectedModelId);
@@ -28,15 +29,16 @@ internal sealed class AwSessionTelemetryReporter(
     public void StartTurn()
     {
         _turnOpen = true;
+        _lastSpeedUpdate = null;
         _turnStarted = timeProvider.GetTimestamp();
         telemetry.RecordTurnStart(itemId, state.AgentId, state.AgentName, state.Composer.SelectedModelId);
     }
 
-    public void CompleteTurn(AcpUsage? usage)
+    public SessionTelemetrySnapshot? CompleteTurn(AcpUsage? usage)
     {
         if (!_turnOpen)
         {
-            return;
+            return null;
         }
 
         _turnOpen = false;
@@ -47,6 +49,7 @@ internal sealed class AwSessionTelemetryReporter(
             state.Composer.SelectedModelId,
             usage,
             timeProvider.GetElapsedTime(_turnStarted).TotalSeconds);
+        return telemetry.Get(itemId);
     }
 
     /// <summary>Ends a turn that was cancelled, failed or lost its connection.</summary>
@@ -67,6 +70,15 @@ internal sealed class AwSessionTelemetryReporter(
         if (_turnOpen)
         {
             telemetry.RecordStreamChunk(itemId, text, isThought);
+
+            // Limit snapshot allocations and footer redraws during fast streams.
+            var now = timeProvider.GetTimestamp();
+            if (_lastSpeedUpdate is { } last && timeProvider.GetElapsedTime(last, now).TotalMilliseconds < 250) return;
+            if (telemetry.Get(itemId) is { CurrentTps: > 0 } snapshot)
+            {
+                _lastSpeedUpdate = now;
+                state.Composer.TelemetrySpeedText = AwComposerState.FormatTelemetrySpeed(snapshot.CurrentTps, snapshot.IsTpsEstimated);
+            }
         }
     }
 
@@ -88,5 +100,9 @@ internal sealed class AwSessionTelemetryReporter(
     public void UpdateContext(AcpContextUsage usage) =>
         telemetry.RecordContextUsage(itemId, usage.Used, usage.Size, usage.CostAmount, usage.CostCurrency);
 
-    public void UpdateSessionTotals(AcpUsage usage) => telemetry.RecordCumulativeUsage(itemId, usage);
+    public SessionTelemetrySnapshot? UpdateSessionTotals(AcpUsage usage)
+    {
+        telemetry.RecordCumulativeUsage(itemId, usage);
+        return telemetry.Get(itemId);
+    }
 }

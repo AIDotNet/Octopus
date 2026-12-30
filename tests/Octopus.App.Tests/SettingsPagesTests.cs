@@ -1,9 +1,16 @@
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Import;
+using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Settings;
+using Octopus.App.Settings.Agents;
 using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.Budget;
 using Octopus.App.Settings.General;
@@ -14,6 +21,7 @@ using Octopus.App.Settings.Remote;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Wallet;
+using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
 using Octopus.Core.Plugins;
@@ -28,8 +36,55 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class SettingsPagesTests
+public sealed partial class SettingsPagesTests
 {
+    [Fact]
+    public void General_shows_startup_before_recovery_and_explains_background_options_without_hover()
+    {
+        using var session = AwTestApp.Fresh();
+        var view = new AwSettingsView { Settings = session.Settings, ThemeService = session.ThemeService };
+        using var handle = session.MountNode(view, new Size(1050, 820));
+        var text = CollectText(handle.Root.RootElement);
+        var previous = -1;
+        foreach (var key in new[]
+        {
+            AppLangResourceKind.SettingsTrayShow,
+            AppLangResourceKind.SettingsStartInTray,
+            AppLangResourceKind.SettingsAgentRecoveryGroup,
+            AppLangResourceKind.SettingsResumeAgentsDescription,
+            AppLangResourceKind.SettingsBackgroundGroup,
+            AppLangResourceKind.SettingsAutoDisconnectIdleAgentsDescription,
+            AppLangResourceKind.SettingsPreventSleepDescription,
+        })
+        {
+            var index = text.IndexOf(AppLangResources.Get(key), StringComparison.Ordinal);
+            Assert.True(index > previous, $"Missing or out of order: {key}");
+            previous = index;
+        }
+    }
+
+    [Fact]
+    public void DevicePicker_overlays_navigation()
+    {
+        using var session = AwTestApp.Fresh();
+        var view = new AwSettingsView { Settings = session.Settings, ThemeService = session.ThemeService };
+        using var handle = session.MountNode(view, new Size(1080, 720));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        Element Slot(string name) => Assert.IsAssignableFrom<Element>(FindBySlot(root, name));
+        var before = Slot("settings-nav-list").GetBoundingRect();
+        ClickElement(handle, Slot("settings-device-trigger"));
+        session.PumpFrames(12);
+        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
+        Assert.True(Slot("settings-device-picker").GetBoundingRect().Height > 0);
+
+        ClickElement(handle, Slot("settings-device-trigger"));
+        session.PumpFrames(12);
+        Assert.False(view.TryDismissInnerModal());
+        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
+    }
+
     [Fact]
     public async Task Providers_page_has_no_fake_rows_and_persists_crud_to_provider_and_secret_stores()
     {
@@ -498,6 +553,424 @@ public sealed class SettingsPagesTests
     }
 
     [Fact]
+    public void Settings_first_scroll_keeps_offset_when_content_relayouts()
+    {
+        using var session = AwTestApp.Fresh();
+        var settingsView = new AwSettingsView
+        {
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            InitialSection = "general",
+        };
+        using var handle = session.MountNode(settingsView, new Size(1100, 420));
+        session.PumpFrames(4);
+
+        var content = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        var nav = FindBySlot(handle.Root.RootElement, "settings-nav-list");
+        Assert.NotNull(content);
+        Assert.NotNull(nav);
+        Assert.False(content!.ScrollController.ScrollAnchoring);
+        Assert.False(nav!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            content.ScrollController.MaxOffset.Y > 80,
+            $"Expected the general page to overflow, got MaxOffset.Y={content.ScrollController.MaxOffset.Y:0.#}");
+
+        var rect = content.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var timestamp = 20.0;
+        var began = RawPointerEvent.CreateWheel(
+            center, 0f, -80f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Began, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in began);
+        session.PumpFrames(1);
+
+        timestamp += 16;
+        var changed = RawPointerEvent.CreateWheel(
+            center, 0f, -160f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Changed, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in changed);
+        session.PumpFrames(1);
+
+        timestamp += 16;
+        var ended = RawPointerEvent.CreateWheel(
+            center, 0f, 0f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Ended, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in ended);
+        SettleScroll(session, content.ScrollController);
+
+        var scrolled = content.ScrollController.OffsetY;
+        Assert.False(content.ScrollController.IsScrolling);
+        Assert.True(scrolled > 40, $"Expected the first scroll to stick, got OffsetY={scrolled:0.#}");
+
+        var general = FindOwner<AwGeneralPageView>(handle.Root.RootElement);
+        Assert.NotNull(general);
+        general!.SetCloseAction(TrayCloseActions.MinimizeToTray);
+        session.PumpFrames(4);
+
+        Assert.True(
+            Math.Abs(content.ScrollController.OffsetY - scrolled) <= 8,
+            $"Expected the first scroll to survive the general-page reflow, before={scrolled:0.#}, after={content.ScrollController.OffsetY:0.#}");
+
+        settingsView.OpenExternalImportDialog("orca");
+        session.PumpFrames(4);
+        settingsView.CloseImportDialogs();
+        session.PumpFrames(4);
+
+        var after = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        Assert.NotNull(after);
+        Assert.False(after!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            Math.Abs(after.ScrollController.OffsetY - scrolled) <= 8,
+            $"Expected offset to survive the follow-up layout, before={scrolled:0.#}, after={after.ScrollController.OffsetY:0.#}");
+
+        settingsView.SelectSection("agents");
+        session.PumpFrames(2);
+        Assert.Null(FindByClass(handle.Root.RootElement, "octo-settings-content-scroll"));
+
+        settingsView.SelectSection("general");
+        session.PumpFrames(4);
+        var returned = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        Assert.NotNull(returned);
+        Assert.False(returned!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            returned.ScrollController.OffsetY <= 1,
+            $"Expected leaving Agents to reopen the section at the top, got OffsetY={returned.ScrollController.OffsetY:0.#}");
+    }
+
+    [Fact]
+    public void Agents_uninstalled_section_scroll_stays_put_across_background_updates_and_selection()
+    {
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+        var installedIds = catalog.Definitions.Take(12).Select(static d => d.Id).ToList();
+        var scanner = new FakeAgentsScrollScanner(installedIds);
+        var installer = new FakeAgentsScrollInstaller
+        {
+            UpdatableIds = new HashSet<string>(installedIds.Take(2), StringComparer.OrdinalIgnoreCase),
+        };
+        using var updates = new AgentCliUpdates(
+            catalog,
+            scanner,
+            installer,
+            session.Settings,
+            new AwDialogCoordinator(),
+            session.PlatformServices.Dispatcher,
+            TimeProvider.System);
+
+        AwAppHost.Reset();
+        AwAppHost.PlatformBackend = session.Platform;
+        AwAppHost.ConfigureOverrides = services =>
+        {
+            services.AddSingleton<IAppPaths>(session.Paths);
+            services.AddSingleton<ISettingsStore>(session.Settings);
+            services.AddSingleton<IAgentCatalog>(catalog);
+            services.AddSingleton<IAgentScanner>(scanner);
+            services.AddSingleton<IAgentInstaller>(installer);
+        };
+
+        try
+        {
+            _ = AwAppHost.Get<IAgentScanner>();
+            var settingsView = new AwSettingsView
+            {
+                Settings = session.Settings,
+                ThemeService = session.ThemeService,
+                AgentCatalog = catalog,
+                AgentUpdates = updates,
+                InitialSection = "agents",
+            };
+
+            using var handle = session.MountNode(settingsView, new Size(1100, 600));
+            session.PumpFrames(4);
+
+            var list = FindByClass(handle.Root.RootElement, "octo-agents-list-scroll");
+            var detail = FindByClass(handle.Root.RootElement, "octo-agents-detail-scroll");
+            Assert.NotNull(list);
+            Assert.NotNull(detail);
+            var listScroll = list!.ScrollController;
+            Assert.False(listScroll.ScrollAnchoring);
+            Assert.False(detail!.ScrollController.ScrollAnchoring);
+
+            var uninstalledGroup = FindBySlot(handle.Root.RootElement, "agents-group-uninstalled");
+            Assert.NotNull(uninstalledGroup);
+            listScroll.JumpTo(0, listScroll.MaxOffset.Y);
+            session.PumpFrames(3);
+            ClickElement(handle, uninstalledGroup!);
+            session.PumpFrames(4);
+
+            Assert.True(
+                listScroll.MaxOffset.Y > 800,
+                $"Expected expanded uninstalled CLI list to overflow significantly, got MaxOffset.Y={listScroll.MaxOffset.Y:0.#}");
+
+            // Scroll so the uninstalled CLI header sits at the top of the viewport, then let a
+            // background update check insert the Updatable group above it (#500).
+            var listRect = list.GetBoundingRect();
+            var expandedGroup = FindBySlot(handle.Root.RootElement, "agents-group-uninstalled");
+            Assert.NotNull(expandedGroup);
+            var groupScrollY = listScroll.OffsetY + (expandedGroup!.GetBoundingRect().Top - listRect.Top);
+            listScroll.JumpTo(0, groupScrollY);
+            session.PumpFrames(4);
+            var beforeUpdatesY = listScroll.OffsetY;
+            Assert.True(beforeUpdatesY > 300, $"Expected scrolled offset at uninstalled header, got {beforeUpdatesY:0.#}");
+
+            installer.Target = "9.9.9";
+            _ = updates.CheckAsync();
+            WaitForCondition(session, () => !updates.IsBusy && updates.Count > 0);
+            session.PumpFrames(4);
+
+            Assert.True(
+                Math.Abs(listScroll.OffsetY - beforeUpdatesY) <= 2,
+                $"Expected background update refresh not to jump scroll toward top: before={beforeUpdatesY:0.#}, after={listScroll.OffsetY:0.#}");
+
+            // Manually scroll down via wheel all the way to the bottom and verify it stays there.
+            var center = new Point(listRect.X + (listRect.Width * 0.5f), listRect.Y + (listRect.Height * 0.5f));
+            var timestamp = 100.0;
+            var began = RawPointerEvent.CreateWheel(
+                center, 0f, -80f, WheelDeltaMode.Pixel, precise: true,
+                ScrollPhase.Began, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+                TimeSpan.FromMilliseconds(timestamp));
+            handle.Window.SendPointer(in began);
+            session.PumpFrames(1);
+
+            for (var i = 0; i < 40; i++)
+            {
+                timestamp += 16.0;
+                var wheel = RawPointerEvent.CreateWheel(
+                    center, 0f, -120f, WheelDeltaMode.Pixel, precise: true,
+                    ScrollPhase.Changed, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+                    TimeSpan.FromMilliseconds(timestamp));
+                handle.Window.SendPointer(in wheel);
+                session.PumpFrames(1);
+            }
+
+            timestamp += 16.0;
+            var ended = RawPointerEvent.CreateWheel(
+                center, 0f, 0f, WheelDeltaMode.Pixel, precise: true,
+                ScrollPhase.Ended, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+                TimeSpan.FromMilliseconds(timestamp));
+            handle.Window.SendPointer(in ended);
+            SettleScroll(session, listScroll);
+
+            var bottomY = listScroll.OffsetY;
+            Assert.True(
+                bottomY >= listScroll.MaxOffset.Y - 2,
+                $"Expected wheel scroll to reach the bottom: OffsetY={bottomY:0.#}, MaxOffset.Y={listScroll.MaxOffset.Y:0.#}");
+
+            // Clicking the last uninstalled agent triggers SelectAgent + async install option loading.
+            var items = FindAllBySlot(list, "agent-list-item");
+            Assert.True(items.Count > installedIds.Count);
+            ClickElement(handle, items[^1]);
+            session.PumpFrames(6);
+
+            Assert.True(
+                Math.Abs(listScroll.OffsetY - bottomY) <= 2,
+                $"Expected selecting an uninstalled agent not to reset scroll: before={bottomY:0.#}, after={listScroll.OffsetY:0.#}");
+
+            // Clearing the updates group above must not pull the bottom scroll position back to the top.
+            installer.Target = null;
+            _ = updates.CheckAsync();
+            WaitForCondition(session, () => !updates.IsBusy && updates.Count == 0);
+            session.PumpFrames(4);
+
+            Assert.True(
+                listScroll.OffsetY >= listScroll.MaxOffset.Y - 2 && listScroll.OffsetY > 800,
+                $"Expected clearing updates to stay at the bottom: OffsetY={listScroll.OffsetY:0.#}, MaxOffset.Y={listScroll.MaxOffset.Y:0.#}");
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+        }
+    }
+
+    [Fact]
+    public void Agents_defaults_scroller_disables_scroll_anchoring()
+    {
+        using var session = AwTestApp.Fresh();
+        var page = new AwAgentsPageView
+        {
+            Settings = session.Settings,
+            Catalog = new AgentCatalog(session.Paths),
+        };
+
+        using var handle = session.MountNode(page, new Size(1024, 600));
+        session.PumpFrames(4);
+
+        var list = FindByClass(handle.Root.RootElement, "octo-agents-list-scroll");
+        Assert.NotNull(list);
+        Assert.False(list!.ScrollController.ScrollAnchoring);
+
+        // Switch to the Defaults tab via the segmented control and verify its scroller also disables anchoring.
+        var header = FindByClass(handle.Root.RootElement, "octo-agents-list-header");
+        Assert.NotNull(header);
+        var modeTabs = FindAllBySlot(header!, "arc-segmented-item");
+        Assert.Equal(2, modeTabs.Count);
+        ClickElement(handle, modeTabs[1]);
+        session.PumpFrames(4);
+
+        var defaultsScroll = FindBySlot(handle.Root.RootElement, "agents-defaults-panel");
+        Assert.NotNull(defaultsScroll);
+        Assert.False(defaultsScroll!.ScrollController.ScrollAnchoring);
+    }
+
+    [Fact]
+    public void Disabling_scroll_anchoring_keeps_the_offset_when_content_is_inserted_above()
+    {
+        var anchored = MeasureAnchorShift(disableAnchoring: false);
+        var disabled = MeasureAnchorShift(disableAnchoring: true);
+
+        Assert.True(anchored.Scrolled > 80, anchored.ToString());
+        Assert.True(disabled.Scrolled > 80, disabled.ToString());
+        Assert.False(disabled.AnchoringEnabled, disabled.ToString());
+        Assert.True(anchored.AnchoringEnabled, anchored.ToString());
+
+        // Default anchoring keeps the same row on screen, so the offset grows with the inserted block.
+        Assert.True(
+            anchored.AfterInsert > anchored.Scrolled + 120,
+            $"Expected anchoring to follow content inserted above. {anchored}");
+
+        // The settings fix turns anchoring off. The same insert must not rewind the first scroll.
+        Assert.True(
+            Math.Abs(disabled.AfterInsert - disabled.Scrolled) <= 8,
+            $"Expected a disabled anchor to leave the scrolled offset alone. {disabled}");
+        Assert.True(disabled.AfterInsert > 40, disabled.ToString());
+    }
+
+    private static AnchorShift MeasureAnchorShift(bool disableAnchoring)
+    {
+        using var session = AwTestApp.Fresh();
+        var probe = new ScrollShiftProbe { DisableAnchoring = disableAnchoring };
+        using var _ = session.MountNode(probe, new Size(420, 260));
+        session.PumpFrames(2);
+        var scroll = probe.Scroller;
+        Assert.NotNull(scroll);
+        Assert.True(scroll!.MaxOffset.Y > 200, $"Probe did not overflow: {scroll.MaxOffset.Y:0.#}");
+
+        // JumpTo suspends anchoring for the layout that applies it. Settle that frame
+        // before inserting content, so the next layout is the one that would correct.
+        scroll.JumpTo(0, 240);
+        session.PumpFrames(3);
+        var scrolled = scroll.OffsetY;
+
+        probe.InsertHeader();
+        session.PumpFrames(4);
+        return new AnchorShift(disableAnchoring, scroll.ScrollAnchoring, scrolled, scroll.OffsetY, scroll.MaxOffset.Y);
+    }
+
+    private static void SettleScroll(AwTestSession session, ScrollController scroll)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        while (scroll.IsScrolling && DateTime.UtcNow < deadline)
+        {
+            session.PumpFrames(1);
+            Thread.Sleep(20);
+        }
+    }
+
+    private readonly record struct AnchorShift(
+        bool RequestedDisable,
+        bool AnchoringEnabled,
+        double Scrolled,
+        double AfterInsert,
+        double MaxOffset)
+    {
+        public override string ToString() =>
+            $"disable={RequestedDisable} anchoring={AnchoringEnabled} scrolled={Scrolled:0.#} afterInsert={AfterInsert:0.#} max={MaxOffset:0.#}";
+    }
+
+    private static T? FindOwner<T>(Element root) where T : Component
+    {
+        for (var component = root.Owner; component is not null; component = component.ParentComponent)
+        {
+            if (component is T match)
+            {
+                return match;
+            }
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindOwner<T>(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed partial class ScrollShiftProbe : Component
+    {
+        private readonly Ref<Element> _scroller = new();
+        private bool _insertHeader;
+        private UIRoot? _root;
+
+        public bool DisableAnchoring { get; set; }
+
+        public ScrollController? Scroller => _scroller.Current?.ScrollController;
+
+        public void InsertHeader()
+        {
+            _insertHeader = true;
+            Invalidate();
+        }
+
+        protected override void OnMount()
+        {
+            _root = Root;
+            _root?.LayoutCompleted += OnLayoutCompleted;
+        }
+
+        protected override void OnUnmount()
+        {
+            _root?.LayoutCompleted -= OnLayoutCompleted;
+            _root = null;
+        }
+
+        private void OnLayoutCompleted(UIRoot _)
+        {
+            if (!DisableAnchoring || _scroller.Current is not { IsAttached: true } element)
+            {
+                return;
+            }
+
+            element.ScrollController.ScrollAnchoring = false;
+        }
+
+        protected override Node Build()
+        {
+            var scroller = new Div
+            {
+                Ref = _scroller,
+                Style = "display: flex; flex-direction: column; width: 400px; height: 240px; overflow-y: auto; overflow-x: hidden;",
+            };
+            if (_insertHeader)
+            {
+                scroller.Children.Add(new Div
+                {
+                    Key = "inserted-header",
+                    Style = "height: 280px; flex-shrink: 0;",
+                });
+            }
+
+            for (var i = 0; i < 12; i++)
+            {
+                scroller.Children.Add(new Div
+                {
+                    Key = $"row-{i}",
+                    Style = "height: 80px; flex-shrink: 0;",
+                });
+            }
+
+            return scroller;
+        }
+    }
+
+    [Fact]
     public void Wallet_page_renders_octopus_credits_overage_and_usage_tabs()
     {
         using var session = AwTestApp.Fresh();
@@ -516,6 +989,8 @@ public sealed class SettingsPagesTests
         Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-ledger-card"));
 
         var billingText = CollectText(handle.Root.RootElement);
+        Assert.Contains("Octopus", billingText, StringComparison.Ordinal);
+        Assert.DoesNotContain("CoWork", billingText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("499.69 / 500 Credits", billingText, StringComparison.Ordinal);
         Assert.Contains("Free", billingText, StringComparison.Ordinal);
         Assert.Contains("1,000 Credits", billingText, StringComparison.Ordinal);
@@ -530,6 +1005,67 @@ public sealed class SettingsPagesTests
         var usageText = CollectText(handle.Root.RootElement);
         Assert.Contains("claude-haiku-4-5", usageText, StringComparison.Ordinal);
         Assert.Contains("0.31 Credits", usageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Appearance_slot_switches_keep_inset_preset_selected_and_sync_layout_state()
+    {
+        using var session = AwTestApp.Fresh();
+        var layoutState = new LayoutCustomizerState(session.Settings);
+        layoutState.ApplyPreset(WorkbenchLayoutPresets.Inset);
+
+        var appearance = new AwAppearancePageView
+        {
+            ThemeService = session.ThemeService,
+            Settings = session.Settings,
+            LayoutState = layoutState,
+        };
+        using var handle = session.MountNode(appearance, new Size(920, 3200));
+        session.PumpFrames(4);
+
+        var insetCard = FindByAttribute(handle.Root.RootElement, "data-layout-preset", WorkbenchLayoutPresets.Inset);
+        Assert.NotNull(insetCard);
+        Assert.Contains("selected", insetCard!.GetAttribute("class"), StringComparison.Ordinal);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Activity Bar"));
+        Assert.True(session.Settings.Current.Layout.ShowActivityBar);
+        Assert.True(layoutState.ShowActivityBar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+        Assert.Equal(SidebarLayoutModes.Inset, session.Settings.Current.Layout.SidebarMode);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.True(layoutState.IsInset);
+        insetCard = FindByAttribute(handle.Root.RootElement, "data-layout-preset", WorkbenchLayoutPresets.Inset);
+        Assert.Contains("selected", insetCard!.GetAttribute("class"), StringComparison.Ordinal);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Primary Sidebar"));
+        Assert.False(session.Settings.Current.Layout.ShowPrimarySidebar);
+        Assert.False(layoutState.ShowPrimarySidebar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.True(layoutState.IsInset);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Secondary Sidebar"));
+        Assert.True(session.Settings.Current.RightPanel.IsOpen);
+        Assert.True(layoutState.ShowSecondarySidebar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+
+        ClickElement(handle.Window, session, FindSlotCheckbox(handle.Root.RootElement, "Status Bar"));
+        Assert.True(session.Settings.Current.Layout.ShowStatusBar);
+        Assert.True(layoutState.ShowStatusBar);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, session.Settings.Current.Layout.Preset);
+
+        // LayoutCustomizerState direct toggle methods also preserve the active Inset preset.
+        layoutState.ToggleActivityBar();
+        layoutState.TogglePrimarySidebar();
+        layoutState.ToggleSecondarySidebar();
+        layoutState.ToggleStatusBar();
+        Assert.Equal(WorkbenchLayoutPresets.Inset, layoutState.ActivePreset);
+        Assert.Equal(SidebarLayoutModes.Inset, layoutState.SidebarMode);
+        Assert.True(layoutState.IsInset);
+        Assert.False(layoutState.ShowActivityBar);
+        Assert.True(layoutState.ShowPrimarySidebar);
+        Assert.False(layoutState.ShowSecondarySidebar);
+        Assert.False(layoutState.ShowStatusBar);
     }
 
     private sealed class FakeBillingWalletService : ICoWorkWalletService
@@ -601,6 +1137,203 @@ public sealed class SettingsPagesTests
         public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "not_bound"));
         public Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_bound"));
         public void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static void WaitForCondition(AwTestSession session, Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            session.PumpFrames(1);
+            Thread.Sleep(10);
+        }
+
+        Assert.True(condition(), "Timed out waiting for condition.");
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        var point = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Mouse, 1, point,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(50));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Mouse, 1, point,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(60));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+    }
+
+    private static List<Element> FindAllBySlot(Element root, string slot)
+    {
+        var results = new List<Element>();
+        Collect(root);
+        return results;
+
+        void Collect(Element node)
+        {
+            if (string.Equals(node.GetAttribute("data-slot"), slot, StringComparison.Ordinal))
+            {
+                results.Add(node);
+            }
+
+            foreach (var child in node.Children)
+            {
+                Collect(child);
+            }
+        }
+    }
+
+    private static Element? FindByAttribute(Element root, string name, string value)
+    {
+        if (string.Equals(root.GetAttribute(name), value, StringComparison.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByAttribute(child, name, value) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element FindSlotCheckbox(Element root, string labelPart)
+    {
+        Element? matchedRow = null;
+        Visit(root);
+        Assert.NotNull(matchedRow);
+        return matchedRow!.Children.First();
+
+        void Visit(Element element)
+        {
+            if (string.Equals(element.GetAttribute("class"), "octo-layout-check-row", StringComparison.Ordinal)
+                && element.TextContent.Contains(labelPart, StringComparison.Ordinal))
+            {
+                matchedRow = element;
+            }
+
+            foreach (var child in element.Children)
+            {
+                Visit(child);
+            }
+        }
+    }
+
+    private sealed class FakeAgentsScrollScanner : IAgentScanner
+    {
+        public FakeAgentsScrollScanner(IEnumerable<string> installedIds)
+        {
+            Current = new AgentScanResult
+            {
+                ScannedAt = DateTimeOffset.UtcNow,
+                Installations =
+                [
+                    .. installedIds.Select(static id => new AgentInstallation
+                    {
+                        AgentId = id,
+                        Path = $"/usr/local/bin/{id}",
+                        Version = "1.0.0",
+                    }),
+                ],
+            };
+        }
+
+        public AgentScanResult Current { get; }
+
+        public bool IsScanning => false;
+
+        public event EventHandler? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
+
+        public Task<AgentScanResult> ScanForUpgradeAsync(string agentId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Current);
+
+        public AgentInstallation? Find(string agentId) =>
+            Current.Installations.Find(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class FakeAgentsScrollInstaller : IAgentInstaller
+    {
+        public string? Target { get; set; }
+
+        public HashSet<string> UpdatableIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool CanElevateInBackground => false;
+
+        public Task<AgentInstallPlan?> PlanAsync(AgentDefinition definition, CancellationToken cancellationToken = default) =>
+            Task.FromResult<AgentInstallPlan?>(null);
+
+        public Task<AgentInstallPlan?> PlanAsync(string agentId, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default) =>
+            Task.FromResult<AgentInstallPlan?>(null);
+
+        public Task<AgentInstallPlan?> PlanUpgradeAsync(
+            AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default)
+        {
+            if (Target is null || !UpdatableIds.Contains(definition.Id))
+            {
+                return Task.FromResult<AgentInstallPlan?>(null);
+            }
+
+            var hint = new AgentInstallHint { Kind = "npm", Command = $"npm i -g {definition.Id}@{Target}" };
+            return Task.FromResult<AgentInstallPlan?>(new AgentInstallPlan(definition.Id, hint, "npm", "sh", ["-c", hint.Command]));
+        }
+
+        public Task<string?> CheckLatestVersionAsync(
+            AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(UpdatableIds.Contains(definition.Id) ? Target : null);
+
+        public Task<AgentInstallResult> InstallAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AgentInstallResult(true, ""));
+
+        public Task<AgentInstallResult> InstallElevatedAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AgentInstallResult(true, ""));
+
+        public AgentCommand BuildTerminalCommand(AgentInstallPlan plan, bool elevated) =>
+            new(plan.Shell, plan.ShellArguments, new Dictionary<string, string>());
+    }
+
+    private static void ClickElement(AwAUI.Headless.HeadlessWindow window, AwTestSession session, Element element)
+    {
+        var box = element.GetBoundingClientRect();
+        var at = new Point(box.Left + (box.Width / 2), box.Top + (box.Height / 2));
+        var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, at, PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+        var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, at, PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(20));
+        var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, at, PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(30));
+        window.SendPointer(in move);
+        window.SendPointer(in down);
+        window.SendPointer(in up);
+        session.PumpFrames(4);
+    }
+
+    private static Element? FindByClass(Element root, string className)
+    {
+        if (root.GetAttribute("class") is { } classes && classes.Split(' ').Contains(className))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByClass(child, className) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static Element? FindBySlot(Element root, string slot)

@@ -43,11 +43,17 @@
     background: var(--arc-surface-muted);
 }
 
+.popoverOverlay {
+    position: absolute;
+    inset: 0;
+}
+
 .popoverBackdrop {
     background: var(--session-popover-backdrop-brush);
 }
 
 .sessionPopover {
+    pointer-events: auto;
     width: 248px;
     border-radius: 14px;
     padding: 5px;

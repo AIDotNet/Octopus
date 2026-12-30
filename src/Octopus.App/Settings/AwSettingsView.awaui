@@ -50,62 +50,64 @@
             </AwA.Arc.Button>
 
             <!-- Target Device Switcher Card -->
-            <div class="octo-settings-device-card" data-slot="settings-device-trigger" @onclick="@(() => IsDevicePickerOpen = !IsDevicePickerOpen)">
-                <div class="octo-settings-device-avatar-wrap">
-                    <div class="@CurrentDevice.AvatarClass">
-                        <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
-                    </div>
-                    <div class="octo-settings-device-status-ring">
-                        <div class="@CurrentDevice.StatusDotClass" />
-                    </div>
-                </div>
-                <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
-                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
-                </div>
-                <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
-            </div>
-
-            @if (IsDevicePickerOpen)
-            {
-                <div class="octo-settings-device-picker" data-slot="settings-device-picker">
-                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
-                    @foreach (var dev in EffectiveDevices)
-                    {
-                        var captured = dev;
-                        var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
-                        <div @key="@captured.Key"
-                             class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
-                             style="padding: 6px 8px;"
-                             @onclick="@(() => SelectDevice(captured.Key))">
-                            <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
-                                <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+            <AwA.Arc.Popover Open="@IsDevicePickerOpen" OpenChanged="@(open => IsDevicePickerOpen = open)">
+                <PopoverTrigger AsChild="true">
+                    <div class="octo-settings-device-card" data-slot="settings-device-trigger">
+                        <div class="octo-settings-device-avatar-wrap">
+                            <div class="@CurrentDevice.AvatarClass">
+                                <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
                             </div>
-                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
-                                <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
-                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                            <div class="octo-settings-device-status-ring">
+                                <div class="@CurrentDevice.StatusDotClass" />
                             </div>
-                            @if (isCurrent)
-                            {
-                                <Icon Document="@ArcIcons.Check" Size="13px" />
-                            }
-                            else
-                            {
-                                <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
-                            }
                         </div>
-                    }
-                    <div class="octo-settings-divider" style="margin: 2px 0;" />
-                    <text class="octo-settings-row-desc" style="padding: 0 6px;">
-                        @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
-                    </text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                    Size="ControlSize.Small"
-                                    OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
-                        @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
-                    </AwA.Arc.Button>
-                </div>
-            }
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                            <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
+                            <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
+                        </div>
+                        <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
+                    </div>
+                </PopoverTrigger>
+                <PopoverContent Align="global::AwAUI.Controls.Primitives.PopperAlign.Start" Class="@("octo-settings-device-popover")">
+                    <div class="octo-settings-device-picker" data-slot="settings-device-picker">
+                        <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
+                        @foreach (var dev in EffectiveDevices)
+                        {
+                            var captured = dev;
+                            var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
+                            <div @key="@captured.Key"
+                                 class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                                 style="padding: 6px 8px;"
+                                 @onclick="@(() => SelectDevice(captured.Key))">
+                                <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
+                                    <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+                                </div>
+                                <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
+                                    <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
+                                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                                </div>
+                                @if (isCurrent)
+                                {
+                                    <Icon Document="@ArcIcons.Check" Size="13px" />
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
+                                }
+                            </div>
+                        }
+                        <div class="octo-settings-divider" style="margin: 2px 0;" />
+                        <text class="octo-settings-row-desc" style="padding: 0 6px;">
+                            @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
+                        </text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
+                            @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
+                        </AwA.Arc.Button>
+                    </div>
+                </PopoverContent>
+            </AwA.Arc.Popover>
 
             <AwA.Arc.SearchField Value="@SearchQuery"
                                  ValueChanged="@(v => SearchQuery = v)"
@@ -113,10 +115,10 @@
                                  Size="ControlSize.Small" />
         </div>
 
-        <div class="octo-settings-nav-scroll" data-slot="settings-nav-list">
+        <div class="octo-settings-nav-scroll" data-slot="settings-nav-list" @ref="_navScrollRef">
             @if (!string.IsNullOrWhiteSpace(SearchQuery))
             {
-                var matches = AwSettingsSearchCatalog.Search(SearchQuery, _allNavItems);
+                var matches = AwSettingsSearchCatalog.Search(SearchQuery, VisibleNavItems);
                 @if (matches.Count == 0)
                 {
                     <div class="octo-col" style="padding: 20px 8px; align-items: center; text-align: center;">
@@ -135,7 +137,7 @@
                         var captured = hit;
                         <div @key="@($"{captured.SectionKey}:{captured.Title}")"
                              class="octo-settings-search-hit"
-                             @onclick="@(() => ActivateSearchHit(captured.SectionKey))">
+                             @onclick="@(() => ActivateSearchHit(captured))">
                             <div class="octo-settings-search-hit-section">
                                 <Icon Document="@captured.Icon" Size="12px" />
                                 <text>@captured.SectionTitle</text>
@@ -205,18 +207,23 @@
         @if (CurrentDevice.IsLocal && SelectedKey == "agents")
         {
             <div class="octo-settings-content-fullbleed">
-                <AwAgentsPageView Settings="@EffectiveSettings"
+                <AwAgentsPageView @key="@($"agents-{AgentsNavRevision}")"
+                                  Settings="@EffectiveSettings"
                                   Updates="@AgentUpdates"
                                   Catalog="@EffectiveAgentCatalog"
                                   AccountStore="@EffectiveAccountStore"
-                                  ProviderStore="@EffectiveProviderStore"
+                                  OnManageGateway="NavigateToGateway"
+                                  InitialAgentId="@AgentsInitialAgentId"
+                                  InitialDetailTab="@AgentsInitialTab"
                                   OnNavigateSection="SelectSection" />
             </div>
         }
         else
         {
-            var isFullBleedPage = CurrentDevice.IsLocal && string.Equals(SelectedKey, "providers", StringComparison.Ordinal);
-            <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")">
+            var isFullBleedPage = CurrentDevice.IsLocal
+                && (string.Equals(SelectedKey, "providers", StringComparison.Ordinal)
+                    || string.Equals(SelectedKey, "mcp", StringComparison.Ordinal));
+            <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")" @ref="_contentScrollRef">
                 <div class="@(isFullBleedPage ? "octo-settings-content-inner full-bleed" : "octo-settings-content-inner")">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
                 {
@@ -256,11 +263,16 @@
                                                  SecretStore="@EffectiveSecretStore"
                                                  ModelProviderService="@EffectiveProviderService"
                                                  AgentCatalog="@EffectiveAgentCatalog"
+                                                 InitialGatewayAgentId="@_gatewayAgentId"
                                                  RefreshVersion="@ProvidersRevision"
-                                                 OnImportDeepLinkRequested="HandleProviderImportRequested" />
+                                                 OnImportDeepLinkRequested="HandleProviderImportRequested"
+                                                 OnNavigateToAgent="@(aid => NavigateToAgent(aid, "cfg"))"
+                                                 OnRegisterEscapeHandler="RegisterInnerEscapeHandler" />
                             break;
                         case "mcp":
-                            <AwMcpPageView Settings="@EffectiveSettings" />
+                            <AwMcpPageView Settings="@EffectiveSettings"
+                                           AgentCatalog="@EffectiveAgentCatalog"
+                                           ProjectRoot="@ProjectRoot" />
                             break;
                         case "skills":
                             <AwSkillsPageView Settings="@EffectiveSettings"
@@ -318,7 +330,7 @@
                             <AwShortcutsPageView Settings="@EffectiveSettings" />
                             break;
                         case "wallet":
-                            <AwWalletPageView Settings="@EffectiveSettings" />
+                            <AwWalletPageView Settings="@EffectiveSettings" RelayAccess="@EffectiveRelayAccess" />
                             break;
                         case "experiments":
                             <AwExperimentsPageView Settings="@EffectiveSettings" />
@@ -387,7 +399,8 @@
                     <text style="font-weight: 600; font-size: var(--arc-type-lg);">
                         @AwSettingsText.Bi($"推送本机配置到「{CurrentDevice.Name}」", $"Push settings to \"{CurrentDevice.Name}\"")
                     </text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
                         <Icon Document="@ArcIcons.X" Size="14px" />
                     </AwA.Arc.Button>
                 </div>
@@ -462,6 +475,9 @@
 
     public string InitialSection { get; set; } = "general";
 
+    /// <summary>The paired machine whose settings are shown first; null for this computer.</summary>
+    public string? InitialHostId { get; set; }
+
     public string? PendingProviderImportUri { get; set; }
 
     public int PendingProviderImportVersion { get; set; }
@@ -480,6 +496,10 @@
 
     public Action? OnOpenQrPairingRequested { get; set; }
 
+    public Action<Func<bool>?>? OnRegisterEscapeHandler { get; set; }
+
+    private Func<bool>? _innerEscapeHandler;
+
     [State]
     private int _langVersion;
 
@@ -490,6 +510,15 @@
     private string _skillsInitialTab = "skills";
 
     [State]
+    private string _agentsInitialAgentId = "";
+
+    [State]
+    private string _agentsInitialTab = "inst";
+
+    [State]
+    private int _agentsNavRevision;
+
+    [State]
     private string _selectedDeviceKey = AwSettingsDeviceOption.LocalKey;
 
     [State]
@@ -497,6 +526,7 @@
 
     [State]
     private string _searchQuery = "";
+    private string? _pendingSearchTitle;
 
     [State]
     private bool _isSyncModalOpen;
@@ -540,11 +570,28 @@
     [State]
     private int _devicesRevision;
 
+    // AwAUI anchors overflow scrollers by default, and the markup compiler does not accept
+    // ScrollController on a div. The first scroll after opening settings shares a frame with the
+    // follow-up layout (cache stats, device list); anchoring then subtracts that shift and snaps
+    // the pane back to the top. The flag is cleared after the first layout, while the offset is
+    // still zero, so later reflows no longer rewrite it.
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _navScrollRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _contentScrollRef = new();
+    private global::AwAUI.UI.UIRoot? _scrollLayoutRoot;
+
     private AwRemoteHostBridge? _subscribedBridge;
     private RemoteClientRuntime? _subscribedClient;
     private bool _mounted;
     private int _lastHandledProviderImportVersion;
     private ProviderImportPayload? _pendingProviderPayload;
+    [State]
+    private bool _isSignedIn;
+
+    private RelayAccess? _subscribedRelay;
+
+    private IReadOnlyList<AwSettingsNavItem> VisibleNavItems =>
+        IsSignedIn ? _allNavItems : [.. _allNavItems.Where(item => item.Key != "wallet")];
+
     private readonly IReadOnlyList<AwSettingsNavItem> _allNavItems;
 
     public AwSettingsView()
@@ -552,7 +599,7 @@
         _allNavItems =
         [
             new("agents", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAgents), ArcIcons.Cpu, true, "agents claude codex gemini acp accounts 智能体 账户"),
-            new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator 提供商 模型"),
+            new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator gateway 提供商 模型 统一网关 接管"),
             new("mcp", () => AwSettingsText.Bi("MCP 服务", "MCP Servers"), ArcIcons.Layers, true, "mcp stdio sse http tools 服务"),
             new("skills", () => AwSettingsText.Bi("技能与记忆", "Skills & Memory"), ArcIcons.Sparkles, true, "skills memory locations sync custom agents 技能 记忆 路径 同步"),
             new("budget", () => AwSettingsText.Bi("用量预算", "Usage Budget"), ArcIcons.Shield, true, "budget tokens spend limit 预算 用量"),
@@ -810,11 +857,17 @@
     protected override void OnMount()
     {
         _mounted = true;
+        AttachRelay();
         AwSettingsStyles.EnsureRegistered();
         AwShellStyles.EnsureRegistered();
         if (!string.IsNullOrWhiteSpace(InitialSection))
         {
             SelectSection(InitialSection);
+        }
+
+        if (!string.IsNullOrWhiteSpace(InitialHostId))
+        {
+            SelectDevice(AwSettingsDeviceOption.RemoteKey(InitialHostId));
         }
 
         _subscribedBridge = EffectiveRemoteHostBridge;
@@ -831,7 +884,74 @@
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SubscribeScrollLayout();
         ConsumePendingProviderImport();
+        OnRegisterEscapeHandler?.Invoke(TryDismissInnerModal);
+    }
+
+    private void SubscribeScrollLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_scrollLayoutRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeScrollLayout();
+        if (root is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot = root;
+        _scrollLayoutRoot.LayoutCompleted += OnScrollLayoutCompleted;
+    }
+
+    private void UnsubscribeScrollLayout()
+    {
+        if (_scrollLayoutRoot is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot.LayoutCompleted -= OnScrollLayoutCompleted;
+        _scrollLayoutRoot = null;
+    }
+
+    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot root)
+    {
+        DisableScrollAnchoring(_navScrollRef.Current);
+        DisableScrollAnchoring(_contentScrollRef.Current);
+        if (_pendingSearchTitle is { } title && _contentScrollRef.Current is { IsAttached: true } pane)
+        {
+            // A conditional row may be hidden. Do not unexpectedly jump if it appears later.
+            _pendingSearchTitle = null;
+            if (FindSetting(pane, title) is { } row) _ = pane.ScrollController.ScrollIntoView(row);
+        }
+    }
+
+    private static global::AwAUI.UI.Element? FindSetting(global::AwAUI.UI.Element node, string title)
+    {
+        if (node.GetAttribute("data-setting-title") == title) return node;
+        foreach (var child in node.Children)
+        {
+            if (FindSetting(child, title) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static void DisableScrollAnchoring(global::AwAUI.UI.Element? element)
+    {
+        if (element is not { IsAttached: true })
+        {
+            return;
+        }
+
+        var scroll = element.ScrollController;
+        if (scroll.ScrollAnchoring)
+        {
+            scroll.ScrollAnchoring = false;
+        }
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -857,11 +977,13 @@
             RemoteHostBridge = next.RemoteHostBridge;
             RemoteClientRuntime = next.RemoteClientRuntime;
             RelayAccess = next.RelayAccess;
+            if (_mounted) AttachRelay();
             CloudAutoStartService = next.CloudAutoStartService;
             UsageBudgetGuard = next.UsageBudgetGuard;
             ProjectRoot = next.ProjectRoot;
             Devices = next.Devices;
             InitialSection = next.InitialSection;
+            InitialHostId = next.InitialHostId;
             PendingProviderImportUri = next.PendingProviderImportUri;
             PendingProviderImportVersion = next.PendingProviderImportVersion;
             OnPendingProviderImportHandled = next.OnPendingProviderImportHandled;
@@ -871,6 +993,8 @@
             OnSectionChanged = next.OnSectionChanged;
             OnSignInRequested = next.OnSignInRequested;
             OnOpenQrPairingRequested = next.OnOpenQrPairingRequested;
+            OnRegisterEscapeHandler = next.OnRegisterEscapeHandler;
+            OnRegisterEscapeHandler?.Invoke(TryDismissInnerModal);
             ConsumePendingProviderImport();
         }
     }
@@ -890,6 +1014,11 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        _subscribedRelay?.Changed -= OnRelayChanged;
+        _subscribedRelay = null;
+        OnRegisterEscapeHandler?.Invoke(null);
+        _innerEscapeHandler = null;
+        UnsubscribeScrollLayout();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedBridge is not null)
         {
@@ -902,6 +1031,30 @@
             _subscribedClient.StateChanged -= OnRemoteClientStateChanged;
             _subscribedClient.Hosts.Changed -= OnRemoteClientHostsChanged;
             _subscribedClient = null;
+        }
+    }
+
+    private void AttachRelay()
+    {
+        var relay = EffectiveRelayAccess;
+        if (ReferenceEquals(_subscribedRelay, relay)) return;
+
+        _subscribedRelay?.Changed -= OnRelayChanged;
+        _subscribedRelay = relay;
+        _subscribedRelay?.Changed += OnRelayChanged;
+        UpdateAccountState();
+    }
+
+    private void OnRelayChanged() => AwSettingsUiThread.Post(UpdateAccountState);
+
+    private void UpdateAccountState()
+    {
+        if (!_mounted) return;
+
+        IsSignedIn = _subscribedRelay?.Account is not null;
+        if (!IsSignedIn && SelectedKey == "wallet")
+        {
+            SelectSection("account-devices");
         }
     }
 
@@ -922,8 +1075,10 @@
 
     public void SelectSection(string key)
     {
+        _pendingSearchTitle = null;
         var resolved = key switch
         {
+            "wallet" when !IsSignedIn => "account-devices",
             "workspaces" => "workspace-cleanup",
             "workbench-layout" => "appearance",
             "skills-locations" => "skills",
@@ -940,9 +1095,57 @@
 
         if (_allNavItems.Any(i => string.Equals(i.Key, resolved, StringComparison.Ordinal)))
         {
+            if (!string.Equals(resolved, "agents", StringComparison.Ordinal))
+            {
+                AgentsInitialAgentId = "";
+                AgentsInitialTab = "inst";
+            }
+            if (!string.Equals(resolved, "providers", StringComparison.Ordinal))
+            {
+                _innerEscapeHandler = null;
+                _gatewayAgentId = "";
+            }
             SelectedKey = resolved;
             OnSectionChanged?.Invoke(resolved);
         }
+    }
+
+    private string _gatewayAgentId = "";
+
+    private void NavigateToGateway(string agentId)
+    {
+        _gatewayAgentId = agentId;
+        SelectSection("providers");
+    }
+
+    public void NavigateToAgent(string agentId, string tab = "cfg")
+    {
+        AgentsInitialAgentId = agentId ?? "";
+        AgentsInitialTab = string.IsNullOrWhiteSpace(tab) ? "cfg" : tab;
+        AgentsNavRevision++;
+        SelectSection("agents");
+    }
+
+    private void RegisterInnerEscapeHandler(Func<bool>? handler) => _innerEscapeHandler = handler;
+
+    public bool TryDismissInnerModal()
+    {
+        if (IsExternalImportOpen || IsProviderImportOpen)
+        {
+            CloseImportDialogs();
+            return true;
+        }
+        if (IsSyncModalOpen)
+        {
+            IsSyncModalOpen = false;
+            return true;
+        }
+        if (IsDevicePickerOpen)
+        {
+            IsDevicePickerOpen = false;
+            return true;
+        }
+        return _innerEscapeHandler?.Invoke() == true;
     }
 
     public void SelectDevice(string deviceKey)
@@ -1049,7 +1252,7 @@
                 var upsertList = new List<HostProviderUpsertMessage>();
                 foreach (var p in providers)
                 {
-                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id))
+                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id) || p.IsOAuthSubscription)
                     {
                         continue;
                     }
@@ -1164,30 +1367,17 @@
 
     private void OnShellKeyDown(global::AwAUI.UI.KeyEvent e)
     {
-        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase) && TryDismissInnerModal())
         {
-            if (IsExternalImportOpen || IsProviderImportOpen)
-            {
-                CloseImportDialogs();
-                e.StopPropagation();
-            }
-            else if (IsSyncModalOpen)
-            {
-                IsSyncModalOpen = false;
-                e.StopPropagation();
-            }
-            else if (IsDevicePickerOpen)
-            {
-                IsDevicePickerOpen = false;
-                e.StopPropagation();
-            }
+            e.StopPropagation();
         }
     }
 
-    private void ActivateSearchHit(string key)
+    internal void ActivateSearchHit(AwSettingsSearchResult hit)
     {
         SearchQuery = "";
-        SelectSection(key);
+        SelectSection(hit.SectionKey);
+        if (hit.IsOption && SelectedKey == hit.SectionKey) _pendingSearchTitle = hit.Title;
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
@@ -1211,7 +1401,7 @@
             new(AwSettingsText.Bi("环境与运维", "Environment"), true, [.. _allNavItems.Where(i => envKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("系统与宿主", "System & Host"), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("此客户端界面", "This Client"), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
-            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. VisibleNavItems.Where(i => acctKeys.Contains(i.Key))]),
         ];
     }
 }

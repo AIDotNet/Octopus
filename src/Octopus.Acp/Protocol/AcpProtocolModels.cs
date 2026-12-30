@@ -280,6 +280,7 @@ public sealed class AcpSessionNotice
 public sealed class AcpCompactionUpdate
 {
     public string CompactionId { get; set; } = "";
+    public bool IsSummaryChunk { get; set; }
     /// <summary><c>started</c>, <c>in_progress</c>, <c>completed</c>, or <c>failed</c>.</summary>
     public string Status { get; set; } = "in_progress";
     public string? Summary { get; set; }
@@ -385,6 +386,10 @@ public sealed class AcpToolCallUpdate
     public List<AcpSubagentStatusSnapshot> SubagentStates { get; set; } = [];
     /// <summary>Identifier linking a background Bash/Task with follow-up <c>TaskOutput</c>/<c>BashOutput</c>/<c>TaskStop</c>/<c>KillShell</c> calls.</summary>
     public string? BackgroundTaskId { get; set; }
+    /// <summary>Output file path reported for a background command or task (e.g. <c>output_file</c> or <c>Output is being written to: …</c>).</summary>
+    public string? OutputFilePath { get; set; }
+    /// <summary>OS process ID reported for a background shell or task, when available.</summary>
+    public int? BackgroundPid { get; set; }
     /// <summary>Structured workflow tool kind: <c>enter_plan</c> | <c>exit_plan</c> | <c>todo_write</c> | <c>task_create</c> | <c>task_update</c> | <c>background_output</c> | <c>background_stop</c> | <c>subagent_stop</c> | <c>subagent_stop_all</c> | <c>subagent_wait</c> | <c>subagent_interact</c> | <c>subagent_resume</c> | <c>subagent_complete</c> | <c>subagent_list</c>.</summary>
     public string? WorkflowAction { get; set; }
     /// <summary>Tasks parsed from <c>TodoWrite</c>, <c>TaskCreate</c>, or <c>TaskUpdate</c>.</summary>
@@ -459,7 +464,7 @@ public sealed class AcpPermissionRequest
     public List<AcpPermissionOption> Options { get; set; } = [];
     public string? WarningMessage { get; set; }
     public string? ActionDetail { get; set; }
-    internal bool RequireManualApproval { get; init; }
+    public bool RequireManualApproval { get; init; }
     /// <summary>True when this request represents an interactive Plan approval gate (e.g. Claude Code <c>ExitPlanMode</c>).</summary>
     public bool IsPlanApproval { get; set; }
     /// <summary>Structured plan markdown to display inside the Plan Approval gate card.</summary>

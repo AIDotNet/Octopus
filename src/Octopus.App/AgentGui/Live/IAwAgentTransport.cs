@@ -2,6 +2,8 @@ using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.Agents.Providers;
+using Octopus.App.Composition;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Storage;
@@ -37,6 +39,9 @@ public interface IAwAgentTransport : IAsyncDisposable
 
     /// <summary>True while the agent has not confirmed the end of its last turn and would refuse a prompt sent now.</summary>
     bool IsAwaitingIdle => false;
+
+    /// <summary>Waits until <see cref="IsAwaitingIdle"/> clears (or returns immediately when already idle).</summary>
+    Task WaitForIdleAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     string? SessionId { get; }
 
@@ -198,6 +203,9 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
     public bool IsConnected => _session?.IsConnected ?? false;
 
     public bool IsAwaitingIdle => _session?.IsAwaitingIdle ?? false;
+
+    public Task WaitForIdleAsync(CancellationToken cancellationToken = default) =>
+        _session?.WaitForIdleAsync(cancellationToken) ?? Task.CompletedTask;
 
     public string? SessionId => _session?.SessionId;
 
@@ -408,8 +416,14 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
         if (_settings is { Current.Agents: { } agentSettings })
         {
-            var legacy = McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames: null);
-            var user = new McpConfigInjector().ResolveForAgent(
+            var browserAccessHost = AwAppHost.TryGetExisting<CodexBrowserAccessHost>();
+            var injector = AwAppHost.TryGetExisting<McpConfigInjector>()
+                ?? new McpConfigInjector(codexBrowserAccessHost: browserAccessHost);
+            var legacy = McpConfigInjector.FilterLegacyAcpServers(
+                agentSettings.AcpMcpServers,
+                sessionMcpNames: null,
+                codexBrowserAccessHost: browserAccessHost);
+            var user = injector.ResolveForAgent(
                 agentSettings.McpServers,
                 request.AgentId,
                 request.WorkingDirectory);

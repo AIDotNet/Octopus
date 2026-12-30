@@ -246,6 +246,16 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     public partial string? BranchGraphSummary { get; set; }
 
     [ObservableProperty]
+    public partial bool IsLoadingBranchGraph { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanLoadMoreBranchGraph { get; set; }
+
+    /// <summary>Commits of the branch graph, newest first. Replaced as a whole, so views can cache the layout by reference.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<GitGraphCommit> BranchGraphCommits { get; set; } = [];
+
+    [ObservableProperty]
     public partial AwGitPullRequestSummary? ActivePullRequest { get; set; }
 
     public string? LastStatusMessage
@@ -264,9 +274,46 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
 
     public ObservableCollection<AwGitCommitEntry> CommitEntries { get; } = [];
 
-    public ObservableCollection<GitGraphCommit> BranchGraphCommits { get; } = [];
-
     public int TotalChangeCount => StagedChanges.Count + UnstagedChanges.Count;
+
+    private int _branchGraphLoad;
+    private readonly object _branchGraphLoadLock = new();
+    private CancellationTokenSource? _branchGraphLoadCts;
+
+    /// <summary>How many commits the branch graph should show. Kept apart from what is loaded, so a refresh cannot undo "load more".</summary>
+    internal int WantedBranchGraphCommits { get; set; }
+
+    /// <summary>Starts a load of the branch graph, cancelling any superseded in-flight git log process (#550).</summary>
+    internal (int Load, CancellationToken Token) BeginBranchGraphLoad(CancellationToken externalToken = default)
+    {
+        var load = Interlocked.Increment(ref _branchGraphLoad);
+        var next = externalToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
+            : new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_branchGraphLoadLock)
+        {
+            previous = _branchGraphLoadCts;
+            _branchGraphLoadCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            previous.Dispose();
+        }
+
+        return (load, next.Token);
+    }
+
+    internal bool IsCurrentBranchGraphLoad(int load) => Volatile.Read(ref _branchGraphLoad) == load;
 
     public bool StageChange(string relativePath)
     {
@@ -466,7 +513,8 @@ public sealed record AwSessionItemRow(
     bool IsLive = false,
     AgentSessionInfo? SourceInfo = null,
     string? WorkspaceId = null,
-    string? WorkspacePath = null);
+    string? WorkspacePath = null,
+    string? RemoteProjectKey = null);
 
 /// <summary>One agent summary row displayed inside <see cref="AwSessionsPanelView"/>.</summary>
 public sealed record AwSessionAgentRow(
@@ -1013,6 +1061,40 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     public ObservableCollection<AwGitRepositoryGroup> GitRepositories { get; } = [];
 
+    /// <summary>Repositories whose branch graph was open when they left the list, by <see cref="AwGitRepositoryGroup.RepoId"/>.</summary>
+    private readonly Dictionary<string, AwGitRepositoryGroup> _openBranchGraphs = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Swaps in freshly read repositories. Every file change reads them again, so an open branch graph carries over; without
+    /// that it would close under the reader each time an agent saves a file.
+    /// </summary>
+    public void ReplaceGitRepositories(IReadOnlyList<AwGitRepositoryGroup> repositories)
+    {
+        ArgumentNullException.ThrowIfNull(repositories);
+        foreach (var old in GitRepositories)
+        {
+            if (old.IsBranchGraphVisible)
+            {
+                _openBranchGraphs[old.RepoId] = old;
+            }
+        }
+
+        GitRepositories.Clear();
+        foreach (var repo in repositories)
+        {
+            if (_openBranchGraphs.Remove(repo.RepoId, out var old))
+            {
+                repo.IsBranchGraphVisible = true;
+                repo.BranchGraphCommits = old.BranchGraphCommits;
+                repo.BranchGraphSummary = old.BranchGraphSummary;
+                repo.CanLoadMoreBranchGraph = old.CanLoadMoreBranchGraph;
+                repo.WantedBranchGraphCommits = old.WantedBranchGraphCommits;
+            }
+
+            GitRepositories.Add(repo);
+        }
+    }
+
     public ObservableCollection<AwSearchResultGroup> SearchResults { get; } = [];
 
     public ObservableCollection<AwTunnelRow> Tunnels { get; } = [];
@@ -1176,6 +1258,15 @@ public sealed partial class AwExplorerPanelState : ObservableObject
             collapsed,
             gains,
             OverflowButtonReserve);
+
+        // If the user explicitly pinned/ordered a plugin tab to the front, keep at least that pinned tab inline
+        // even when the explorer panel is narrowed; the tab strip scrolls horizontally to keep it reachable (#553).
+        if (inlineCount == 0
+            && SavedPluginOrder.Count > 0
+            && string.Equals(ordered[0].Id, SavedPluginOrder[0], StringComparison.Ordinal))
+        {
+            inlineCount = 1;
+        }
 
         if (inlineCount >= ordered.Count)
         {

@@ -21,6 +21,7 @@ public sealed partial class HeadlessAcpConversation
         List<string> removedIds;
         List<QueuedPromptItem> droppedPrompts;
         AcpUpdateMessage update;
+        string? selectedModel;
 
         lock (_gate)
         {
@@ -78,12 +79,14 @@ public sealed partial class HeadlessAcpConversation
 
             _contextUsed = 0;
             _contextSize = 0;
+            _lastTelemetryStreamTickMs = 0;
             _tasks = null;
             _promptSuggestion = null;
             _errorText = null;
             _state = AcpStates.Connecting;
             _statusDetail = $"Starting {_definition.Name}...";
             _composer = BuildComposerLocked();
+            selectedModel = _selectedModelId ?? _composer.Model;
 
             update = new AcpUpdateMessage
             {
@@ -99,6 +102,12 @@ public sealed partial class HeadlessAcpConversation
             };
         }
 
+        _telemetry?.Remove(_item.Id);
+        _telemetry?.RegisterSession(_item.Id, _definition.Id, _definition.Name, selectedModel);
+        lock (_gate)
+        {
+            update.Telemetry = BuildTelemetryLocked();
+        }
         _bots?.SetChatSessionId(_item.Id, null, isAcp: true);
         ForgetSubagents();
         foreach (var dropped in droppedPrompts)

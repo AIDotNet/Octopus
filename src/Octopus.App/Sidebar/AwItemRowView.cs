@@ -451,6 +451,9 @@ public sealed class AwItemRowView : Component
     private Div BuildHoverActions(AwSessionRowItem item)
     {
         // Overlay hover-revealed action buttons (popout + close "x"): zero permanent horizontal reservation at rest
+        var popoutLabel = AppLangResources.Get(item.IsDetached
+            ? AppLangResourceKind.FocusDetachedWindow
+            : AppLangResourceKind.OpenInNewWindow);
         var popoutBtn = new Div
         {
             Class = item.IsDetached ? "octopus-row-action-btn detached" : "octopus-row-action-btn",
@@ -467,6 +470,8 @@ public sealed class AwItemRowView : Component
             Children = [new Svg(ArcIcons.ExternalLink) { Style = "width:11px;height:11px;" }],
         };
         popoutBtn.Attributes["data-slot"] = "session-row-popout";
+        popoutBtn.Attributes["title"] = popoutLabel;
+        popoutBtn.Attributes["aria-label"] = popoutLabel;
 
         var closeLabel = AppLangResources.Get(AppLangResourceKind.CloseItem);
         var closeBtn = new Div
@@ -488,10 +493,25 @@ public sealed class AwItemRowView : Component
         closeBtn.Attributes["title"] = closeLabel;
         closeBtn.Attributes["aria-label"] = closeLabel;
 
+        Node popoutNode = new Tooltip
+        {
+            Key = $"tip-popout-{item.Id}",
+            Content = popoutLabel,
+            Side = global::AwAUI.Controls.Primitives.Side.Top,
+            Children = new NodeList { popoutBtn },
+        };
+        Node closeNode = new Tooltip
+        {
+            Key = $"tip-close-{item.Id}",
+            Content = closeLabel,
+            Side = global::AwAUI.Controls.Primitives.Side.Top,
+            Children = new NodeList { closeBtn },
+        };
+
         return new Div
         {
             Class = item.IsDetached ? "octopus-row-hover-actions always-visible" : "octopus-row-hover-actions",
-            Children = [popoutBtn, closeBtn],
+            Children = [popoutNode, closeNode],
         };
     }
 

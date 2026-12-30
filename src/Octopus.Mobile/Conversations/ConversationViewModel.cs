@@ -35,6 +35,13 @@ public sealed record ComposerModelRowViewModel(
     public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
 }
 
+/// <summary>One selectable agent tab inside the unified mobile composer settings sheet.</summary>
+public sealed record ComposerAgentTabViewModel(
+    string Id,
+    string Name,
+    bool IsRunning,
+    bool IsSelected);
+
 /// <summary>One uploaded image or file staged in the mobile composer before sending.</summary>
 public sealed record ConversationAttachmentItem(string Name, string RemotePath, bool IsImage)
 {
@@ -73,7 +80,11 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private RemoteConversation? _conversation;
     private UiTimer? _statusPhraseTimer;
     private string? _openError;
+    // The computer is using the conversation: the page waits and opens it by itself.
+    private string? _busyText;
+    private UiTimer? _busyRetryTimer;
     private bool _isOpening;
+    private bool _isCovered;
     private bool _disposed;
     private int _visibleTailLimit = InitialVisibleEntries;
     // Inline @mentions of the draft (the same rules as the desktop composer: Octopus.App/Common/Mentions).
@@ -217,16 +228,35 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Selected index for the collaboration/permission mode <c>arcm:Segmented</c>.</summary>
     [ObservableProperty] public partial int SelectedModeIndex { get; set; } = -1;
 
+    /// <summary>Agent currently previewed inside the composer settings sheet (defaults to the active agent).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPreviewingOtherAgent), nameof(PreviewingAgentName), nameof(SwitchToPreviewAgentLabel), nameof(ShowEffortAndModeInSheet), nameof(HasViewingModels), nameof(ShowModelSearch))]
+    public partial string? ViewingAgentId { get; set; }
+
+    /// <summary>True while an in-session agent switch request is in flight.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SwitchToPreviewAgentLabel))]
+    public partial bool IsSwitchingAgent { get; private set; }
+
     private IReadOnlyList<string> _effortStepLabels = [];
 
+    private readonly BatchObservableCollection<ComposerAgentTabViewModel> _switchableAgentTabs = [];
     private readonly BatchObservableCollection<ComposerModelRowViewModel> _filteredModelItems = [];
+
+    /// <summary>Selectable agents displayed at the top of the unified composer settings sheet.</summary>
+    public ObservableCollection<ComposerAgentTabViewModel> SwitchableAgentTabs => _switchableAgentTabs;
 
     /// <summary>Filtered models displayed inside the unified composer settings sheet.</summary>
     public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems => _filteredModelItems;
 
     partial void OnIsComposerSettingsOpenChanged(bool value)
     {
-        if (value) RebuildFilteredModels();
+        if (value)
+        {
+            ViewingAgentId = EffectiveAgentId;
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
     }
 
     partial void OnModelSearchQueryChanged(string value)
@@ -247,11 +277,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     partial void OnSelectedModeIndexChanged(int value)
     {
-        if (_syncingComposerSheet || value < 0 || value >= Composer.Modes.Count) return;
-        var chosen = Composer.Modes[value];
-        if (!string.Equals(Composer.Mode, chosen.Id, StringComparison.Ordinal))
+        var options = EffectivePermissionOptions;
+        if (_syncingComposerSheet || value < 0 || value >= options.Count) return;
+        var chosen = options[value];
+        if (!string.Equals(EffectivePermissionValue, chosen.Id, StringComparison.Ordinal))
         {
-            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, chosen.Id));
+            _ = SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, chosen.Id));
         }
     }
 
@@ -324,7 +355,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// hides the way to reconnect (#316).</summary>
     public bool ShowComposerReconnect => (IsError || HasError) && !ShowComposerStop;
     public bool ShowSpinner => IsConnecting || IsWorking;
-    public string? StatusDetail => _conversation?.StatusDetail;
+    public bool IsWaitingForComputer => _conversation is null && !string.IsNullOrEmpty(_busyText);
+    public string? StatusDetail => _conversation is { } open ? open.StatusDetail : _busyText;
     public bool HasStatusPill => State != ConversationState.Ready || !string.IsNullOrEmpty(StatusDetail);
 
     public string StatusText => State switch
@@ -341,7 +373,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool HasEarlier => _conversation?.HasEarlier == true;
     public int HiddenEarlierCount => Math.Max(0, Entries.Count - DisplayedEntries.Count);
     public bool HasHiddenEarlier => HiddenEarlierCount > 0;
-    public bool ShowEarlierServerNotice => HasEarlier && !HasHiddenEarlier;
+    public bool ShowEarlierServerNotice => HasEarlier && !HasHiddenEarlier && _conversation?.SupportsHistory != true;
+    /// <summary>Everything the phone has is shown and the computer has more.</summary>
+    public bool ShowLoadEarlier => HasEarlier && !HasHiddenEarlier && _conversation?.SupportsHistory == true;
     public string LoadEarlierVisibleText => HasHiddenEarlier
         ? MobileLangResources.Format(MobileLangResourceKind.ConversationLoadEarlierVisible, HiddenEarlierCount)
         : "";
@@ -357,22 +391,70 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedDetails;
     public string QueuedText => HasQueued ? string.Format(Text(MobileLangResourceKind.ConversationQueued), QueuedCount) : "";
-    public bool ShowComposerTopRow => Composer.HasChoices;
-    public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, Session.AgentId);
-    public string CompactModelLabel => FormatCompactModelName(Composer.HasModels ? Composer.ModelLabel : (Composer.HasModes ? Composer.ModeLabel : Composer.EffortLabel));
+    public string? EffectiveAgentId => !string.IsNullOrWhiteSpace(_conversation?.AgentId) ? _conversation.AgentId : Session.AgentId;
+    public string EffectiveAgentName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_conversation?.AgentName)) return _conversation.AgentName;
+            if (!string.IsNullOrWhiteSpace(EffectiveAgentId))
+            {
+                var found = Session.Project.Host.Agents.FirstOrDefault(a => string.Equals(a.Id, EffectiveAgentId, StringComparison.OrdinalIgnoreCase));
+                if (found is not null) return found.Name;
+                return EffectiveAgentId!;
+            }
+            return "";
+        }
+    }
+    public bool CanSwitchAgent => _conversation?.SupportsAgentSwitch == true && ResolveAvailableSwitchableAgents().Count > 1;
+    public bool IsPreviewingOtherAgent =>
+        CanSwitchAgent
+        && !string.IsNullOrWhiteSpace(ViewingAgentId)
+        && !string.Equals(ViewingAgentId, EffectiveAgentId, StringComparison.OrdinalIgnoreCase);
+    public string PreviewingAgentName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ViewingAgentId)) return EffectiveAgentName;
+            var match = ResolveAvailableSwitchableAgents().FirstOrDefault(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase));
+            return match?.Name ?? ViewingAgentId!;
+        }
+    }
+    public string SwitchToPreviewAgentLabel => IsSwitchingAgent
+        ? MobileLangResources.Format(MobileLangResourceKind.ConversationSwitchingAgent, PreviewingAgentName)
+        : MobileLangResources.Format(MobileLangResourceKind.ConversationSwitchAgentAction, PreviewingAgentName);
+    public bool ShowEffortAndModeInSheet => !IsPreviewingOtherAgent;
+    public bool HasViewingModels => ResolveViewingModels().Count > 0;
+    private IReadOnlyList<ConversationOption> EffectivePermissionOptions =>
+        Composer.HasPermissions ? Composer.Permissions : Composer.Modes;
+    private string? EffectivePermissionValue =>
+        Composer.HasPermissions ? Composer.Permission : Composer.Mode;
+    private string EffectivePermissionLabel =>
+        Composer.HasPermissions ? Composer.PermissionLabel : Composer.ModeLabel;
+    private ConversationOptionKind EffectivePermissionOptionKind =>
+        Composer.HasPermissions ? ConversationOptionKind.Permission : ConversationOptionKind.Mode;
+    public bool HasEffectivePermissions => EffectivePermissionOptions.Count > 0;
+    public bool ShowComposerTopRow => Composer.HasChoices || CanSwitchAgent;
+    public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, EffectiveAgentId);
+    public string CompactModelLabel => FormatCompactModelName(
+        Composer.HasModels
+            ? Composer.ModelLabel
+            : (CanSwitchAgent && !string.IsNullOrWhiteSpace(EffectiveAgentName)
+                ? EffectiveAgentName
+                : (HasEffectivePermissions ? EffectivePermissionLabel : Composer.EffortLabel)));
     public string CompactEffortLabel => Composer.HasEfforts ? Composer.EffortLabel : "";
     public bool HasCompactEffortLabel => Composer.HasModels && !string.IsNullOrEmpty(CompactEffortLabel);
-    public bool HasActiveModeBadge => Composer.HasModes && Composer.Modes.Count > 1
-        && !string.IsNullOrEmpty(Composer.Mode)
-        && !string.Equals(Composer.Mode, Composer.Modes[0].Id, StringComparison.Ordinal);
-    public bool ShowInlinePermissionTrigger => Composer.HasModes && !Voice.IsVoiceMode;
-    public bool ShowExpandedPermissionTrigger => Composer.HasModes;
-    public bool IsPermissionDanger => IsFullAccessModeId(Composer.Mode);
-    public SvgDocument PermissionModeIcon => ResolvePermissionModeIcon(Composer.Mode);
-    public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(Composer.ModeLabel)
+    public bool HasActiveModeBadge => EffectivePermissionOptions.Count > 1
+        && !string.IsNullOrEmpty(EffectivePermissionValue)
+        && !string.Equals(EffectivePermissionValue, EffectivePermissionOptions[0].Id, StringComparison.Ordinal);
+    public bool ShowInlinePermissionTrigger => HasEffectivePermissions && !Voice.IsVoiceMode;
+    public bool ShowExpandedPermissionTrigger => HasEffectivePermissions;
+    public bool IsPermissionDanger => IsFullAccessModeId(EffectivePermissionValue);
+    public SvgDocument PermissionModeIcon => ResolvePermissionModeIcon(EffectivePermissionValue);
+    public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(EffectivePermissionLabel)
         ? Text(MobileLangResourceKind.ConversationMode)
-        : $"{Text(MobileLangResourceKind.ConversationMode)}: {Composer.ModeLabel}";
-    public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
+        : $"{Text(MobileLangResourceKind.ConversationMode)}: {EffectivePermissionLabel}";
+    public bool ShowInlineModelTrigger => (Composer.HasChoices || CanSwitchAgent) && !Voice.IsVoiceMode;
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
     /// <summary>Native follow-up prompt suggestion offered by the host agent (e.g. Codex, Claude Code), when any.</summary>
@@ -392,9 +474,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string EffectiveComposerPlaceholder => ShowPromptSuggestion
         ? PromptSuggestion!
         : Text(MobileLangResourceKind.ConversationPlaceholder);
-    public bool ShowModelSearch => Composer.Models.Count > 5;
+    public bool ShowModelSearch => ResolveViewingModels().Count > 5;
     public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
-    public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
+    public IReadOnlyList<string> ModeOptionLabels => [.. EffectivePermissionOptions.Select(m => m.Label)];
     public string EffortSliderHint
     {
         get
@@ -531,6 +613,24 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         LoadingEarlierVisible?.Invoke();
         _visibleTailLimit += LoadMoreBatchSize;
         SyncDisplayedEntries();
+    }
+
+    [RelayCommand]
+    private async Task LoadEarlierAsync()
+    {
+        if (_conversation is not { } conversation || !ShowLoadEarlier) return;
+        LoadingEarlierVisible?.Invoke();
+        try
+        {
+            await conversation.LoadEarlierAsync(_lifetime.Token);
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     [RelayCommand]
@@ -853,7 +953,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             recent.OfType<ConversationAssistantEntry>().SelectMany(entry => entry.Tools.Reverse()).Select(tool => tool.Path),
             recent.Select(entry => entry switch
             {
-                ConversationUserEntry user => user.Text,
+                ConversationUserEntry user => user.IsSystemTrigger ? null : user.Text,
                 ConversationAssistantEntry assistant => assistant.Text,
                 _ => null,
             }));
@@ -1350,31 +1450,92 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OpenComposerSettings()
     {
         ModelSearchQuery = "";
+        ViewingAgentId = EffectiveAgentId;
         SyncComposerSheetState();
-        if (!IsComposerSettingsOpen) IsComposerSettingsOpen = true;
-        else RebuildFilteredModels();
+        if (!IsComposerSettingsOpen)
+        {
+            IsComposerSettingsOpen = true;
+        }
+        else
+        {
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectAgentTabAsync(ComposerAgentTabViewModel? tab)
+    {
+        if (tab is null || IsSwitchingAgent) return;
+        ViewingAgentId = tab.Id;
+        ModelSearchQuery = "";
+        RebuildAgentTabs();
+        RebuildFilteredModels();
+        OnPropertyChanged(nameof(HasViewingModels));
+        OnPropertyChanged(nameof(ShowModelSearch));
+        if (IsPreviewingOtherAgent && !HasViewingModels)
+        {
+            await SwitchAgentCoreAsync(tab.Id, targetModelId: null);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SwitchToViewingAgentAsync()
+    {
+        if (!IsPreviewingOtherAgent || IsSwitchingAgent || string.IsNullOrWhiteSpace(ViewingAgentId)) return;
+        await SwitchAgentCoreAsync(ViewingAgentId!, targetModelId: null);
     }
 
     [RelayCommand]
     private async Task SelectModelRowAsync(ComposerModelRowViewModel? row)
     {
-        if (row is null) return;
+        if (row is null || IsSwitchingAgent) return;
+        if (IsPreviewingOtherAgent && !string.IsNullOrWhiteSpace(ViewingAgentId))
+        {
+            await SwitchAgentCoreAsync(ViewingAgentId!, row.Id);
+            return;
+        }
         await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Model, row.Id));
         SyncComposerSheetState();
+    }
+
+    private async Task SwitchAgentCoreAsync(string targetAgentId, string? targetModelId)
+    {
+        if (_conversation is null || !_conversation.SupportsAgentSwitch || string.IsNullOrWhiteSpace(targetAgentId)) return;
+        IsSwitchingAgent = true;
+        try
+        {
+            await _conversation.SwitchAgentAsync(targetAgentId, targetModelId, carryContext: true, _lifetime.Token);
+            ViewingAgentId = targetAgentId;
+            IsComposerSettingsOpen = false;
+            SyncComposerSheetState();
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            IsSwitchingAgent = false;
+        }
     }
 
     [RelayCommand]
     private async Task ResetModeAsync()
     {
-        if (Composer.Modes.Count == 0) return;
-        await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, Composer.Modes[0].Id));
+        var options = EffectivePermissionOptions;
+        if (options.Count == 0) return;
+        await SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, options[0].Id));
     }
 
     [RelayCommand]
     private void OpenModelPicker() => RequestPicker(ConversationOptionKind.Model, MobileLangResourceKind.ConversationModel);
 
     [RelayCommand]
-    private void OpenModePicker() => RequestPicker(ConversationOptionKind.Mode, MobileLangResourceKind.ConversationMode);
+    private void OpenModePicker() => RequestPicker(EffectivePermissionOptionKind, MobileLangResourceKind.ConversationMode);
 
     [RelayCommand]
     private void OpenEffortPicker() => RequestPicker(ConversationOptionKind.Effort, MobileLangResourceKind.ConversationEffort);
@@ -1407,6 +1568,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         Voice.PropertyChanged -= OnVoicePropertyChanged;
         Voice.Dispose();
         StopStatusPhraseTimer();
+        StopBusyRetry();
         _lifetime.Cancel();
         _lifetime.Dispose();
         PendingAttachments.CollectionChanged -= OnPendingAttachmentsChanged;
@@ -1432,10 +1594,20 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             }
             AttachConversation(opened);
         }
+        catch (ConversationBusyException e)
+        {
+            if (!_disposed)
+            {
+                _busyText = e.Message;
+                NotifyState();
+                StartBusyRetry();
+            }
+        }
         catch (IOException e)
         {
             if (!_disposed)
             {
+                StopBusyRetry();
                 _openError = e.Message;
                 Actions.ShowNotice(e.Message);
                 NotifyState();
@@ -1450,9 +1622,29 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private void StartBusyRetry()
+    {
+        if (_busyRetryTimer is not null || !UiDispatcher.IsAttached || _isCovered || MobileHost.IsBackgrounded) return;
+        _busyRetryTimer = new UiTimer(ConversationBusyException.RetryDelay, () => OpenAsync().SafeFireAndForget("CONV"));
+        _busyRetryTimer.Start();
+    }
+
+    private void StopBusyRetry()
+    {
+        _busyText = null;
+        PauseBusyRetry();
+    }
+
+    private void PauseBusyRetry()
+    {
+        _busyRetryTimer?.Dispose();
+        _busyRetryTimer = null;
+    }
+
     private void AttachConversation(RemoteConversation conversation)
     {
         DetachConversation();
+        StopBusyRetry();
         _conversation = conversation;
         _openError = null;
         _visibleTailLimit = InitialVisibleEntries;
@@ -1502,6 +1694,11 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnConversationChanged(object? sender, PropertyChangedEventArgs e)
     {
         NotifyState();
+        if (e.PropertyName is nameof(RemoteConversation.AgentId) or nameof(RemoteConversation.AgentName))
+        {
+            if (!IsComposerSettingsOpen) ViewingAgentId = EffectiveAgentId;
+            SyncComposerSheetState();
+        }
         if (e.PropertyName is nameof(RemoteConversation.State) or nameof(RemoteConversation.ErrorText))
         {
             TimelineChanged?.Invoke();
@@ -1539,6 +1736,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HiddenEarlierCount));
         OnPropertyChanged(nameof(HasHiddenEarlier));
         OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(ShowLoadEarlier));
         OnPropertyChanged(nameof(LoadEarlierVisibleText));
     }
 
@@ -1621,13 +1819,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void TryApplyPreferredFullAccessMode()
     {
-        if (!_preferFullAccessDefault || _appliedFullAccessDefault || _conversation is null || Composer.Modes.Count == 0)
+        var options = EffectivePermissionOptions;
+        if (!_preferFullAccessDefault || _appliedFullAccessDefault || _conversation is null || options.Count == 0)
         {
             return;
         }
 
         ConversationOption? fullOption = null;
-        foreach (var option in Composer.Modes)
+        foreach (var option in options)
         {
             if (IsFullAccessModeId(option.Id))
             {
@@ -1638,9 +1837,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (fullOption is null) return;
 
         _appliedFullAccessDefault = true;
-        if (!string.Equals(Composer.Mode, fullOption.Id, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(EffectivePermissionValue, fullOption.Id, StringComparison.OrdinalIgnoreCase))
         {
-            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, fullOption.Id));
+            _ = SelectOptionAsync(new ConversationOptionChoice(EffectivePermissionOptionKind, fullOption.Id));
         }
     }
 
@@ -1720,12 +1919,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
                 EffortSliderIndex = 0;
             }
 
-            if (Composer.Modes.Count > 0)
+            var permOptions = EffectivePermissionOptions;
+            var permValue = EffectivePermissionValue;
+            if (permOptions.Count > 0)
             {
                 var idx = 0;
-                for (var i = 0; i < Composer.Modes.Count; i++)
+                for (var i = 0; i < permOptions.Count; i++)
                 {
-                    if (string.Equals(Composer.Modes[i].Id, Composer.Mode, StringComparison.Ordinal))
+                    if (string.Equals(permOptions[i].Id, permValue, StringComparison.Ordinal))
                     {
                         idx = i;
                         break;
@@ -1743,13 +1944,26 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             _syncingComposerSheet = false;
         }
 
-        if (IsComposerSettingsOpen) RebuildFilteredModels();
+        if (IsComposerSettingsOpen)
+        {
+            RebuildAgentTabs();
+            RebuildFilteredModels();
+        }
+        OnPropertyChanged(nameof(EffectiveAgentId));
+        OnPropertyChanged(nameof(EffectiveAgentName));
+        OnPropertyChanged(nameof(CanSwitchAgent));
+        OnPropertyChanged(nameof(IsPreviewingOtherAgent));
+        OnPropertyChanged(nameof(PreviewingAgentName));
+        OnPropertyChanged(nameof(SwitchToPreviewAgentLabel));
+        OnPropertyChanged(nameof(ShowEffortAndModeInSheet));
+        OnPropertyChanged(nameof(HasViewingModels));
         OnPropertyChanged(nameof(ShowComposerTopRow));
         OnPropertyChanged(nameof(SelectedModelIconKey));
         OnPropertyChanged(nameof(CompactModelLabel));
         OnPropertyChanged(nameof(CompactEffortLabel));
         OnPropertyChanged(nameof(HasCompactEffortLabel));
         OnPropertyChanged(nameof(HasActiveModeBadge));
+        OnPropertyChanged(nameof(HasEffectivePermissions));
         OnPropertyChanged(nameof(ShowInlinePermissionTrigger));
         OnPropertyChanged(nameof(ShowExpandedPermissionTrigger));
         OnPropertyChanged(nameof(IsPermissionDanger));
@@ -1761,12 +1975,110 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(EffortSliderHint));
     }
 
+    private IReadOnlyList<ConversationSwitchableAgent> ResolveAvailableSwitchableAgents()
+    {
+        if (_conversation?.SupportsAgentSwitch != true) return [];
+        var currentId = EffectiveAgentId;
+        if (Composer.SwitchableAgents.Count > 0)
+        {
+            List<ConversationSwitchableAgent> list = [.. Composer.SwitchableAgents];
+            if (!string.IsNullOrWhiteSpace(currentId)
+                && !list.Any(a => string.Equals(a.Id, currentId, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Insert(0, new ConversationSwitchableAgent(
+                    Id: currentId!,
+                    Name: string.IsNullOrWhiteSpace(EffectiveAgentName) ? currentId! : EffectiveAgentName,
+                    Subtitle: null,
+                    IsCurrent: true,
+                    Models: Composer.Models,
+                    Efforts: Composer.Efforts));
+            }
+            return list;
+        }
+
+        // Fallback to host's ACP-capable agent catalog when host supports acp.switchAgent without snapshot SwitchableAgents.
+        List<ConversationSwitchableAgent> fromHost = [];
+        foreach (var agent in Session.Project.Host.Agents)
+        {
+            if (!agent.SupportsAcp) continue;
+            var isCurrent = string.Equals(agent.Id, currentId, StringComparison.OrdinalIgnoreCase);
+            List<ConversationOption> models = [];
+            HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+            foreach (var modelId in agent.Models)
+            {
+                if (!string.IsNullOrWhiteSpace(modelId) && seen.Add(modelId))
+                {
+                    models.Add(new ConversationOption(modelId, modelId));
+                }
+            }
+            if (agent.Providers is not null)
+            {
+                foreach (var provider in agent.Providers)
+                {
+                    foreach (var providerModel in provider.Models)
+                    {
+                        if (!string.IsNullOrWhiteSpace(providerModel.Id) && seen.Add(providerModel.Id))
+                        {
+                            var label = string.IsNullOrWhiteSpace(providerModel.Label) ? providerModel.Id : providerModel.Label;
+                            models.Add(new ConversationOption(providerModel.Id, label, provider.Name));
+                        }
+                    }
+                }
+            }
+            fromHost.Add(new ConversationSwitchableAgent(
+                Id: agent.Id,
+                Name: agent.Name,
+                Subtitle: null,
+                IsCurrent: isCurrent,
+                Models: isCurrent && Composer.Models.Count > 0 ? Composer.Models : models,
+                Efforts: isCurrent && Composer.Efforts.Count > 0
+                    ? Composer.Efforts
+                    : [.. agent.Efforts.Select(static e => new ConversationOption(e, e))]));
+        }
+        return fromHost;
+    }
+
+    private IReadOnlyList<ConversationOption> ResolveViewingModels()
+    {
+        if (!IsPreviewingOtherAgent) return Composer.Models;
+        var match = ResolveAvailableSwitchableAgents()
+            .FirstOrDefault(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase));
+        return match?.Models ?? [];
+    }
+
+    private void RebuildAgentTabs()
+    {
+        var agents = ResolveAvailableSwitchableAgents();
+        if (agents.Count <= 1)
+        {
+            if (_switchableAgentTabs.Count > 0) _switchableAgentTabs.Clear();
+            return;
+        }
+
+        var runningId = EffectiveAgentId;
+        var selectedId = !string.IsNullOrWhiteSpace(ViewingAgentId)
+            && agents.Any(a => string.Equals(a.Id, ViewingAgentId, StringComparison.OrdinalIgnoreCase))
+            ? ViewingAgentId
+            : runningId;
+        List<ComposerAgentTabViewModel> tabs = [with(capacity: agents.Count)];
+        foreach (var agent in agents)
+        {
+            var isRunning = string.Equals(agent.Id, runningId, StringComparison.OrdinalIgnoreCase);
+            var isSelected = string.Equals(agent.Id, selectedId, StringComparison.OrdinalIgnoreCase);
+            tabs.Add(new ComposerAgentTabViewModel(agent.Id, agent.Name, isRunning, isSelected));
+        }
+        _switchableAgentTabs.ReplaceAll(tabs);
+    }
+
     private void RebuildFilteredModels()
     {
         var query = ModelSearchQuery.Trim();
-        var currentId = Composer.Model ?? Composer.Models.FirstOrDefault()?.Id;
-        List<ComposerModelRowViewModel> next = [with(capacity: Composer.Models.Count)];
-        foreach (var option in Composer.Models)
+        var models = ResolveViewingModels();
+        var previewingOther = IsPreviewingOtherAgent;
+        var modelAgentId = previewingOther ? ViewingAgentId : EffectiveAgentId;
+        var currentId = previewingOther ? null : (Composer.Model ?? Composer.Models.FirstOrDefault()?.Id);
+        List<ComposerModelRowViewModel> next = [with(capacity: models.Count)];
+        foreach (var option in models)
         {
             if (query.Length > 0
                 && !option.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -1775,13 +2087,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             {
                 continue;
             }
-            var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, Session.AgentId);
+            var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, modelAgentId);
             next.Add(new ComposerModelRowViewModel(
                 option.Id,
                 option.Label,
                 option.Detail,
                 iconKey,
-                string.Equals(option.Id, currentId, StringComparison.Ordinal)));
+                !previewingOther && string.Equals(option.Id, currentId, StringComparison.Ordinal)));
         }
         _filteredModelItems.ReplaceAll(next);
     }
@@ -1828,6 +2140,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(IsWaiting));
         OnPropertyChanged(nameof(IsError));
         OnPropertyChanged(nameof(ShowSpinner));
+        OnPropertyChanged(nameof(IsWaitingForComputer));
         OnPropertyChanged(nameof(StatusDetail));
         OnPropertyChanged(nameof(HasStatusPill));
         OnPropertyChanged(nameof(StatusText));
@@ -1835,6 +2148,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasEarlier));
         OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(ShowLoadEarlier));
         OnPropertyChanged(nameof(LoadingHeadline));
         OnPropertyChanged(nameof(ShowInitialLoading));
         OnPropertyChanged(nameof(IsEmpty));
@@ -1861,14 +2175,39 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         EnsureStatusPhraseTimer();
     }
 
+    internal void OnCovered()
+    {
+        if (_disposed || _isCovered) return;
+        _isCovered = true;
+        StopStatusPhraseTimer();
+        PauseBusyRetry();
+        Voice.Abort();
+    }
+
+    internal void OnRevealed()
+    {
+        if (_disposed || !_isCovered) return;
+        _isCovered = false;
+        EnsureStatusPhraseTimer();
+        if (_conversation is null && _busyText is not null && !MobileHost.IsBackgrounded)
+        {
+            OpenAsync().SafeFireAndForget("CONV");
+        }
+    }
+
     private void OnAppBackgrounded() => UiDispatcher.Post(() =>
     {
         StopStatusPhraseTimer();
+        PauseBusyRetry();
         // A call came in or the app was left mid-sentence: nothing half-heard goes anywhere.
         Voice.Abort();
     });
 
-    private void OnAppForegrounded() => UiDispatcher.Post(EnsureStatusPhraseTimer);
+    private void OnAppForegrounded() => UiDispatcher.Post(() =>
+    {
+        EnsureStatusPhraseTimer();
+        if (!_disposed && !_isCovered && _conversation is null && _busyText is not null) OpenAsync().SafeFireAndForget("CONV");
+    });
 
     private void OnPreferencesChanged()
     {
@@ -1892,7 +2231,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void EnsureStatusPhraseTimer()
     {
         if (_disposed || !UiDispatcher.IsAttached || !UiDispatcher.CheckAccess()) return;
-        var need = IsWorking && !MobileHost.IsBackgrounded;
+        var need = IsWorking && !_isCovered && !MobileHost.IsBackgrounded;
         if (need && _statusPhraseTimer is null)
         {
             _statusPhraseTimer = new UiTimer { Interval = TimeSpan.FromSeconds(4) };

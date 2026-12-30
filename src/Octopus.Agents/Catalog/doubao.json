@@ -18,7 +18,12 @@
     "model": {
       "args": ["--model", "{value}"],
       "allowCustom": true,
-      "options": []
+      "options": [
+        { "id": "doubao-seed-2.1-pro", "label": "Doubao Seed 2.1 Pro" },
+        { "id": "doubao-seed-2.1-turbo", "label": "Doubao Seed 2.1 Turbo" },
+        { "id": "doubao-seed-2.0-code", "label": "Doubao Seed 2.0 Code" },
+        { "id": "doubao-seed-code", "label": "Doubao Seed Code" }
+      ]
     },
     "effort": {
       "label": "Effort",

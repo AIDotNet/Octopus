@@ -98,7 +98,8 @@
                     <Icon Document="@ArcIcons.Sparkles" Size="14px" />
                     <text style="font-weight: 600;">@AwSettingsText.Bi("Octopus 插件开发指南", "Octopus Plugin Authoring")</text>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowSkillGuide = false)">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowSkillGuide = false)">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -130,7 +131,8 @@
                     <AwSettingHelpTip Tip="@AwSettingsText.Bi("选择本地 .octoplugin 压缩包或开发目录进行安全校验与安装。", "Select a local .octoplugin package archive or plugin directory to validate and install.")" />
                 </div>
                 <div class="octo-row-inline">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipOpenPluginsFolder) })"
+                                    Variant="ButtonVariant.Ghost"
                                     Size="ControlSize.Small"
                                     OnClick="OnOpenPluginsDirectory">
                         <Icon Document="@ArcIcons.FolderOpen" Size="15px" />
@@ -195,7 +197,8 @@
                                 </div>
                                 <div class="octo-settings-row-control">
                                     <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => TogglePlugin(captured.Id, v))" />
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
+                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(expanded ? AppLangResourceKind.TipCollapseDetails : AppLangResourceKind.TipExpandDetails) })"
+                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
                                         <Icon Document="@(expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
                                     </AwA.Arc.Button>
                                 </div>
@@ -238,7 +241,8 @@
                                                             <span>@AwSettingsText.Bi("全部接入", "Connect All")</span>
                                                         </AwA.Arc.Button>
                                                     }
-                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
+                                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh) })"
+                                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
                                                         <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                                                     </AwA.Arc.Button>
                                                 </div>
@@ -408,7 +412,8 @@
                                 </div>
                                 <div class="octo-settings-row-control">
                                     <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => TogglePlugin(captured.Id, v))" />
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
+                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(expanded ? AppLangResourceKind.TipCollapseDetails : AppLangResourceKind.TipExpandDetails) })"
+                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
                                         <Icon Document="@(expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
                                     </AwA.Arc.Button>
                                 </div>
@@ -451,7 +456,8 @@
                                                             <span>@AwSettingsText.Bi("全部接入", "Connect All")</span>
                                                         </AwA.Arc.Button>
                                                     }
-                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
+                                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh) })"
+                                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
                                                         <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                                                     </AwA.Arc.Button>
                                                 </div>

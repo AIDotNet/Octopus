@@ -146,6 +146,8 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup>? OnToggleGitBranchGraph { get; set; }
 
+    public Action<AwGitRepositoryGroup>? OnLoadMoreGitBranchGraph { get; set; }
+
     public Action<AwGitRepositoryGroup>? OnContinueGitOperation { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnAbortGitOperation { get; set; }
@@ -383,6 +385,7 @@ public sealed class AwExplorerPanelView : Component
         OnCreateGitPullRequest = o.OnCreateGitPullRequest;
         OnOpenGitPullRequest = o.OnOpenGitPullRequest;
         OnToggleGitBranchGraph = o.OnToggleGitBranchGraph;
+        OnLoadMoreGitBranchGraph = o.OnLoadMoreGitBranchGraph;
         OnContinueGitOperation = o.OnContinueGitOperation;
         OnAbortGitOperation = o.OnAbortGitOperation;
         OnSkipGitOperation = o.OnSkipGitOperation;
@@ -960,6 +963,7 @@ public sealed class AwExplorerPanelView : Component
                 ProjectName = State.ResolvedProjectName,
                 ProjectPath = State.ProjectPath,
                 IsGitRepository = State.HasGitRepositories,
+                IsRemote = !State.CanSearchLocalFiles,
                 IsLoading = State.IsLoadingFiles,
                 IsSearching = State.IsSearching,
                 ShowGitStatus = State.ShowGitStatus,
@@ -1060,6 +1064,7 @@ public sealed class AwExplorerPanelView : Component
                 OnCreatePullRequest = OnCreateGitPullRequest,
                 OnOpenPullRequest = OnOpenGitPullRequest,
                 OnToggleBranchGraph = OnToggleGitBranchGraph,
+                OnLoadMoreBranchGraph = OnLoadMoreGitBranchGraph,
                 OnContinueOperation = OnContinueGitOperation,
                 OnAbortOperation = OnAbortGitOperation,
                 OnSkipOperation = OnSkipGitOperation,
@@ -1343,7 +1348,26 @@ public sealed class AwExplorerPanelView : Component
         }
 
         _gitVersion++;
-        _filesVersion++;
+        // Branch graph, commit message, and git-panel UI state do not alter file-tree badges (#550).
+        if (e.PropertyName is not (
+            nameof(AwGitRepositoryGroup.IsBranchGraphVisible)
+            or nameof(AwGitRepositoryGroup.IsLoadingBranchGraph)
+            or nameof(AwGitRepositoryGroup.BranchGraphCommits)
+            or nameof(AwGitRepositoryGroup.CanLoadMoreBranchGraph)
+            or nameof(AwGitRepositoryGroup.BranchGraphSummary)
+            or nameof(AwGitRepositoryGroup.CommitMessage)
+            or nameof(AwGitRepositoryGroup.IsAmendCommit)
+            or nameof(AwGitRepositoryGroup.StatusMessage)
+            or nameof(AwGitRepositoryGroup.LastStatusMessage)
+            or nameof(AwGitRepositoryGroup.StatusIsError)
+            or nameof(AwGitRepositoryGroup.IsBusy)
+            or nameof(AwGitRepositoryGroup.BusyAction)
+            or nameof(AwGitRepositoryGroup.CanLoadMoreCommits)
+            or nameof(AwGitRepositoryGroup.IsLoadingMoreCommits)))
+        {
+            _filesVersion++;
+        }
+
         Invalidate();
     }
 
@@ -1480,7 +1504,6 @@ public sealed class AwExplorerPanelView : Component
             repo.StagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
             repo.UnstagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
             repo.CommitEntries.CollectionChanged -= HandleGitRepoCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged -= HandleGitRepoCollectionChanged;
         }
 
         _subscribedRepos.Clear();
@@ -1495,7 +1518,6 @@ public sealed class AwExplorerPanelView : Component
             repo.StagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
             repo.UnstagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
             repo.CommitEntries.CollectionChanged += HandleGitRepoCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged += HandleGitRepoCollectionChanged;
             _subscribedRepos.Add(repo);
         }
     }

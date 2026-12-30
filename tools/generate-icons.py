@@ -63,6 +63,54 @@ def png_bytes(image: Image.Image, quantize: bool = True) -> bytes:
     return buffer.getvalue()
 
 
+def dib_ico_frame(image: Image.Image) -> bytes:
+    """Encodes an RGBA image as a standard 32-bit BGRA BMP/DIB frame with a 1-bit AND mask for Windows ICO."""
+    rgba = image.convert("RGBA")
+    width, height = rgba.size
+    pixels = rgba.tobytes()
+
+    # ICO DIB stores bottom-up BGRA XOR pixels followed by a bottom-up 1-bit AND mask padded to 4-byte rows.
+    and_stride = ((width + 31) // 32) * 4
+    xor_buf = bytearray(width * height * 4)
+    and_buf = bytearray(and_stride * height)
+
+    for dst_y in range(height):
+        src_y = height - 1 - dst_y
+        src_row = src_y * width * 4
+        dst_row = dst_y * width * 4
+        and_row = dst_y * and_stride
+        for x in range(width):
+            sp = src_row + x * 4
+            dp = dst_row + x * 4
+            r = pixels[sp]
+            g = pixels[sp + 1]
+            b = pixels[sp + 2]
+            a = pixels[sp + 3]
+            xor_buf[dp] = b
+            xor_buf[dp + 1] = g
+            xor_buf[dp + 2] = r
+            xor_buf[dp + 3] = a
+            if a == 0:
+                and_buf[and_row + (x >> 3)] |= 0x80 >> (x & 7)
+
+    # BITMAPINFOHEADER (40 bytes): biHeight is doubled to account for XOR + AND masks.
+    bmp_header = struct.pack(
+        "<IiiHHIIiiII",
+        40,
+        width,
+        height * 2,
+        1,
+        32,
+        0,
+        len(xor_buf) + len(and_buf),
+        0,
+        0,
+        0,
+        0,
+    )
+    return bmp_header + bytes(xor_buf) + bytes(and_buf)
+
+
 def write_ico(path: Path, frames: dict[int, bytes]) -> None:
     sizes = sorted(frames)
     header = struct.pack("<HHH", 0, 1, len(sizes))
@@ -70,7 +118,7 @@ def write_ico(path: Path, frames: dict[int, bytes]) -> None:
     entries, blobs = b"", b""
     for size in sizes:
         data = frames[size]
-        # Width/height 0 means 256. A PNG frame is stored as-is (Vista and later).
+        # Width/height 0 means 256. Small frames (<256) are uncompressed 32-bit DIBs; 256x256 is 32-bit RGBA PNG.
         entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset)
         blobs += data
         offset += len(data)
@@ -81,7 +129,12 @@ def main() -> None:
     master = Image.open(SOURCE).convert("RGB")
     OUT.mkdir(parents=True, exist_ok=True)
 
-    ico = {size: png_bytes(rounded(master, size)) for size in (16, 24, 32, 48, 64, 128, 256)}
+    # Standard Windows 10/11 multi-DPI icon set: 16..128 as 32-bit BGRA DIB (for 100/125/150/200% DPI & Win32 GDI/Shell),
+    # and 256x256 as unquantized 32-bit TrueColor RGBA PNG (color_type=6).
+    ico: dict[int, bytes] = {}
+    for size in (16, 20, 24, 32, 40, 48, 64, 128):
+        ico[size] = dib_ico_frame(rounded(master, size))
+    ico[256] = png_bytes(rounded(master, 256), quantize=False)
     write_ico(OUT / "octopus.ico", ico)
 
     # macOS icons keep a transparent margin (824 of 1024) so the dock does not show them larger than their neighbours.
@@ -95,7 +148,7 @@ def main() -> None:
                 (iconset / name).write_bytes(png_bytes(rounded(master, base * scale, inset=100 / 1024)))
         subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(OUT / "octopus.icns")], check=True)
 
-    (OUT / "octopus.png").write_bytes(png_bytes(rounded(master, 512)))
+    (OUT / "octopus.png").write_bytes(png_bytes(rounded(master, 512), quantize=False))
     (OUT / "dock.png").write_bytes(png_bytes(rounded(master, 512, inset=100 / 1024)))
 
     mobile_icons = []

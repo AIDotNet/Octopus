@@ -1,3 +1,4 @@
+using Octopus.Core.Fleet;
 using Octopus.Core.Settings;
 
 namespace Octopus.Storage;
@@ -9,6 +10,8 @@ internal static class SettingsNormalizer
         settings ??= new AppSettingsModel();
         settings.Appearance ??= new();
         settings.Sidebar ??= new();
+        settings.Layout ??= new();
+        settings.Layout.NavigationItems = NormalizeDistinctStringList(settings.Layout.NavigationItems);
         settings.RightPanel ??= new();
         settings.RightPanel.PluginPanelOrder = NormalizeDistinctStringList(settings.RightPanel.PluginPanelOrder);
         settings.Terminal ??= new();
@@ -29,6 +32,7 @@ internal static class SettingsNormalizer
         settings.Experiments ??= new();
         settings.InlineAi ??= new();
         settings.InlineAi.AutoCompleteDebounceMs = InlineAiSettings.NormalizeDebounceMs(settings.InlineAi.AutoCompleteDebounceMs);
+        settings.Fleet = FleetSettings.Normalize(settings.Fleet);
         settings.StarPrompt ??= new();
         settings.StarPrompt.ActiveDaysCount = Math.Max(0, settings.StarPrompt.ActiveDaysCount);
         settings.StarPrompt.CompletedAgentTurns = Math.Max(0, settings.StarPrompt.CompletedAgentTurns);
@@ -64,6 +68,8 @@ internal static class SettingsNormalizer
             settings.Appearance.Density = UiDensityValues.Compact;
         settings.Appearance.FontFamily = AppearanceSettings.NormalizeFontFamily(settings.Appearance.FontFamily);
         settings.Appearance.FontSize = AppearanceSettings.NormalizeFontSize(settings.Appearance.FontSize);
+        settings.Appearance.AgentChatFontFamily = AppearanceSettings.NormalizeFontFamily(settings.Appearance.AgentChatFontFamily);
+        settings.Appearance.AgentChatFontSize = AppearanceSettings.NormalizeFontSize(settings.Appearance.AgentChatFontSize);
         settings.ComposerSendShortcut = ComposerSendShortcuts.Normalize(settings.ComposerSendShortcut);
         // 0 is allowed: the system then picks a free port (tests, and a second instance on one machine).
         if (settings.Remote.LanPort is < 0 or > 65535) settings.Remote.LanPort = Octopus.Core.Settings.RemoteSettings.DefaultLanPort;
@@ -109,6 +115,7 @@ internal static class SettingsNormalizer
             profile.Features ??= [];
         }
         settings.Sidebar.Width = Clamp(settings.Sidebar.Width, 200, 480);
+        settings.Sidebar.SplitWidth = Clamp(settings.Sidebar.SplitWidth, 200, 420);
         settings.Sidebar.ProjectStatusFilters = NormalizeProjectStatusFilters(settings.Sidebar.ProjectStatusFilters);
         settings.Terminal.FontSize = Clamp(settings.Terminal.FontSize, 8, 32);
         settings.Terminal.ScrollbackLines = (int)Clamp(settings.Terminal.ScrollbackLines, 100, 100_000);

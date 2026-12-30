@@ -1,3 +1,4 @@
+@using global::Octopus.Agents.Providers
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Accounts
 @using global::Octopus.Core.Agents
@@ -74,17 +75,20 @@
             <div class="octo-settings-vsep" />
 
             <div class="octo-row-inline" style="gap: 2px;">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(IsDefault ? AppLangResourceKind.SettingsClearDefault : AppLangResourceKind.SettingsSetDefault) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => OnToggleDefault?.Invoke())">
                     <Icon Document="@ArcIcons.Star" Size="14px" />
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsEditAgent) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => OnConfigure?.Invoke())">
                     <Icon Document="@ArcIcons.Pencil" Size="14px" />
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(IsExpanded ? AppLangResourceKind.TipCollapseDetails : AppLangResourceKind.TipExpandDetails) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => ToggleExpanded())">
                     <Icon Document="@(IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
@@ -140,10 +144,20 @@
                 <div class="octo-agent-field-control">
                     <div class="octo-row-inline">
                         <div style="flex: 1; min-width: 0;">
-                            <AwA.Arc.Select Value="@SelectedBackendRef"
-                                            ValueChanged="OnBackendRefChanged"
-                                            Options="@BackendOptions"
-                                            Size="ControlSize.Small" />
+                            @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(AgentId) is { } takeover)
+                            {
+                                var name = takeover.Mode == TakeoverMode.UnifiedGateway
+                                    ? AwSettingsText.Bi("Octopus 统一模型池", "Octopus Unified Pool")
+                                    : (ProviderStore?.Current.Providers.FirstOrDefault(x => string.Equals(x.Id, takeover.ProviderId, StringComparison.OrdinalIgnoreCase))?.Name ?? takeover.ProviderId);
+                                <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.TakeoverCurrent, name, takeover.ModelId)</text>
+                            }
+                            else
+                            {
+                                <AwA.Arc.Select Value="@SelectedBackendRef"
+                                                ValueChanged="OnBackendRefChanged"
+                                                Options="@BackendOptions"
+                                                Size="ControlSize.Small" />
+                            }
                         </div>
                         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenProviders?.Invoke())">
                             @AwSettingsText.Bi("管理模型提供商…", "Manage Providers…")
@@ -227,7 +241,8 @@
                             <div @key="@capturedKey" class="octo-row-inline">
                                 <text class="octo-settings-mono" style="min-width: 140px;">@capturedKey</text>
                                 <text class="octo-settings-mono" style="flex: 1; overflow: hidden; text-overflow: ellipsis;">=@kv.Value</text>
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsEnvRemove) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
                                     <Icon Document="@ArcIcons.X" Size="12px" />
                                 </AwA.Arc.Button>
                             </div>
@@ -383,9 +398,19 @@
             };
             if (ProviderStore is { Current.Providers: { } providers })
             {
-                foreach (var p in providers.Where(static x => x.Enabled))
+                var definition = EffectiveCatalog?.Find(AgentId) ?? AgentCatalog.FindBuiltInDefinition(AgentId);
+                var compatible = providers
+                    .Where(p => p.Enabled && definition is not null && ManagedClientConfiguration.Supports(definition, p))
+                    .ToList();
+                if (compatible.Count >= 2)
                 {
-                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({ProviderProtocolNames.DisplayLabel(p.Protocol)})"));
+                    opts.Add(new SelectOption(
+                        AgentBackendRefs.PoolBackendRef,
+                        AwSettingsText.Bi("Octopus 本地统一模型池（全部提供商）", "Octopus Unified Model Pool (All Providers)")));
+                }
+                foreach (var p in compatible)
+                {
+                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({Octopus.Agents.Engine.EngineRules.FormatProtocolSummary(p)})"));
                 }
             }
 

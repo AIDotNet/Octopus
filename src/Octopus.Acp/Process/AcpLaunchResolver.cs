@@ -7,6 +7,7 @@ using Octopus.Agents.Signals;
 using Octopus.Core.Agents;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Platform.Unix;
 
 namespace Octopus.Acp.Process;
 
@@ -33,7 +34,10 @@ public sealed class AcpLaunchResolver(
     ISystemProxy? systemProxy = null,
     AcpAdapterInstaller? adapterInstaller = null,
     IShellCommandBuilder? shellCommandBuilder = null,
-    AcpDialectRegistry? dialects = null)
+    AcpDialectRegistry? dialects = null,
+    ProviderMaterializer? providerMaterializer = null,
+    IAppPaths? appPaths = null,
+    CodexBrowserAccessHost? codexBrowserAccessHost = null)
 {
     private readonly IShellCommandBuilder _shell = shellCommandBuilder ?? new ShellCommandBuilder();
     private readonly AcpDialectRegistry _dialects = dialects ?? new AcpDialectRegistry();
@@ -159,6 +163,11 @@ public sealed class AcpLaunchResolver(
             protectedKeys.Add(k);
         }
 
+        if (accountEnv is ManagedClientEnvironment managed)
+        {
+            managed.Apply(env, unsetEnv);
+            if (unsetEnv is not null) protectedKeys.ExceptWith(unsetEnv);
+        }
         var effectiveUnsets = new List<string>();
         if (unsetEnv is not null)
         {
@@ -197,6 +206,33 @@ public sealed class AcpLaunchResolver(
         var dialect = _dialects.Resolve(acp.Dialect);
         dialect.ApplyLaunchPreferences(env, initialModelId, initialEffortId);
         dialect.ApplyPromptSuggestionPreference(env, settings.IsPromptSuggestionsEnabled(definition.Id));
+
+        // Re-sync Octopus-managed isolated CODEX_HOME overlays right before spawning codex-acp so rotating
+        // native MCP settings (e.g. Computer Use SKY_CUA_NATIVE_PIPE_DIRECTORY) are never stale on launch/reconnect,
+        // and inject Octopus's local codex.browserAccess.v1 IPC host env vars for Codex's node_repl browser plugin.
+        if (string.Equals(definition.Id, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            if (env.TryGetValue("CODEX_HOME", out var codexHome)
+                && !string.IsNullOrWhiteSpace(codexHome))
+            {
+                if (providerMaterializer is not null)
+                {
+                    providerMaterializer.SyncIsolatedCodexConfig(codexHome);
+                }
+                else
+                {
+                    var homeFromEnv = OperatingSystem.IsWindows()
+                        ? (env.GetValueOrDefault("USERPROFILE") ?? env.GetValueOrDefault("HOME"))
+                        : (env.GetValueOrDefault("HOME") ?? env.GetValueOrDefault("USERPROFILE"));
+                    CodexNativeConfigSync.TryRefreshManagedCodexHome(env, homeFromEnv);
+                }
+            }
+
+            if (!IsRemoteTransport(acp.Transport))
+            {
+                codexBrowserAccessHost?.ApplyEnvironment(env);
+            }
+        }
 
         if (IsRemoteTransport(acp.Transport))
         {
@@ -237,7 +273,7 @@ public sealed class AcpLaunchResolver(
         if (useNative)
         {
             var (cmdExe, cmdPrefix) = SplitOverrideOrDefault(profile.Command, installation?.Path ?? definition.Detect?.Executables?.FirstOrDefault() ?? definition.Id);
-            executable = ResolveExecutablePath(cmdExe, searchPath);
+            executable = (accountEnv as ManagedClientEnvironment)?.ValidatedExecutable ?? ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
             args.AddRange(acp.Args);
             if (extraArgs is { Count: > 0 })
@@ -252,6 +288,17 @@ public sealed class AcpLaunchResolver(
                 var stdioIdx = args.IndexOf("stdio");
                 if (stdioIdx >= 0) args.InsertRange(stdioIdx, acp.FullAccessArgs);
                 else args.AddRange(acp.FullAccessArgs);
+            }
+            if (acp.UsesSharedHost
+                && !(env.TryGetValue("RPI_BIN", out var explicitBin) && !string.IsNullOrWhiteSpace(explicitBin)))
+            {
+                // rpi-acp spawns one `rpi --mode rpc` child per session; --acp itself cannot take --host.
+                // Routing those children through a Host area keeps one Host process per config directory
+                // instead of one per session. An explicit RPI_BIN always wins.
+                if (EnsureHostRoutedWrapper(definition.Id, executable, cmdPrefix) is { } hostWrapper)
+                {
+                    env["RPI_BIN"] = hostWrapper;
+                }
             }
             sourceLabel = $"{Path.GetFileName(executable)} {string.Join(' ', args)}".Trim();
         }
@@ -394,6 +441,12 @@ public sealed class AcpLaunchResolver(
                     $"No ACP adapter found for '{definition.Name}'. Install {adapter.Executables.FirstOrDefault() ?? adapter.NpxPackage ?? definition.Id} or enable local npm/npx runners in Settings.");
             }
 
+            // Most adapters wrap a different executable and cannot consume the CLI's own provider flags.
+            if (extraArgs is { Count: > 0 } && definition.ProviderSupport?.Strategy == ProviderMaterializeStrategies.CrowConfigOverlay)
+            {
+                args.AddRange(extraArgs);
+            }
+
             if (appliedCommandOverride && !string.IsNullOrWhiteSpace(overriddenNativeLabel))
             {
                 sourceLabel = $"{sourceLabel} → {overriddenNativeLabel}";
@@ -402,6 +455,7 @@ public sealed class AcpLaunchResolver(
 
         // Ensure the directory of the resolved binary is on PATH (nvm/fnm/volta scripts using #!/usr/bin/env node).
         EnsureDirectoryOnPath(env, Path.GetDirectoryName(executable));
+        if (ManagedNodeRuntime.PathFor(executable, env.GetValueOrDefault("PATH")) is { } managedPath) env["PATH"] = managedPath;
 
         var transport = useNative && !string.IsNullOrWhiteSpace(acp.Transport)
             ? acp.Transport.Trim().ToLowerInvariant()
@@ -541,6 +595,11 @@ public sealed class AcpLaunchResolver(
         }
     }
 
+    /// <summary>Host area name Octopus uses for an agent whose ACP sessions run in a shared Host process.</summary>
+    private const string HostArea = "octopus";
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private string EnsureNativeCommandWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
     {
         if (OperatingSystem.IsWindows() || adapterInstaller is null || prefixArgs.Count == 0)
@@ -572,6 +631,81 @@ public sealed class AcpLaunchResolver(
             return resolvedExecutable;
         }
     }
+
+    /// <summary>
+    /// A shim for <c>RPI_BIN</c> that turns rpi-acp's per-session <c>--mode rpc</c> children into Host-area
+    /// attachments (<c>rpi --host &lt;area&gt; --mode rpc</c>). Other invocations (auth, setup) pass through unchanged.
+    /// Returns null when no writable cache directory is available; callers then keep the unwrapped executable.
+    /// </summary>
+    private string? EnsureHostRoutedWrapper(string agentId, string resolvedExecutable, IReadOnlyList<string> prefixArgs)
+    {
+        // dash treats "exec --" as a request to run a program named "--". Only wrap unambiguous command names.
+        if (OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(resolvedExecutable) || resolvedExecutable.StartsWith('-')) return null;
+        var cacheDir = appPaths?.CacheDirectory;
+        if (string.IsNullOrWhiteSpace(cacheDir)) return null;
+        string? tempPath = null;
+        try
+        {
+            var executable = _shell.Build(resolvedExecutable, prefixArgs, ShellKind.Posix);
+            var script =
+                "#!/bin/sh\n" +
+                "# Octopus: route rpi-acp's per-session RPC children into one shared Host area.\n" +
+                "is_rpc=0\n" +
+                "has_host=0\n" +
+                "prev=\n" +
+                "for a in \"$@\"; do\n" +
+                "  case \"$a\" in\n" +
+                "    --mode=rpc) is_rpc=1 ;;\n" +
+                "    --host|--host=*) has_host=1 ;;\n" +
+                "  esac\n" +
+                "  case \"$prev:$a\" in\n" +
+                "    --mode:rpc) is_rpc=1 ;;\n" +
+                "  esac\n" +
+                "  prev=$a\n" +
+                "done\n" +
+                "if [ \"$is_rpc\" = 1 ] && [ \"$has_host\" = 0 ]; then\n" +
+                $"  exec {executable} --host {HostArea} \"$@\"\n" +
+                "fi\n" +
+                $"exec {executable} \"$@\"\n";
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Utf8NoBom.GetBytes(script)))[..16];
+            var dir = Path.Combine(cacheDir, "acp-adapters", SanitizeWrapperSegment(agentId), "wrappers");
+            UnixFile.EnsurePrivateDirectory(dir);
+            var wrapperPath = Path.Combine(dir, $"host-{hash}.sh");
+            var existingInfo = new FileInfo(wrapperPath);
+            var canReuse = existingInfo.Exists
+                && existingInfo.LinkTarget is null
+                && UnixFile.IsExecutableFile(wrapperPath);
+            if (!canReuse)
+            {
+                tempPath = Path.Combine(dir, $"host-{hash}.{Guid.NewGuid():N}.tmp");
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                };
+                using (var writer = new StreamWriter(new FileStream(tempPath, options), Utf8NoBom))
+                {
+                    writer.Write(script);
+                }
+                File.Move(tempPath, wrapperPath, overwrite: true);
+                tempPath = null;
+            }
+            return wrapperPath;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            if (tempPath is not null)
+            {
+                try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            return null;
+        }
+    }
+
+    private static string SanitizeWrapperSegment(string value) =>
+        string.Concat(value.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_'));
 
     private static void SetMergedEnv(Dictionary<string, string> env, string key, string value)
     {

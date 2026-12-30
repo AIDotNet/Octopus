@@ -66,8 +66,9 @@ public sealed class AwHeadlessConversationAdapter : AwConversationAdapter
 
         public string ItemId => _conversation.ItemId;
 
-        public Task SendPromptAsync(AwComposerSendPayload payload, bool immediate, CancellationToken cancellationToken)
+        public async Task SendPromptAsync(AwComposerSendPayload payload, bool immediate, CancellationToken cancellationToken)
         {
+            await AwPastedImages.WhenSavedAsync(payload.Attachments, cancellationToken).ConfigureAwait(false);
             var displayText = payload.Text.Trim();
             string? agentText = null;
             if (collabBridge is not null && payload.Mentions is { Count: > 0 } mentions)
@@ -84,7 +85,7 @@ public sealed class AwHeadlessConversationAdapter : AwConversationAdapter
                 .OfType<string>()
                 .Where(static p => !string.IsNullOrWhiteSpace(p))
                 .ToList();
-            return _conversation.EnqueuePromptAsync(
+            await _conversation.EnqueuePromptAsync(
                 new AcpPromptMessage
                 {
                     ItemId = ItemId,
@@ -92,7 +93,7 @@ public sealed class AwHeadlessConversationAdapter : AwConversationAdapter
                     Attachments = attachments.Count > 0 ? attachments : null,
                     Immediate = immediate,
                 },
-                agentText: agentText);
+                agentText: agentText).ConfigureAwait(false);
         }
 
         public Task CancelTurnAsync(CancellationToken cancellationToken) => _conversation.CancelTurnAsync();

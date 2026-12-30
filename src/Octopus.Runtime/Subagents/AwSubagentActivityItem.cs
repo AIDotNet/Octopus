@@ -93,6 +93,10 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
     /// <summary>Message id of the last streamed text, so separate messages stay separate paragraphs.</summary>
     internal string? LastMessageId { get; init; }
 
+    private int LastMessageStart { get; init; }
+
+    private string? LastPromptMessageId { get; init; }
+
     internal long TranscriptOffset { get; init; }
 
     public bool IsRunning => State == SubagentState.Running;
@@ -242,6 +246,24 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
         };
     }
 
+    internal AwSubagentActivityItem AppendPromptChunk(string text, string messageId)
+    {
+        var separator = !string.IsNullOrEmpty(Prompt) && !string.Equals(LastPromptMessageId, messageId, StringComparison.Ordinal)
+            ? "\n\n" : string.Empty;
+        return this with { Prompt = $"{Prompt}{separator}{text}", LastPromptMessageId = messageId };
+    }
+
+    // A delivery may repeat just the last streamed message. An arbitrary suffix is not a duplicate.
+    internal bool HasReply(string text)
+    {
+        var summary = Summary.AsSpan();
+        var reply = text.AsSpan().Trim();
+        return summary.Trim().SequenceEqual(reply)
+            || (LastMessageStart >= 2 && LastMessageStart < summary.Length
+                && summary[(LastMessageStart - 2)..LastMessageStart].SequenceEqual("\n\n")
+                && summary[LastMessageStart..].Trim().SequenceEqual(reply));
+    }
+
     public AwSubagentActivityItem AppendText(string text, string? messageId)
     {
         var current = Summary ?? string.Empty;
@@ -255,6 +277,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
         return this with
         {
             LastMessageId = string.IsNullOrEmpty(messageId) ? LastMessageId : messageId,
+            LastMessageStart = separator.Length > 0 ? current.Length + separator.Length : LastMessageStart,
             Summary = room <= 0 ? current : $"{current}{separator}{(text.Length <= room ? text : text[..room])}".TrimStart(),
         };
     }

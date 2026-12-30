@@ -173,6 +173,39 @@
                             Disabled="@(!AllowRemoteUpdate)"
                             CheckedChanged="OnAllowRemoteRestartChanged" />
         </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("Octopus CLI 随客户端升级", "Update Octopus CLI with desktop")"
+                       Tip="@AwSettingsText.Bi("开启后，桌面客户端升级成功时会自动检查官方安装的 Octopus CLI，并按当前更新通道升级至对应版本（不会自动降级）。", "When enabled, upgrading the desktop app automatically updates an officially installed Octopus CLI on the same channel without downgrading.")">
+            <span data-slot="about-cli-auto-update-switch">
+                <AwA.Arc.Switch Checked="@AutoUpdateCliWithApp" CheckedChanged="OnAutoUpdateCliWithAppChanged" />
+            </span>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("Octopus CLI 版本与手动升级", "Octopus CLI version & manual upgrade")"
+                       Description="@CliUpdateSummaryText">
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;" data-slot="about-cli-update-row">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsCliChecking"
+                                Disabled="@(IsCliChecking || IsCliUpdating)"
+                                OnClick="OnCheckCliUpdates">
+                    <span data-action="cli-check-update">@AppLangResources.Get(AppLangResourceKind.SettingsUpdateCheck)</span>
+                </AwA.Arc.Button>
+                @if (CanUpgradeCli)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsCliUpdating"
+                                    Disabled="@(IsCliChecking || IsCliUpdating)"
+                                    OnClick="OnUpgradeCli">
+                        <Icon Document="@ArcIcons.Download" Size="12px" />
+                        <span data-action="cli-upgrade-now">
+                            @(_cliSnapshot?.Status == CliUpdateStatus.Failed
+                                ? AwSettingsText.Bi("重试升级", "Retry Upgrade")
+                                : AwSettingsText.Bi("立即升级", "Upgrade Now"))
+                        </span>
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
     </AwSettingsGroup>
 
     <!-- Official Links & Local Directories matching 08-19-settings-about-full.dark.png -->
@@ -249,6 +282,8 @@
 
     public IUpdateService? UpdateService { get; set; }
 
+    public ICliUpdateService? CliUpdateService { get; set; }
+
     public IAppPaths? AppPaths { get; set; }
 
     public string VersionText { get; set; } = "";
@@ -280,6 +315,9 @@
     private bool _allowRemoteRestart;
 
     [State]
+    private bool _autoUpdateCliWithApp = true;
+
+    [State]
     private bool _isCheckingUpdates;
 
     [State]
@@ -295,7 +333,9 @@
     private int _revision;
 
     private UpdateSnapshot? _snapshot;
+    private CliUpdateSnapshot? _cliSnapshot;
     private IUpdateService? _subscribedUpdater;
+    private ICliUpdateService? _subscribedCliUpdater;
     private CancellationTokenSource? _copyResetCts;
     private bool _mounted;
 
@@ -303,7 +343,47 @@
 
     private IUpdateService? EffectiveUpdateService => AwSettingsServices.Resolve(UpdateService);
 
+    private ICliUpdateService? EffectiveCliUpdateService => AwSettingsServices.Resolve(CliUpdateService);
+
     private IAppPaths? EffectiveAppPaths => AwSettingsServices.Resolve(AppPaths);
+
+    private bool IsCliChecking => _cliSnapshot?.Status == CliUpdateStatus.Checking;
+
+    private bool IsCliUpdating => _cliSnapshot?.Status == CliUpdateStatus.Updating;
+
+    private bool CanUpgradeCli => _cliSnapshot?.CanUpgrade == true;
+
+    private string CliUpdateSummaryText
+    {
+        get
+        {
+            var desktopVer = ResolvedVersionText;
+            if (_cliSnapshot is not { } snap)
+            {
+                return EffectiveCliUpdateService is null
+                    ? AwSettingsText.Bi($"客户端 {desktopVer} · CLI 更新服务不可用", $"Desktop {desktopVer} · CLI updater unavailable")
+                    : AwSettingsText.Bi($"客户端 {desktopVer} · 点击「检查更新」检测 Octopus CLI 版本", $"Desktop {desktopVer} · Click Check to detect Octopus CLI");
+            }
+
+            var installed = snap.InstalledVersion is { } iv ? $"v{iv}" : AwSettingsText.Bi("未安装", "Not installed");
+            var target = snap.TargetVersion is { } tv ? $"v{tv}" : desktopVer;
+
+            return snap.Status switch
+            {
+                CliUpdateStatus.Checking => AwSettingsText.Bi($"客户端 {desktopVer} · 正在检测 Octopus CLI 版本…", $"Desktop {desktopVer} · Checking Octopus CLI…"),
+                CliUpdateStatus.Updating => AwSettingsText.Bi($"客户端 {desktopVer} · 正在升级 CLI {installed} → {target}…", $"Desktop {desktopVer} · Upgrading CLI {installed} → {target}…"),
+                CliUpdateStatus.NotInstalled => AwSettingsText.Bi($"客户端 {desktopVer} · 未检测到已安装的官方 Octopus CLI", $"Desktop {desktopVer} · Official Octopus CLI not detected"),
+                CliUpdateStatus.Available => AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed} → 目标 {target}", $"Desktop {desktopVer} · CLI {installed} → Target {target}"),
+                CliUpdateStatus.Updated => AwSettingsText.Bi($"客户端 {desktopVer} · CLI 已升级至 {installed}", $"Desktop {desktopVer} · CLI upgraded to {installed}"),
+                CliUpdateStatus.UpToDate when snap.IsNewerThanDesktop => AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed}（高于客户端版本，不自动降级）", $"Desktop {desktopVer} · CLI {installed} (newer than desktop; will not downgrade)"),
+                CliUpdateStatus.UpToDate => AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed}（已是最新）", $"Desktop {desktopVer} · CLI {installed} (up to date)"),
+                CliUpdateStatus.Failed => string.IsNullOrWhiteSpace(snap.ErrorDetail)
+                    ? AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed} · 更新失败，已保留原版本", $"Desktop {desktopVer} · CLI {installed} · Upgrade failed; previous binary kept")
+                    : AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed} · {snap.ErrorDetail}", $"Desktop {desktopVer} · CLI {installed} · {snap.ErrorDetail}"),
+                _ => AwSettingsText.Bi($"客户端 {desktopVer} · CLI 当前 {installed}", $"Desktop {desktopVer} · CLI {installed}"),
+            };
+        }
+    }
 
     private bool EffectiveIsChecking => IsCheckingUpdates || _snapshot?.IsChecking == true;
 
@@ -471,6 +551,7 @@
             UpdateDeferDays = UpdateSettingValues.NormalizeDeferDays(updates.DeferDays).ToString(CultureInfo.InvariantCulture);
             AllowRemoteUpdate = updates.AllowRemoteUpdate;
             AllowRemoteRestart = updates.AllowRemoteRestart;
+            AutoUpdateCliWithApp = updates.AutoUpdateCliWithApp;
         }
 
         _subscribedUpdater = EffectiveUpdateService;
@@ -478,6 +559,19 @@
         {
             _subscribedUpdater.Changed += OnUpdaterChanged;
             _snapshot = _subscribedUpdater.Current;
+            Revision++;
+        }
+
+        _subscribedCliUpdater = EffectiveCliUpdateService;
+        if (_subscribedCliUpdater is not null)
+        {
+            _subscribedCliUpdater.Changed += OnCliUpdaterChanged;
+            _cliSnapshot = _subscribedCliUpdater.Current;
+            if (_cliSnapshot.Status == CliUpdateStatus.Unknown)
+            {
+                _ = CheckCliUpdatesQuietlyAsync(_subscribedCliUpdater);
+            }
+
             Revision++;
         }
 
@@ -494,8 +588,26 @@
             _subscribedUpdater = null;
         }
 
+        if (_subscribedCliUpdater is not null)
+        {
+            _subscribedCliUpdater.Changed -= OnCliUpdaterChanged;
+            _subscribedCliUpdater = null;
+        }
+
         CancelCopyReset();
     }
+
+    private void OnCliUpdaterChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted || _subscribedCliUpdater is null)
+            {
+                return;
+            }
+
+            _cliSnapshot = _subscribedCliUpdater.Current;
+            Revision++;
+        });
 
     private void OnUpdaterChanged(object? sender, EventArgs e) =>
         AwSettingsUiThread.Post(() =>
@@ -574,6 +686,50 @@
     {
         AllowRemoteRestart = value;
         EffectiveSettings?.Update(s => s.Updates.AllowRemoteRestart = value);
+    }
+
+    private void OnAutoUpdateCliWithAppChanged(bool value)
+    {
+        AutoUpdateCliWithApp = value;
+        EffectiveSettings?.Update(s => s.Updates.AutoUpdateCliWithApp = value);
+    }
+
+    private void OnCheckCliUpdates(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCliUpdateService is { } cliUpdater)
+        {
+            _ = CheckCliUpdatesQuietlyAsync(cliUpdater);
+        }
+    }
+
+    private void OnUpgradeCli(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCliUpdateService is { } cliUpdater)
+        {
+            _ = UpgradeCliQuietlyAsync(cliUpdater);
+        }
+    }
+
+    private async Task CheckCliUpdatesQuietlyAsync(ICliUpdateService cliUpdater)
+    {
+        try
+        {
+            await cliUpdater.CheckAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task UpgradeCliQuietlyAsync(ICliUpdateService cliUpdater)
+    {
+        try
+        {
+            await cliUpdater.UpgradeAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void OnCheckUpdates(global::AwAUI.UI.PointerEvent e)

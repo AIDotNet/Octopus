@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
 
@@ -114,6 +115,12 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// hosts to trust devices belonging to the same account via the relay, design/cloud/01 §7.2).
     /// </summary>
     public Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? AutoTrustPeer { get; set; }
+
+    /// <summary>
+    /// Called when a connected paired desktop offers the addresses where it listens (<see cref="RemoteMethods.PeerReverseAccess"/>),
+    /// so this computer can connect to it as well. Returns whether the device was remembered. Null: offers are refused.
+    /// </summary>
+    public Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? ReverseAccessOffered { get; set; }
 
     /// <summary>
     /// When set, runs this host in Team Mode (<c>design/team/04</c> §2): peers are accepted ephemerally without
@@ -386,14 +393,16 @@ public sealed class RemoteHostService : IAsyncDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(HandshakeLimit);
-        SecureChannel channel;
+        SecureChannel? channel = null;
         try
         {
             channel = await SecureChannel.AcceptAsync(transport, _identity, _description(), new Door(this, deadline), deadline.Token).ConfigureAwait(false);
+            if (transport is CloudDesktopTransport desktop) await desktop.ActivateAsync(channel, deadline.Token).ConfigureAwait(false);
         }
         catch (Exception e) when (e is HandshakeException or OperationCanceledException or IOException)
         {
-            await transport.DisposeAsync().ConfigureAwait(false);
+            if (channel is not null) await channel.DisposeAsync().ConfigureAwait(false);
+            else await transport.DisposeAsync().ConfigureAwait(false);
             return;
         }
         if (TeamAuthenticator is null)
@@ -423,6 +432,19 @@ public sealed class RemoteHostService : IAsyncDisposable
         {
             capabilities = [.. capabilities.Where(c => c != RemoteMethods.CapabilityCrossHostBotGroups)];
         }
+        var hasBotDelegationCap = capabilities.Contains(RemoteMethods.CapabilityBotDelegation, StringComparer.Ordinal);
+        if (_workspace.SupportsBotDelegation && !hasBotDelegationCap)
+        {
+            capabilities = [.. capabilities, RemoteMethods.CapabilityBotDelegation];
+        }
+        else if (!_workspace.SupportsBotDelegation && hasBotDelegationCap)
+        {
+            capabilities = [.. capabilities.Where(c => !string.Equals(c, RemoteMethods.CapabilityBotDelegation, StringComparison.Ordinal))];
+        }
+        if (TeamAuthenticator is not null)
+        {
+            capabilities = [.. capabilities.Where(c => c != RemoteMethods.CapabilityProjectSessions)];
+        }
         var helloWithInfo = _hello.HostInfo is not null && ReferenceEquals(capabilities, _hello.Capabilities) ? _hello : new HelloMessage
         {
             Protocol = _hello.Protocol,
@@ -445,7 +467,9 @@ public sealed class RemoteHostService : IAsyncDisposable
             TeamGatewayProxy,
             (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash),
             TeamSessions,
-            AuditCollector);
+            AuditCollector,
+            // Read at the time of the offer, so a handler set after the device connected is still used.
+            (key, description, addresses) => ReverseAccessOffered?.Invoke(key, description, addresses) ?? false);
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();

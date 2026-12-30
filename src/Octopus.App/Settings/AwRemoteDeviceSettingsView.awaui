@@ -1,4 +1,5 @@
 @using global::System.Globalization
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Remote
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Mcp
@@ -116,15 +117,18 @@
         @if (SectionKey == "agents")
         {
             <AwSettingsGroup Header="@AwSettingsText.Bi("远端智能体默认策略", "Remote Agent Defaults")">
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionTitle)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionTitle)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionHint)">
                     <AwA.Arc.SegmentedControl Value="@RemoteDefaultSurface" ValueChanged="OnRemoteSurfaceChanged" Options="@SurfaceOptions" Size="ControlSize.Small" />
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermission)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermission)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermissionHint)">
                     <div style="width: 210px;">
                         <AwA.Arc.Select Value="@RemoteDefaultPermission" ValueChanged="OnRemotePermissionChanged" Options="@PermissionOptions" Size="ControlSize.Small" />
                     </div>
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModel)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModel)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModelHint)">
                     <div class="octo-row-inline">
                         <div style="width: 220px;">
                             <AwA.Arc.Input Value="@RemoteDefaultModel" ValueChanged="@(v => RemoteDefaultModel = v)" Placeholder="@AwSettingsText.Bi("跟随默认", "Default")" Size="ControlSize.Small" />
@@ -134,7 +138,8 @@
                         </AwA.Arc.Button>
                     </div>
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyHint)">
                     <div style="width: 230px;">
                         <AwA.Arc.Select Value="@RemoteAcpPolicy" ValueChanged="OnRemoteAcpPolicyChanged" Options="@AcpPolicyOptions" Size="ControlSize.Small" />
                     </div>
@@ -156,6 +161,7 @@
                 }
                 else
                 {
+                    var gatewayReady = ResolveClient()?.SupportsLlmGateway == true;
                     @foreach (var agent in snap.Agents)
                     {
                         var captured = agent;
@@ -173,6 +179,12 @@
                                         <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
                                     }
                                 </div>
+                                @if (gatewayReady && HostId is { } host && _agentGateway?.Models(captured.Id, remote: true, deviceId: host).Count > 0)
+                                {
+                                    <text class="octo-settings-row-desc" data-slot="remote-agent-gateway">
+                                        @AppLangResources.Format(AppLangResourceKind.GatewaySources, AppLangResources.Get(AppLangResourceKind.GatewayTitle))
+                                    </text>
+                                }
                                 @if (!string.IsNullOrWhiteSpace(captured.DefaultModel))
                                 {
                                     <text class="octo-settings-mono">@($"model: {captured.DefaultModel}")</text>
@@ -248,7 +260,8 @@
                             </div>
                             <div class="octo-settings-row-control">
                                 <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleRemoteProvider(captured.Id, v))" />
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveRemoteProvider(captured.Id, captured.Name))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveProvider) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveRemoteProvider(captured.Id, captured.Name))">
                                     <Icon Document="@ArcIcons.Trash2" Size="13px" />
                                 </AwA.Arc.Button>
                             </div>
@@ -327,7 +340,8 @@
         else if (SectionKey == "terminal")
         {
             <AwSettingsGroup Header="@AwSettingsText.Bi("远端终端设置", "Remote Terminal Settings")">
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsShellHint)">
                     <div style="width: 240px;">
                         <AwA.Arc.Input Value="@RemoteShell" ValueChanged="@(v => RemoteShell = v)" Placeholder="/bin/zsh" Size="ControlSize.Small" />
                     </div>
@@ -337,7 +351,8 @@
                         <AwA.Arc.NumberField Value="@RemoteScrollbackLines" ValueChanged="@(v => RemoteScrollbackLines = v)" Min="100" Max="100000" Step="500" Size="ControlSize.Small" />
                     </div>
                 </AwSettingsRow>
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirmHint)">
                     <AwA.Arc.Switch Checked="@RemoteConfirmPaste" CheckedChanged="OnRemoteConfirmPasteChanged" />
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AwSettingsText.Bi("Shell 集成", "Shell Integration")">
@@ -501,7 +516,8 @@
         {
             <!-- General / Remote / About / Overview -->
             <AwSettingsGroup Header="@AwSettingsText.Bi("远端主机通用配置与状态", "Remote Host General & Status")">
-                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceNameHint)">
                     <div class="octo-row-inline">
                         <div style="width: 220px;">
                             <AwA.Arc.Input Value="@RemoteDeviceNameInput" ValueChanged="@(v => RemoteDeviceNameInput = v)" Size="ControlSize.Small" />
@@ -824,9 +840,19 @@
         new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
     ];
 
+    private AgentGatewayService? _agentGateway;
+
+    private void OnGatewayChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted) Revision++;
+        });
+
     protected override void OnMount()
     {
         _mounted = true;
+        _agentGateway = AwSettingsServices.Resolve<AgentGatewayService>(null);
+        if (_agentGateway is not null) _agentGateway.Changed += OnGatewayChanged;
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
         if (EffectiveOnline && !string.IsNullOrWhiteSpace(HostId))
@@ -838,6 +864,7 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        if (_agentGateway is not null) _agentGateway.Changed -= OnGatewayChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
     }
 

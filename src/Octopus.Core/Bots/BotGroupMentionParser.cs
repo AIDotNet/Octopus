@@ -38,7 +38,10 @@ public sealed record BotGroupAudienceResult(
     public bool IsValid => Error == BotGroupAudienceError.None;
 }
 
-public sealed record BotGroupReplyMention(string BotId, int Start);
+public sealed record BotGroupReplyMention(string BotId, int Start, string? TaskText = null)
+{
+    public bool IsCommand { get; init; }
+}
 
 /// <summary>
 /// Parses <c>@Name</c> and <c>@everyone</c> mentions for Bot Group messages and bot-to-bot handoffs,
@@ -55,7 +58,7 @@ public static partial class BotGroupMentionParser
     [GeneratedRegex(@"^(?:$|[\s,:;!?)\]}>，。、：；！？）]|(?:\.(?:\s|$)))", RegexOptions.Compiled)]
     private static partial Regex MentionEndRegex();
 
-    [GeneratedRegex(@"^(?![\p{L}\p{N}_])", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?![\p{L}\p{N}_]|[.-][\p{L}\p{N}_])", RegexOptions.Compiled)]
     private static partial Regex ReplyMentionEndRegex();
 
     [GeneratedRegex(@"^[\s,:!?，、：]*$", RegexOptions.Compiled)]
@@ -70,7 +73,7 @@ public static partial class BotGroupMentionParser
     [GeneratedRegex(@"```[\s\S]*?(?:```|\z)|~~~[\s\S]*?(?:~~~|\z)|`[^`\n]*`|^[ \t]*>.*$|\u201c[^\u201d]*\u201d|""[^""\n]*""", RegexOptions.Compiled | RegexOptions.Multiline)]
     private static partial Regex UnaddressedProseRegex();
 
-    [GeneratedRegex(@"@""[^""\n]+""|@(?:[\\/~]|[a-zA-Z]:[\\/])\S*", RegexOptions.Compiled)]
+    [GeneratedRegex(@"[@＠]""[^""\n]+""|[@＠](?:[\\/~]|[a-zA-Z]:[\\/])\S*", RegexOptions.Compiled)]
     private static partial Regex FileReferenceRegex();
 
     [GeneratedRegex(@"```[\s\S]*?(?:```|\z)|~~~[\s\S]*?(?:~~~|\z)|`[^`\n]*`|^[ \t]*>.*$", RegexOptions.Compiled | RegexOptions.Multiline)]
@@ -78,6 +81,13 @@ public static partial class BotGroupMentionParser
 
     [GeneratedRegex(@"\u201c[^\u201d]*\u201d|""[^""\n]*""", RegexOptions.Compiled)]
     private static partial Regex QuotedStringsRegex();
+
+    public static bool HasMentionMarker(string? text) => text.AsSpan().IndexOfAny('@', '＠') >= 0;
+
+    // A display name may already include the sigil. Keep the stored name intact, but use one @ when addressing the bot.
+    private static ReadOnlySpan<char> Handle(string name) => name.AsSpan().Trim().TrimStart("@＠").TrimStart();
+
+    public static string FormatMention(string name) => string.Concat("@", Handle(name));
 
     /// <summary>Replaces regex matches with equal-length spaces (preserving newlines) so character offsets never shift.</summary>
     public static string BlankMatches(string text, Regex pattern)
@@ -101,8 +111,9 @@ public static partial class BotGroupMentionParser
         IReadOnlyList<string> everyoneIds,
         bool isReplyContext = false)
     {
-        if (string.IsNullOrEmpty(text) || !text.Contains('@')) return [];
+        if (!HasMentionMarker(text)) return [];
 
+        text = text.Replace('＠', '@');
         var nameEnd = isReplyContext ? ReplyMentionEndRegex() : MentionEndRegex();
         var mentions = new List<BotGroupMention>();
         int? leadingEnd = 0;
@@ -114,16 +125,18 @@ public static partial class BotGroupMentionParser
 
             var rest = text[start..];
             var leading = leadingEnd is { } le && LeadingGapRegex().IsMatch(text[le..start]);
+            // Older envelopes and composers emitted @@Name for bots named @Name.
+            var markerLength = rest.StartsWith("@@", StringComparison.Ordinal) ? 2 : 1;
 
             var matchedMembers = new List<BotGroupNamedMember>();
             var longest = 0;
             foreach (var member in members)
             {
-                if (string.IsNullOrWhiteSpace(member.Name)) continue;
-                var nameLen = member.Name.Length;
-                if (rest.Length < 1 + nameLen) continue;
-                if (!rest.AsSpan(1, nameLen).Equals(member.Name.AsSpan(), StringComparison.OrdinalIgnoreCase)) continue;
-                if (!nameEnd.IsMatch(rest[(1 + nameLen)..])) continue;
+                var handle = Handle(member.Name);
+                var nameLen = handle.Length;
+                if (handle.IsEmpty || rest.Length < markerLength + nameLen) continue;
+                if (!rest.AsSpan(markerLength, nameLen).Equals(handle, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!nameEnd.IsMatch(rest.AsSpan(markerLength + nameLen))) continue;
 
                 if (nameLen > longest)
                 {
@@ -151,7 +164,7 @@ public static partial class BotGroupMentionParser
                 var matchKind = matchedMembers.Count > 1 || clash ? BotGroupMentionMatch.Ambiguous : BotGroupMentionMatch.Member;
                 mention = new BotGroupMention(
                     start,
-                    start + 1 + longest,
+                    start + markerLength + longest,
                     leading,
                     matchKind,
                     matchedMembers.Select(m => m.Id).ToList());
@@ -205,11 +218,20 @@ public static partial class BotGroupMentionParser
     public static BotGroupAudienceResult ResolveDraftAudience(
         string draft,
         BotGroupReplyMode replyMode,
-        IReadOnlyList<BotGroupNamedMember> members)
+        IReadOnlyList<BotGroupNamedMember> members) => ResolveDraftAudience(draft, replyMode, members, out _);
+
+    // The editor highlights the same spans used for routing, excluding quoted text, code and file references.
+    public static BotGroupAudienceResult ResolveDraftAudience(
+        string draft,
+        BotGroupReplyMode replyMode,
+        IReadOnlyList<BotGroupNamedMember> members,
+        out IReadOnlyList<BotGroupMention> mentions)
     {
-        var masked = BlankMatches(BlankMatches(draft ?? "", FileReferenceRegex()), UnaddressedProseRegex());
+        var masked = HasMentionMarker(draft)
+            ? BlankMatches(BlankMatches(draft, FileReferenceRegex()), UnaddressedProseRegex())
+            : draft ?? "";
         var everyone = members.Select(m => m.Id).ToList();
-        var mentions = FindMentions(masked, members, everyone, isReplyContext: false)
+        mentions = FindMentions(masked, members, everyone, isReplyContext: false)
             .Where(m => !(m.Match == BotGroupMentionMatch.None && m.End == masked.Length))
             .ToList();
 
@@ -235,15 +257,16 @@ public static partial class BotGroupMentionParser
     }
 
     /// <summary>
-    /// Extracts other members addressed via <c>@Name</c> inside a bot's completed reply for automatic handoffs.
+    /// Parses explicit delegation commands and optional automatic mentions in a completed reply.
     /// Ignores code blocks, block quotes, quoted strings, quoted room history, <c>@everyone</c>, ambiguous names, and the speaker itself.
     /// </summary>
     public static IReadOnlyList<BotGroupReplyMention> ExtractReplyMentions(
         string replyMarkdown,
         IReadOnlyList<BotGroupNamedMember> members,
-        string speakerBotId)
+        string speakerBotId,
+        bool autoHandoffOnMention = false)
     {
-        if (string.IsNullOrWhiteSpace(replyMarkdown) || !replyMarkdown.Contains('@')) return [];
+        if (!HasMentionMarker(replyMarkdown)) return [];
 
         var masked = BlankMatches(replyMarkdown, QuotedRoomHistoryRegex());
         masked = BlankMatches(masked, MarkdownCodeAndQuotesRegex());
@@ -260,9 +283,37 @@ public static partial class BotGroupMentionParser
             if (mention.Match != BotGroupMentionMatch.Member || mention.Ids.Count != 1) continue;
             var targetId = mention.Ids[0];
             if (string.Equals(targetId, speakerBotId, StringComparison.Ordinal)) continue;
+            // Match the command against the original line. Masked examples must never become commands.
+            var lineStart = replyMarkdown.LastIndexOf('\n', mention.Start) + 1;
+            var prefix = replyMarkdown.AsSpan(lineStart, mention.Start - lineStart);
+            var command = prefix.SequenceEqual("/handoff ");
+            string? taskText = null;
+            if (command)
+            {
+                var tail = replyMarkdown.AsSpan(mention.End);
+                var end = tail.IndexOfAny('\r', '\n');
+                if (end >= 0) tail = tail[..end];
+                if (tail.IsEmpty || !char.IsWhiteSpace(tail[0]) || tail.Trim().IsEmpty) continue;
+                taskText = tail.Trim().ToString();
+            }
+            else if (TryReadNumberedAssignment(replyMarkdown, prefix, mention.End) is { } assignment)
+            {
+                taskText = assignment;
+            }
+            else if (!autoHandoffOnMention || prefix.StartsWith("/handoff ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var candidate = new BotGroupReplyMention(targetId, mention.Start, taskText) { IsCommand = command };
             if (seen.Add(targetId))
             {
-                result.Add(new BotGroupReplyMention(targetId, mention.Start));
+                result.Add(candidate);
+            }
+            else if (taskText is not null)
+            {
+                var index = result.FindIndex(m => m.BotId == targetId && (m.TaskText is null || (command && !m.IsCommand)));
+                if (index >= 0) result[index] = candidate;
             }
         }
         return result;
@@ -308,7 +359,7 @@ public static partial class BotGroupMentionParser
     {
         var bot = members.FirstOrDefault(m => string.Equals(m.Id, botId, StringComparison.Ordinal));
         if (bot is null) return draft;
-        var prefix = $"@{bot.Name} ";
+        var prefix = FormatMention(bot.Name) + " ";
         if (draft.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return draft;
         return prefix + draft;
     }

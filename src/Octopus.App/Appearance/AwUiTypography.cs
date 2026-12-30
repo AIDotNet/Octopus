@@ -1,5 +1,7 @@
 using System.Globalization;
-using AwA.Arc.Fonts;
+using System.Runtime.CompilerServices;
+using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using Octopus.Core.Settings;
 
 namespace Octopus.App.Appearance;
@@ -77,6 +79,198 @@ public static class AwUiTypography
 {
     public const string PresetSlot = "octopus.typography";
 
+    /// <summary>CSS variable carrying the custom agent chat font family stack.</summary>
+    public const string AgentChatFontFamilyVariable = "--octopus-agent-chat-font-family";
+
+    /// <summary>CSS variable carrying the custom agent chat font size in pixels.</summary>
+    public const string AgentChatFontSizeVariable = "--octopus-agent-chat-font-size";
+
+    /// <summary>Default agent chat Markdown font size used when no custom size is configured.</summary>
+    public const double DefaultAgentChatFontSize = 14.0;
+
+    private static readonly string[] AgentChatMarkdownFallbackFamilies =
+    [
+        "Inter",
+        "-apple-system",
+        "SF Pro Text",
+        "Segoe UI",
+        "PingFang SC",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Hiragino Sans GB",
+        "HarmonyOS Sans SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "sans-serif",
+    ];
+
+    /// <summary>
+    /// Cross-platform UI body font stack with explicit Simplified Chinese sans-serif fallbacks after Geist so
+    /// CJK text never falls through to English-OS mixed-font fallbacks (e.g. Yu Gothic UI + Microsoft YaHei UI).
+    /// </summary>
+    public const string DefaultBodyFontStack =
+        "\"Geist\", Inter, -apple-system, \"SF Pro Text\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Hiragino Sans GB\", \"HarmonyOS Sans SC\", \"Noto Sans CJK SC\", \"Noto Sans SC\", \"Source Han Sans SC\", \"WenQuanYi Micro Hei\", sans-serif";
+
+    /// <summary>Cross-platform monospace font stack with explicit CJK sans-serif fallbacks.</summary>
+    public const string DefaultMonoFontStack =
+        "\"Geist Mono\", Menlo, \"Cascadia Mono\", Consolas, \"DejaVu Sans Mono\", \"PingFang SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", \"Noto Sans SC\", monospace";
+
+    private static readonly string[] DefaultCjkFallbackFamilies =
+    [
+        "PingFang SC",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Hiragino Sans GB",
+        "HarmonyOS Sans SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+    ];
+
+    private static readonly FontWeight[] CjkFallbackWeights =
+    [
+        FontWeight.Light,
+        FontWeight.Normal,
+        FontWeight.Medium,
+        FontWeight.SemiBold,
+        FontWeight.Bold,
+    ];
+
+    // Simplified Chinese probe characters spanning both JIS-shared Han (中/文/置) and SC-only Han (设/汉)
+    // so Japanese/Korean-only or Latin-only fonts are never accepted as the Simplified Chinese fallback.
+    private static readonly int[] CjkProbeCodePoints = ['中', '文', '设', '置', '汉'];
+
+    private static readonly ConditionalWeakTable<FontCollection, StrongBox<bool>> RegisteredCjkCollections = new();
+
+    /// <summary>
+    /// Registers the platform's primary Simplified Chinese UI sans-serif family (across weights) directly into
+    /// <paramref name="fonts"/> so <see cref="FontCollection.Fallback"/> resolves every Han character to one
+    /// consistent family instead of falling through to English-OS native fallback (which mixes JP/SC fonts of
+    /// differing glyph sizes on en-US Windows/macOS/Linux, #549). Idempotent per <see cref="FontCollection"/>.
+    /// </summary>
+    public static string? RegisterSystemCjkFallback(
+        FontCollection fonts,
+        IReadOnlyList<string>? preferredFamilies = null)
+    {
+        ArgumentNullException.ThrowIfNull(fonts);
+
+        var marker = RegisteredCjkCollections.GetOrCreateValue(fonts);
+        if (marker.Value)
+        {
+            return null;
+        }
+
+        var candidates = preferredFamilies is { Count: > 0 } ? preferredFamilies : DefaultCjkFallbackFamilies;
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var normalQuery = new FontQuery([candidate], FontWeight.Normal, FontStyle.Normal, FontStretch.Normal);
+            var normalFace = fonts.Match(in normalQuery);
+            if (!IsMatchingCjkFace(normalFace, candidate))
+            {
+                continue;
+            }
+
+            // Collect every weight BEFORE calling Register() so Match() keeps querying the system provider
+            // instead of short-circuiting on the first weight registered into _byFamily.
+            var facesToRegister = new List<FontFace>(CjkFallbackWeights.Length);
+            var seenKeys = new HashSet<(string Family, int Weight, FontStyle Style)>();
+            foreach (var weight in CjkFallbackWeights)
+            {
+                var query = new FontQuery([candidate], weight, FontStyle.Normal, FontStretch.Normal);
+                var matched = fonts.Match(in query);
+                if (!IsMatchingCjkFace(matched, candidate))
+                {
+                    continue;
+                }
+
+                var key = (matched!.Descriptor.FamilyName, matched.Descriptor.Weight.Value, matched.Descriptor.Style);
+                if (seenKeys.Add(key) && !facesToRegister.Any(existing => ReferenceEquals(existing, matched)))
+                {
+                    facesToRegister.Add(matched);
+                }
+            }
+
+            if (facesToRegister.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var face in facesToRegister)
+            {
+                fonts.Register(face);
+            }
+
+            marker.Value = true;
+            return facesToRegister[0].Descriptor.FamilyName;
+        }
+
+        marker.Value = true;
+        return null;
+    }
+
+    /// <summary>
+    /// Synchronizes the process UI culture with Octopus's configured UI language before AwAUI initializes
+    /// text layout locale state, so native font fallback honors zh-CN on English operating systems (#549).
+    /// </summary>
+    public static void SyncProcessUiCulture(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+        {
+            return;
+        }
+
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo(language.Trim());
+            CultureInfo.DefaultThreadCurrentUICulture = culture;
+            CultureInfo.CurrentUICulture = culture;
+        }
+        catch (CultureNotFoundException)
+        {
+            // Ignore unknown custom language codes.
+        }
+    }
+
+    private static bool IsMatchingCjkFace(FontFace? face, string requestedFamily)
+    {
+        if (face is null)
+        {
+            return false;
+        }
+
+        var actualFamily = face.Descriptor.FamilyName;
+        if (string.IsNullOrWhiteSpace(actualFamily))
+        {
+            return false;
+        }
+
+        var familyMatches = string.Equals(actualFamily, requestedFamily, StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(requestedFamily, "PingFang SC", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(actualFamily, ".PingFang UI SC", StringComparison.OrdinalIgnoreCase));
+        if (!familyMatches)
+        {
+            return false;
+        }
+
+        foreach (var cp in CjkProbeCodePoints)
+        {
+            if (!face.TryGetGlyph(cp, out _))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Validates and normalizes a CSS font-family value; unsafe or blank values fall back to null.</summary>
     public static string? TryNormalizeCssFontFamily(string? fontFamily)
     {
@@ -86,15 +280,39 @@ public static class AwUiTypography
             return null;
         }
 
+        var doubleQuotes = 0;
+        var singleQuotes = 0;
         foreach (var ch in normalized)
         {
             if (char.IsControl(ch) || ch is ';' or '{' or '}' or '<' or '>')
             {
                 return null;
             }
+
+            if (ch == '"')
+            {
+                doubleQuotes++;
+            }
+            else if (ch == '\'')
+            {
+                singleQuotes++;
+            }
         }
 
-        return normalized;
+        if ((doubleQuotes & 1) != 0 || (singleQuotes & 1) != 0)
+        {
+            return null;
+        }
+
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(part.Trim().Trim('"', '\'')))
+            {
+                return normalized;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Computes the effective top-row / dock tab strip height so enlarged dock tabs never clip inside their strip.</summary>
@@ -132,11 +350,11 @@ public static class AwUiTypography
         }
         else
         {
-            target["--arc-font-body"] = ArcFonts.GeistFontStack;
-            target["--arc-font-display"] = ArcFonts.GeistFontStack;
+            target["--arc-font-body"] = DefaultBodyFontStack;
+            target["--arc-font-display"] = DefaultBodyFontStack;
         }
 
-        target["--arc-font-mono"] = ArcFonts.GeistMonoFontStack;
+        target["--arc-font-mono"] = DefaultMonoFontStack;
         target["--arc-type-2xl"] = Px(24);
 
         var fontSize = AppearanceSettings.NormalizeFontSize(typography.FontSize);
@@ -187,6 +405,62 @@ public static class AwUiTypography
         }
     }
 
+    /// <summary>Writes agent chat font family and size CSS variables into <paramref name="target"/> when customized.</summary>
+    public static void WriteAgentChatCssVariables(
+        IDictionary<string, string> target,
+        AwAgentChatTypographySpec typography)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(typography);
+
+        var validFontFamily = TryNormalizeCssFontFamily(typography.FontFamily);
+        if (validFontFamily is not null)
+        {
+            target[AgentChatFontFamilyVariable] = BuildCustomFontStack(validFontFamily);
+        }
+
+        var fontSize = AppearanceSettings.NormalizeFontSize(typography.FontSize);
+        if (fontSize is { } size)
+        {
+            target[AgentChatFontSizeVariable] = Px(size);
+        }
+    }
+
+    /// <summary>Builds the ordered Markdown font family list for a custom agent chat font, or null for Arc defaults.</summary>
+    public static IReadOnlyList<string>? BuildAgentChatMarkdownFontFamilies(string? fontFamily)
+    {
+        var normalized = TryNormalizeCssFontFamily(fontFamily);
+        if (normalized is null)
+        {
+            return null;
+        }
+
+        var families = new List<string>();
+        foreach (var part in normalized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var name = part.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                families.Add(name);
+            }
+        }
+
+        if (families.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (var fallback in AgentChatMarkdownFallbackFamilies)
+        {
+            if (!families.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+            {
+                families.Add(fallback);
+            }
+        }
+
+        return families;
+    }
+
     private static string BuildCustomFontStack(string family)
     {
         if (family.Contains(',', StringComparison.Ordinal))
@@ -197,7 +471,7 @@ public static class AwUiTypography
         var quoted = family.StartsWith('"') || family.StartsWith('\'')
             ? family
             : $"\"{family.Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
-        return $"{quoted}, {ArcFonts.GeistFontStack}";
+        return $"{quoted}, {DefaultBodyFontStack}";
     }
 
     private static double Round(double value) => Math.Round(value, 0, MidpointRounding.AwayFromZero);

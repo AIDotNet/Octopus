@@ -63,6 +63,8 @@ public sealed class AgentLaunchOptions
     public string? AccountId { get; set; }
     /// <summary>Unified backend chosen for this tab (<c>account:&lt;id&gt;</c>, <c>provider:&lt;id&gt;</c>, or <c>tunnel:&lt;id&gt;</c>); overrides project and profile defaults when set.</summary>
     public string? BackendRef { get; set; }
+    /// <summary>Paired device providing this session's agent gateway. Leases are acquired afresh at launch.</summary>
+    public string? GatewayDeviceId { get; set; }
     /// <summary>Surface explicitly chosen for this launch (GUI or Terminal); null follows the profile and global default.</summary>
     public AgentSurface? Surface { get; set; }
 
@@ -86,6 +88,10 @@ public sealed class AgentLaunchOptions
     /// </summary>
     [JsonIgnore]
     public string? DraftText { get; set; }
+
+    /// <summary>A built-in skill attached to <see cref="DraftText"/> as a tag. Never saved.</summary>
+    [JsonIgnore]
+    public string? DraftSkill { get; set; }
 
     /// <summary>
     /// Item id of the session the draft was taken from. The draft starts with an @mention of it, so the new session can

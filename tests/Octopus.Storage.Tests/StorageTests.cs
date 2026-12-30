@@ -390,6 +390,40 @@ public class SettingsStoreTests
     }
 
     [Fact]
+    public void FleetZonesRoundTripThroughSourceGeneratedJson()
+    {
+        using var paths = new TempPaths();
+        using var store = new JsonSettingsStore(paths);
+        store.Load();
+        store.Update(s =>
+        {
+            var list = s.Fleet.EnsureMutableZones();
+            var custom = Octopus.Core.Fleet.FleetZoneConfig.CreatePreset("zone-gpu", "GPU Cluster", Octopus.Core.Fleet.FleetZonePreset.ReadOnly);
+            custom.X = -320;
+            custom.Y = 140;
+            custom.Width = 560;
+            custom.IsLocked = true;
+            custom.DefaultAgentId = "codex";
+            list.Add(custom);
+            s.Fleet.For("remote:gpu-1").Zone = "zone-gpu";
+        });
+        store.Flush();
+        Assert.Null(store.LastError);
+
+        var reloaded = new JsonSettingsStore(paths);
+        reloaded.Load();
+        var zone = reloaded.Current.Fleet.FindZone("zone-gpu");
+        Assert.NotNull(zone);
+        Assert.Equal("GPU Cluster", zone.Name);
+        Assert.Equal(-320, zone.X);
+        Assert.Equal(140, zone.Y);
+        Assert.Equal(560, zone.Width);
+        Assert.True(zone.IsLocked);
+        Assert.Equal("codex", zone.DefaultAgentId);
+        Assert.True(reloaded.Current.Fleet.PolicyOf("remote:gpu-1").IsReadOnly);
+    }
+
+    [Fact]
     public void UpdateRaisesChanged()
     {
         using var paths = new TempPaths();
@@ -507,6 +541,74 @@ public class SettingsStoreTests
             afterReset.Load();
             Assert.Null(afterReset.Current.Appearance.FontFamily);
             Assert.Null(afterReset.Current.Appearance.FontSize);
+        }
+    }
+
+    [Fact]
+    public void AppearanceChatTypographyRoundTripAndRangeValidationStayIndependent()
+    {
+        using var paths = new TempPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+
+        File.WriteAllText(paths.SettingsFile, """
+            {
+              "appearance": {
+                "fontFamily": "Inter",
+                "fontSize": 16,
+                "agentChatFontFamily": "   ",
+                "agentChatFontSize": 3
+              }
+            }
+            """);
+        using (var store = new JsonSettingsStore(paths))
+        {
+            store.Load();
+            Assert.Equal("Inter", store.Current.Appearance.FontFamily);
+            Assert.Equal(16, store.Current.Appearance.FontSize);
+            Assert.Null(store.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(AppearanceSettings.MinFontSize, store.Current.Appearance.AgentChatFontSize);
+
+            store.Update(s =>
+            {
+                s.Appearance.AgentChatFontFamily = "  Noto Sans CJK SC  ";
+                s.Appearance.AgentChatFontSize = 48;
+            });
+            Assert.Equal("Noto Sans CJK SC", store.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(AppearanceSettings.MaxFontSize, store.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", store.Current.Appearance.FontFamily);
+            Assert.Equal(16, store.Current.Appearance.FontSize);
+
+            store.Update(s => s.Appearance.AgentChatFontSize = double.NaN);
+            Assert.Null(store.Current.Appearance.AgentChatFontSize);
+
+            store.Update(s => s.Appearance.AgentChatFontSize = 21);
+            Assert.Equal(21, store.Current.Appearance.AgentChatFontSize);
+            store.Flush();
+        }
+
+        using (var reloaded = new JsonSettingsStore(paths))
+        {
+            reloaded.Load();
+            Assert.Equal("Noto Sans CJK SC", reloaded.Current.Appearance.AgentChatFontFamily);
+            Assert.Equal(21, reloaded.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", reloaded.Current.Appearance.FontFamily);
+            Assert.Equal(16, reloaded.Current.Appearance.FontSize);
+
+            reloaded.Update(s =>
+            {
+                s.Appearance.AgentChatFontFamily = "";
+                s.Appearance.AgentChatFontSize = null;
+            });
+            reloaded.Flush();
+        }
+
+        using (var afterReset = new JsonSettingsStore(paths))
+        {
+            afterReset.Load();
+            Assert.Null(afterReset.Current.Appearance.AgentChatFontFamily);
+            Assert.Null(afterReset.Current.Appearance.AgentChatFontSize);
+            Assert.Equal("Inter", afterReset.Current.Appearance.FontFamily);
+            Assert.Equal(16, afterReset.Current.Appearance.FontSize);
         }
     }
 

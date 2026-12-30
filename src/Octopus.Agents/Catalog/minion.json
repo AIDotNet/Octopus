@@ -14,8 +14,14 @@
     ]
   },
   "capabilities": {
+    "model": { "args": ["--model", "{value}"], "allowCustom": true, "options": [] },
     "extraArgs": true,
     "env": { "allowCustom": true }
+  },
+  "providerSupport": {
+    "protocols": ["openaiChat"],
+    "strategy": "minionConfigOverlay",
+    "unsetEnv": ["ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]
   },
   "acp": {
     "mode": "adapter",

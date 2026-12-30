@@ -2,6 +2,7 @@ using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.Remote.Protocol;
 using Xunit;
 
@@ -66,8 +67,58 @@ public sealed class CollabMessageCardTests
         Assert.DoesNotContain("请先不要重启容器", Find(root, "data-slot", "timeline-collab-body")!.TextContent, StringComparison.Ordinal);
         Click(mounted, Find(root, "data-slot", "timeline-collab-toggle")!);
         session.PumpFrames(2);
-        Assert.Equal(LongBody, Find(root, "data-slot", "timeline-collab-body")!.TextContent);
+        var expanded = Find(root, "data-slot", "timeline-collab-body")!;
+        Assert.DoesNotContain("collapsed", expanded.GetAttribute("class") ?? "", StringComparison.Ordinal);
+        // An intro line and a four-item list: more than the three collapsed lines.
+        Assert.True(expanded.GetBoundingRect().Height > 90f);
     }
+
+    [Fact]
+    public void Long_single_paragraph_fills_the_row_and_collapses_to_three_lines()
+    {
+        using var session = AwTestApp.Fresh();
+        var body = string.Concat(Enumerable.Repeat("请独立负责零分配断言的定位和诊断修复，", 40));
+        using var mounted = session.MountNode(new AwAgentTimelineMessageRow { Item = PeerItem(body) }, new Size(760, 600));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        var card = Find(root, "data-slot", "timeline-collab-message")!.GetBoundingRect();
+        Assert.Equal(Find(root, "data-slot", "timeline-item")!.GetBoundingRect().Width, card.Width, 1f);
+        // Three 20px lines; a fallback font may make each a little taller.
+        Assert.InRange(Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect().Height, 58f, 68f);
+
+        Click(mounted, Find(root, "data-slot", "timeline-collab-toggle")!);
+        session.PumpFrames(2);
+        Assert.True(Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect().Height > 100f);
+    }
+
+    [Fact]
+    public void Expanded_body_renders_markdown_and_quotes_the_selected_text()
+    {
+        using var session = AwTestApp.Fresh();
+        var quoted = new List<AwQuoteChip>();
+        var item = PeerItem("**Alpha beta** gamma delta epsilon");
+        using var mounted = session.MountNode(new AwAgentTimelineMessageRow { Item = item, OnQuoteMessage = quoted.Add }, new Size(760, 260));
+        session.PumpFrames(5);
+        var root = mounted.Root.RootElement;
+
+        var body = Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect();
+        var y = body.Y + (body.Height * 0.5f);
+        Drag(mounted, new Point(body.X + 1f, y), new Point(body.Right - 4f, y));
+        session.PumpFrames(2);
+        Click(mounted, Find(root, "data-action", "quote-collab-message")!);
+
+        Assert.Equal("Alpha beta gamma delta epsilon", Assert.Single(quoted).Text);
+    }
+
+    [Theory]
+    [InlineData("one", "one")]
+    [InlineData("one\ntwo\n\nthree", "one  \ntwo\n\nthree")]
+    [InlineData("a\n```sh\nx\ny\n```\nb\nc", "a  \n```sh\nx\ny\n```\nb  \nc")]
+    [InlineData("````\n```\nx\n````\nb\nc", "````\n```\nx\n````\nb  \nc")]
+    [InlineData("```x``` inline\nnext", "```x``` inline  \nnext")]
+    public void Single_line_breaks_survive_markdown_outside_fenced_code(string text, string expected) =>
+        Assert.Equal(expected, AwMarkdownText.KeepLineBreaks(text));
 
     [Fact]
     public void Sender_is_plain_text_when_the_session_cannot_be_opened_and_a_typed_turn_keeps_its_bubble()
@@ -106,6 +157,19 @@ public sealed class CollabMessageCardTests
         }
 
         return null;
+    }
+
+    private static void Drag(AwMountedNodeHandle handle, Point from, Point to)
+    {
+        var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, pointerId: 1, from,
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+        var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, pointerId: 1, to,
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(25));
+        var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, pointerId: 1, to,
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(40));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in move);
+        handle.Window.SendPointer(in up);
     }
 
     private static void Click(AwMountedNodeHandle handle, Element element)

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Octopus.App.Collab;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -12,6 +13,7 @@ namespace Octopus.Runtime.Headless;
 public sealed partial class HeadlessCollabHandler
 {
     private readonly ICollabDevices? _devices;
+    private readonly IDeviceDispatchGate? _dispatchGate;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<string, FollowedTurn> _followed = new(StringComparer.Ordinal);
     // What delegate_task was told about fetching, for the turns that follow the first one.
@@ -21,6 +23,7 @@ public sealed partial class HeadlessCollabHandler
 
     public void Dispose()
     {
+        _snapshots?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
@@ -70,6 +73,54 @@ public sealed partial class HeadlessCollabHandler
         return devices;
     }
 
+    private FleetZonePolicy PolicyOf(string deviceId) => _settings.Current.Fleet.PolicyOf(DeviceKeys.Remote(deviceId));
+
+    private FleetZoneConfig? ZoneConfigOf(string deviceId) =>
+        _settings.Current.Fleet.FindZone(_settings.Current.Fleet.ZoneIdOf(DeviceKeys.Remote(deviceId)));
+
+    /// <summary>
+    /// Enforces zone rules (paused, disallow agent delegation, confirmation gate) before anything reaches a computer.
+    /// Checked here rather than in the UI, because agents start delegations on their own. Returns the error for the agent,
+    /// or null when the work may go ahead.
+    /// </summary>
+    private async Task<JsonObject?> RefuseProductionDispatchAsync(
+        string callerItemId, string deviceId, string deviceName, string? agentId, string? permission, string text, bool isFollowUp, CancellationToken ct)
+    {
+        var policy = PolicyOf(deviceId);
+        var zone = ZoneConfigOf(deviceId);
+        var isBuiltInProduction = string.Equals(zone?.Id, FleetDeviceState.ProductionZone, StringComparison.Ordinal) && string.IsNullOrEmpty(zone?.Name);
+        var zoneLabel = isBuiltInProduction ? null : zone?.Name ?? zone?.Id;
+
+        if (policy.DispatchPaused)
+        {
+            var place = zoneLabel is not null ? $"zone '{zoneLabel}'" : "a paused zone";
+            return Error($"{deviceName} is in {place} where new tasks are paused. Ask the user to resume dispatches for that zone.");
+        }
+
+        if (!policy.AllowAgentDelegate)
+        {
+            var place = zoneLabel is not null ? $"zone '{zoneLabel}'" : "a restricted zone";
+            return Error($"{deviceName} is in {place}, which does not allow agent delegation.");
+        }
+
+        if (!policy.RequireConfirmation)
+        {
+            return null;
+        }
+
+        var zoneDesc = zoneLabel is not null ? $"zone '{zoneLabel}'" : "the user's production zone";
+        if (_dispatchGate is null)
+        {
+            return Error($"{deviceName} is in {zoneDesc}. Work for it has to be confirmed in the Octopus desktop app, which is not running here.");
+        }
+
+        var request = new DeviceDispatchRequest(
+            deviceId, deviceName, callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle ?? callerItemId, agentId, permission, text, isFollowUp, zoneLabel);
+        return await _dispatchGate.ConfirmAsync(request, ct).ConfigureAwait(false)
+            ? null
+            : Error($"{deviceName} is in {zoneDesc} and the user did not confirm this. Do not retry on your own; ask the user how to continue.");
+    }
+
     private async Task<JsonObject> DelegateToDeviceAsync(
         string callerItemId,
         Project project,
@@ -100,9 +151,19 @@ public sealed partial class HeadlessCollabHandler
             return Error("Delegating to another computer starts from a session in a project on this computer.");
         }
 
-        var permission = Str(args, "permission") ?? _settings.Current.Agents.Collab.DefaultRemotePermission;
+        var policy = PolicyOf(device.DeviceId);
+        var permission = policy.IsReadOnly
+            ? PermissionModes.Plan
+            : Str(args, "permission")
+                ?? policy.PermissionOverride
+                ?? _settings.Current.Agents.Collab.DefaultRemotePermission;
         permission = PermissionModes.All.FirstOrDefault(m => string.Equals(m, permission, StringComparison.OrdinalIgnoreCase));
         if (permission is null) return Error($"Unknown permission. Use one of: {string.Join(", ", PermissionModes.All)}.");
+
+        if (await RefuseProductionDispatchAsync(callerItemId, device.DeviceId, device.Name, requestedAgent, permission, prompt, isFollowUp: false, ct).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
+        }
 
         ICollabDeviceConnection connection;
         try
@@ -118,7 +179,7 @@ public sealed partial class HeadlessCollabHandler
 
         // The agents are only known once the device has been connected.
         var agents = _devices.ListDevices().FirstOrDefault(d => d.DeviceId == device.DeviceId)?.Agents ?? [];
-        var wanted = requestedAgent ?? agents.FirstOrDefault(static a => a.IsDefault)?.AgentId ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
+        var wanted = requestedAgent ?? policy.DefaultAgentId ?? agents.FirstOrDefault(static a => a.IsDefault)?.AgentId ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
         var agent = agents.FirstOrDefault(a => string.Equals(a.AgentId, wanted, StringComparison.OrdinalIgnoreCase))
             ?? agents.FirstOrDefault(a => string.Equals(a.Name, wanted, StringComparison.OrdinalIgnoreCase));
         if (agent is null && agents.Count > 0)
@@ -191,7 +252,10 @@ public sealed partial class HeadlessCollabHandler
         long seq;
         lock (_gate)
         {
-            _tasks[taskId] = new TrackedTask(taskId, threadId, created.Id, callerItemId, workspace.Id, device.DeviceId);
+            _tasks[taskId] = new TrackedTask(taskId, threadId, created.Id, callerItemId, workspace.Id, device.DeviceId)
+            {
+                UpdatedSeq = ++_nextSeq,
+            };
             _autoFetch[created.Id] = autoFetch;
             seq = RecordEventLocked(
                 kind: "delegate_task",
@@ -233,6 +297,11 @@ public sealed partial class HeadlessCollabHandler
         if (_devices is null || !_settings.Current.Agents.Collab.AllowRemoteHosts)
         {
             return Error("Collaborating with other computers is turned off in Octopus settings.");
+        }
+
+        if (await RefuseProductionDispatchAsync(callerItemId, deviceId, _devices.HostName(deviceId), agentId: null, permission: null, message, isFollowUp: true, ct).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
         }
 
         HashSet<string> earlier;
@@ -290,7 +359,7 @@ public sealed partial class HeadlessCollabHandler
         });
     }
 
-    private async Task<JsonObject> ReadDeviceSessionAsync(string deviceId, string itemId, int maxTurns, CancellationToken ct)
+    private async Task<JsonObject> ReadDeviceSessionAsync(string deviceId, string itemId, int maxTurns, int? maxChars, CancellationToken ct)
     {
         if (_devices is null) return Error("Other computers are not available here.");
         AcpSnapshotMessage snapshot;
@@ -307,9 +376,11 @@ public sealed partial class HeadlessCollabHandler
         var summary = new StringBuilder();
         foreach (var entry in snapshot.Entries
             .Where(static e => e.Kind is AcpEntryKinds.User or AcpEntryKinds.Assistant && !string.IsNullOrWhiteSpace(e.Text))
-            .TakeLast(Math.Max(1, maxTurns) * 2))
+            .TakeLast(maxTurns * 2))
         {
-            summary.Append(entry.Kind == AcpEntryKinds.User ? "User: " : "Assistant: ").AppendLine(entry.Text!.Trim());
+            var text = entry.Text!.Trim();
+            summary.Append(entry.Kind == AcpEntryKinds.User ? "User: " : "Assistant: ")
+                .AppendLine(maxChars is int limit ? ICollabSessionBridge.LimitMessage(text, limit) : text);
         }
         return Ok(new JsonObject
         {

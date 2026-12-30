@@ -439,6 +439,7 @@ public static class HostRpcAccessPolicy
         {
             // Read-only / Viewer methods
             RemoteMethods.HostInfo
+                or RemoteMethods.WorkspaceSync
                 or RemoteMethods.ProjectList
                 or RemoteMethods.ProjectIcon
                 or RemoteMethods.ItemList
@@ -459,6 +460,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotDefaultModels
                 or RemoteMethods.BotChannelProviders
                 or RemoteMethods.BotChannelDetailGet
+                or RemoteMethods.BotDelegationState
+                or RemoteMethods.BotDelegationDiscover
                 or RemoteMethods.BotGroupCandidates
                 or RemoteMethods.BotGroupList
                 or RemoteMethods.BotGroupRead
@@ -592,6 +595,7 @@ public static class HostRpcAccessPolicy
 
             // Maintainer / host administration methods
             RemoteMethods.ProjectCreate
+                or RemoteMethods.ProjectAppearance
                 or RemoteMethods.ProjectSetGroup
                 or RemoteMethods.ProjectGroupCreate
                 or RemoteMethods.ProjectGroupUpdate
@@ -627,6 +631,10 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotChannelReconnect
                 or RemoteMethods.BotChannelRemove
                 or RemoteMethods.BotChannelPairingDecide
+                or RemoteMethods.BotDelegationGrant
+                or RemoteMethods.BotDelegationUpdate
+                or RemoteMethods.BotDelegationRevoke
+                or RemoteMethods.BotDelegationTaskCancel
                 or RemoteMethods.BotGroupCreate
                 or RemoteMethods.BotGroupUpdate
                 or RemoteMethods.BotGroupDelete

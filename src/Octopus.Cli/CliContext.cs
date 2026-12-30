@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp;
 using Octopus.Agents;
+using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Common;
 using Octopus.App.Services;
@@ -60,6 +61,7 @@ internal sealed class CliContext : IAsyncDisposable
     public CliClientConnections ClientConnections => _services.GetRequiredService<CliClientConnections>();
     public HeadlessHostWorkspace HostWorkspace => _services.GetRequiredService<HeadlessHostWorkspace>();
     public HeadlessHostRuntime HostRuntime => _services.GetRequiredService<HeadlessHostRuntime>();
+    public ISessionTelemetryService SessionTelemetry => _services.GetRequiredService<ISessionTelemetryService>();
     public IUpdateFeed UpdateFeed => _services.GetRequiredService<IUpdateFeed>();
     public UpdateDownloader UpdateDownloader => _services.GetRequiredService<UpdateDownloader>();
 
@@ -103,6 +105,7 @@ internal sealed class CliContext : IAsyncDisposable
             sp.GetRequiredService<CliIdentityProvider>(),
             global.ServerUrl));
         services.AddSingleton<CliClientConnections>();
+        services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
         services.AddSingleton<HeadlessAcpManager>();
         services.AddSingleton<HeadlessHostWorkspace>();
         services.AddSingleton<HeadlessHostRuntime>();

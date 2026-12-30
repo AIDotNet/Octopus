@@ -178,6 +178,13 @@ public sealed class ExternalImportTests : IDisposable
         Assert.All(rescan.Projects.Where(p => p.ExistsOnDisk), p => Assert.True(p.AlreadyInOctopus));
         Assert.All(rescan.Bots, b => Assert.True(b.AlreadyInOctopus));
 
+        // Selecting the nested `profiles` folder manually should resolve back to the parent Orca root.
+        var profilesDirDetection = service.Detect(ExternalImportSourceKind.Orca, Path.Combine(orcaRoot, "profiles"));
+        Assert.True(profilesDirDetection.IsDetected);
+        Assert.Equal(orcaRoot, profilesDirDetection.ResolvedRootPath);
+        Assert.True(ExternalImportSourceKinds.TryParse("T3 Code", out var parsedT3));
+        Assert.Equal(ExternalImportSourceKind.T3Code, parsedT3);
+
         var secondResult = await service.ExecuteAsync(
             rescan,
             new ExternalImportSelection { IncludeSettings = true },

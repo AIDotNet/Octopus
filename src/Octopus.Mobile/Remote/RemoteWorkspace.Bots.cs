@@ -46,10 +46,11 @@ internal sealed partial class RemoteWorkspace
                 Model = request.Model,
                 Surface = request.Surface,
                 Color = request.Color,
+                Icon = request.Icon,
                 TemplateId = request.TemplateId,
                 Soul = request.Soul,
             }, cancellationToken).ConfigureAwait(false);
-            return await UiAsync(() => UpsertBot(host, created)).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(host, client, created)).ConfigureAwait(false);
         }
         catch (RemoteException e)
         {
@@ -64,7 +65,7 @@ internal sealed partial class RemoteWorkspace
             var client = _connections.ClientOf(host.Id) ?? await _connections.ConnectAsync(host.Id).ConfigureAwait(false);
             if (!client.SupportsBots) throw new IOException("This computer needs an update to support Bots.");
             var imported = await client.ImportBotAsync(shareLink, cancellationToken).ConfigureAwait(false);
-            return await UiAsync(() => UpsertBot(host, imported)).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(host, client, imported)).ConfigureAwait(false);
         }
         catch (RemoteException e)
         {
@@ -101,7 +102,32 @@ internal sealed partial class RemoteWorkspace
                 LookAroundEnabled = lookAroundEnabled,
                 TidyUpMemoryEnabled = tidyUpMemoryEnabled,
             }, cancellationToken).ConfigureAwait(false);
-            return await UiAsync(() => UpsertBot(bot.Host, updated)).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(bot.Host, client, updated)).ConfigureAwait(false);
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public async Task<RemoteBot> UpdateBotAppearanceAsync(
+        RemoteBot bot,
+        string color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var client = _connections.ClientOf(bot.Host.Id) ?? await _connections.ConnectAsync(bot.Host.Id).ConfigureAwait(false);
+            var updated = await client.UpdateBotAsync(new UpdateBotMessage
+            {
+                BotId = bot.Id,
+                Color = color,
+                Icon = icon ?? string.Empty,
+                ClearImage = clearImage ? true : null,
+            }, cancellationToken).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(bot.Host, client, updated)).ConfigureAwait(false);
         }
         catch (RemoteException e)
         {
@@ -273,7 +299,7 @@ internal sealed partial class RemoteWorkspace
                 VariableValue = variableValue,
                 BearerToken = bearerToken,
             }, cancellationToken).ConfigureAwait(false);
-            await UiAsync(() => UpsertBot(bot.Host, updated)).ConfigureAwait(false);
+            await UiAsync(() => UpsertBot(bot.Host, client, updated)).ConfigureAwait(false);
         }
         catch (RemoteException e)
         {
@@ -314,7 +340,7 @@ internal sealed partial class RemoteWorkspace
                 NotifyTaskCompleted = notifyTaskCompleted,
                 NotifyUnableToComplete = notifyUnableToComplete,
             }, cancellationToken).ConfigureAwait(false);
-            return await UiAsync(() => UpsertBot(bot.Host, updated)).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(bot.Host, client, updated)).ConfigureAwait(false);
         }
         catch (RemoteException e)
         {
@@ -370,27 +396,92 @@ internal sealed partial class RemoteWorkspace
 
     private void ApplyBots(RemoteHost host, IReadOnlyList<BotMessage> botMessages)
     {
+        var client = _connections.ClientOf(host.Id);
         List<RemoteBot> target = [with(capacity: botMessages.Count)];
         foreach (var msg in botMessages)
         {
             var bot = host.Bots.FirstOrDefault(known => known.Id == msg.Id)
                 ?? new RemoteBot(host, msg.Id, msg.Name, msg.HomePath);
             SyncBotFields(bot, msg);
+            SyncBotAvatarImage(host.Id, client, bot, msg.Image);
             target.Add(bot);
         }
         Replace(host.Bots, target);
     }
 
-    private static RemoteBot UpsertBot(RemoteHost host, BotMessage msg)
+    private RemoteBot UpsertBot(RemoteHost host, Octopus.Remote.Client.RemoteHostClient? client, BotMessage msg)
     {
         var existing = host.Bots.FirstOrDefault(b => b.Id == msg.Id);
         var bot = existing ?? new RemoteBot(host, msg.Id, msg.Name, msg.HomePath);
         SyncBotFields(bot, msg);
+        SyncBotAvatarImage(host.Id, client, bot, msg.Image);
         if (existing is null)
         {
             host.Bots.Insert(0, bot);
         }
         return bot;
+    }
+
+    private void SyncBotAvatarImage(string hostId, Octopus.Remote.Client.RemoteHostClient? client, RemoteBot bot, string? imageKey)
+    {
+        var normalized = string.IsNullOrWhiteSpace(imageKey) ? null : imageKey;
+        if (normalized is null)
+        {
+            bot.ImageKey = null;
+            bot.ImageBitmap = null;
+            return;
+        }
+        if (string.Equals(bot.ImageKey, normalized, StringComparison.Ordinal) && bot.ImageBitmap is not null)
+        {
+            return;
+        }
+        bot.ImageKey = normalized;
+        if (_iconCache.TryLoad(hostId, normalized) is { } cached)
+        {
+            bot.ImageBitmap = cached;
+            return;
+        }
+        bot.ImageBitmap = null;
+        if (client is not { SupportsBotAvatars: true }) return;
+
+        var inflightKey = $"bot\0{hostId}\0{bot.Id}\0{normalized}";
+        if (!_loadingIcons.Add(inflightKey)) return;
+        _ = FetchBotAvatarImageAsync(hostId, client, bot, normalized, inflightKey);
+    }
+
+    private async Task FetchBotAvatarImageAsync(
+        string hostId,
+        Octopus.Remote.Client.RemoteHostClient client,
+        RemoteBot bot,
+        string expectedKey,
+        string inflightKey)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(CallTimeout);
+            var response = await client.GetBotAvatarAsync(bot.Id, limit.Token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(response.Image) || string.IsNullOrWhiteSpace(response.Data)) return;
+            var bytes = Convert.FromBase64String(response.Data);
+            var bitmap = _iconCache.SaveAndLoad(hostId, response.Image, bytes);
+            if (bitmap is null) return;
+            Ui(() =>
+            {
+                if (_disposed) return;
+                if (string.Equals(bot.ImageKey, response.Image, StringComparison.Ordinal)
+                    || string.Equals(bot.ImageKey, expectedKey, StringComparison.Ordinal))
+                {
+                    bot.ImageKey = response.Image;
+                    bot.ImageBitmap = bitmap;
+                }
+            });
+        }
+        catch (Exception e) when (e is IOException or RemoteException or FormatException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            Ui(() => _loadingIcons.Remove(inflightKey));
+        }
     }
 
     private static void SyncBotFields(RemoteBot bot, BotMessage msg)

@@ -1086,7 +1086,13 @@ public sealed class AgentGuiAwTests
         Assert.NotNull(FindBySlot(mountedLogin.Root.RootElement, "account-login-terminal-view"));
         Assert.NotNull(FindBySlot(mountedLogin.Root.RootElement, "account-login-open-link"));
         Assert.NotNull(FindBySlot(mountedLogin.Root.RootElement, "account-login-paste-terminal"));
-        Assert.NotNull(FindBySlot(mountedLogin.Root.RootElement, "account-login-copy-link"));
+        var copyLink = FindBySlot(mountedLogin.Root.RootElement, "account-login-copy-link");
+        Assert.NotNull(copyLink);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AccountLoginCopyLink), copyLink.GetAttribute("title"));
+        loginState.LinkCopied = true;
+        session.PumpFrames(2);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AccountLoginCopiedLink),
+            FindBySlot(mountedLogin.Root.RootElement, "account-login-copy-link")?.GetAttribute("title"));
 
         loginView.PasteToTerminal("ABCD-1234");
         Assert.Equal("ABCD-1234", loginPasted);

@@ -212,6 +212,8 @@ public sealed partial class RemoteProjectItemLifecycleTests
 
         public bool IncludedUncommitted { get; private set; }
 
+        public Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
         public Task<DeviceWorkspaceCreation> CreateForSessionAsync(
             Project project,
             string hostId,

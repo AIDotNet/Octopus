@@ -197,6 +197,18 @@ public sealed class SignalHub : ISignalHub
         if (_accounts.TryAdd((account.AgentId, account.Key), account)) Interlocked.Increment(ref _accountsVersion);
     }
 
+    public bool UnregisterAccount(string agentId, string directory)
+    {
+        var definition = _catalog.Find(agentId);
+        if (definition is null) return false;
+        var resolved = SignalAccounts.ResolveDirectory(definition, directory);
+        var key = SignalAccounts.KeyOfDirectory(resolved);
+        if (key.Length == 0) return false;
+        if (!_accounts.TryRemove((definition.Id, key), out _)) return false;
+        Interlocked.Increment(ref _accountsVersion);
+        return true;
+    }
+
     public void Publish(AgentSignal signal)
     {
         ArgumentNullException.ThrowIfNull(signal);

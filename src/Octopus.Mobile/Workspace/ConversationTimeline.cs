@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.Mobile.Localization;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.Mobile.Workspace;
@@ -80,11 +81,22 @@ public sealed class ConversationTimeline
     private readonly List<AcpUpdateMessage> _early = [];
     // True once the host sends explicit session-level tasks; false falls back to the latest turn's Plan for older hosts.
     private bool _hasExplicitTasks;
+    // Changes to entries above the first one shown, while a page of them is on its way (null: none is).
+    private Dictionary<string, AcpEntryMessage>? _changedWhileLoading;
 
     internal ConversationTimeline(RemoteConversation target) => _target = target;
 
     /// <summary>The number of the last update applied (or of the snapshot).</summary>
     public long Sequence { get; private set; }
+
+    /// <summary>Conversation lifecycle epoch reported by the host (used for incremental resume).</summary>
+    public string? Epoch { get; private set; }
+
+    /// <summary>Content digest of the last applied <see cref="AcpComposerMessage"/>.</summary>
+    public string? ComposerHash { get; private set; }
+
+    /// <summary>Content digest of the last applied switchable-agents list.</summary>
+    public string? SwitchableAgentsHash { get; private set; }
 
     /// <summary>Wire protocol version reported by the last applied snapshot (1 for older hosts, 2 for ACP 2.0).</summary>
     public int ProtocolVersion { get; private set; } = AcpProtocolVersions.V1;
@@ -93,35 +105,110 @@ public sealed class ConversationTimeline
     public bool HasSnapshot { get; private set; }
 
     /// <summary>
-    /// Shows the conversation as a fresh attach returned it, then the updates that came early. Returns
-    /// <see cref="ConversationUpdateResult.Gap"/> when one of those shows that more were missed.
+    /// Shows the conversation as a fresh attach returned it, then the updates that came early. Supports both
+    /// Tier 1 ring-buffer resume (<see cref="AcpSnapshotMessage.Resumed"/>) and Tier 2 entry-hash diff snapshots
+    /// (<see cref="AcpSnapshotMessage.EntryOrder"/>). Returns <see cref="ConversationUpdateResult.Gap"/> when updates
+    /// were missed or a referenced cached entry is missing.
     /// </summary>
     public ConversationUpdateResult ApplySnapshot(AcpSnapshotMessage snapshot)
     {
         var target = _target;
-        Sequence = snapshot.Sequence;
         ProtocolVersion = snapshot.ProtocolVersion >= AcpProtocolVersions.V2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1;
-        HasSnapshot = true;
-        target.State = StateOf(snapshot.State);
-        target.StatusDetail = NullIfEmpty(snapshot.StatusDetail);
-        target.ErrorText = NullIfEmpty(snapshot.ErrorText);
-        target.AgentName = snapshot.AgentName;
-        target.HasEarlier = snapshot.HasEarlier;
-        target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
-        if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
-        else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
-        ApplyComposer(target.Composer, snapshot.Composer);
-        var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-        Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
-        if (snapshot.Tasks is { } tasks)
+        if (!string.IsNullOrEmpty(snapshot.Epoch)) Epoch = snapshot.Epoch;
+        if (!string.IsNullOrEmpty(snapshot.ComposerHash)) ComposerHash = snapshot.ComposerHash;
+        if (!string.IsNullOrEmpty(snapshot.SwitchableAgentsHash)) SwitchableAgentsHash = snapshot.SwitchableAgentsHash;
+
+        if (snapshot.Resumed)
         {
-            _hasExplicitTasks = true;
-            ApplyTasks(target.Tasks, tasks);
+            HasSnapshot = true;
+            if (snapshot.MissedUpdates is { Count: > 0 } missed)
+            {
+                foreach (var update in missed)
+                {
+                    if (Apply(update) == ConversationUpdateResult.Gap)
+                    {
+                        Epoch = null;
+                        return ConversationUpdateResult.Gap;
+                    }
+                }
+            }
+            if (snapshot.Sequence > Sequence) Sequence = snapshot.Sequence;
+            target.State = StateOf(snapshot.State);
+            target.StatusDetail = StatusLine(snapshot.StatusDetail);
+            target.ErrorText = NullIfEmpty(snapshot.ErrorText);
+            target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
+            target.AgentName = snapshot.AgentName;
+            target.HasEarlier = snapshot.HasEarlier;
+            target.QueuedCount = snapshot.QueuedPrompts is { } resumedQueued ? resumedQueued.Count : snapshot.QueuedCount;
+            if (snapshot.QueuedPrompts is { } resumedInitialQueued) ApplyQueuedPrompts(target.QueuedPrompts, resumedInitialQueued);
+            else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
+            if (!snapshot.ComposerUnchanged) ApplyComposer(target.Composer, snapshot.Composer);
+            if (!snapshot.SwitchableAgentsUnchanged) ApplySwitchableAgents(target, snapshot.SwitchableAgents);
+            if (snapshot.Tasks is { } resumedTasks)
+            {
+                _hasExplicitTasks = true;
+                ApplyTasks(target.Tasks, resumedTasks);
+            }
+            else if (!_hasExplicitTasks)
+            {
+                SyncFallbackTasks(target);
+            }
         }
         else
         {
-            _hasExplicitTasks = false;
-            SyncFallbackTasks(target);
+            Sequence = snapshot.Sequence;
+            HasSnapshot = true;
+            target.State = StateOf(snapshot.State);
+            target.StatusDetail = StatusLine(snapshot.StatusDetail);
+            target.ErrorText = NullIfEmpty(snapshot.ErrorText);
+            target.AgentId = NullIfEmpty(snapshot.AgentId) ?? target.Session.AgentId;
+            target.AgentName = snapshot.AgentName;
+            target.HasEarlier = snapshot.HasEarlier;
+            target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
+            if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
+            else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
+            if (!snapshot.ComposerUnchanged) ApplyComposer(target.Composer, snapshot.Composer);
+            if (!snapshot.SwitchableAgentsUnchanged) ApplySwitchableAgents(target, snapshot.SwitchableAgents);
+
+            var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            if (snapshot.EntryOrder is { } entryOrder)
+            {
+                var incomingById = snapshot.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                List<ConversationEntry> ordered = [with(capacity: entryOrder.Count)];
+                foreach (var id in entryOrder)
+                {
+                    if (incomingById.TryGetValue(id, out var message))
+                    {
+                        ordered.Add(Upsert(known.GetValueOrDefault(id), message));
+                    }
+                    else if (known.TryGetValue(id, out var cached))
+                    {
+                        ordered.Add(cached);
+                    }
+                    else
+                    {
+                        Reset();
+                        Epoch = null;
+                        return ConversationUpdateResult.Gap;
+                    }
+                }
+                Sync(target.Entries, ordered);
+            }
+            else
+            {
+                Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
+            }
+
+            if (snapshot.Tasks is { } tasks)
+            {
+                _hasExplicitTasks = true;
+                ApplyTasks(target.Tasks, tasks);
+            }
+            else
+            {
+                _hasExplicitTasks = false;
+                SyncFallbackTasks(target);
+            }
         }
 
         var early = _early.Where(update => update.Sequence > Sequence).OrderBy(update => update.Sequence).ToList();
@@ -131,6 +218,14 @@ public sealed class ConversationTimeline
             if (Apply(update) == ConversationUpdateResult.Gap) return ConversationUpdateResult.Gap;
         }
         return ConversationUpdateResult.Applied;
+    }
+
+    /// <summary>Clears cached resume epoch/hashes so the next attach requests a full clean snapshot.</summary>
+    public void ClearResumeState()
+    {
+        Epoch = null;
+        ComposerHash = null;
+        SwitchableAgentsHash = null;
     }
 
     /// <summary>Applies one update when it is the next one; see <see cref="ConversationUpdateResult"/> for the rest.</summary>
@@ -169,6 +264,12 @@ public sealed class ConversationTimeline
             }
             var created = Upsert(null, message);
             var after = message.AfterId is { } afterId ? IndexOf(entries, afterId) : -1;
+            if (after < 0 && message.AfterId is not null && target.HasEarlier)
+            {
+                // An entry above the first one shown, not a new one: the page it is on brings it, in its place.
+                _changedWhileLoading?[message.Id] = message;
+                continue;
+            }
             if (after >= 0) entries.Insert(after + 1, created);
             else entries.Add(created);
         }
@@ -181,6 +282,8 @@ public sealed class ConversationTimeline
                 var idx = IndexOf(entries, delta.EntryId);
                 if (idx < 0 || entries[idx] is not ConversationAssistantEntry assistant)
                 {
+                    // Above the first entry shown: a fresh snapshot would not have it either.
+                    if (idx < 0 && target.HasEarlier) continue;
                     // Delta arrived for an entry this device does not have -> request a fresh snapshot.
                     Reset();
                     return ConversationUpdateResult.Gap;
@@ -196,7 +299,7 @@ public sealed class ConversationTimeline
             if (update.ErrorText is null && next != ConversationState.Error) target.ErrorText = null;
             target.State = next;
         }
-        if (update.StatusDetail is not null) target.StatusDetail = NullIfEmpty(update.StatusDetail);
+        if (update.StatusDetail is not null) target.StatusDetail = StatusLine(update.StatusDetail);
         if (update.ErrorText is not null) target.ErrorText = NullIfEmpty(update.ErrorText);
         if (update.QueuedPrompts is { } queuedPrompts)
         {
@@ -209,6 +312,7 @@ public sealed class ConversationTimeline
             if (queued == 0 && target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
         }
         if (update.Composer is { } composer) ApplyComposer(target.Composer, composer);
+        if (update.SwitchableAgents is { } switchable) ApplySwitchableAgents(target, switchable);
         if (update.Tasks is { } tasks)
         {
             _hasExplicitTasks = true;
@@ -219,6 +323,28 @@ public sealed class ConversationTimeline
             SyncFallbackTasks(target);
         }
         return ConversationUpdateResult.Applied;
+    }
+
+    /// <summary>A page of older entries is asked for: what changes in them meanwhile is newer than the page.</summary>
+    internal void ExpectEarlier() => _changedWhileLoading = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Puts a page of older entries on top. It is dropped when <paramref name="beforeId"/> is no longer the oldest entry:
+    /// a fresh snapshot came in between.
+    /// </summary>
+    internal void PrependEarlier(string beforeId, AcpHistoryMessage page)
+    {
+        var changed = _changedWhileLoading;
+        _changedWhileLoading = null;
+        var entries = _target.Entries;
+        if (entries.Count == 0 || entries[0].Id != beforeId) return;
+        var known = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var message in page.Entries)
+        {
+            if (known.Add(message.Id)) entries.Insert(index++, Upsert(null, changed?.GetValueOrDefault(message.Id) ?? message));
+        }
+        _target.HasEarlier = page.HasEarlier;
     }
 
     /// <summary>The connection to the host went away: until a fresh snapshot, updates are kept rather than applied.</summary>
@@ -242,6 +368,7 @@ public sealed class ConversationTimeline
     {
         ConversationOptionKind.Model => AcpOptionKinds.Model,
         ConversationOptionKind.Mode => AcpOptionKinds.Mode,
+        ConversationOptionKind.Permission => AcpOptionKinds.Permission,
         _ => AcpOptionKinds.Effort,
     };
 
@@ -358,6 +485,9 @@ public sealed class ConversationTimeline
         var modes = Options(message.Modes);
         if (!composer.Modes.SequenceEqual(modes)) composer.Modes = modes;
         composer.Mode = message.Mode;
+        var permissions = message.Permissions is { Count: > 0 } ? Options(message.Permissions) : [];
+        if (!composer.Permissions.SequenceEqual(permissions)) composer.Permissions = permissions;
+        composer.Permission = message.Permission;
         var efforts = Options(message.Efforts);
         if (!composer.Efforts.SequenceEqual(efforts)) composer.Efforts = efforts;
         composer.Effort = message.Effort;
@@ -373,6 +503,71 @@ public sealed class ConversationTimeline
         {
             composer.PromptSuggestion = promptSuggestion;
         }
+    }
+
+    private static void ApplySwitchableAgents(RemoteConversation target, IReadOnlyList<AcpSwitchableAgentMessage>? incoming)
+    {
+        if (incoming is null)
+        {
+            if (target.Composer.SwitchableAgents.Count > 0) target.Composer.SwitchableAgents = [];
+            return;
+        }
+
+        List<ConversationSwitchableAgent> mapped = [with(capacity: incoming.Count)];
+        foreach (var raw in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(raw.Id)) continue;
+            var models = CollectSwitchableModels(raw);
+            var efforts = (raw.Efforts ?? [])
+                .Where(static e => !string.IsNullOrWhiteSpace(e.Id))
+                .Select(static e => new ConversationOption(e.Id, string.IsNullOrWhiteSpace(e.Label) ? e.Id : e.Label, null))
+                .ToList();
+            mapped.Add(new ConversationSwitchableAgent(
+                Id: raw.Id,
+                Name: string.IsNullOrWhiteSpace(raw.Name) ? raw.Id : raw.Name,
+                Subtitle: NullIfEmpty(raw.Subtitle),
+                IsCurrent: raw.IsCurrent,
+                Models: models,
+                Efforts: efforts));
+            if (raw.IsCurrent)
+            {
+                target.AgentId = raw.Id;
+                if (!string.IsNullOrWhiteSpace(raw.Name)) target.AgentName = raw.Name;
+            }
+        }
+
+        if (!target.Composer.SwitchableAgents.SequenceEqual(mapped))
+        {
+            target.Composer.SwitchableAgents = mapped;
+        }
+    }
+
+    private static List<ConversationOption> CollectSwitchableModels(AcpSwitchableAgentMessage agent)
+    {
+        List<ConversationOption> result = [];
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+
+        void AddRange(IReadOnlyList<AcpSwitchableModelMessage>? source)
+        {
+            if (source is null) return;
+            foreach (var m in source)
+            {
+                if (string.IsNullOrWhiteSpace(m.Id) || !seen.Add(m.Id)) continue;
+                var label = string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label;
+                var detail = NullIfEmpty(m.Note) ?? NullIfEmpty(m.ProviderName);
+                result.Add(new ConversationOption(m.Id, label, detail));
+            }
+        }
+
+        AddRange(agent.Models);
+        if (agent.Backends is not null)
+        {
+            foreach (var backend in agent.Backends)
+            {
+                AddRange(backend.Models);
+            }
+        }
+        return result;
     }
 
     private static void ApplyTasks(ObservableCollection<ConversationWorkflowTask> target, IReadOnlyList<AcpWorkflowTaskMessage> incoming)
@@ -493,6 +688,11 @@ public sealed class ConversationTimeline
         }
         while (collection.Count > target.Count) collection.RemoveAt(collection.Count - 1);
     }
+
+    // Hosts write their lines in English; the ones known here are shown in the phone's language.
+    private static string? StatusLine(string? text) => text == AcpStatusLines.ContinuedOnDesktop
+        ? MobileLangResources.Get(MobileLangResourceKind.ConversationContinuedOnComputer)
+        : NullIfEmpty(text);
 
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 }

@@ -13,6 +13,7 @@
 
 <div class="@cardClass"
      data-slot="bot-work-item-dialog"
+     data-bot-id="@EffectiveBotId"
      data-mode="@(isEdit ? "edit" : "create")"
      data-lang="@LangVersion"
      data-rev="@Revision">
@@ -29,7 +30,9 @@
                     : AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateDescription))
             </text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>

@@ -682,6 +682,99 @@ public sealed class LiveRuntimeIntegrationTests
     }
 
     [Fact]
+    public async Task Closing_active_session_keeps_sidebar_selection_matched_to_displayed_tab()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var project1Dir = CreateSampleGitProject(env.Root, "close-sync-project-1");
+        var project2Dir = CreateSampleGitProject(env.Root, "close-sync-project-2");
+        var fakeFactory = new FakeStreamingTransportFactory();
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(project1Dir, "Close Sync 1", activate: true, ct);
+
+            var project1 = Assert.IsType<Project>(AwAppHost.Get<IProjectService>().Current);
+            var dock1 = Assert.IsType<AwProjectDockController>(runtime.ActiveProjectDock);
+
+            var paneA = Assert.IsType<AwA.Arc.Dock.DockPane>(runtime.OpenAgentTab("claude"));
+            var paneB = Assert.IsType<AwA.Arc.Dock.DockPane>(runtime.OpenAgentTab("claude"));
+            var paneC = Assert.IsType<AwA.Arc.Dock.DockPane>(runtime.OpenAgentTab("claude"));
+            var idA = paneA.Id;
+            var idB = paneB.Id;
+            var idC = paneC.Id;
+
+            // Make MRU order [C, A, B] while C's adjacent tab in the group is B.
+            Assert.True(dock1.ActivateTab(idA));
+            Assert.True(dock1.ActivateTab(idC));
+            Assert.Equal(idC, runtime.SidebarState.ActiveSessionId);
+
+            var observedActiveIds = new List<string?>();
+            runtime.SidebarState.Changed += (_, _) => observedActiveIds.Add(runtime.SidebarState.ActiveSessionId);
+
+            // Closing the top tab (hide-only) keeps sidebar selection on B (the tab displayed on the right), never A.
+            Assert.True(await dock1.CloseTabAsync(idC));
+            var group1 = Assert.Single(dock1.Workspace.AllGroups());
+            Assert.Equal(idB, group1.ActivePane?.Id);
+            Assert.Equal(idB, dock1.ActivePane?.Id);
+            Assert.Equal(idB, project1.ActiveItemId);
+            Assert.Equal(idB, runtime.SidebarState.ActiveSessionId);
+            Assert.DoesNotContain(idA, observedActiveIds);
+
+            // Reopen C, restore MRU [C, A, B], and close C from the left sidebar: still lands on B with no flash to A.
+            var rowC = Assert.Single(
+                runtime.SidebarState.GetAllSessions(project1.Id),
+                s => string.Equals(s.Id, idC, StringComparison.Ordinal));
+            runtime.SidebarState.ActivateSession(rowC);
+            Assert.True(dock1.ActivateTab(idA));
+            Assert.True(dock1.ActivateTab(idC));
+            observedActiveIds.Clear();
+
+            runtime.SidebarState.CloseSession(rowC);
+            await WaitUntilAsync(() => runtime.FindAgentSession(idC) is null, ct);
+            group1 = Assert.Single(dock1.Workspace.AllGroups());
+            Assert.Equal(idB, group1.ActivePane?.Id);
+            Assert.Equal(idB, dock1.ActivePane?.Id);
+            Assert.Equal(idB, project1.ActiveItemId);
+            Assert.Equal(idB, runtime.SidebarState.ActiveSessionId);
+            Assert.DoesNotContain(idA, observedActiveIds);
+
+            // Closing an active session in a background project dock must not overwrite the active project's selection.
+            await runtime.AddProjectAsync(project2Dir, "Close Sync 2", activate: true, ct);
+            var project2 = Assert.IsType<Project>(AwAppHost.Get<IProjectService>().Current);
+            var p2A = Assert.IsType<AwA.Arc.Dock.DockPane>(runtime.OpenAgentTab("claude"));
+            var p2B = Assert.IsType<AwA.Arc.Dock.DockPane>(runtime.OpenAgentTab("claude"));
+            var p2IdA = p2A.Id;
+            var p2IdB = p2B.Id;
+
+            await runtime.SelectProjectAsync(project1.Id, ct);
+            Assert.Equal(idB, runtime.SidebarState.ActiveSessionId);
+            observedActiveIds.Clear();
+
+            var p2RowB = Assert.Single(
+                runtime.SidebarState.GetAllSessions(project2.Id),
+                s => string.Equals(s.Id, p2IdB, StringComparison.Ordinal));
+            runtime.SidebarState.CloseSession(p2RowB);
+            await WaitUntilAsync(() => runtime.FindAgentSession(p2IdB) is null, ct);
+            Assert.Equal(idB, runtime.SidebarState.ActiveSessionId);
+            Assert.DoesNotContain(p2IdA, observedActiveIds);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
     public async Task Wave4_plugin_view_tab_and_file_watch_wire_into_AwWorkbenchRuntime()
     {
         var ct = TestContext.Current.CancellationToken;

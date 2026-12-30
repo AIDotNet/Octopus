@@ -95,7 +95,9 @@
                 }
 
                 <div data-slot="activity-tray-toggle">
-                    <span class="aw-header-icon-btn icon-only" @onclick="HandleToggleExpanded">
+                    <span class="aw-header-icon-btn icon-only"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayToggle)"
+                          @onclick="HandleToggleExpanded">
                         <span class="@(State.IsExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
                             <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
                         </span>
@@ -168,11 +170,13 @@
                                                 Size="ControlSize.Small"
                                                 OnCopy="@(text => OnCopyDetail?.Invoke(text))" />
                                     <div data-slot="activity-bg-dismiss" data-activity-id="@item.Id">
-                                        <ArcButton Variant="ButtonVariant.Ghost"
-                                                   Size="ControlSize.Small"
-                                                   OnClick="@(_ => HandleDismissItem(item.Id))">
-                                            <Icon Document="@ArcIcons.X" Size="11px" />
-                                        </ArcButton>
+                                        <span title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)">
+                                            <ArcButton Variant="ButtonVariant.Ghost"
+                                                       Size="ControlSize.Small"
+                                                       OnClick="@(_ => HandleDismissItem(item.Id))">
+                                                <Icon Document="@ArcIcons.X" Size="11px" />
+                                            </ArcButton>
+                                        </span>
                                     </div>
                                 </div>
                             </div>
@@ -272,11 +276,13 @@
                                         }
                                         @if (OnDismissShell is not null)
                                         {
-                                            <ArcButton Variant="ButtonVariant.Ghost"
-                                                       Size="ControlSize.Small"
-                                                       OnClick="@(ev => { ev.StopPropagation(); OnDismissShell?.Invoke(capturedShell.Id); })">
-                                                <Icon Document="@ArcIcons.X" Size="11px" />
-                                            </ArcButton>
+                                            <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashDismiss)">
+                                                <ArcButton Variant="ButtonVariant.Ghost"
+                                                           Size="ControlSize.Small"
+                                                           OnClick="@(ev => { ev.StopPropagation(); OnDismissShell?.Invoke(capturedShell.Id); })">
+                                                    <Icon Document="@ArcIcons.X" Size="11px" />
+                                                </ArcButton>
+                                            </span>
                                         }
                                     </div>
                                 </div>

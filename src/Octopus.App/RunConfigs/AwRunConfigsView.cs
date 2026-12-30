@@ -227,7 +227,7 @@ public sealed class AwRunConfigsView : Component
                 OnClick = _ => State.SelectWorkspace(wsId),
                 Children = new NodeList
                 {
-                    new Icon { Document = ws.IsWorktree ? ArcIcons.GitBranch : ArcIcons.Folder, Size = "11px" },
+                    new Icon { Key = $"ws-icon:{wsId}", Document = ws.IsWorktree ? ArcIcons.GitBranch : ArcIcons.Folder, Size = "11px" },
                     new Span { Style = "margin-left: 4px;", Children = { new Text(ws.Label) } },
                 },
             });
@@ -353,6 +353,7 @@ public sealed class AwRunConfigsView : Component
                     OnClick = _ => State.ToggleRun(configId),
                     Rest = new AttributeDictionary
                     {
+                        ["aria-label"] = AppLangResources.Get(running ? AppLangResourceKind.TipStopRun : AppLangResourceKind.TipStartRun),
                         ["data-slot"] = running ? "run-config-stop-btn" : "run-config-start-btn",
                         ["data-config-id"] = configId,
                     },
@@ -569,6 +570,7 @@ public sealed class AwRunConfigsView : Component
                         {
                             new ArcInput
                             {
+                                Key = $"env-key-{i}",
                                 Size = ControlSize.Small,
                                 Value = row.Key,
                                 Placeholder = AwSettingsText.Bi("变量名 (如 PORT)", "KEY (e.g. PORT)"),
@@ -583,6 +585,7 @@ public sealed class AwRunConfigsView : Component
                         {
                             new ArcInput
                             {
+                                Key = $"env-val-{i}",
                                 Size = ControlSize.Small,
                                 Value = row.Value,
                                 InputType = row.IsSecret ? "password" : "text",
@@ -593,6 +596,11 @@ public sealed class AwRunConfigsView : Component
                     },
                     new ArcButton
                     {
+                        Key = $"env-secret-{i}",
+                        Rest = new AttributeDictionary
+                        {
+                            ["aria-label"] = AppLangResources.Get(row.IsSecret ? AppLangResourceKind.TipUnmarkSecret : AppLangResourceKind.TipMarkSecret),
+                        },
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
                         OnClick = _ =>
@@ -600,14 +608,16 @@ public sealed class AwRunConfigsView : Component
                             row.IsSecret = !row.IsSecret;
                             Invalidate();
                         },
-                        Children = new NodeList { new Icon { Document = row.IsSecret ? ArcIcons.Lock : ArcIcons.LockOpen, Size = "12px" } },
+                        Children = new NodeList { new Icon { Key = $"env-secret-icon-{i}", Document = row.IsSecret ? ArcIcons.Lock : ArcIcons.LockOpen, Size = "12px" } },
                     },
                     new ArcButton
                     {
+                        Key = $"env-remove-{i}",
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
+                        Rest = new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipRemoveRow) },
                         OnClick = _ => State.RemoveEnvRow(row),
-                        Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "12px" } },
+                        Children = new NodeList { new Icon { Key = $"env-remove-icon-{i}", Document = ArcIcons.X, Size = "12px" } },
                     },
                 },
             });

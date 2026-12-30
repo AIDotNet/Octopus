@@ -18,6 +18,8 @@ public enum AwShellShortcutCommand
     SplitWorkspaceRight,
     PreviousTab,
     NextTab,
+    NavigateBack,
+    NavigateForward,
     Tab1,
     Tab2,
     Tab3,
@@ -76,6 +78,10 @@ public sealed class AwShellShortcutActions
     public Action? PreviousTab { get; init; }
 
     public Action? NextTab { get; init; }
+
+    public Action? NavigateBack { get; init; }
+
+    public Action? NavigateForward { get; init; }
 
     public Action<int>? SelectTab { get; init; }
 
@@ -185,6 +191,19 @@ public static class AwShellKeyboardDispatcher
             && (normalizedModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == KeyModifiers.None)
         {
             return AwShellShortcutCommand.Escape;
+        }
+
+        if ((normalizedModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta | KeyModifiers.Shift)) == KeyModifiers.None)
+        {
+            if (string.Equals(key, "BrowserBack", StringComparison.OrdinalIgnoreCase))
+            {
+                return AwShellShortcutCommand.NavigateBack;
+            }
+
+            if (string.Equals(key, "BrowserForward", StringComparison.OrdinalIgnoreCase))
+            {
+                return AwShellShortcutCommand.NavigateForward;
+            }
         }
 
         HashSet<AwShellShortcutCommand>? overriddenCommands = null;
@@ -304,6 +323,8 @@ public static class AwShellKeyboardDispatcher
             "splitright" or "splitworkspaceright" => AwShellShortcutCommand.SplitWorkspaceRight,
             "previoustab" => AwShellShortcutCommand.PreviousTab,
             "nexttab" => AwShellShortcutCommand.NextTab,
+            "navigateback" => AwShellShortcutCommand.NavigateBack,
+            "navigateforward" => AwShellShortcutCommand.NavigateForward,
             "tab1" => AwShellShortcutCommand.Tab1,
             "tab2" => AwShellShortcutCommand.Tab2,
             "tab3" => AwShellShortcutCommand.Tab3,
@@ -477,6 +498,16 @@ public static class AwShellKeyboardDispatcher
                 actions.NextTab();
                 return true;
 
+            case AwShellShortcutCommand.NavigateBack:
+                if (actions.NavigateBack is null) return false;
+                actions.NavigateBack();
+                return true;
+
+            case AwShellShortcutCommand.NavigateForward:
+                if (actions.NavigateForward is null) return false;
+                actions.NavigateForward();
+                return true;
+
             case AwShellShortcutCommand.Tab1:
             case AwShellShortcutCommand.Tab2:
             case AwShellShortcutCommand.Tab3:
@@ -527,6 +558,20 @@ public static class AwShellKeyboardDispatcher
             }
         }
 
+        // Windows/Linux Alt+Left / Alt+Right tab history navigation (#524).
+        if (!isMac && modifiers == KeyModifiers.Alt)
+        {
+            if (effectiveKey == PhysicalKey.ArrowLeft)
+            {
+                return AwShellShortcutCommand.NavigateBack;
+            }
+
+            if (effectiveKey == PhysicalKey.ArrowRight)
+            {
+                return AwShellShortcutCommand.NavigateForward;
+            }
+        }
+
         var primary = isMac ? KeyModifiers.Meta : KeyModifiers.Control;
         var disallowed = isMac ? KeyModifiers.Control : KeyModifiers.Meta;
         if ((modifiers & primary) == KeyModifiers.None || (modifiers & disallowed) != KeyModifiers.None)
@@ -574,10 +619,20 @@ public static class AwShellKeyboardDispatcher
                 return !hasShift && !hasAlt ? AwShellShortcutCommand.SplitWorkspaceRight : AwShellShortcutCommand.None;
 
             case PhysicalKey.BracketLeft:
-                return hasShift && !hasAlt ? AwShellShortcutCommand.PreviousTab : AwShellShortcutCommand.None;
+                if (hasShift && !hasAlt)
+                {
+                    return AwShellShortcutCommand.PreviousTab;
+                }
+
+                return isMac && !hasShift && !hasAlt ? AwShellShortcutCommand.NavigateBack : AwShellShortcutCommand.None;
 
             case PhysicalKey.BracketRight:
-                return hasShift && !hasAlt ? AwShellShortcutCommand.NextTab : AwShellShortcutCommand.None;
+                if (hasShift && !hasAlt)
+                {
+                    return AwShellShortcutCommand.NextTab;
+                }
+
+                return isMac && !hasShift && !hasAlt ? AwShellShortcutCommand.NavigateForward : AwShellShortcutCommand.None;
 
             case PhysicalKey.KeyX:
                 return hasShift && !hasAlt ? AwShellShortcutCommand.TogglePluginMarketplace : AwShellShortcutCommand.None;

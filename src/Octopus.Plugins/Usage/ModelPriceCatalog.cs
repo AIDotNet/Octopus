@@ -325,7 +325,7 @@ public sealed partial class ModelPriceCatalog : IDisposable
     [GeneratedRegex(@"-(?:low|medium|high|xhigh|max|ultra|persistent)$")]
     private static partial Regex EffortSuffix();
 
-    [GeneratedRegex(@"-build(?:-fast)?$")]
+    [GeneratedRegex(@"-(?:build|low|medium|high|xhigh|max)(?:-fast)?$")]
     private static partial Regex BuildSuffix();
 
     [GeneratedRegex(@"^claude-(?:fable|mythos)-5[-.]2")]
@@ -337,7 +337,7 @@ public sealed partial class ModelPriceCatalog : IDisposable
     [GeneratedRegex(@"^claude-(?:fable|mythos)-5\b")]
     private static partial Regex BuiltinClaudeFable5();
 
-    [GeneratedRegex(@"^claude-opus-5[-.]5")]
+    [GeneratedRegex(@"^claude-opus-5[-.][5-9]")]
     private static partial Regex BuiltinClaudeOpus55();
 
     [GeneratedRegex(@"^claude-opus-5\b")]
@@ -349,7 +349,7 @@ public sealed partial class ModelPriceCatalog : IDisposable
     [GeneratedRegex(@"^claude-opus-4\b")]
     private static partial Regex BuiltinClaudeOpus4();
 
-    [GeneratedRegex(@"^claude-sonnet-5[-.]5")]
+    [GeneratedRegex(@"^claude-sonnet-5[-.][5-9]")]
     private static partial Regex BuiltinClaudeSonnet55();
 
     [GeneratedRegex(@"^claude-sonnet-5\b")]

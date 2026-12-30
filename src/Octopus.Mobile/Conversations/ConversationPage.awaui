@@ -58,8 +58,8 @@
                 </div>
             </div>
         }
-        <div class="p fill" style="grid-column: 1; grid-row: 2;">
-            @* Timeline: pinned to the bottom until the person scrolls up; bottom margin tracks the floating bottom dock height. *@
+        <div class="p fill" style="grid-column: 1; grid-row: 2; @(Vm.IsTaskListExpanded ? "grid-template-rows: minmax(0, 1fr) auto;" : "")">
+            @* Reserve the expanded tray's row immediately so streaming content is clipped above it even before dock measurement. *@
             <MArea Name="TimelineScroll" Class="p scroll-y" Ref="@_timelineScroll" OnPress="@OnTimelinePressed" OnRelease="@_pin.OnPointerUpCapture" OnCancel="@_pin.OnPointerCancel" OnLongPress="@_hold.OnLongPress">
                 <div data-name="TimelineContentStack" class="v" style="@TimelineMargin">
                     @* Non-blocking foreground resume sync indicator when returning directly into an open conversation *@
@@ -76,19 +76,23 @@
                     {
                         <text data-name="EarlierNotice" class="t muted" style="align-self: center; font-size: var(--arc-type-xs); text-align: center;">@L(MobileLangResourceKind.ConversationEarlier)</text>
                     }
+                    @if (Vm.ShowLoadEarlier)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.ConversationLoadEarlier)" Variant="MVariant.Tinted" Name="LoadEarlierButton" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierCommand)" Disabled="@Off(Vm.LoadEarlierCommand)" />
+                    }
                     @if (Vm.HasHiddenEarlier)
                     {
                         <MButton Text="@Vm.LoadEarlierVisibleText" Variant="MVariant.Tinted" Name="LoadEarlierVisibleButton" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierVisibleCommand)" Disabled="@Off(Vm.LoadEarlierVisibleCommand)" />
                     }
                     @if (Vm.ShowInitialLoading)
                     {
-                        <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Conversation" RetryCommand="@Vm.ReloadCommand" StatusText="@Vm.LoadingHeadline" Name="LoadingView" />
+                        <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Conversation" RetryCommand="@(Vm.IsWaitingForComputer ? null : Vm.ReloadCommand)" StatusText="@Vm.LoadingHeadline" Name="LoadingView" />
                     }
                     @if (Vm.IsEmpty)
                     {
                         <text data-name="EmptyNotice" class="t muted" style="align-self: center; text-align: center; margin: 32px 0;">@L(MobileLangResourceKind.ConversationEmpty)</text>
                     }
-                    <div data-name="Timeline" class="v" style="gap: 14px;">
+                    <div data-name="Timeline" @ref="_timeline" class="v" style="gap: 14px;">
                         @foreach (var entry in Watch(Vm.DisplayedEntries))
                         {
                             <ConversationEntryView @key="entry" Vm="@entry" Owner="@Vm" />
@@ -100,7 +104,7 @@
             <div data-name="BottomDockWrapper" class="v" @ref="_dock" style="@DockMarginStyle">
                 @if (_pin.ShowsReturn)
                 {
-                    <Tap Name="ScrollToBottomButton" OnClick="@(_ => ScrollToBottomOnEntry())" Class="scrollDownCircle" Style="align-self: end; margin: 0 4px 2px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)">
+                    <Tap Name="ScrollToBottomButton" OnClick="@(_ => _pin.GlideToEnd())" Class="scrollDownCircle" Style="align-self: end; margin: 0 4px 2px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)">
                         <Glyph Icon="@ArcIcons.ChevronDown" Size="16" Style="color: var(--arc-text-secondary);" />
                     </Tap>
                 }
@@ -570,14 +574,9 @@
                                 @* Toolbar row: '+' menu (keyboard toggle in voice mode), model/effort + permission icon cluster, then Stop / Send. *@
                                 <div data-name="ComposerToolbarRow" class="g" style="grid-column: 1; grid-row: 2; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 4px;">
                                     <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
-                                        @if (!voice.IsVoiceMode)
+                                        @if (!voice.IsVoiceMode && Vm.CanOpenPlusMenu)
                                         {
-                                            <div class="p">
-                                                @if (Vm.CanOpenPlusMenu)
-                                                {
-                                                    <MIconButton Icon="@ArcIcons.Plus" Name="AttachButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationPlusMenu)" OnClick="@Run(Vm.OpenAttachPickerCommand)" Disabled="@(!Vm.IsPlusButtonEnabled || Off(Vm.OpenAttachPickerCommand))" />
-                                                }
-                                            </div>
+                                            <MIconButton Icon="@ArcIcons.Plus" Name="AttachButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationPlusMenu)" OnClick="@Run(Vm.OpenAttachPickerCommand)" Disabled="@(!Vm.IsPlusButtonEnabled || Off(Vm.OpenAttachPickerCommand))" />
                                         }
                                         @if (voice.IsVoiceMode)
                                         {
@@ -627,14 +626,9 @@
                                         {
                                             <MIconButton Icon="@ArcIcons.Square" Variant="MVariant.Tinted" Name="StopButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationStop)" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)" />
                                         }
-                                        @if (!voice.IsVoiceMode)
+                                        @if (!voice.IsVoiceMode && Vm.ShowComposerSend)
                                         {
-                                            <div class="p">
-                                                @if (Vm.ShowComposerSend)
-                                                {
-                                                    <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
-                                                }
-                                            </div>
+                                            <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
                                         }
                                     </div>
                                 </div>
@@ -870,13 +864,41 @@
                 </div>
             </MSheet>
         }
-        @* Unified Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet *@
+        @* Unified Agent + Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet *@
         @if (Once(Vm.IsComposerSettingsOpen, "ComposerSettingsSheet"))
         {
             <MSheet Name="ComposerSettingsSheet" Open="@Vm.IsComposerSettingsOpen" OpenChanged="@(open => Vm.IsComposerSettingsOpen = open)" Title="@L(MobileLangResourceKind.ConversationModel)" MaxHeightFraction="0.82">
                 <div class="v" style="margin: 4px 16px 24px; gap: 14px;">
+                    @* Mid-session Agent switcher strip (when the host offers multiple ACP-capable agents) *@
+                    @if (Vm.CanSwitchAgent)
+                    {
+                        <div class="v" style="gap: 8px;">
+                            <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationAgent)</text>
+                            <div data-name="AgentSheetStrip" class="scroll-x">
+                                <div class="h" style="gap: 6px;">
+                                    @foreach (var agentTab in Watch(Vm.SwitchableAgentTabs))
+                                    {
+                                        <Tap @key="agentTab.Id" Name="@($"AgentTab_{agentTab.Id}")" Class="agentSheetChip @(agentTab.IsSelected ? "selected" : "") @(agentTab.IsRunning ? "running" : "")" OnClick="@Run(Vm.SelectAgentTabCommand, agentTab)" Disabled="@(Vm.IsSwitchingAgent || Off(Vm.SelectAgentTabCommand, agentTab))">
+                                            <div class="h" style="align-self: center; gap: 6px;">
+                                                <div class="mark" style="align-self: center;"><AgentIcon AgentId="@agentTab.Id" AgentName="@agentTab.Name" Size="15" /></div>
+                                                <text class="t" style="align-self: center; font-size: 13px; font-weight: @(agentTab.IsSelected ? "600" : "500");">@agentTab.Name</text>
+                                                @if (agentTab.IsRunning)
+                                                {
+                                                    <div class="p agentRunningDot" style="align-self: center;"></div>
+                                                }
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            </div>
+                            @if (Vm.IsPreviewingOtherAgent)
+                            {
+                                <MButton Text="@Vm.SwitchToPreviewAgentLabel" Variant="MVariant.Tinted" Name="SwitchAgentNowButton" OnClick="@Run(Vm.SwitchToViewingAgentCommand)" Disabled="@(Vm.IsSwitchingAgent || Off(Vm.SwitchToViewingAgentCommand))" />
+                            }
+                        </div>
+                    }
                     @* Shared desktop stepped pill Reasoning Effort slider (with Max afterburner) *@
-                    @if (composer.HasEfforts)
+                    @if (Vm.ShowEffortAndModeInSheet && composer.HasEfforts)
                     {
                         <div data-name="EffortSliderCard" class="p effortSliderCard">
                             <div class="v" style="gap: 10px;">
@@ -892,7 +914,7 @@
                         </div>
                     }
                     @* Collaboration / permission mode switcher (wrapping pill chips so all labels stay untruncated) *@
-                    @if (composer.HasModes)
+                    @if (Vm.ShowEffortAndModeInSheet && Vm.HasEffectivePermissions)
                     {
                         <div class="v" style="gap: 6px;">
                             <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationMode)</text>
@@ -907,7 +929,7 @@
                         </div>
                     }
                     @* Searchable model picker list *@
-                    @if (composer.HasModels)
+                    @if (Vm.HasViewingModels)
                     {
                         <div class="v" style="gap: 8px;">
                             @if (Vm.ShowModelSearch)

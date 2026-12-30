@@ -1170,6 +1170,165 @@ public sealed class LivePluginHostTests
     }
 
     [Fact]
+    public Task Live_plugin_panel_host_rerenders_automatically_when_segmented_control_updates_view_state() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginDir = CreateInteractiveChartViewPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginDir.Path],
+            Paths = session.Paths,
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            PlatformServices = session.PlatformServices,
+        });
+        await host.StartAsync(ct);
+
+        await using var surface = await host.Views.OpenViewAsync("demo.chart.history", cancellationToken: ct);
+
+        // Mount via the same ApplyToPanelHost path AwWorkbenchRuntime uses for workspace plugin tabs.
+        var panelHost = new AwPluginPanelHost
+        {
+            PanelId = "demo.chart.history",
+            Title = "Usage History",
+            IsLoading = true,
+        };
+        surface.ApplyToPanelHost(panelHost);
+
+        using var mounted = session.MountNode(panelHost, new Size(920, 640));
+        session.PumpFrames(3);
+
+        Assert.NotNull(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "BarChart"));
+        Assert.Null(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "LineChart"));
+        Assert.Contains("Mode: stacked", CollectText(mounted.Root.RootElement), StringComparison.Ordinal);
+
+        // Click "Line" in the rendered SegmentedControl: JS updates state, calls ctx.invalidate(),
+        // emits view.update, and AwPluginPanelHost must automatically re-render without parent intervention.
+        var lineOption = FindElementByExactText(mounted.Root.RootElement, "Line");
+        Assert.NotNull(lineOption);
+        ClickElement(mounted, lineOption!);
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline
+            && FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "LineChart") is null)
+        {
+            Thread.Sleep(20);
+            session.PumpFrames(2);
+        }
+
+        Assert.NotNull(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "LineChart"));
+        Assert.Null(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "BarChart"));
+        Assert.Contains("Mode: line", CollectText(mounted.Root.RootElement), StringComparison.Ordinal);
+    });
+
+    private static Element? FindElementByExactText(Element root, string text)
+    {
+        if (root is TextElement te && string.Equals(te.Content?.Trim(), text, StringComparison.Ordinal))
+        {
+            return root.Parent ?? root;
+        }
+
+        if (root.Children.Count == 0 && string.Equals(root.TextContent?.Trim(), text, StringComparison.Ordinal))
+        {
+            return root.Parent ?? root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindElementByExactText(child, text) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static TempDir CreateInteractiveChartViewPlugin()
+    {
+        var temp = new TempDir("octopus-awaui-chart-view-plugin-");
+        var pluginDir = Path.Combine(temp.Path, "demo.chart");
+        Directory.CreateDirectory(pluginDir);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            {
+              "schema": 1,
+              "id": "demo.chart",
+              "name": "Demo Chart Plugin",
+              "version": "1.0.0",
+              "description": "Tests live SegmentedControl -> view.update -> AwPluginPanelHost re-rendering.",
+              "publisher": "Octopus",
+              "engines": { "api": 0, "engine": ">=2.7.0" },
+              "main": "main.js",
+              "builtin": true,
+              "activation": ["onStartup"],
+              "contributes": {
+                "views": [
+                  { "id": "demo.chart.history", "title": "Chart History" }
+                ]
+              }
+            }
+            """);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { ui, views } from 'octopus';
+
+            export function activate(ctx) {
+              ctx.subscriptions.push(
+                views.register('demo.chart.history', {
+                  open(viewCtx) {
+                    let mode = 'stacked';
+                    return {
+                      render() {
+                        const props = {
+                          key: `chart:${mode}`,
+                          categories: ['12-19', '12-20', '12-21'],
+                          series: [
+                            { name: 'Claude', color: '#D97706', values: [120, 80, 150] },
+                            { name: 'Antigravity', color: '#3B82F6', values: [60, 40, 90] }
+                          ],
+                          mode: mode === 'grouped' ? 'grouped' : 'stacked',
+                          plotHeight: 200,
+                          unit: 'USD',
+                          showAverage: true,
+                          showLegend: true
+                        };
+                        return ui.column({ gap: 2, padding: 2 }, [
+                          ui.row({ justify: 'between', align: 'center', gap: 2 }, [
+                            ui.text(`Mode: ${mode}`, { variant: 'heading' }),
+                            ui.segmented({
+                              value: mode,
+                              options: [
+                                { value: 'stacked', label: 'Stacked' },
+                                { value: 'grouped', label: 'Grouped' },
+                                { value: 'line', label: 'Line' }
+                              ],
+                              onChange: v => {
+                                mode = v;
+                                viewCtx.invalidate();
+                              }
+                            })
+                          ]),
+                          mode === 'line' ? ui.lineChart(props) : ui.barChart(props)
+                        ]);
+                      }
+                    };
+                  }
+                })
+              );
+            }
+            """);
+
+        return temp;
+    }
+
+    [Fact]
     public void Sidebar_renders_plugin_item_decoration_badge_and_appends_plugin_context_menus()
     {
         using var session = AwTestApp.Fresh();

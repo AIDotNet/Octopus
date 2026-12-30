@@ -1,6 +1,10 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
 using Octopus.App.Appearance;
+using Octopus.App.Settings;
+using Octopus.App.Shell;
 using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
 using Octopus.Plugins.Themes;
@@ -10,10 +14,48 @@ namespace Octopus.App.Tests;
 
 public sealed class ThemeSystemTests
 {
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    public void Dock_actions_and_settings_cards_follow_control_and_panel_radii(string theme)
+    {
+        using var session = AwTestApp.Fresh();
+        AwShellStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        var action = new Ref<Element>();
+        var card = new Ref<Element>();
+        var controlToken = new Ref<Element>();
+        var panelToken = new Ref<Element>();
+        using var mounted = session.MountNode(new Div
+        {
+            Children =
+            {
+                new Div { Ref = action, Class = "octopus-dock-tab-close" },
+                new Div { Ref = card, Class = "octo-settings-group-body card" },
+                new Div { Ref = controlToken, Style = "border-radius: var(--arc-radius-control, 6px);" },
+                new Div { Ref = panelToken, Style = "border-radius: var(--arc-radius-panel, 8px);" },
+            },
+        });
+        session.ThemeService.SetTheme(theme);
+        session.PumpFrames(2);
+
+        static float Radius(Ref<Element> element)
+        {
+            var style = element.Current?.ComputedStyle;
+            Assert.NotNull(style);
+            return style.BorderTopLeftRadius.Horizontal.Resolve(16);
+        }
+
+        Assert.True(Radius(action) > 0);
+        Assert.Equal(Radius(controlToken), Radius(action));
+        Assert.Equal(Radius(panelToken), Radius(card));
+    }
+
     [Fact]
     public void Switching_light_and_dark_themes_updates_root_attributes_and_arc_css_variables()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         using var handle = session.AttachSingleView();
         var theme = handle.Application.ThemeService!;
         var rootEl = handle.Root.RootElement;
@@ -97,6 +139,7 @@ public sealed class ThemeSystemTests
     public void Switching_density_updates_corner_scale_and_octopus_layout_css_variables()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         using var handle = session.AttachSingleView();
         var theme = handle.Application.ThemeService!;
         var rootEl = handle.Root.RootElement;
@@ -132,6 +175,7 @@ public sealed class ThemeSystemTests
     public void Custom_typography_scales_type_ramp_and_row_heights_and_resets_cleanly()
     {
         using var session = AwTestApp.Fresh();
+        session.UseClassicLayout();
         var theme = session.ThemeService;
 
         theme.SetDensity(UiDensityValues.Compact);
@@ -150,6 +194,55 @@ public sealed class ThemeSystemTests
         Assert.Equal("13px", defaultVars["--arc-type-base"]);
         Assert.Equal("34px", defaultVars["--octopus-top-row-height"]);
         Assert.Equal("24px", defaultVars["--octopus-item-row-height"]);
+    }
+
+    [Fact]
+    public void Agent_chat_typography_applies_css_variables_live_and_resets_independently()
+    {
+        using var session = AwTestApp.Fresh();
+        var theme = session.ThemeService;
+
+        theme.SetFontFamily("Inter");
+        theme.SetFontSize(18);
+        theme.SetAgentChatFontFamily("  Noto Sans SC  ");
+        theme.SetAgentChatFontSize(20);
+
+        Assert.Equal("Noto Sans SC", theme.AgentChatFontFamily);
+        Assert.Equal(20d, theme.AgentChatFontSize);
+        Assert.Equal("Noto Sans SC", AwAgentChatTypographyRuntime.Current.FontFamily);
+        Assert.Equal(20d, AwAgentChatTypographyRuntime.Current.FontSize);
+
+        var vars = theme.BuildCurrentCssVariables();
+        Assert.StartsWith("\"Noto Sans SC\",", vars[AwUiTypography.AgentChatFontFamilyVariable], StringComparison.Ordinal);
+        Assert.Equal("20px", vars[AwUiTypography.AgentChatFontSizeVariable]);
+        Assert.Equal("18px", vars["--arc-type-base"]);
+        Assert.StartsWith("\"Inter\",", vars["--arc-font-body"], StringComparison.Ordinal);
+
+        theme.SetAgentChatFontSize(99);
+        Assert.Equal(AppearanceSettings.MaxFontSize, theme.AgentChatFontSize);
+        Assert.Equal("24px", theme.BuildCurrentCssVariables()[AwUiTypography.AgentChatFontSizeVariable]);
+
+        theme.SetAgentChatFontSize(2);
+        Assert.Equal(AppearanceSettings.MinFontSize, theme.AgentChatFontSize);
+
+        theme.SetAgentChatFontSize(null);
+        Assert.Null(theme.AgentChatFontSize);
+        Assert.Equal("Noto Sans SC", theme.AgentChatFontFamily);
+        var afterSizeReset = theme.BuildCurrentCssVariables();
+        Assert.False(afterSizeReset.ContainsKey(AwUiTypography.AgentChatFontSizeVariable));
+        Assert.True(afterSizeReset.ContainsKey(AwUiTypography.AgentChatFontFamilyVariable));
+        Assert.Equal("18px", afterSizeReset["--arc-type-base"]);
+        Assert.StartsWith("\"Inter\",", afterSizeReset["--arc-font-body"], StringComparison.Ordinal);
+
+        theme.SetAgentChatFontFamily("   ");
+        Assert.Null(theme.AgentChatFontFamily);
+        Assert.Equal("Inter", theme.FontFamily);
+        var afterReset = theme.BuildCurrentCssVariables();
+        Assert.False(afterReset.ContainsKey(AwUiTypography.AgentChatFontFamilyVariable));
+        Assert.False(afterReset.ContainsKey(AwUiTypography.AgentChatFontSizeVariable));
+        Assert.True(AwAgentChatTypographyRuntime.Current.IsDefault);
+        Assert.Equal(18d, theme.FontSize);
+        Assert.Equal("18px", afterReset["--arc-type-base"]);
     }
 
     [Fact]
@@ -230,5 +323,81 @@ public sealed class ThemeSystemTests
         var darkReduced = theme.BuildCurrentCssVariables()["--octopus-theme-input-background"];
         Assert.True(Color.TryParse(darkReduced, out var darkColor));
         Assert.True(darkColor.R < 0.35f, $"Expected dark input background under reduceTransparency, got {darkReduced}");
+    }
+
+    [Fact]
+    public void Global_scrollbar_uses_overlay_mode_and_theme_aware_translucent_colors()
+    {
+        using var session = AwTestApp.Fresh();
+        var scrollRef = new Ref<Element>();
+        var node = new Div
+        {
+            Ref = scrollRef,
+            Style = "width: 240px; height: 120px; overflow-y: auto;",
+            Children =
+            {
+                new Div { Style = "height: 600px;" },
+            },
+        };
+
+        using var mounted = session.MountNode(node, new Size(400, 300));
+        var pipeline = Assert.IsType<RenderPipeline>(mounted.Root.Pipeline);
+
+        // Simulate Windows/Linux classic default before attaching the theme service.
+        pipeline.ScrollbarStyle = ScrollbarStyle.Classic;
+        session.ThemeService.Attach(mounted.Root);
+        Assert.Equal(ScrollbarStyle.Overlay, pipeline.ScrollbarStyle);
+
+        // Dark mode: inherited scrollbar-color resolves to translucent light thumb + transparent track.
+        session.ThemeService.SetTheme("dark");
+        session.PumpFrames(2);
+        var darkStyle = scrollRef.Current!.ComputedStyle!;
+        Assert.False(darkStyle.ScrollbarColor.IsAuto);
+        var darkThumb = darkStyle.ResolveColor(darkStyle.ScrollbarColor.Thumb);
+        var darkTrack = darkStyle.ResolveColor(darkStyle.ScrollbarColor.Track);
+        Assert.True(darkThumb.R > 0.8f && darkThumb.G > 0.8f && darkThumb.B > 0.8f, $"Expected light thumb in dark mode, got {darkThumb}");
+        Assert.InRange(darkThumb.A, 0.15f, 0.4f);
+        Assert.Equal(0f, darkTrack.A, 0.01f);
+
+        // Light mode: inherited scrollbar-color resolves to translucent dark thumb + transparent track.
+        session.ThemeService.SetTheme("light");
+        session.PumpFrames(2);
+        var lightStyle = scrollRef.Current!.ComputedStyle!;
+        Assert.False(lightStyle.ScrollbarColor.IsAuto);
+        var lightThumb = lightStyle.ResolveColor(lightStyle.ScrollbarColor.Thumb);
+        var lightTrack = lightStyle.ResolveColor(lightStyle.ScrollbarColor.Track);
+        Assert.True(lightThumb.R < 0.25f && lightThumb.G < 0.25f && lightThumb.B < 0.25f, $"Expected dark thumb in light mode, got {lightThumb}");
+        Assert.InRange(lightThumb.A, 0.15f, 0.4f);
+        Assert.Equal(0f, lightTrack.A, 0.01f);
+
+        // Plugin workbench keys override the scrollbar tokens when provided.
+        var customPlugin = new ComposedTheme(
+            ThemeAppearance.Dark,
+            Accent: null,
+            Corners: 0.5,
+            Density: ThemeDensity.Compact,
+            FontScale: 1.0,
+            Colors: new Dictionary<string, string>(),
+            Controls: new Dictionary<string, IReadOnlyDictionary<string, string>>(),
+            Terminal: null,
+            Syntax: new Dictionary<string, string>(),
+            App: new Dictionary<string, string>(),
+            UiFont: null,
+            MonoFont: null,
+            Problems: [],
+            ExplicitCorners: null,
+            Workbench: new Dictionary<string, string>
+            {
+                ["scrollbarSlider.background"] = "#38BDF866",
+                ["scrollbar.background"] = "#10182040",
+            },
+            Chrome: null);
+
+        session.ThemeService.SetPluginComposedThemes(null, customPlugin);
+        session.ThemeService.SetTheme("dark");
+        session.PumpFrames(2);
+        var pluginVars = session.ThemeService.BuildCurrentCssVariables();
+        Assert.Equal("#38BDF866", pluginVars["--octopus-theme-scrollbar-thumb"]);
+        Assert.Equal("#10182040", pluginVars["--octopus-theme-scrollbar-track"]);
     }
 }

@@ -1,0 +1,543 @@
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Common
+@using global::Octopus.App.Remote
+@using global::Octopus.Core.Agents
+@using global::Octopus.Storage
+
+@{
+    var devices = _peers?.Devices ?? [];
+    var preference = _gateway?.Preference ?? "auto";
+    var agentId = ReadOnlyAgentId ?? (string.IsNullOrEmpty(SelectedAgentId) ? InitialSelection : SelectedAgentId);
+    var agent = Catalog?.Find(agentId) ?? AgentCatalog.FindBuiltInDefinition(agentId);
+    var native = _takeovers?.Find(agentId);
+    var profile = Settings?.Current.Agents.ProfileOf(agentId);
+    var pinned = !string.IsNullOrWhiteSpace(profile?.DefaultBackend) || !string.IsNullOrWhiteSpace(profile?.DefaultAccountId);
+    var summary = AgentGatewayEditor.Summary(_gateway, agentId, devices);
+    var sources = AgentGatewayEditor.Sources(preference, devices);
+    var currentSource = sources.Find(o => o.Value == preference);
+}
+
+@if (ReadOnlyAgentId is not null)
+{
+    <div class="octo-col" style="gap: 4px;" data-slot="agent-gateway-summary" data-rev="@GatewayRevision">
+        <div class="octo-row-between" style="flex-wrap: wrap; gap: 4px;">
+            <text class="octo-settings-row-desc">@summary</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "agent-manage-gateway" })"
+                            OnClick="@(_ => OnManage?.Invoke())">
+                @T(AppLangResourceKind.GatewayManage)
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+        </div>
+        @if (agent is not null && AgentGatewayEditor.SessionLabel(agent) != AppLangResourceKind.GatewaySession)
+        {
+            <text class="octo-settings-row-desc">@T(AgentGatewayEditor.SessionLabel(agent))</text>
+        }
+        @if (currentSource is not null)
+        {
+            <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayDefault) · @currentSource.Label</text>
+        }
+        @if (native is not null)
+        {
+            <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayNativeConfig) · @native.ModelId</text>
+        }
+        @if (pinned)
+        {
+            <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayLegacy)</text>
+        }
+    </div>
+}
+else
+{
+    <div class="octo-prov-section" data-slot="gateway-settings" data-rev="@GatewayRevision" data-agent-id="@agentId">
+        <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+            <text class="octo-prov-section-title">@T(AppLangResourceKind.GatewayDefault)</text>
+            <div style="width: 230px;">
+                <AwA.Arc.Select Value="@preference" Options="@sources"
+                                ValueChanged="SetPreference" Size="ControlSize.Small" Disabled="@(_gateway is null)" />
+            </div>
+        </div>
+        @if (!string.IsNullOrEmpty(Problem))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@Problem" />
+        }
+        <div class="octo-prov-host-card">
+            <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayAgent)</text>
+            <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <AgentIcon AgentId="@agentId" AgentName="@(agent?.Name ?? agentId)" Size="20" />
+                    <div style="width: 200px;">
+                        <AwA.Arc.Select Value="@agentId" ValueChanged="ChooseAgent" Options="@AgentOptions" Size="ControlSize.Small" />
+                    </div>
+                </div>
+                <text class="octo-settings-row-desc">@summary</text>
+            </div>
+            @if (pinned)
+            {
+                <div class="octo-row-between" style="flex-wrap: wrap; gap: 6px;">
+                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayLegacy)</text>
+                    <AwA.Arc.Button Size="ControlSize.Small" Variant="ButtonVariant.Secondary" OnClick="@(_ => ClearPreference(agentId))">
+                        @T(AppLangResourceKind.GatewayUnpin)
+                    </AwA.Arc.Button>
+                </div>
+            }
+            @if (agent is null || AgentGatewayEditor.Protocols(agent).Count == 0)
+            {
+                <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayUnsupported)</text>
+            }
+            else
+            {
+                var policy = _gateway?.Find(agentId) ?? AgentGatewayEditor.Create(agent, Providers);
+                var protocol = policy.Protocol;
+                var supportsSessions = ManagedClientConfiguration.Supports(agent, protocol);
+                var protocols = AgentGatewayEditor.Protocols(agent);
+                var ready = Providers.Where(p => AgentGatewayEditor.Compatible(p, protocol)).ToList();
+                var addable = ready.Where(p => !policy.ProviderIds.Contains(p.Id)).ToList();
+                var ordered = policy.ProviderIds.Select(id => ready.FirstOrDefault(p => p.Id == id)).OfType<ModelProviderRecord>().ToList();
+                <div class="octo-row-between" style="flex-wrap: wrap; gap: 6px;">
+                    <div style="width: 228px;">
+                        <AwA.Arc.Select Value="@ProviderProtocolNames.ToConfigName(protocol)"
+                                        ValueChanged="@(value => SetProtocol(policy, value))"
+                                        Options="@ProtocolOptions(protocols)"
+                                        Size="ControlSize.Small" Disabled="@(policy.Enabled || protocols.Count == 1)" />
+                    </div>
+                    @if (supportsSessions || policy.Enabled)
+                    {
+                        <div class="octo-row-inline" data-slot="gateway-session">
+                            <text class="octo-settings-row-desc">@T(AgentGatewayEditor.SessionLabel(agent))</text>
+                            <AwA.Arc.Switch Checked="@policy.Enabled"
+                                            Disabled="@(_gateway is null || (!policy.Enabled && ordered.Count == 0))"
+                                            CheckedChanged="@(v => Enable(policy, v))" />
+                        </div>
+                    }
+                    else
+                    {
+                        <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayTerminalOnly)</text>
+                    }
+                </div>
+                @if (protocols.Count > 1 && policy.ProviderIds.Count > 0)
+                {
+                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayProtocolHint)</text>
+                }
+                <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+                    <text class="octo-prov-section-title">@T(AppLangResourceKind.GatewayOrder)</text>
+                    @if (addable.Count > 0)
+                    {
+                        <div style="width: 235px;" data-slot="gateway-add">
+                            <AwA.Arc.Select @key="@($"{agentId}-{protocol}-{policy.ProviderIds.Count}")"
+                                            Value="@string.Empty" ValueChanged="@(id => Add(policy, id))"
+                                            Options="@ProviderOptions(addable)" Placeholder="@T(AppLangResourceKind.GatewayAdd)"
+                                            Size="ControlSize.Small" Disabled="@(_gateway is null)" />
+                        </div>
+                    }
+                </div>
+                <text class="octo-settings-row-desc">@T(ready.Count == 0 ? AppLangResourceKind.GatewayEmpty : AppLangResourceKind.GatewayOrderHint)</text>
+                <div @ref="_routeList" class="octo-col" style="gap: 4px;">
+                    @foreach (var item in policy.ProviderIds.Select((id, index) => (Id: id, Index: index)))
+                    {
+                        var id = item.Id;
+                        var index = item.Index;
+                        var provider = Providers.FirstOrDefault(p => p.Id == id);
+                        var available = ready.Any(p => p.Id == id);
+                        var label = provider?.Name ?? id;
+                        <div @key="@id" class="octo-prov-pool-route" data-slot="gateway-route" data-provider-id="@id"
+                             style="@(DropIndex == index ? "flex-wrap: wrap; background-color: var(--arc-accent-soft);" : "flex-wrap: wrap;")">
+                            <div title="@AppLangResources.Get(AppLangResourceKind.DragToReorder)" style="cursor: grab; padding: 4px;" data-slot="gateway-grip"
+                                 @onpointerdown="@(e => BeginDrag(index, e))"
+                                 @onpointermove="UpdateDrag"
+                                 @onpointercancel="EndDrag"
+                                 @onpointerup="@(e => Drop(policy, e))">
+                                <Icon Document="@ArcIcons.GripVertical" Size="13px" />
+                            </div>
+                            <div class="octo-prov-agent-link" style="flex: 1; min-width: 72px;" @onclick="@(() => OnOpenProvider?.Invoke(id))">
+                                <text style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@label</text>
+                            </div>
+                            @if (index == 0)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@T(AppLangResourceKind.GatewayFirst)</AwA.Arc.Badge>
+                            }
+                            @if (provider is not null && available)
+                            {
+                                var count = provider.Models.Count(m => m.Enabled && m.SupportsProtocol(protocol));
+                                <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.GatewayCount, count)</text>
+                                @if (!provider.AllowRemoteTunnel)
+                                {
+                                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayLocalOnly)</text>
+                                }
+                            }
+                            else
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@T(AppLangResourceKind.GatewayDisabled)</AwA.Arc.Badge>
+                            }
+                            <AwA.Arc.Tooltip Content="@T(AppLangResourceKind.GatewayMoveUp)">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(index == 0)"
+                                                Rest="@(new AttributeDictionary { ["data-action"] = $"gateway-up-{id}" })"
+                                                OnClick="@(_ => Save(AgentGatewayEditor.Move(policy, index, -1)))">
+                                    <Icon Document="@ArcIcons.ChevronUp" Size="13px" />
+                                </AwA.Arc.Button>
+                            </AwA.Arc.Tooltip>
+                            <AwA.Arc.Tooltip Content="@T(AppLangResourceKind.GatewayMoveDown)">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(index + 1 == policy.ProviderIds.Count)"
+                                                OnClick="@(_ => Save(AgentGatewayEditor.Move(policy, index, 1)))">
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="13px" />
+                                </AwA.Arc.Button>
+                            </AwA.Arc.Tooltip>
+                            <AwA.Arc.Tooltip Content="@T(AppLangResourceKind.GatewayRemove)">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                Disabled="@(policy.Enabled && policy.ProviderIds.Count == 1)"
+                                                OnClick="@(_ => Remove(policy, id))">
+                                    <Icon Document="@ArcIcons.X" Size="13px" />
+                                </AwA.Arc.Button>
+                            </AwA.Arc.Tooltip>
+                        </div>
+                    }
+                </div>
+                @if (supportsSessions && policy.Enabled)
+                {
+                    <AwA.Arc.Checkbox Checked="@policy.AllowRemote" Label="@T(AppLangResourceKind.GatewayShare)"
+                                      CheckedChanged="@(v => SetSharing(policy, v))" />
+                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayShareHint)</text>
+                    @if (policy.AllowRemote)
+                    {
+                        <AwA.Arc.Checkbox Checked="@(policy.AllowedDeviceIds is null)" Label="@T(AppLangResourceKind.GatewayShareAll)"
+                                          CheckedChanged="@(v => SetAll(policy, v))" />
+                        @if (policy.AllowedDeviceIds is { } allowed)
+                        {
+                            <div class="octo-wrap-row">
+                                @foreach (var peer in devices)
+                                {
+                                    var current = peer;
+                                    <AwA.Arc.Checkbox @key="@current.Id" Checked="@(allowed.Contains(current.Id))" Label="@current.Name"
+                                                      CheckedChanged="@(v => Save(AgentGatewayEditor.AllowDevice(policy, current.Id, v)))" />
+                                }
+                            </div>
+                            @if (allowed.Length == 0)
+                            {
+                                <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewaySelectDevice)</text>
+                            }
+                        }
+                    }
+                }
+                @if (_takeovers is not null && AgentGatewayEditor.CanWriteNative(agent, protocol) && ordered.Count > 0)
+                {
+                    var models = RoutedModels(ordered, protocol);
+                    var selected = models.FirstOrDefault(m => m.Id == (_model ?? native?.ModelId), models[0]).Id;
+                    <div class="octo-row-between" style="gap: 6px; flex-wrap: wrap;">
+                        <text class="octo-prov-section-title">@T(AppLangResourceKind.GatewayNativeConfig)</text>
+                        <div style="flex: 1; min-width: 160px;">
+                            <AwA.Arc.Select Value="@selected" ValueChanged="@(m => SetModel(m))" Options="@ModelOptions(models)" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(NativeBusy || _takeovers.Unavailable)"
+                                        OnClick="@(_ => ApplyNative(policy, models, selected, native))">
+                            @T(AppLangResourceKind.GatewayNativeApply)
+                        </AwA.Arc.Button>
+                    </div>
+                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.TakeoverHint)</text>
+                    <text class="octo-settings-row-desc">@T(AppLangResourceKind.GatewayNativeHint)</text>
+                    @if (agent.ProviderSupport?.TierModelEnvs is { Count: > 0 })
+                    {
+                        <div class="octo-wrap-row">
+                            @foreach (var tier in Tiers)
+                            {
+                                var slot = tier.Key;
+                                <div @key="@slot" style="flex: 1; min-width: 130px;">
+                                    <text class="octo-settings-row-desc">@T(tier.Value)</text>
+                                    <AwA.Arc.Select Value="@Slot(slot, native)" ValueChanged="@(m => SetSlot(slot, m))"
+                                                    Options="@ModelOptions(models, true)" Size="ControlSize.Small" />
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            }
+        </div>
+    </div>
+
+    <div class="octo-prov-section" data-slot="gateway-devices">
+        @{
+            var targets = devices.Where(CanSetDefault).ToList();
+        }
+        <div class="octo-prov-section-hd" style="flex-wrap: wrap;">
+            <text class="octo-prov-section-title">@T(AppLangResourceKind.GatewayDevices)</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(_peers?.Busy == true)" OnClick="@(_ => _peers?.Refresh())">
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                @T(AppLangResourceKind.AccountDevicesRefresh)
+            </AwA.Arc.Button>
+            @if (targets.Count > 1)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(_peers?.Busy == true)"
+                                OnClick="@(_ => _peers?.Update(targets, true))">
+                    @T(AppLangResourceKind.GatewayAllHere)
+                </AwA.Arc.Button>
+            }
+        </div>
+        @if (_peers?.Failed == true)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@T(AppLangResourceKind.GatewayDeviceFailed)" />
+        }
+        <text class="octo-settings-row-desc">@T(devices.Count == 0 ? AppLangResourceKind.GatewayNoDevices : AppLangResourceKind.GatewayDeviceHint)</text>
+        @foreach (var peer in devices)
+        {
+            var current = peer;
+            <div @key="@current.Id" class="octo-prov-pool-route" data-slot="gateway-device">
+                <Icon Document="@ArcIcons.Server" Size="15px" />
+                <text style="flex: 1;">@(current.Online ? current.Name : AppLangResources.Format(AppLangResourceKind.GatewayOffline, current.Name))</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(_peers?.Busy == true || !current.Online || (!current.UsesThisComputer && !CanSetDefault(current)))"
+                                OnClick="@(_ => UpdatePeer(current))">
+                    @T(current.UsesThisComputer ? AppLangResourceKind.GatewayClearHere : AppLangResourceKind.GatewayUseHere)
+                </AwA.Arc.Button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public IAgentCatalog? Catalog { get; set; }
+    public ISettingsStore? Settings { get; set; }
+    public AgentGatewayService? Gateway { get; set; }
+    public AgentTakeoverService? Takeovers { get; set; }
+    public IReadOnlyList<ModelProviderRecord> Providers { get; set; } = [];
+    public string? ReadOnlyAgentId { get; set; }
+    public string InitialAgentId { get; set; } = "";
+    public int Revision { get; set; }
+    public Action? OnManage { get; set; }
+    public Action<string>? OnOpenProvider { get; set; }
+    public Action<TakeoverResult>? OnNativeResult { get; set; }
+
+    [State]
+    private int _gatewayRevision;
+
+    [State]
+    private string _selectedAgentId = "";
+
+    [State]
+    private string _problem = "";
+
+    [State]
+    private bool _nativeBusy;
+
+    private static readonly Dictionary<string, AppLangResourceKind> Tiers = new()
+    {
+        ["flagship"] = AppLangResourceKind.GatewaySlotFlagship,
+        ["balanced"] = AppLangResourceKind.GatewaySlotBalanced,
+        ["fast"] = AppLangResourceKind.GatewaySlotFast,
+    };
+
+    private string? _model;
+    private AgentGatewayService? _gateway;
+    private AgentTakeoverService? _takeovers;
+    private GatewayDeviceList? _peers;
+    private readonly Dictionary<string, string> _slots = new(StringComparer.Ordinal);
+
+    private string InitialSelection => !string.IsNullOrWhiteSpace(InitialAgentId) ? InitialAgentId
+        : _gateway?.Policies.FirstOrDefault(p => p.Enabled)?.AgentId ?? "codex";
+
+    private static string T(AppLangResourceKind key) => AppLangResources.Get(key);
+
+    protected override void OnMount()
+    {
+        _gateway = AwSettingsServices.Resolve(Gateway);
+        _takeovers = AwSettingsServices.Resolve(Takeovers);
+        if (_gateway is not null) _gateway.Changed += OnGatewayChanged;
+        if (_takeovers is not null) _takeovers.Changed += OnGatewayChanged;
+        _peers = new GatewayDeviceList(AwSettingsServices.Resolve<RemoteClientRuntime>(null), () => GatewayRevision++);
+        _peers.Start();
+        if (ReadOnlyAgentId is null) SelectedAgentId = InitialSelection;
+        GatewayRevision++;
+    }
+
+    protected override void OnUnmount()
+    {
+        if (_gateway is not null) _gateway.Changed -= OnGatewayChanged;
+        if (_takeovers is not null) _takeovers.Changed -= OnGatewayChanged;
+        _peers?.Dispose();
+        _peers = null;
+    }
+
+    private void OnGatewayChanged(object? sender, EventArgs e) => AwSettingsUiThread.Post(() =>
+    {
+        if (_peers is not null) GatewayRevision++;
+    });
+
+    private IReadOnlyList<SelectOption> AgentOptions =>
+        [.. (Catalog?.Definitions ?? []).Select(d => new SelectOption(d.Id, _gateway?.Find(d.Id)?.Enabled == true ? $"✓ {d.Name}" : d.Name))];
+
+    private static IReadOnlyList<SelectOption> ProtocolOptions(List<ProviderProtocol> values) =>
+        [.. values.Select(p => new SelectOption(ProviderProtocolNames.ToConfigName(p), ProviderProtocolNames.DisplayLabel(p)))];
+
+    private static IReadOnlyList<SelectOption> ProviderOptions(List<ModelProviderRecord> providers) =>
+        [.. providers.Select(p => new SelectOption(p.Id, string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name))];
+
+    private void ChooseAgent(string id)
+    {
+        SelectedAgentId = id;
+        Problem = "";
+        ResetNative();
+    }
+
+    private void ResetNative()
+    {
+        _model = null;
+        _slots.Clear();
+        GatewayRevision++;
+    }
+
+    private void ClearPreference(string id) => Write(() => Settings?.Update(settings =>
+    {
+        if (!settings.Agents.Profiles.TryGetValue(id, out var profile)) return;
+        profile.DefaultBackend = null;
+        profile.DefaultAccountId = null;
+    }));
+
+    private void Write(Action save)
+    {
+        try
+        {
+            Problem = "";
+            save();
+            GatewayRevision++;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Problem = T(AppLangResourceKind.GatewayFailed);
+        }
+    }
+
+    private void SetPreference(string value) => Write(() => _gateway?.SetPreference(value));
+
+    private void Save(AgentGatewayPolicy policy) => Write(() => _gateway?.Save(policy));
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _routeList = new();
+    private int _dragIndex = -1;
+
+    [State]
+    private int _dropIndex = -1;
+
+    private void BeginDrag(int index, global::AwAUI.UI.PointerEvent e)
+    {
+        if (e.PointerType == global::AwAUI.Platform.PointerType.Mouse && e.Button != global::AwAUI.Platform.PointerButtons.Left) return;
+        _dragIndex = index;
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        e.StopPropagation();
+    }
+
+    private void UpdateDrag(global::AwAUI.UI.PointerEvent e)
+    {
+        if (_dragIndex < 0 || _routeList.Current is not { } list) return;
+        var rows = list.ElementChildren;
+        var target = rows.Count - 1;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (e.Position.Y <= rows[i].GetBoundingRect().Bottom)
+            {
+                target = i;
+                break;
+            }
+        }
+        DropIndex = target == _dragIndex ? -1 : target;
+        e.StopPropagation();
+    }
+
+    private void Drop(AgentGatewayPolicy policy, global::AwAUI.UI.PointerEvent e)
+    {
+        var from = _dragIndex;
+        var to = DropIndex;
+        EndDrag(e);
+        if (from >= 0 && to >= 0) Save(AgentGatewayEditor.Move(policy, from, to - from));
+    }
+
+    private void EndDrag(global::AwAUI.UI.PointerEvent e)
+    {
+        _dragIndex = -1;
+        DropIndex = -1;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+    }
+
+    private void SetProtocol(AgentGatewayPolicy policy, string value)
+    {
+        if (policy.Enabled || !ProviderProtocolNames.TryParseConfigName(value, out var protocol) || protocol == policy.Protocol) return;
+        Save(policy with { Protocol = protocol, ProviderIds = [], AllowRemote = false });
+        ResetNative();
+    }
+
+    private void Enable(AgentGatewayPolicy policy, bool enabled) => Save(policy with { Enabled = enabled });
+
+    private void Add(AgentGatewayPolicy policy, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || policy.ProviderIds.Contains(id)) return;
+        Save(policy with { ProviderIds = [.. policy.ProviderIds, id] });
+    }
+
+    private void Remove(AgentGatewayPolicy policy, string id)
+    {
+        Save(policy with { ProviderIds = [.. policy.ProviderIds.Where(p => p != id)] });
+        ResetNative();
+    }
+
+    private void SetSharing(AgentGatewayPolicy policy, bool value)
+    {
+        // A new share has no recipients until specific devices or all pairings are explicitly selected.
+        Save(policy with { AllowRemote = value, AllowedDeviceIds = policy.AllowedDeviceIds ?? [] });
+    }
+
+    private void SetAll(AgentGatewayPolicy policy, bool value) => Save(policy with { AllowedDeviceIds = value ? null : [] });
+
+    private bool CanSetDefault(RemoteGatewayDevice device) => device.Online && device.Preference is not null && !device.UsesThisComputer
+        && _gateway is { } service && service.Policies.Any(p => service.Models(p.AgentId, remote: true, device.Id).Count > 0);
+
+    private void UpdatePeer(RemoteGatewayDevice device) => _peers?.Update([device], !device.UsesThisComputer);
+
+    private static List<(string Id, string Label)> RoutedModels(List<ModelProviderRecord> providers, ProviderProtocol protocol) =>
+        [.. providers.SelectMany(p => p.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id) && m.SupportsProtocol(protocol))
+            .Select(m => (AgentBackendRefs.FormatRoutedModel(p.Id, m.Id), $"{m.EffectiveLabel} · {p.Name}")))];
+
+    private static IReadOnlyList<SelectOption> ModelOptions(List<(string Id, string Label)> models, bool allowAuto = false)
+    {
+        var result = models.Select(m => new SelectOption(m.Id, m.Label)).ToList();
+        if (allowAuto) result.Insert(0, new SelectOption("", T(AppLangResourceKind.GatewaySlotDefault)));
+        return result;
+    }
+
+    private void SetModel(string model)
+    {
+        _model = model;
+        GatewayRevision++;
+    }
+
+    private string Slot(string key, AgentTakeover? native) =>
+        _slots.GetValueOrDefault(key) ?? native?.SlotModels?.GetValueOrDefault(key) ?? "";
+
+    private void SetSlot(string slot, string value)
+    {
+        _slots[slot] = value;
+        GatewayRevision++;
+    }
+
+    private void ApplyNative(AgentGatewayPolicy policy, List<(string Id, string Label)> models, string selected, AgentTakeover? native)
+    {
+        if (_takeovers is null || NativeBusy) return;
+        NativeBusy = true;
+        var slots = Tiers.Keys.ToDictionary(key => key, key => Slot(key, native));
+        foreach (var key in Tiers.Keys)
+        {
+            if (models.All(m => m.Id != slots[key])) slots.Remove(key);
+        }
+        var model = models.Any(m => m.Id == selected) ? selected : models[0].Id;
+        _ = ApplyNativeAsync(_takeovers, policy, model, slots);
+    }
+
+    private async Task ApplyNativeAsync(
+        AgentTakeoverService service, AgentGatewayPolicy policy, string model, Dictionary<string, string> slots)
+    {
+        var result = await service.ApplyUnifiedAsync(policy.AgentId, policy.Protocol, model, policy.ProviderIds[0],
+            slots.Count > 0 ? slots : null, [.. policy.ProviderIds]).ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_peers is null) return;
+            NativeBusy = false;
+            OnNativeResult?.Invoke(result);
+        });
+    }
+}

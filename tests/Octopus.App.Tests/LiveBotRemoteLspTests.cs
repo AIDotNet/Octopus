@@ -29,6 +29,56 @@ namespace Octopus.App.Tests;
 public sealed class LiveBotRemoteLspTests
 {
     [Fact]
+    public void Bot_home_is_unique_after_agent_changes_and_reload_and_can_only_be_cleared()
+    {
+        using var session = AwTestApp.Fresh();
+        using var store = new JsonBotStore(session.Paths);
+        var service = new BotService(store, new AgentCatalog(session.Paths), new StubAgentScanner(), session.Settings,
+            new PathComparer(false), new BotHomeManager(new BotRootOptions(session.Paths.Home)));
+        service.Load();
+        var bot = service.CreateBot(new NewBotRequest("Review", "claude", "#0284C7", "blank", null));
+        service.UpdateBotSettings(bot.Id, b => b.AgentId = "codex");
+        var first = Assert.Single(service.Bots.Single().Chats);
+        Assert.Equal("codex", first.AgentId);
+        Assert.True(service.SetChatSessionId(first.Id, "saved", isAcp: true));
+        service.UpdateBotSettings(bot.Id, b => b.AgentId = "claude");
+        var current = service.Bots.Single();
+        var archived = current.Chats.Single(c => c.Id == first.Id);
+        Assert.Equal("saved", archived.AcpSessionId);
+        Assert.NotEqual("Home Chat", archived.Title);
+        Assert.Null(archived.Subtitle);
+        Assert.DoesNotContain(service.GetBackingProject(current).Items, i => i.Id == first.Id && i.Title == "Home Chat");
+
+        store.Update(d =>
+        {
+            var chats = d.Bots.Single().Chats;
+            var now = DateTimeOffset.UtcNow;
+            chats.Add(new BotChat
+            {
+                Title = "Home Chat",
+                Subtitle = "Home chat with Review",
+                CreatedAt = now,
+                LastActivityAt = now,
+            });
+            chats.Add(new BotChat { Kind = BotChatKind.Home, Title = "Home Chat", SessionId = "legacy" });
+        });
+        store.Flush();
+        service.Load();
+        var restored = service.Bots.Single();
+        var home = Assert.Single(restored.Chats, c => c.Kind == BotChatKind.Home);
+        Assert.Equal(current.HomeChatId, home.Id);
+        Assert.Equal(3, restored.Chats.Count);
+        Assert.Single(restored.Chats, c => c.Title == "Home Chat");
+        Assert.Contains(restored.Chats, c => c.Kind == BotChatKind.Chat && c.SessionId == "legacy");
+        Assert.True(service.SetChatSessionId(home.Id, "history", isAcp: true));
+        service.DeleteChat(bot.Id, home.Id);
+        Assert.Equal("history", service.Bots.Single().Chats.Single(c => c.Id == home.Id).AcpSessionId);
+        Assert.True(service.ClearChat(bot.Id, home.Id));
+        service.Load();
+        Assert.Null(service.Bots.Single().Chats.Single(c => c.Id == home.Id).AcpSessionId);
+    }
+
+    [Fact]
     public void BotRuntimeBridge_drives_real_BotService_enforces_391_and_394_and_syncs_groups_and_calendar()
     {
         using var session = AwTestApp.Fresh();

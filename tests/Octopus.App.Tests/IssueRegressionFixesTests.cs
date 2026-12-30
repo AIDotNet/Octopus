@@ -360,56 +360,66 @@ public sealed class IssueRegressionFixesTests
     [Fact]
     public void AgentTimelineMessageRow_MarkdownLinkClick_InvokesOnLinkClicked()
     {
-        using var session = AwTestApp.Fresh();
-        var clickedUrls = new List<string>();
+        const string target = "https://octoterm.si";
+        Assert.Equal([target], ClickTimelineLink(target));
+        Assert.Equal([target], ClickTimelineLink(target, modifiers: KeyModifiers.Control));
+    }
 
-        var item = new AwTimelineMessageItem
-        {
-            Id = "msg-link-1",
-            Kind = AwTimelineItemKind.Assistant,
-            MarkdownText = "[Octopus Home](https://octoterm.si)",
-        };
+    [Theory]
+    [InlineData(true, "sample.txt", "", 1)]
+    [InlineData(true, "示例 #1.txt", "#L2", 2)]
+    [InlineData(false, "sample.txt", ":3", 3)]
+    public async Task AgentLinkClick_OpensEscapedLocalPathAtRequestedLine(bool absolute, string name, string suffix, int expectedLine)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(ct);
+        var project = Directory.CreateDirectory(Path.Combine(host.Root, "project")).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(project, "Demo Files"));
+        var path = Path.Combine(folder.FullName, name);
+        await File.WriteAllTextAsync(path, "one\ntwo\nthree", ct);
+        await host.Runtime.AddProjectAsync(project, cancellationToken: ct);
 
-        var row = new AwAgentTimelineMessageRow
-        {
-            Item = item,
-            Services = AwMarkdownServicesFactory.Shared,
-            OnLinkClicked = url => clickedUrls.Add(url),
-        };
+        var target = (absolute ? path : Path.GetRelativePath(project, path)).Replace('\\', '/');
+        target = target.Replace(" ", "%20", StringComparison.Ordinal).Replace("#", "%23", StringComparison.Ordinal) + suffix;
+        var clicked = Assert.Single(ClickTimelineLink(target));
+        host.Runtime.HandleAgentLinkClicked(clicked, project, allowLocalPaths: false);
+        Assert.IsNotType<AwFileTabView>(host.Runtime.ActiveProjectDock?.ActivePane?.Content);
 
-        using var mounted = session.MountNode(row, new Size(720, 240));
-        session.PumpFrames(3);
+        host.Runtime.HandleAgentLinkClicked(clicked, project);
+        var file = Assert.IsType<AwFileTabView>(host.Runtime.ActiveProjectDock?.ActivePane?.Content);
+        Assert.Equal(path, file.State.Location.FilePath);
+        Assert.Equal(expectedLine, file.State.CursorLine);
+    }
 
-        var body = FindByAttribute(mounted.Root.RootElement, "data-slot", "timeline-markdown-body");
-        Assert.NotNull(body);
-        var link = FindElementByTag(body!, "a")
-            ?? FindByAttribute(body!, "href", "https://octoterm.si")
-            ?? FindByAttribute(body!, "data-href", "https://octoterm.si")
-            ?? FindDeepestByText(body!, "Octopus Home")
-            ?? body!;
+    [Theory]
+    [InlineData("D:/Demo%20Files/sample.txt", false)]
+    [InlineData("x://example.org/path", true)]
+    [InlineData("d:relative.txt", true)]
+    [InlineData("javascript:void", true)]
+    public void AgentLinkClick_LeavesBlockedTargetsInert(string target, bool local)
+    {
+        Assert.Empty(ClickTimelineLink(target, local));
+    }
 
-        // Click near the left edge of the rendered link text (not the empty right side of a 720px row).
-        var rect = link.GetBoundingRect();
-        Assert.True(rect.Width > 0 && rect.Height > 0);
-        var clickPt = new Point((float)(rect.X + Math.Min(24.0, rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
-        ClickPoint(mounted, clickPt, KeyModifiers.None, baseMs: 10);
-        Assert.Equal(["https://octoterm.si"], clickedUrls);
+    [Fact]
+    public async Task AgentLinkClick_PrefersLiteralPathButHonorsFileUriEscaping()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(ct);
+        var project = Directory.CreateDirectory(Path.Combine(host.Root, "project")).FullName;
+        var literal = Path.Combine(project, "a%20b.txt");
+        var spaced = Path.Combine(project, "a b.txt");
+        await File.WriteAllTextAsync(literal, "literal", ct);
+        await File.WriteAllTextAsync(spaced, "spaced", ct);
+        await host.Runtime.AddProjectAsync(project, cancellationToken: ct);
 
-        // Verify Ctrl+Click on a fresh mount (avoids wall-clock double-click coalescing in headless mode).
-        var ctrlClickedUrls = new List<string>();
-        var ctrlRow = new AwAgentTimelineMessageRow
-        {
-            Item = item,
-            Services = AwMarkdownServicesFactory.Shared,
-            OnLinkClicked = url => ctrlClickedUrls.Add(url),
-        };
-        using var ctrlMounted = session.MountNode(ctrlRow, new Size(720, 240));
-        session.PumpFrames(3);
-        var ctrlBody = FindByAttribute(ctrlMounted.Root.RootElement, "data-slot", "timeline-markdown-body");
-        Assert.NotNull(ctrlBody);
-        var ctrlRect = ctrlBody!.GetBoundingRect();
-        ClickPoint(ctrlMounted, new Point((float)(ctrlRect.X + Math.Min(24.0, ctrlRect.Width * 0.5)), (float)(ctrlRect.Y + (ctrlRect.Height * 0.5))), KeyModifiers.Control, baseMs: 10);
-        Assert.Equal(["https://octoterm.si"], ctrlClickedUrls);
+        host.Runtime.HandleAgentLinkClicked("a%20b.txt", project);
+        var file = Assert.IsType<AwFileTabView>(host.Runtime.ActiveProjectDock?.ActivePane?.Content);
+        Assert.Equal(literal, file.State.Location.FilePath);
+
+        host.Runtime.HandleAgentLinkClicked(new Uri(spaced).AbsoluteUri, project);
+        file = Assert.IsType<AwFileTabView>(host.Runtime.ActiveProjectDock?.ActivePane?.Content);
+        Assert.Equal(spaced, file.State.Location.FilePath);
     }
 
     [Fact]
@@ -508,6 +518,42 @@ public sealed class IssueRegressionFixesTests
         Assert.Equal(
             $"${{{CollabMcpServer.TokenEnvVariable}}}",
             collabNode.GetProperty("env").GetProperty(CollabMcpServer.TokenEnvVariable).GetString());
+    }
+
+    private static List<string> ClickTimelineLink(string target, bool local = true, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        // Mount each click separately to avoid double-click coalescing on the headless platform.
+        using var session = AwTestApp.Fresh();
+        var clicked = new List<string>();
+        var row = new AwAgentTimelineMessageRow
+        {
+            Item = new AwTimelineMessageItem
+            {
+                Id = "msg-link-1",
+                Kind = AwTimelineItemKind.Assistant,
+                MarkdownText = $"[Open preview]({target})",
+            },
+            Services = AwMarkdownServicesFactory.Shared,
+            LocalPathActionsEnabled = local,
+            OnLinkClicked = clicked.Add,
+        };
+
+        using var mounted = session.MountNode(row, new Size(720, 240));
+        session.PumpFrames(3);
+        var body = FindByAttribute(mounted.Root.RootElement, "data-slot", "timeline-markdown-body");
+        Assert.NotNull(body);
+        var link = FindElementByTag(body, "a")
+            ?? FindByAttribute(body, "href", target)
+            ?? FindByAttribute(body, "data-href", target)
+            ?? FindDeepestByText(body, "Open preview")
+            ?? body;
+
+        // Click near the left edge of the rendered link text (not the empty right side of a 720px row).
+        var rect = link.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0);
+        var clickPt = new Point((float)(rect.X + Math.Min(24.0, rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        ClickPoint(mounted, clickPt, modifiers);
+        return clicked;
     }
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element, KeyModifiers modifiers = KeyModifiers.None)

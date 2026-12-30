@@ -1,3 +1,4 @@
+using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
@@ -138,10 +139,205 @@ public sealed class CollabDeliveryAndPermissionForwardingTests
 
         Assert.Equal("agent-full-access", transport.LastSetModeId);
         Assert.Equal("bypassPermissions", controller.State.Composer.SelectedPermissionId);
+        Assert.False(controller.State.Composer.ShowModeSelector);
 
         await controller.SelectPermissionAsync("acceptEdits", ct);
 
         Assert.Equal("workspace-write", transport.LastSetModeId);
+    }
+
+    [Fact]
+    public async Task Restored_codex_session_with_acp_v2_mode_option_applies_configured_full_access()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OmitModes = true,
+            ConfigOptions = [ModeOption("permission-profile:custom", "read-only", "workspace-write", "agent", "agent-full-access", "permission-profile:custom")],
+        };
+        await using var controller = CreateController(session, transport);
+        controller.State.Composer.SelectPermission("bypassPermissions");
+        controller.ConfiguredInitialPermissionId = PermissionModes.Full;
+
+        await controller.StartAsync(resumeSessionId: "codex-restored-1", cancellationToken: ct);
+
+        Assert.Equal("codex-restored-1", transport.LastStartRequest?.ResumeSessionId);
+        Assert.Equal("agent-full-access", transport.LastSetModeId);
+        Assert.Equal("bypassPermissions", controller.State.Composer.SelectedPermissionId);
+        Assert.False(controller.State.Composer.ShowModeSelector);
+    }
+
+    [Fact]
+    public async Task Peer_message_while_acp_v2_is_awaiting_idle_queues_and_runs_once_idle_clears()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var secondSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        transport.OnPrompt = (text, _, _, _) =>
+        {
+            sent.Add(text);
+            transport.Emit(new AcpTextDeltaEvent("message", "ack", "m-peer"));
+            if (text == "peer-after-cancel")
+            {
+                secondSent.TrySetResult();
+            }
+
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        var bridge = (ICollabSessionBridge)controller;
+
+        // Turn 1 finished locally (IsBusy == false), but ACP v2 has not returned to idle yet (#484).
+        transport.IsAwaitingIdle = true;
+        Assert.False(controller.IsBusy);
+        Assert.True(bridge.IsAwaitingIdle);
+
+        var accepted = await bridge.DeliverCollabPromptAsync("peer-after-cancel", cancellationToken: ct)
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.True(accepted);
+        Assert.Empty(sent);
+        Assert.True(controller.State.QueuedPrompts.HasQueuedPrompts);
+        Assert.DoesNotContain(controller.State.Messages, m => m.Kind == AwTimelineItemKind.Error);
+
+        // Once ACP v2 reports idle, the queued peer prompt drains automatically and runs exactly once.
+        transport.IsAwaitingIdle = false;
+        await secondSent.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["peer-after-cancel"], sent);
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+        Assert.DoesNotContain(controller.State.Messages, m => m.Kind == AwTimelineItemKind.Error);
+    }
+
+    [Fact]
+    public async Task Peer_message_while_acp_v2_is_awaiting_idle_is_refused_when_queue_paused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var sent = new List<string>();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = (text, _, _, _) =>
+            {
+                sent.Add(text);
+                return Task.FromResult(new AcpPromptResult());
+            },
+        };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        var bridge = (ICollabSessionBridge)controller;
+
+        transport.IsAwaitingIdle = true;
+        controller.PauseQueue();
+
+        var accepted = await bridge.DeliverCollabPromptAsync("peer-while-paused", cancellationToken: ct)
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.False(accepted);
+        Assert.Empty(sent);
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+        transport.IsAwaitingIdle = false;
+    }
+
+    [Fact]
+    public async Task Peer_message_during_pre_turn_async_setup_queues_without_overlapping_running_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var modelSwitchGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var transport = new BlockingModelSwitchTransport(modelSwitchGate.Task)
+        {
+            OnPrompt = (text, _, _, _) =>
+            {
+                sent.Add(text);
+                if (text == "peer-during-setup")
+                {
+                    secondSent.TrySetResult();
+                }
+
+                return Task.FromResult(new AcpPromptResult());
+            },
+        };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        // Trigger a pending model switch that blocks EnsurePendingModelAppliedAsync before BeginUserTurn.
+        controller.State.Composer.SelectedModelId = "claude-opus-4-5";
+        var userTurn = controller.SendPromptAsync("user-first", cancellationToken: ct);
+
+        // IsBusy is already true during pre-turn setup, so a peer message must queue instead of overlapping.
+        Assert.True(controller.IsBusy);
+        var bridge = (ICollabSessionBridge)controller;
+        var peerAccepted = await bridge.DeliverCollabPromptAsync("peer-during-setup", cancellationToken: ct)
+            .WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.True(peerAccepted);
+        Assert.Empty(sent);
+        Assert.True(controller.State.QueuedPrompts.HasQueuedPrompts);
+
+        modelSwitchGate.SetResult();
+        await userTurn.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await secondSent.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["user-first", "peer-during-setup"], sent);
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+    }
+
+    private sealed class BlockingModelSwitchTransport(Task switchGate) : IAwAgentTransport
+    {
+        private readonly LiveAcpSessionTests.InMemoryFakeAgentTransport _inner = new();
+
+        public Func<string, IReadOnlyList<AcpPromptAttachment>?, Action?, CancellationToken, Task<AcpPromptResult>>? OnPrompt
+        {
+            get => _inner.OnPrompt;
+            set => _inner.OnPrompt = value;
+        }
+
+        public event Action<AcpRuntimeEvent>? EventReceived
+        {
+            add => _inner.EventReceived += value;
+            remove => _inner.EventReceived -= value;
+        }
+
+        public bool IsConnected => _inner.IsConnected;
+        public bool IsAwaitingIdle => _inner.IsAwaitingIdle;
+        public string? SessionId => _inner.SessionId;
+        public int ProtocolVersion => _inner.ProtocolVersion;
+        public string SourceLabel => _inner.SourceLabel;
+        public AcpSessionModeState? Modes => _inner.Modes;
+        public AcpSessionModelState? Models => _inner.Models;
+        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _inner.ConfigOptions;
+        public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _inner.AvailableCommands;
+
+        public Task<AcpSessionStartResult> StartAsync(AwAgentTransportStartRequest request, AcpSessionCallbacks callbacks, CancellationToken cancellationToken = default) =>
+            _inner.StartAsync(request, callbacks, cancellationToken);
+
+        public Task<AcpPromptResult> PromptAsync(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action? onPromptWritten = null, CancellationToken cancellationToken = default) =>
+            _inner.PromptAsync(text, attachments, onPromptWritten, cancellationToken);
+
+        public Task CancelAsync(CancellationToken cancellationToken = default) => _inner.CancelAsync(cancellationToken);
+
+        public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => _inner.SetModeAsync(modeId, cancellationToken);
+
+        public async Task SetModelAsync(string modelId, CancellationToken cancellationToken = default)
+        {
+            await switchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _inner.SetModelAsync(modelId, cancellationToken).ConfigureAwait(false);
+        }
+
+        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) =>
+            _inner.SetConfigOptionAsync(configId, value, cancellationToken);
+
+        public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) =>
+            _inner.SetBooleanConfigOptionAsync(configId, value, cancellationToken);
+
+        public ValueTask DisposeAsync() => _inner.DisposeAsync();
     }
 
     [Fact]
@@ -164,7 +360,7 @@ public sealed class CollabDeliveryAndPermissionForwardingTests
         Assert.Equal("default", controller.State.Composer.SelectedPermissionId);
     }
 
-    private static AwAcpSessionController CreateController(AwTestSession session, LiveAcpSessionTests.InMemoryFakeAgentTransport transport) =>
+    private static AwAcpSessionController CreateController(AwTestSession session, IAwAgentTransport transport) =>
         new(
             new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex", WorkingDirectory = session.Paths.Root },
             transport,

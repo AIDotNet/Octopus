@@ -6,6 +6,7 @@
   "homepage": "https://claude.com/claude-code",
   "modelVendor": "anthropic",
   "verified": true,
+  "providerTakeover": { "protocols": ["anthropic"] },
   "detect": {
     "executables": ["claude"],
     "versionArgs": ["--version"],

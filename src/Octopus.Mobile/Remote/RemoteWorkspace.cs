@@ -30,10 +30,13 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     /// <summary>Maximum time a remote workspace RPC waits before failing rather than stalling on a dead socket.</summary>
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(15);
 
+    private readonly TimeProvider _timeProvider;
     private readonly RelaySession _session;
     private readonly RemoteHostConnections _connections;
     private readonly MobileSettings _settings;
     private readonly MobileProjectIconCache _iconCache;
+    private readonly MobileWorkspaceCache _workspaceCache;
+    private readonly MobileConversationCache _conversationCache;
     private readonly MobileMarkdownImagePipeline _markdownImages;
     private readonly MobileCoWorkService? _cowork;
     private readonly RelayPresenceStream _presenceStream;
@@ -58,6 +61,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private int _resumeInFlight;
     private int _resumeAgain;
     private volatile bool _isResuming;
+    private string? _devicesETag;
+    private IReadOnlyList<RelayDevice>? _lastDevices;
+    private string? _cloudMachinesETag;
+    private CloudMachinesResult? _lastCloudResult;
     private bool _disposed;
 
     /// <summary>What is known of one computer beyond what the pages show.</summary>
@@ -72,6 +79,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         public Dictionary<string, RemoteTerminalView> Views { get; } = new(StringComparer.Ordinal);
         /// <summary>The connection whose projects are shown.</summary>
         public RemoteHostClient? Loaded;
+        /// <summary>The connection whose agent catalog was already synced (avoids re-fetching agents on every workspace/changed).</summary>
+        public RemoteHostClient? AgentsLoadedForClient;
+        public int AgentsDirty;
+        public bool HasHydratedCache;
         public int Loads;
         public int Loading;
         public int ReloadPending;
@@ -85,9 +96,15 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         MobileSettings settings,
         MobileProjectIconCache? iconCache = null,
         MobileCoWorkService? cowork = null,
-        string? markdownImageCacheDirectory = null)
+        string? markdownImageCacheDirectory = null,
+        MobileWorkspaceCache? workspaceCache = null,
+        MobileConversationCache? conversationCache = null,
+        TimeProvider? timeProvider = null)
     {
+        _timeProvider = timeProvider ?? TimeProvider.System;
         (_session, _connections, _settings, _iconCache, _cowork) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null), cowork);
+        _workspaceCache = workspaceCache ?? new MobileWorkspaceCache(null);
+        _conversationCache = conversationCache ?? new MobileConversationCache(null);
         _markdownImages = new MobileMarkdownImagePipeline(this, markdownImageCacheDirectory);
         _presenceStream = new RelayPresenceStream(session);
         _presenceStream.SnapshotReceived += OnPresenceSnapshot;
@@ -95,6 +112,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         connections.StateChanged += OnStateChanged;
         connections.CloudHostWaking += OnCloudHostWaking;
         connections.WorkspaceChanged += OnWorkspaceChanged;
+        connections.AgentsChanged += OnAgentsChanged;
         connections.ItemChanged += OnItemChanged;
         session.Changed += OnAccountChanged;
         settings.LocalOnlyChanged += OnModeChanged;
@@ -113,6 +131,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         SupportsLanRoaming ? _connections.SetLanPreferenceAsync(hostId, enabled) : Task.CompletedTask;
 
     public bool IsResuming => _isResuming;
+    public bool IsPresenceStreamActive => _presenceStream.IsConnected;
     public event Action<bool>? ResumingChanged;
     public event Action<BackgroundSessionActivityEvent>? BackgroundActivityChanged;
     public event Action? WalletChanged;
@@ -133,6 +152,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             PauseConversationsForBackground();
         }
+        _ = Task.Run(() => _conversationCache.FlushAll());
     }
 
     public void OnAppForegrounded()
@@ -306,7 +326,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         var accessVersion = Volatile.Read(ref _refreshAccessVersion);
         IReadOnlyList<RelayDevice>? devices = null;
-        Task<CloudMachinesResult?>? cloudTask = null;
+        var devicesNotModified = false;
+        Task<CloudMachinesFetchResult?>? cloudTask = null;
         try
         {
             var relay = await _session.GetAsync().ConfigureAwait(false);
@@ -342,20 +363,44 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 }
                 try
                 {
-                    // Start both requests in parallel, but DO NOT block desktop host discovery on GET /v1/cloud/machines
-                    // (which has a 30s timeout). Apply devices immediately and merge cloud metadata when it arrives.
-                    var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
-                    cloudTask = TryFetchCloudAsync(relay);
-                    devices = await devicesTask.ConfigureAwait(false);
+                    // Start both conditional requests in parallel (ETag / 304 Not Modified), and DO NOT block desktop
+                    // host discovery on GET /v1/cloud/machines (30s timeout).
+                    var devicesETag = Volatile.Read(ref _devicesETag);
+                    var devicesTask = RelayAccountClient.ListDevicesConditionalAsync(relay, devicesETag);
+                    cloudTask = TryFetchCloudConditionalAsync(relay);
+                    var fetchedDevices = await devicesTask.ConfigureAwait(false);
+                    if (fetchedDevices.NotModified)
+                    {
+                        devicesNotModified = true;
+                        devices = Volatile.Read(ref _lastDevices);
+                    }
+                    else
+                    {
+                        devices = fetchedDevices.Devices;
+                        Volatile.Write(ref _lastDevices, devices);
+                        Volatile.Write(ref _devicesETag, fetchedDevices.ETag);
+                    }
                 }
                 catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
                 {
                     // The token ran out, or this phone was signed out: pass the failed token to avoid concurrent refresh storms.
                     relay = await _session.GetAsync(fresh: true, failedAccessToken: relay.Token).ConfigureAwait(false);
                     if (relay is null) return;
-                    var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
-                    cloudTask = TryFetchCloudAsync(relay);
-                    devices = await devicesTask.ConfigureAwait(false);
+                    var devicesETag = Volatile.Read(ref _devicesETag);
+                    var devicesTask = RelayAccountClient.ListDevicesConditionalAsync(relay, devicesETag);
+                    cloudTask = TryFetchCloudConditionalAsync(relay);
+                    var fetchedDevices = await devicesTask.ConfigureAwait(false);
+                    if (fetchedDevices.NotModified)
+                    {
+                        devicesNotModified = true;
+                        devices = Volatile.Read(ref _lastDevices);
+                    }
+                    else
+                    {
+                        devices = fetchedDevices.Devices;
+                        Volatile.Write(ref _lastDevices, devices);
+                        Volatile.Write(ref _devicesETag, fetchedDevices.ETag);
+                    }
                 }
             }
         }
@@ -364,39 +409,59 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             // The service cannot be reached: what is shown stays, and the paired hosts are still tried.
         }
         var paired = _connections.Hosts.Peers;
-        var readyCloud = cloudTask is { IsCompletedSuccessfully: true } ? cloudTask.Result : null;
-        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, readyCloud).ConfigureAwait(false);
+        var readyCloudFetch = cloudTask is { IsCompletedSuccessfully: true } ? cloudTask.Result : null;
+        var readyCloud = ResolveCloudFetch(readyCloudFetch);
+        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, readyCloud, devicesNotModified).ConfigureAwait(false);
 
-        if (cloudTask is not null && readyCloud is null)
+        if (cloudTask is not null && readyCloudFetch is null)
         {
-            _ = ApplyDeferredCloudResultAsync(cloudTask, accessVersion, paired, devices);
+            _ = ApplyDeferredCloudResultAsync(cloudTask, accessVersion, paired, devices, devicesNotModified);
         }
     }
 
+    private CloudMachinesResult? ResolveCloudFetch(CloudMachinesFetchResult? fetched)
+    {
+        if (fetched is null) return null;
+        if (fetched.NotModified)
+        {
+            return Volatile.Read(ref _lastCloudResult);
+        }
+        if (fetched.Result is not null)
+        {
+            Volatile.Write(ref _lastCloudResult, fetched.Result);
+            Volatile.Write(ref _cloudMachinesETag, fetched.ETag);
+        }
+        return fetched.Result;
+    }
+
     private async Task ApplyDeferredCloudResultAsync(
-        Task<CloudMachinesResult?> cloudTask,
+        Task<CloudMachinesFetchResult?> cloudTask,
         int accessVersion,
         IReadOnlyList<PairedPeer> paired,
-        IReadOnlyList<RelayDevice>? devices)
+        IReadOnlyList<RelayDevice>? devices,
+        bool devicesNotModified)
     {
-        CloudMachinesResult? cloudResult;
+        CloudMachinesFetchResult? fetched;
         try
         {
-            cloudResult = await cloudTask.ConfigureAwait(false);
+            fetched = await cloudTask.ConfigureAwait(false);
         }
         catch (Exception)
         {
             return;
         }
-        if (cloudResult is null || _disposed) return;
-        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, cloudResult).ConfigureAwait(false);
+        if (fetched is null || fetched.NotModified || _disposed) return;
+        var cloudResult = ResolveCloudFetch(fetched);
+        if (cloudResult is null) return;
+        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, cloudResult, devicesNotModified).ConfigureAwait(false);
     }
 
     private async Task ApplyRefreshSnapshotAsync(
         int accessVersion,
         IReadOnlyList<PairedPeer> paired,
         IReadOnlyList<RelayDevice>? devices,
-        CloudMachinesResult? cloudResult)
+        CloudMachinesResult? cloudResult,
+        bool devicesNotModified = false)
     {
         var cloudMachine = cloudResult?.Enabled == true && cloudResult.Machines.Count > 0
             ? MapCloudMachine(cloudResult.Machines[0])
@@ -408,6 +473,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             foreach (var peer in stale) await _connections.RemoveHostAsync(peer.Id).ConfigureAwait(false);
             paired = [.. paired.Except(stale)];
         }
+        HashSet<string>? hydratedOnlineIds = null;
         await UiAsync(() =>
         {
             if (!CanApplyRefresh(accessVersion)) return;
@@ -422,12 +488,25 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                     _defaultBotConfig = serverDefaultBot;
                 }
             }
-            else if (devices is not null && devices.Count == 0 && _session.Account is null)
+            else if (!devicesNotModified && devices is not null && devices.Count == 0 && _session.Account is null)
             {
                 _cloudEnabled = false;
                 _cloudMachine = null;
             }
-            Merge(paired, devices, _cloudMachine);
+            if (!devicesNotModified || devices is not null || cloudResult is not null || paired.Any(p => !_states.ContainsKey(p.Id)))
+            {
+                Merge(paired, devices, _cloudMachine);
+            }
+            else
+            {
+                // Cold-start 304 Not Modified: keep cached UI state intact and sync links against current connections.
+                hydratedOnlineIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (id, state) in _states)
+                {
+                    if (state.AccountOnline) hydratedOnlineIds.Add(id);
+                    Sync(state);
+                }
+            }
             if (_cloudEnabled != prevCloudEnabled || !Equals(_cloudMachine, prevCloudMachine))
             {
                 CloudChanged?.Invoke();
@@ -445,7 +524,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 // A computer that was reached directly before is tried there whatever the service says (it may not be in
                 // the account at all); one only known through the relay is tried when the service says it is there.
-                if (devices is null || peer.Addresses.Count > 0 || devices.Any(device => device.Id == peer.Id && device.Online)) _ = ConnectQuietlyAsync(peer.Id);
+                var onlineViaRelay = devices is null
+                    ? (hydratedOnlineIds is null || hydratedOnlineIds.Contains(peer.Id))
+                    : devices.Any(device => device.Id == peer.Id && device.Online);
+                if (peer.Addresses.Count > 0 || onlineViaRelay) _ = ConnectQuietlyAsync(peer.Id);
             }
 
             // Zero-config account trust for online Octopus Cloud hosts that are not yet paired locally (design/cloud/01 §7.2).
@@ -1003,6 +1085,41 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             await UiAsync(() => project.GroupId = normalized).ConfigureAwait(false);
         });
 
+    public async Task<RemoteProject> UpdateProjectAppearanceAsync(
+        RemoteProject project,
+        string? color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default)
+    {
+        ProjectMessage? updated = null;
+        RemoteHostClient? activeClient = null;
+        await WithClientAsync(project.Host, async client =>
+        {
+            activeClient = client;
+            updated = await client.UpdateProjectAppearanceAsync(new UpdateProjectAppearanceMessage
+            {
+                ProjectId = project.Id,
+                Color = color,
+                Icon = icon,
+                ClearImage = clearImage ? true : null,
+            }, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        await UiAsync(() =>
+        {
+            if (updated is not null)
+            {
+                project.Color = updated.Color;
+                project.Icon = updated.Icon;
+                if (activeClient is not null)
+                {
+                    SyncProjectImage(project.Host.Id, activeClient, project, updated.Image);
+                }
+            }
+        }).ConfigureAwait(false);
+        return project;
+    }
+
     private static RemoteProjectGroup UpsertProjectGroup(RemoteHost host, ProjectGroupMessage msg)
     {
         var existing = host.ProjectGroups.FirstOrDefault(g => string.Equals(g.Id, msg.Id, StringComparison.Ordinal));
@@ -1083,44 +1200,46 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         return new PairingAttempt(code.Task, AddAsync(target, code, error => Volatile.Write(ref lastError, error), cancel.Token), cancel.Cancel, () => Volatile.Read(ref lastError));
     }
 
+    // Transport exceptions may contain host identifiers or credentials in their messages.
+    internal static string AccessFailureCategory(Exception error) => error switch
+    {
+        HandshakeException { Status: { } status } handshake => $"{handshake.Failure}/{status}",
+        HandshakeException handshake => handshake.Failure.ToString(),
+        _ => error.GetType().Name,
+    };
+
     public async Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default)
     {
         if (AccessPassword.Normalize(password) is not { } normalized) return AccessOutcome.NotAPassword;
         try
         {
-            // Through the relay to the device id the account's list named; the computer proves the password back.
-            await _connections.AccessWithPasswordAsync(host.Id, normalized, cancellationToken).ConfigureAwait(false);
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.WrongPeer)
-        {
-            return AccessOutcome.NotConfirmed;
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.Rejected)
-        {
-            return e.Status switch
-            {
-                HandshakeStatus.WrongPassword => AccessOutcome.WrongPassword,
-                HandshakeStatus.PasswordLocked => AccessOutcome.Locked,
-                HandshakeStatus.PairingClosed => AccessOutcome.PasswordOff,
-                _ => AccessOutcome.Unreachable,
-            };
-        }
-        catch (HandshakeException e) when (e.Failure == HandshakeFailure.Authentication)
-        {
-            return AccessOutcome.NotConfirmed;
+            // The relay's dial timeout ends when the tunnel opens. Bound the subsequent handshake and initial RPCs too,
+            // since a silent tunnel can prevent even the host's own handshake timeout from reaching this phone.
+            using var deadline = new CancellationTokenSource(ReachLimit + CallTimeout, _timeProvider);
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            await _connections.AccessWithPasswordAsync(host.Id, normalized, attempt.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return AccessOutcome.Cancelled;
         }
-        catch (ArgumentException)
-        {
-            return AccessOutcome.NotAPassword;
-        }
         catch (Exception e) when (e is HandshakeException or IOException or RemoteException or OperationCanceledException or ObjectDisposedException
-                                      or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
+                                      or ArgumentException or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
         {
-            return AccessOutcome.Unreachable;
+            MobileDiagnostics.Warn("NETWORK", $"Password access failed ({AccessFailureCategory(e)})");
+            return e switch
+            {
+                ArgumentException => AccessOutcome.NotAPassword,
+                HandshakeException { Failure: HandshakeFailure.WrongPeer or HandshakeFailure.Authentication } => AccessOutcome.NotConfirmed,
+                HandshakeException { Failure: HandshakeFailure.Rejected } rejected => rejected.Status switch
+                {
+                    HandshakeStatus.WrongPassword => AccessOutcome.WrongPassword,
+                    HandshakeStatus.PasswordLocked => AccessOutcome.Locked,
+                    HandshakeStatus.PairingClosed => AccessOutcome.PasswordOff,
+                    _ => AccessOutcome.Unreachable,
+                },
+                _ => AccessOutcome.Unreachable,
+            };
         }
         // Remembered like a paired computer and connected already: its row moves to the online ones at once.
         await UiAsync(() =>
@@ -1145,6 +1264,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             _knownHostNames.TryRemove(host.Id, out _);
             _syncedHosts.TryRemove(host.Id, out _);
             RemoveHostTracking(host.Id);
+            RemoveHostLocalCaches(host.Id);
         }).ConfigureAwait(false);
         _ = RefreshAsync();
     }
@@ -1159,6 +1279,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         _connections.StateChanged -= OnStateChanged;
         _connections.CloudHostWaking -= OnCloudHostWaking;
         _connections.WorkspaceChanged -= OnWorkspaceChanged;
+        _connections.AgentsChanged -= OnAgentsChanged;
         _connections.ItemChanged -= OnItemChanged;
         _session.Changed -= OnAccountChanged;
         _settings.LocalOnlyChanged -= OnModeChanged;
@@ -1353,6 +1474,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             // A computer paired a moment ago is connected already, before it had a row here.
             Sync(state);
         }
+        PersistWorkspaceIndexFromUi();
     }
 
     // Decided when it runs, not when it was asked for: by then the person may have signed in, or chosen to use the app
@@ -1368,6 +1490,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         _lastKnownActivity.Clear();
         _knownProjectNames.Clear();
         OtherDevices.Clear();
+        ClearAllLocalCaches();
         var hadCloud = _cloudEnabled || _cloudMachine is not null;
         _cloudEnabled = false;
         _cloudMachine = null;
@@ -1425,8 +1548,29 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             _syncedHosts.TryRemove(hostId, out _);
             state.Loaded = client;
+            Volatile.Write(ref state.AgentsDirty, 1);
             _ = LoadAsync(hostId, client, state);
         }
+    }
+
+    private void OnAgentsChanged(string hostId)
+    {
+        if (_isBackgrounded)
+        {
+            _dirtyHostsWhileBackgrounded[hostId] = 0;
+            return;
+        }
+        Ui(() =>
+        {
+            if (_states.TryGetValue(hostId, out var state))
+            {
+                Volatile.Write(ref state.AgentsDirty, 1);
+                if (_connections.ClientOf(hostId) is { } client)
+                {
+                    _ = LoadAsync(hostId, client, state);
+                }
+            }
+        });
     }
 
     private void OnWorkspaceChanged(string hostId)
@@ -1539,6 +1683,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         lock (_refreshAccessGate)
         {
             Interlocked.Increment(ref _refreshAccessVersion);
+            Volatile.Write(ref _devicesETag, null);
+            Volatile.Write(ref _lastDevices, null);
+            Volatile.Write(ref _cloudMachinesETag, null);
+            Volatile.Write(ref _lastCloudResult, null);
             var signedIn = _session.Account is not null;
             // Before the refresh below, which then takes the computers of the account's teams off the list.
             if (!signedIn) Ui(ForgetTeams);
@@ -1598,8 +1746,19 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         var load = Interlocked.Increment(ref state.Loads);
         using var limit = new CancellationTokenSource(CallTimeout);
         var ct = limit.Token;
-        // Agents, projects (+ Desktop groups), bots, and (when supported) bot groups are independent; fetch in parallel.
-        var agentsTask = client.ListAgentsAsync(ct);
+        var agentsDirty = Interlocked.Exchange(ref state.AgentsDirty, 0) != 0;
+        var includeAgents = agentsDirty || !ReferenceEquals(state.AgentsLoadedForClient, client);
+
+        if (client.SupportsWorkspaceSyncV2)
+        {
+            await LoadOnceIncrementalAsync(hostId, client, state, load, includeAgents, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Legacy host path: skip redundant agent/catalog RPCs on routine workspace/changed reloads once loaded on this connection.
+        var agentsTask = includeAgents
+            ? FetchOptionalAgentsAsync(client, ct)
+            : Task.FromResult<IReadOnlyList<AgentMessage>?>(null);
         var projectListTask = client.ListProjectsWithGroupsAsync(ct);
         var botsTask = client.SupportsBots ? client.ListBotsAsync(ct) : Task.FromResult<IReadOnlyList<BotMessage>>([]);
         var botGroupsTask = client.SupportsBotGroups ? client.ListBotGroupsAsync(ct) : Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([]);
@@ -1616,21 +1775,44 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             var projectList = await projectListTask.ConfigureAwait(false);
             if (projectList.Projects is not { } projects) return;
             var projectGroups = projectList.Groups ?? [];
+            var bots = await botsTask.ConfigureAwait(false);
             var botGroups = await botGroupsTask.ConfigureAwait(false);
             var itemPairs = await Task.WhenAll(projects.Select(async project =>
                 (project.Id, Items: await client.ListItemsAsync(project.Id, ct).ConfigureAwait(false)))).ConfigureAwait(false);
             var items = itemPairs.ToDictionary(p => p.Id, p => p.Items, StringComparer.Ordinal);
+
+            var effectiveAgents = agents;
             Ui(() =>
             {
                 if (load != Volatile.Read(ref state.Loads) || _states.GetValueOrDefault(hostId) != state) return;
-                ApplyAgents(state, agents);
+                if (agents is not null)
+                {
+                    ApplyAgents(state, agents);
+                    state.AgentsLoadedForClient = client;
+                }
+                else
+                {
+                    effectiveAgents = [.. state.Agents.Values];
+                }
                 ApplyProjectGroups(state.Host, projectGroups);
                 Apply(state, client, projects, items);
                 ApplyBotGroups(state.Host, botGroups);
+                state.HasHydratedCache = true;
             });
+
+            var snapshot = BuildHostSnapshotFromLegacyLoad(
+                hostId,
+                effectiveAgents ?? _workspaceCache.TryLoadHost(hostId)?.Agents ?? [],
+                projects,
+                projectGroups,
+                items,
+                bots,
+                botGroups);
+            _workspaceCache.SaveHost(snapshot);
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
+            if (includeAgents) Volatile.Write(ref state.AgentsDirty, 1);
             // Clear Loaded on failure so the next sync or refresh retries fetching projects instead of stranding "0 projects".
             Ui(() =>
             {
@@ -1640,6 +1822,136 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         finally
         {
             _ = Interlocked.CompareExchange(ref state.InFlightBotsLoad, null, botsApplyTask);
+        }
+    }
+
+    private static async Task<IReadOnlyList<AgentMessage>?> FetchOptionalAgentsAsync(RemoteHostClient client, CancellationToken ct) =>
+        await client.ListAgentsAsync(ct).ConfigureAwait(false);
+
+    private async Task LoadOnceIncrementalAsync(
+        string hostId,
+        RemoteHostClient client,
+        HostState state,
+        int load,
+        bool includeAgents,
+        CancellationToken ct)
+    {
+        var cached = _workspaceCache.TryLoadHost(hostId);
+        // Only send cached hashes when this host's UI has already been populated (from disk cache or a prior sync);
+        // otherwise a brand-new HostState with empty collections would stay empty if the host replies Unchanged.
+        var hasUiData = state.HasHydratedCache;
+        var request = new WorkspaceSyncRequestMessage
+        {
+            IncludeAgents = includeAgents || !hasUiData || cached?.AgentsHash is null,
+            IncludeBots = client.SupportsBots,
+            IncludeBotGroups = client.SupportsBotGroups,
+            AgentsHash = hasUiData ? cached?.AgentsHash : null,
+            ProjectsHash = hasUiData ? cached?.ProjectsHash : null,
+            ItemHashes = hasUiData && cached is { ItemHashes.Count: > 0 }
+                ? new Dictionary<string, string>(cached.ItemHashes, StringComparer.Ordinal)
+                : null,
+            BotsHash = hasUiData ? cached?.BotsHash : null,
+            BotGroupsHash = hasUiData ? cached?.BotGroupsHash : null,
+        };
+
+        var syncTask = client.SyncWorkspaceAsync(request, ct);
+        var botsDoneTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref state.InFlightBotsLoad, botsDoneTcs.Task);
+
+        try
+        {
+            var sync = await syncTask.ConfigureAwait(false);
+            if (sync.Unchanged)
+            {
+                await UiAsync(() =>
+                {
+                    if (load != Volatile.Read(ref state.Loads) || _states.GetValueOrDefault(hostId) != state) return;
+                    if (request.IncludeAgents) state.AgentsLoadedForClient = client;
+                    _syncedHosts[hostId] = 0;
+                    // Refresh icons/avatars for already-hydrated entries if any were missing on disk before connect.
+                    foreach (var project in state.Host.Projects)
+                    {
+                        if (!string.IsNullOrWhiteSpace(project.ImageKey) && project.ImageBitmap is null)
+                        {
+                            SyncProjectImage(hostId, client, project, project.ImageKey);
+                        }
+                    }
+                    foreach (var bot in state.Host.Bots)
+                    {
+                        if (!string.IsNullOrWhiteSpace(bot.ImageKey) && bot.ImageBitmap is null)
+                        {
+                            SyncBotAvatarImage(hostId, client, bot, bot.ImageKey);
+                        }
+                    }
+                    // A workspace/changed notification can settle a bot-group turn without changing
+                    // the group summary metadata; notify any open room so it refreshes via delta sync.
+                    foreach (var group in state.Host.BotGroups) group.InvalidateRoom();
+                }).ConfigureAwait(false);
+                botsDoneTcs.TrySetResult(true);
+                return;
+            }
+
+            var merged = MergeWorkspaceSyncIntoCache(hostId, cached, sync);
+            _workspaceCache.SaveHost(merged);
+
+            var projectsOrItemsChanged = sync.Projects is not null
+                || sync.Items is { Count: > 0 }
+                || sync.RemovedProjectIds is { Count: > 0 }
+                || !hasUiData;
+            Dictionary<string, IReadOnlyList<ItemMessage>>? mergedItems = null;
+            if (projectsOrItemsChanged)
+            {
+                mergedItems = merged.ItemsByProject.ToDictionary(
+                    static kv => kv.Key,
+                    static kv => (IReadOnlyList<ItemMessage>)kv.Value,
+                    StringComparer.Ordinal);
+            }
+
+            await UiAsync(() =>
+            {
+                if (load != Volatile.Read(ref state.Loads) || _states.GetValueOrDefault(hostId) != state) return;
+                if (sync.Agents is not null)
+                {
+                    ApplyAgents(state, merged.Agents);
+                }
+                if (request.IncludeAgents) state.AgentsLoadedForClient = client;
+                if (sync.Bots is not null)
+                {
+                    ApplyBots(state.Host, merged.Bots);
+                }
+                if (projectsOrItemsChanged)
+                {
+                    ApplyProjectGroups(state.Host, merged.ProjectGroups);
+                    Apply(state, client, merged.Projects, mergedItems!);
+                }
+                else
+                {
+                    _syncedHosts[hostId] = 0;
+                }
+                if (sync.BotGroups is not null)
+                {
+                    ApplyBotGroups(state.Host, merged.BotGroups);
+                }
+                else
+                {
+                    foreach (var group in state.Host.BotGroups) group.InvalidateRoom();
+                }
+                state.HasHydratedCache = true;
+            }).ConfigureAwait(false);
+            botsDoneTcs.TrySetResult(true);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (includeAgents) Volatile.Write(ref state.AgentsDirty, 1);
+            botsDoneTcs.TrySetResult(false);
+            Ui(() =>
+            {
+                if (ReferenceEquals(state.Loaded, client)) state.Loaded = null;
+            });
+        }
+        finally
+        {
+            _ = Interlocked.CompareExchange(ref state.InFlightBotsLoad, null, botsDoneTcs.Task);
         }
     }
 
@@ -1856,7 +2168,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     }
 
     // The host's projects and items into the page's: what is still there keeps its object (a page may be showing it).
-    private void Apply(HostState state, RemoteHostClient client, IReadOnlyList<ProjectMessage> projects, Dictionary<string, IReadOnlyList<ItemMessage>> items)
+    private void Apply(HostState state, RemoteHostClient? client, IReadOnlyList<ProjectMessage> projects, Dictionary<string, IReadOnlyList<ItemMessage>> items, bool markHostSynced = true)
     {
         var host = state.Host;
         _knownHosts[host.Id] = host;
@@ -1947,7 +2259,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 _knownProjectNames.TryRemove(key, out _);
             }
         }
-        _syncedHosts[host.Id] = 0;
+        if (markHostSynced)
+        {
+            _syncedHosts[host.Id] = 0;
+        }
         if (syncResolutions is not null)
         {
             foreach (var resolution in syncResolutions)
@@ -1955,14 +2270,17 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 EmitBackgroundActivityChanged(resolution);
             }
         }
-        _ = Task.Run(() => _iconCache.Prune(host.Id, activeImages));
+        if (client is not null)
+        {
+            _ = Task.Run(() => _iconCache.Prune(host.Id, activeImages));
+        }
     }
 
     /// <summary>
     /// Syncs a project's custom thumbnail image using <paramref name="imageKey"/> as an immutable cache key:
     /// unchanged images stay in memory, disk cache hits avoid any RPC, and only missing/changed keys fetch from the host.
     /// </summary>
-    private void SyncProjectImage(string hostId, RemoteHostClient client, RemoteProject project, string? imageKey)
+    private void SyncProjectImage(string hostId, RemoteHostClient? client, RemoteProject project, string? imageKey)
     {
         var normalized = string.IsNullOrWhiteSpace(imageKey) ? null : imageKey;
         if (normalized is null)
@@ -1984,7 +2302,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             return;
         }
         project.ImageBitmap = null;
-        if (!client.SupportsProjectIcons) return;
+        if (client is not { SupportsProjectIcons: true }) return;
 
         var inflightKey = $"{hostId}\0{project.Id}\0{normalized}";
         if (!_loadingIcons.Add(inflightKey)) return;

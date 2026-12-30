@@ -81,7 +81,8 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         GitModule? gitModule = null,
         AwPluginTextEditorBridge? textEditorBridge = null,
         Func<bool, string?, Task<string?>>? pathPicker = null,
-        IGitService? gitService = null)
+        IGitService? gitService = null,
+        PluginMcpServer? pluginMcp = null)
     {
         ArgumentNullException.ThrowIfNull(projectContext);
         ArgumentNullException.ThrowIfNull(deferredWorkbench);
@@ -136,6 +137,7 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Composer = new AwPluginComposerHost(Surfaces, _settings);
         Timeline = new AwPluginTimelineHost(() => Manager, Surfaces, _settings);
         ToolMiddleware = new AwPluginToolMiddlewareHost(_settings);
+        Agents = new AwPluginAgentHost(() => Manager, _settings, ToolMiddleware, projectContext);
         Keybindings = new AwPluginKeybindingsHost(Manager, Context);
         _ownedDisposables.Add(Panels);
         _ownedDisposables.Add(Views);
@@ -165,7 +167,9 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             _stateStore,
             Composer,
             Timeline,
-            ToolMiddleware);
+            ToolMiddleware,
+            Agents,
+            pluginMcp);
         _ownedDisposables.Add(WorkbenchModule);
 
         // Bind the live AwAUI workbench module onto the shared manager's router now that every bridge exists.
@@ -345,6 +349,7 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Composer = new AwPluginComposerHost(Surfaces, _settings);
         Timeline = new AwPluginTimelineHost(() => managerRef, Surfaces, _settings);
         ToolMiddleware = new AwPluginToolMiddlewareHost(_settings);
+        Agents = new AwPluginAgentHost(() => managerRef, _settings, ToolMiddleware, projectContext);
         Keybindings = new AwPluginKeybindingsHost(Manager, Context);
         _ownedDisposables.Add(Panels);
         _ownedDisposables.Add(Views);
@@ -374,7 +379,9 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             _stateStore,
             Composer,
             Timeline,
-            ToolMiddleware);
+            ToolMiddleware,
+            Agents,
+            options.PluginMcpServer);
         _ownedDisposables.Add(WorkbenchModule);
 
         // Bind the live AwAUI workbench module onto the manager's router now that every bridge exists.
@@ -447,6 +454,8 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
     public AwPluginTimelineHost Timeline { get; }
 
     public AwPluginToolMiddlewareHost ToolMiddleware { get; }
+
+    public AwPluginAgentHost Agents { get; }
 
     public AwPluginKeybindingsHost Keybindings { get; }
 

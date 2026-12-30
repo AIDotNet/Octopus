@@ -1,0 +1,756 @@
+{
+  "name": "Vue",
+  "scopeName": "text.html.vue",
+  "patterns": [
+    { "include": "#html-comment" },
+    { "include": "#sfc-template-block" },
+    { "include": "#sfc-script-block" },
+    { "include": "#sfc-style-block" },
+    { "include": "#sfc-i18n-block" },
+    { "include": "#sfc-custom-block" },
+    { "include": "#template-content" }
+  ],
+  "repository": {
+    "html-comment": {
+      "name": "comment.block.html.vue",
+      "begin": "<!--",
+      "end": "-->"
+    },
+    "sfc-template-block": {
+      "name": "meta.block.template.vue",
+      "begin": "(<)(template)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.template.vue" }
+      },
+      "end": "(/>)|(</)(template)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.template.vue" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</template\\s*>)",
+          "patterns": [
+            { "include": "#template-content" }
+          ]
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "sfc-script-block": {
+      "name": "meta.block.script.vue",
+      "begin": "(<)(script)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.script.vue" }
+      },
+      "end": "(/>)|(</)(script)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.script.vue" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</script\\s*>)",
+          "contentName": "source.ts.embedded.vue",
+          "patterns": [
+            { "include": "#ts-code" }
+          ]
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "sfc-style-block": {
+      "name": "meta.block.style.vue",
+      "begin": "(<)(style)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.style.vue" }
+      },
+      "end": "(/>)|(</)(style)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.style.vue" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</style\\s*>)",
+          "contentName": "source.css.embedded.vue",
+          "patterns": [
+            { "include": "#css-code" }
+          ]
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "sfc-i18n-block": {
+      "name": "meta.block.i18n.vue",
+      "begin": "(<)(i18n)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.custom.vue" }
+      },
+      "end": "(/>)|(</)(i18n)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.custom.vue" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</i18n\\s*>)",
+          "contentName": "source.json.embedded.vue",
+          "patterns": [
+            { "include": "#json-code" }
+          ]
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "sfc-custom-block": {
+      "name": "meta.block.custom.vue",
+      "begin": "(<)(docs)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.custom.vue" }
+      },
+      "end": "(/>)|(</)(docs)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.custom.vue" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</docs\\s*>)",
+          "patterns": []
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "template-content": {
+      "patterns": [
+        { "include": "#html-comment" },
+        { "include": "#vue-interpolation" },
+        { "include": "#nested-template-tag" },
+        { "include": "#vue-component-open-tag" },
+        { "include": "#vue-component-close-tag" },
+        { "include": "#html-open-tag" },
+        { "include": "#html-close-tag" },
+        { "include": "#html-entity" }
+      ]
+    },
+    "nested-template-tag": {
+      "name": "meta.tag.template.nested.vue",
+      "begin": "(<)(template)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.html" }
+      },
+      "end": "(/>)|(</)(template)(\\s*)(>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "delimiter.html" },
+        "3": { "name": "entity.name.tag.html" },
+        "5": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": {
+            "1": { "name": "delimiter.html" }
+          },
+          "end": "(?=</template\\s*>)",
+          "patterns": [
+            { "include": "#template-content" }
+          ]
+        },
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "vue-interpolation": {
+      "name": "meta.embedded.expression.vue",
+      "begin": "\\{\\{",
+      "beginCaptures": {
+        "0": { "name": "keyword.control.interpolation.vue" }
+      },
+      "end": "\\}\\}",
+      "endCaptures": {
+        "0": { "name": "keyword.control.interpolation.vue" }
+      },
+      "patterns": [
+        { "include": "#ts-expression" }
+      ]
+    },
+    "vue-component-open-tag": {
+      "name": "meta.tag.component.vue",
+      "begin": "(<)([A-Z][A-Za-z0-9_$-]*(?:\\.[A-Za-z0-9_$-]+)*)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "support.class.component.vue" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "vue-component-close-tag": {
+      "match": "(</)([A-Z][A-Za-z0-9_$-]*(?:\\.[A-Za-z0-9_$-]+)*)(\\s*)(>)",
+      "captures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "support.class.component.vue" },
+        "4": { "name": "delimiter.html" }
+      }
+    },
+    "html-open-tag": {
+      "name": "meta.tag.html.vue",
+      "begin": "(<)([a-z][a-zA-Z0-9_:-]*)(?=[\\s/>])",
+      "beginCaptures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.html" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "delimiter.html" }
+      },
+      "patterns": [
+        { "include": "#tag-attributes" }
+      ]
+    },
+    "html-close-tag": {
+      "match": "(</)([a-z][a-zA-Z0-9_:-]*)(\\s*)(>)",
+      "captures": {
+        "1": { "name": "delimiter.html" },
+        "2": { "name": "entity.name.tag.html" },
+        "4": { "name": "delimiter.html" }
+      }
+    },
+    "html-entity": {
+      "name": "constant.character.escape.html",
+      "match": "&(?:[a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);"
+    },
+    "tag-attributes": {
+      "patterns": [
+        { "include": "#vue-directive-double-quoted" },
+        { "include": "#vue-directive-single-quoted" },
+        { "include": "#vue-directive-bare" },
+        { "include": "#html-attribute-double-quoted" },
+        { "include": "#html-attribute-single-quoted" },
+        { "include": "#html-attribute-bare" }
+      ]
+    },
+    "vue-directive-double-quoted": {
+      "begin": "(?:(v-[a-zA-Z0-9-]+)(?:(:)(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))?|([:@#])(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))((?:\\.[a-zA-Z0-9_-]+)*)(\\s*)(=)(\\s*)(\")",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.directive.vue" },
+        "2": { "name": "keyword.control.directive.vue" },
+        "3": { "name": "entity.other.attribute-name.vue" },
+        "4": { "name": "keyword.control.directive.vue" },
+        "5": { "name": "entity.other.attribute-name.vue" },
+        "6": { "name": "support.type.modifier.vue" },
+        "8": { "name": "delimiter.html" },
+        "10": { "name": "string.quoted.double.vue" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "string.quoted.double.vue" }
+      },
+      "patterns": [
+        { "include": "#ts-expression-in-double-quotes" }
+      ]
+    },
+    "vue-directive-single-quoted": {
+      "begin": "(?:(v-[a-zA-Z0-9-]+)(?:(:)(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))?|([:@#])(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))((?:\\.[a-zA-Z0-9_-]+)*)(\\s*)(=)(\\s*)(')",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.directive.vue" },
+        "2": { "name": "keyword.control.directive.vue" },
+        "3": { "name": "entity.other.attribute-name.vue" },
+        "4": { "name": "keyword.control.directive.vue" },
+        "5": { "name": "entity.other.attribute-name.vue" },
+        "6": { "name": "support.type.modifier.vue" },
+        "8": { "name": "delimiter.html" },
+        "10": { "name": "string.quoted.single.vue" }
+      },
+      "end": "'",
+      "endCaptures": {
+        "0": { "name": "string.quoted.single.vue" }
+      },
+      "patterns": [
+        { "include": "#ts-expression-in-single-quotes" }
+      ]
+    },
+    "vue-directive-bare": {
+      "match": "(?:(v-[a-zA-Z0-9-]+)(?:(:)(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))?|([:@#])(\\[[^\\]]+\\]|[a-zA-Z0-9_:-]+))((?:\\.[a-zA-Z0-9_-]+)*)",
+      "captures": {
+        "1": { "name": "keyword.control.directive.vue" },
+        "2": { "name": "keyword.control.directive.vue" },
+        "3": { "name": "entity.other.attribute-name.vue" },
+        "4": { "name": "keyword.control.directive.vue" },
+        "5": { "name": "entity.other.attribute-name.vue" },
+        "6": { "name": "support.type.modifier.vue" }
+      }
+    },
+    "html-attribute-double-quoted": {
+      "begin": "([a-zA-Z_][a-zA-Z0-9_.:-]*)(\\s*)(=)(\\s*)(\")",
+      "beginCaptures": {
+        "1": { "name": "entity.other.attribute-name.html" },
+        "3": { "name": "delimiter.html" },
+        "5": { "name": "string.quoted.double.html" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "string.quoted.double.html" }
+      },
+      "contentName": "string.quoted.double.html",
+      "patterns": [
+        { "include": "#html-entity" }
+      ]
+    },
+    "html-attribute-single-quoted": {
+      "begin": "([a-zA-Z_][a-zA-Z0-9_.:-]*)(\\s*)(=)(\\s*)(')",
+      "beginCaptures": {
+        "1": { "name": "entity.other.attribute-name.html" },
+        "3": { "name": "delimiter.html" },
+        "5": { "name": "string.quoted.single.html" }
+      },
+      "end": "'",
+      "endCaptures": {
+        "0": { "name": "string.quoted.single.html" }
+      },
+      "contentName": "string.quoted.single.html",
+      "patterns": [
+        { "include": "#html-entity" }
+      ]
+    },
+    "html-attribute-bare": {
+      "match": "\\b([a-zA-Z_][a-zA-Z0-9_.:-]*)",
+      "captures": {
+        "1": { "name": "entity.other.attribute-name.html" }
+      }
+    },
+    "ts-code": {
+      "patterns": [
+        { "include": "#ts-comments" },
+        { "include": "#ts-strings" },
+        { "include": "#ts-decorator" },
+        { "include": "#ts-declaration-keywords" },
+        { "include": "#ts-control-keywords" },
+        { "include": "#ts-vue-macros" },
+        { "include": "#ts-constants" },
+        { "include": "#ts-types" },
+        { "include": "#ts-numbers" },
+        { "include": "#ts-function-call" },
+        { "include": "#ts-pascal-type" },
+        { "include": "#ts-property-key" },
+        { "include": "#ts-operators" },
+        { "include": "#ts-identifiers" }
+      ]
+    },
+    "ts-expression": {
+      "patterns": [
+        { "include": "#ts-comments" },
+        { "include": "#ts-strings" },
+        { "include": "#ts-control-keywords" },
+        { "include": "#ts-declaration-keywords" },
+        { "include": "#ts-vue-macros" },
+        { "include": "#ts-constants" },
+        { "include": "#ts-types" },
+        { "include": "#ts-numbers" },
+        { "include": "#ts-function-call" },
+        { "include": "#ts-pascal-type" },
+        { "include": "#ts-property-key" },
+        { "include": "#ts-operators" },
+        { "include": "#ts-identifiers" }
+      ]
+    },
+    "ts-expression-in-double-quotes": {
+      "patterns": [
+        { "include": "#ts-string-single" },
+        { "include": "#ts-string-template" },
+        { "include": "#ts-control-keywords" },
+        { "include": "#ts-declaration-keywords" },
+        { "include": "#ts-vue-macros" },
+        { "include": "#ts-constants" },
+        { "include": "#ts-numbers" },
+        { "include": "#ts-function-call" },
+        { "include": "#ts-pascal-type" },
+        { "include": "#ts-property-key" },
+        { "include": "#ts-operators" },
+        { "include": "#ts-identifiers" }
+      ]
+    },
+    "ts-expression-in-single-quotes": {
+      "patterns": [
+        { "include": "#ts-string-double" },
+        { "include": "#ts-string-template" },
+        { "include": "#ts-control-keywords" },
+        { "include": "#ts-declaration-keywords" },
+        { "include": "#ts-vue-macros" },
+        { "include": "#ts-constants" },
+        { "include": "#ts-numbers" },
+        { "include": "#ts-function-call" },
+        { "include": "#ts-pascal-type" },
+        { "include": "#ts-property-key" },
+        { "include": "#ts-operators" },
+        { "include": "#ts-identifiers" }
+      ]
+    },
+    "ts-comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.ts",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.documentation.ts",
+          "begin": "/\\*\\*",
+          "end": "\\*/",
+          "patterns": [
+            {
+              "name": "comment.doc.tag",
+              "match": "@[a-zA-Z]+"
+            }
+          ]
+        },
+        {
+          "name": "comment.block.ts",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "ts-strings": {
+      "patterns": [
+        { "include": "#ts-string-template" },
+        { "include": "#ts-string-double" },
+        { "include": "#ts-string-single" }
+      ]
+    },
+    "ts-string-double": {
+      "name": "string.quoted.double.ts",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.ts",
+          "match": "\\\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\\{[0-9a-fA-F]+\\}|.)"
+        }
+      ]
+    },
+    "ts-string-single": {
+      "name": "string.quoted.single.ts",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.ts",
+          "match": "\\\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\\{[0-9a-fA-F]+\\}|.)"
+        }
+      ]
+    },
+    "ts-string-template": {
+      "name": "string.template.ts",
+      "begin": "`",
+      "end": "`",
+      "patterns": [
+        {
+          "name": "constant.character.escape.ts",
+          "match": "\\\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\\{[0-9a-fA-F]+\\}|.)"
+        },
+        {
+          "name": "meta.template.expression.ts",
+          "begin": "\\$\\{",
+          "beginCaptures": {
+            "0": { "name": "keyword.control.template-expression.ts" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "keyword.control.template-expression.ts" }
+          },
+          "patterns": [
+            { "include": "#ts-expression" }
+          ]
+        }
+      ]
+    },
+    "ts-decorator": {
+      "name": "decorator.ts",
+      "match": "@[a-zA-Z_$][a-zA-Z0-9_$]*"
+    },
+    "ts-control-keywords": {
+      "name": "keyword.control.ts",
+      "match": "\\b(?:import|export|from|as|default|if|else|for|while|do|switch|case|break|continue|return|try|catch|finally|throw|await|yield|of|in|with|debugger)\\b"
+    },
+    "ts-declaration-keywords": {
+      "name": "storage.type.ts",
+      "match": "\\b(?:const|let|var|function|class|extends|implements|interface|type|enum|namespace|module|async|readonly|public|private|protected|static|abstract|declare|override|new|typeof|keyof|infer|is|satisfies|void|delete|instanceof|get|set|constructor)\\b"
+    },
+    "ts-vue-macros": {
+      "name": "support.function.vue",
+      "match": "\\b(?:defineProps|defineEmits|defineExpose|defineOptions|defineSlots|defineModel|withDefaults|defineComponent|defineAsyncComponent|ref|shallowRef|triggerRef|customRef|reactive|shallowReactive|readonly|shallowReadonly|computed|watch|watchEffect|watchPostEffect|watchSyncEffect|onMounted|onUnmounted|onBeforeMount|onBeforeUnmount|onUpdated|onBeforeUpdate|onActivated|onDeactivated|onErrorCaptured|nextTick|provide|inject|toRef|toRefs|toValue|unref|isRef|isReactive|isReadonly|isProxy|markRaw|toRaw|useSlots|useAttrs|useTemplateRef|useId|useCssModule|useCssVars)\\b"
+    },
+    "ts-constants": {
+      "name": "constant.language.ts",
+      "match": "\\b(?:true|false|null|undefined|NaN|Infinity|this|super|arguments)\\b"
+    },
+    "ts-types": {
+      "name": "support.type.ts",
+      "match": "\\b(?:string|number|boolean|any|unknown|never|object|symbol|bigint|Ref|ComputedRef|ShallowRef|WritableComputedRef|MaybeRef|MaybeRefOrGetter|PropType|Component|VNode|Slots|SetupContext|Promise|Record|Partial|Required|Readonly|Pick|Omit|Exclude|Extract|NonNullable|ReturnType|Parameters|InstanceType|Awaited|Array|ReadonlyArray|Map|Set|WeakMap|WeakSet|Date|RegExp|Error|HTMLElement|Event|MouseEvent|KeyboardEvent|InputEvent)\\b"
+    },
+    "ts-numbers": {
+      "name": "constant.numeric.ts",
+      "match": "\\b(?:0[xX][0-9a-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|[0-9][0-9_]*(?:\\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?n?)\\b"
+    },
+    "ts-function-call": {
+      "match": "\\b([a-z_$][a-zA-Z0-9_$]*)(?=\\s*(?:<[^>()]*>)?\\s*\\()",
+      "captures": {
+        "1": { "name": "entity.name.function.ts" }
+      }
+    },
+    "ts-pascal-type": {
+      "match": "\\b([A-Z][a-zA-Z0-9_$]*)\\b",
+      "captures": {
+        "1": { "name": "entity.name.type.ts" }
+      }
+    },
+    "ts-property-key": {
+      "match": "\\b([a-zA-Z_$][a-zA-Z0-9_$]*)(?=\\s*\\??:(?!:))",
+      "captures": {
+        "1": { "name": "property.ts" }
+      }
+    },
+    "ts-operators": {
+      "name": "operator.ts",
+      "match": "===|!==|==|!=|<=|>=|=>|\\?\\?=|\\?\\?|\\?\\.|\\.\\.\\.|&&|\\|\\||\\+\\+|--|[+\\-*/%&|^~!=<>?:]"
+    },
+    "ts-identifiers": {
+      "name": "variable.ts",
+      "match": "\\b[a-z_$][a-zA-Z0-9_$]*\\b"
+    },
+    "css-code": {
+      "patterns": [
+        { "include": "#css-comments" },
+        { "include": "#css-strings" },
+        { "include": "#css-vue-selectors" },
+        { "include": "#css-at-rules" },
+        { "include": "#css-scss-interpolation" },
+        { "include": "#css-rule-block" },
+        { "include": "#css-property-declaration" },
+        { "include": "#css-variables" },
+        { "include": "#css-selectors" }
+      ]
+    },
+    "css-comments": {
+      "patterns": [
+        {
+          "name": "comment.block.css",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.scss",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "css-strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.css",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.css",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.css",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.css",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "css-vue-selectors": {
+      "match": "(:(?:deep|slotted|global))(?=\\s*\\()",
+      "captures": {
+        "1": { "name": "keyword.control.vue-selector.css" }
+      }
+    },
+    "css-at-rules": {
+      "match": "(@[a-zA-Z-]+)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.at-rule.css" }
+      }
+    },
+    "css-scss-interpolation": {
+      "begin": "#\\{",
+      "beginCaptures": {
+        "0": { "name": "keyword.control.interpolation.scss" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "keyword.control.interpolation.scss" }
+      },
+      "patterns": [
+        { "include": "#css-variables" },
+        { "include": "#css-values" }
+      ]
+    },
+    "css-rule-block": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#css-comments" },
+        { "include": "#css-strings" },
+        { "include": "#css-vue-selectors" },
+        { "include": "#css-at-rules" },
+        { "include": "#css-scss-interpolation" },
+        { "include": "#css-rule-block" },
+        { "include": "#css-property-declaration" },
+        { "include": "#css-variables" },
+        { "include": "#css-selectors" }
+      ]
+    },
+    "css-property-declaration": {
+      "begin": "((?:--|\\$)[a-zA-Z0-9_-]+|[a-zA-Z-]+)(\\s*)(:)(?![:=])(?![^{;]*\\{)",
+      "beginCaptures": {
+        "1": { "name": "attribute.name.css" },
+        "3": { "name": "delimiter.css" }
+      },
+      "end": ";|(?=\\})",
+      "patterns": [
+        { "include": "#css-comments" },
+        { "include": "#css-strings" },
+        { "include": "#css-scss-interpolation" },
+        { "include": "#css-values" }
+      ]
+    },
+    "css-values": {
+      "patterns": [
+        {
+          "name": "keyword.control.important.css",
+          "match": "!important\\b"
+        },
+        {
+          "name": "support.function.vue-vbind.css",
+          "match": "\\bv-bind(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.css",
+          "match": "\\b[a-zA-Z_-][a-zA-Z0-9_-]*(?=\\s*\\()"
+        },
+        { "include": "#css-variables" },
+        {
+          "name": "attribute.value.hex.css",
+          "match": "#[0-9a-fA-F]{3,8}\\b"
+        },
+        {
+          "match": "([+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+))(%)",
+          "captures": {
+            "1": { "name": "attribute.value.number.css" },
+            "2": { "name": "attribute.value.unit.css" }
+          }
+        },
+        {
+          "match": "([+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+))(px|em|rem|vh|vw|vmin|vmax|dvh|svh|lvh|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|ms|s|Hz|kHz|fr|dpi|dpcm|dppx)?\\b",
+          "captures": {
+            "1": { "name": "attribute.value.number.css" },
+            "2": { "name": "attribute.value.unit.css" }
+          }
+        },
+        {
+          "name": "attribute.value.css",
+          "match": "\\b[a-zA-Z][a-zA-Z0-9_-]*\\b"
+        }
+      ]
+    },
+    "css-variables": {
+      "name": "variable.css",
+      "match": "(?:\\$|--)[a-zA-Z0-9_-]+"
+    },
+    "css-selectors": {
+      "patterns": [
+        {
+          "name": "meta.scss",
+          "match": "[.#][a-zA-Z_-][a-zA-Z0-9_-]*"
+        },
+        {
+          "name": "meta.scss",
+          "match": "::?[a-zA-Z_-][a-zA-Z0-9_-]*"
+        },
+        {
+          "name": "entity.name.tag.css",
+          "match": "\\b[a-zA-Z][a-zA-Z0-9_-]*\\b"
+        },
+        {
+          "name": "keyword.operator.css",
+          "match": "[&>+~*]"
+        }
+      ]
+    },
+    "json-code": {
+      "patterns": [
+        {
+          "match": "(\"(?:\\\\.|[^\"\\\\])*\")(\\s*)(:)",
+          "captures": {
+            "1": { "name": "string.key.json" },
+            "3": { "name": "delimiter.json" }
+          }
+        },
+        {
+          "name": "string.value.json",
+          "match": "\"(?:\\\\.|[^\"\\\\])*\""
+        },
+        {
+          "name": "constant.numeric.json",
+          "match": "-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+        },
+        {
+          "name": "constant.language.json",
+          "match": "\\b(?:true|false|null)\\b"
+        }
+      ]
+    }
+  }
+}

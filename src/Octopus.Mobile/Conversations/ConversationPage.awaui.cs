@@ -24,7 +24,10 @@ public partial class ConversationPage
     private const double TargetRise = 72;
     internal const double CenterDeadZoneHalfWidth = 44;
 
+    private static double s_lastMeasuredDockHeight;
+
     private readonly Ref<Element> _timelineScroll = new();
+    private readonly Ref<Element> _timeline = new();
     private readonly Ref<Element> _dock = new();
     private readonly Ref<Element> _prompt = new();
     private readonly Ref<Element> _expandedPrompt = new();
@@ -32,11 +35,17 @@ public partial class ConversationPage
     private readonly HoldArea _hold;
 
     private UIRoot? _root;
-    private double _bottomClearance = MinBottomClearance;
+    private double _measuredDockHeight = s_lastMeasuredDockHeight;
+    private double _bottomClearance = ComputeBottomClearance(s_lastMeasuredDockHeight, externalBottomInset: 0);
     private double _externalBottomInset;
+    private bool _isCovered;
     private Point _holdOrigin;
     private long? _holdPointer;
     private Ref<Element>? _suggestionEditor;
+    private Element? _anchorEntry;
+    private double _anchorEntryTop;
+    private int _anchorEntryCount;
+    private bool _updatingCaretFromInput;
 
     private bool _isOptionSheetOpen;
     private string _optionSheetTitle = "";
@@ -49,7 +58,7 @@ public partial class ConversationPage
     {
         _hold = new HoldArea(OnTimelineHeld, TimeSpan.FromMilliseconds(650), ignoreControls: true, edgeGuard: 16);
         _pin.Changed += Refresh;
-        _pin.Scrolled += _hold.Scrolled;
+        _pin.Scrolled += OnTimelineScrolled;
     }
 
     private sealed record SheetRow(string Label, bool IsChecked, Action Run);
@@ -65,15 +74,35 @@ public partial class ConversationPage
     internal IReadOnlyList<string> OptionSheetCheckedLabels => [.. _optionRows.Where(row => row.IsChecked).Select(row => row.Label)];
     internal double TimelineBottomClearance => _bottomClearance;
     internal bool IsPinnedToBottom => _pin.IsPinned;
+    internal bool IsCovered => _isCovered;
+    internal bool IsClosed { get; private set; }
+    internal int CoveredCount { get; private set; }
+    internal int RevealedCount { get; private set; }
+
+    internal static void ResetCachedDockHeightForTests() => s_lastMeasuredDockHeight = 0;
+
+    protected override bool ShouldDeferRefresh => IsEmbedded && _isCovered;
+
+    private static double ComputeBottomClearance(double dockHeight, double externalBottomInset)
+    {
+        var dockClearance = dockHeight > 0
+            ? Math.Max(MinBottomClearance, Math.Ceiling(dockHeight) + DockMargin + DockWhitespace)
+            : MinBottomClearance;
+        return dockClearance + externalBottomInset;
+    }
 
     private double TopClearance => IsEmbedded ? 84 : 10;
 
-    private string TimelineMargin => FormattableString.Invariant($"margin: {TopClearance}px 14px {_bottomClearance:0.#}px; gap: 12px;");
+    private double TimelineBottomMargin => Vm.IsTaskListExpanded ? DockWhitespace : _bottomClearance;
+
+    private string TimelineMargin =>
+        FormattableString.Invariant($"margin: {TopClearance}px 14px {TimelineBottomMargin:0.#}px; gap: 12px;");
 
     private string BannerMargin => FormattableString.Invariant($"grid-column: 1; grid-row: 1; margin: {TopClearance}px 14px 0;");
 
     private string DockMarginStyle =>
-        FormattableString.Invariant($"align-self: end; margin: 0 10px {DockMargin + _externalBottomInset:0.#}px; gap: 6px;");
+        FormattableString.Invariant(
+            $"grid-row: {(Vm.IsTaskListExpanded ? 2 : 1)}; align-self: end; margin: 0 10px {DockMargin + _externalBottomInset:0.#}px; gap: 6px;");
 
     protected override void OnOpened()
     {
@@ -83,20 +112,37 @@ public partial class ConversationPage
         Vm.OptionPickerRequested += OnOptionPickerRequested;
         Vm.AttachPickerRequested += OnAttachPickerRequested;
         Vm.ComposerFocusRequested += OnComposerFocusRequested;
-        Vm.TimelineChanged += Refresh;
         Vm.ScrollToBottomRequested += ScrollToBottomOnEntry;
-        Vm.LoadingEarlierVisible += _pin.Release;
+        Vm.LoadingEarlierVisible += OnLoadingEarlierVisible;
         ScrollToBottomOnEntry();
+    }
+
+    public override void OnCovered()
+    {
+        if (_isCovered) return;
+        _isCovered = true;
+        CoveredCount++;
+        if (HasModel) Vm.OnCovered();
+    }
+
+    public override void OnRevealed()
+    {
+        if (!_isCovered) return;
+        _isCovered = false;
+        RevealedCount++;
+        if (HasModel) Vm.OnRevealed();
+        FlushDeferredRefresh();
     }
 
     protected override void Close()
     {
+        IsClosed = true;
         Vm.OptionPickerRequested -= OnOptionPickerRequested;
         Vm.AttachPickerRequested -= OnAttachPickerRequested;
         Vm.ComposerFocusRequested -= OnComposerFocusRequested;
-        Vm.TimelineChanged -= Refresh;
         Vm.ScrollToBottomRequested -= ScrollToBottomOnEntry;
-        Vm.LoadingEarlierVisible -= _pin.Release;
+        Vm.LoadingEarlierVisible -= OnLoadingEarlierVisible;
+        _anchorEntry = null;
     }
 
     protected override void OnMount()
@@ -110,6 +156,7 @@ public partial class ConversationPage
     {
         _root?.LayoutCompleted -= OnLayoutCompleted;
         _root = null;
+        _anchorEntry = null;
         _pin.Detach();
         _hold.Attach(null);
         base.OnUnmount();
@@ -129,14 +176,46 @@ public partial class ConversationPage
         _hold.OnPointerDownCapture(e);
     }
 
-    internal void ScrollToBottomOnEntry() => _pin.ToEnd();
+    internal void ScrollToBottomOnEntry()
+    {
+        _anchorEntry = null;
+        _pin.ToEnd();
+    }
+
+    private void OnTimelineScrolled()
+    {
+        _hold.Scrolled();
+        if (_anchorEntry is not null && Vm.DisplayedEntries.Count == _anchorEntryCount) _anchorEntry = null;
+    }
+
+    private void OnLoadingEarlierVisible()
+    {
+        _pin.Release();
+        CaptureEarlierAnchor();
+    }
+
+    private void CaptureEarlierAnchor()
+    {
+        _anchorEntry = null;
+        if (_timelineScroll.Current is not { } scroller || _timeline.Current is not { Children.Count: > 0 } timeline) return;
+        var viewportTop = scroller.BoundingRect.Top;
+        var candidate = timeline.Children.FirstOrDefault(child => child.BoundingRect.Bottom > viewportTop) ?? timeline.Children[0];
+        _anchorEntry = candidate;
+        _anchorEntryTop = candidate.BoundingRect.Top - viewportTop;
+        _anchorEntryCount = Vm.DisplayedEntries.Count;
+    }
 
     /// <summary>The height of what covers the lower edge from outside (the dock of Bot Home).</summary>
     internal void SetExternalBottomInset(double inset)
     {
         var next = Math.Max(0, inset);
-        if (Math.Abs(_externalBottomInset - next) < 0.5) return;
+        var nextClearance = ComputeBottomClearance(_measuredDockHeight, next);
+        if (Math.Abs(_externalBottomInset - next) < 0.5 && Math.Abs(_bottomClearance - nextClearance) < 0.5)
+        {
+            return;
+        }
         _externalBottomInset = next;
+        _bottomClearance = nextClearance;
         Refresh();
     }
 
@@ -149,10 +228,27 @@ public partial class ConversationPage
 
     private void OnLayoutCompleted(UIRoot root)
     {
+        if (_isCovered) return;
+        if (_anchorEntry is { } anchor && Vm.DisplayedEntries.Count > _anchorEntryCount)
+        {
+            _anchorEntry = null;
+            if (anchor.IsAttached && _timelineScroll.Current is { } scroller)
+            {
+                var shift = (anchor.BoundingRect.Top - scroller.BoundingRect.Top) - _anchorEntryTop;
+                if (shift > 0.5) _pin.AdjustOffset(shift);
+            }
+        }
+
         var dockHeight = _dock.Current?.BoundingRect.Height ?? 0;
-        var clearance = (dockHeight > 0
-            ? Math.Max(MinBottomClearance, Math.Ceiling(dockHeight) + DockMargin + DockWhitespace)
-            : MinBottomClearance) + _externalBottomInset;
+        if (dockHeight > 0 && !Vm.IsTaskListExpanded)
+        {
+            _measuredDockHeight = dockHeight;
+            if (!Vm.IsQueueExpanded && !Vm.IsMentionStripOpen && !Vm.IsCommandStripOpen)
+            {
+                s_lastMeasuredDockHeight = dockHeight;
+            }
+        }
+        var clearance = ComputeBottomClearance(_measuredDockHeight, _externalBottomInset);
         if (Math.Abs(_bottomClearance - clearance) > 0.5)
         {
             _bottomClearance = clearance;
@@ -173,21 +269,37 @@ public partial class ConversationPage
         if (!ReferenceEquals(field, ActivePrompt) || Vm.PromptCaretIndex == caret) return;
         // The field reports its caret at the end when its text is set from outside, before the wanted caret is set.
         if (field.Current is not InputElement { IsFocused: true } input || input.Value != Vm.PromptText) return;
-        Vm.PromptCaretIndex = caret;
+        _updatingCaretFromInput = true;
+        try
+        {
+            Vm.PromptCaretIndex = caret;
+        }
+        finally
+        {
+            _updatingCaretFromInput = false;
+        }
     }
 
     protected override void OnModelChanged(object? sender, string? propertyName)
     {
         base.OnModelChanged(sender, propertyName);
-        if (propertyName == nameof(ConversationViewModel.PromptCaretIndex)) UiDispatcher.Post(SyncCaret);
-        else if (propertyName == nameof(ConversationViewModel.IsExpandedComposerOpen)) UiDispatcher.Post(() => FocusPrompt(Vm.IsExpandedComposerOpen));
+        // Only push the caret back into the field for programmatic VM changes (mentions, slash commands, dictation);
+        // echoing a user-driven selection change back into SetSelectionRange collapses Select All and word selections.
+        if (propertyName == nameof(ConversationViewModel.PromptCaretIndex) && !_updatingCaretFromInput)
+        {
+            UiDispatcher.Post(SyncCaret);
+        }
+        else if (propertyName == nameof(ConversationViewModel.IsExpandedComposerOpen))
+        {
+            UiDispatcher.Post(() => FocusPrompt(Vm.IsExpandedComposerOpen));
+        }
     }
 
     private void SyncCaret() => SyncCaret(retry: true);
 
     private void SyncCaret(bool retry)
     {
-        if (ActivePrompt.Current is not InputElement input) return;
+        if (ActivePrompt.Current is not InputElement input || input.IsComposing) return;
         if (input.Value != Vm.PromptText)
         {
             // The new text reaches the field with the next build.
@@ -208,11 +320,11 @@ public partial class ConversationPage
             if (ActivePrompt.Current is null)
             {
                 // The sheet with the field is built when it opens.
-                UiTimer.RunOnce(() => ActivePrompt.Current?.Focus(), TimeSpan.FromMilliseconds(64));
+                UiTimer.RunOnce(() => MobileInput.Focus(ActivePrompt.Current), TimeSpan.FromMilliseconds(64));
             }
             else
             {
-                ActivePrompt.Current.Focus();
+                MobileInput.Focus(ActivePrompt.Current);
             }
         }
         SyncCaret();

@@ -177,30 +177,118 @@ public static class AwAccountStyles
             background-color: var(--arc-danger-subtle);
         }
 
+        .octo-account-qr-modal-shell {
+            display: flex;
+            flex-direction: column;
+            width: 600px;
+            max-width: calc(100vw - 40px);
+            max-height: 86vh;
+            min-height: 0;
+        }
+
         .octo-account-qr-panel {
             display: flex;
             flex-direction: column;
-            gap: 16px;
-            padding: 20px;
+            width: 100%;
+            max-height: 86vh;
+            min-height: 0;
+            overflow: hidden;
             border-radius: var(--arc-radius-panel, 12px);
-            background-color: var(--arc-background);
+            background-color: var(--arc-surface);
             border: 1px solid var(--arc-border);
-            box-shadow: 0 14px 40px #00000034;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
             color: var(--arc-foreground);
             font-family: var(--arc-font-body);
+            outline: none;
             box-sizing: border-box;
+        }
+
+        .octo-account-qr-header {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px 14px 20px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octo-account-qr-body {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 16px 20px 18px 20px;
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-main {
+            display: flex;
+            flex-direction: row;
+            gap: 16px;
+            align-items: stretch;
         }
 
         .octo-account-qr-frame {
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 8px;
+            justify-content: center;
+            gap: 10px;
             padding: 12px;
-            border-radius: var(--arc-radius-control, 10px);
-            background-color: var(--arc-surface);
+            border-radius: 10px;
+            background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
             flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-canvas-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 176px;
+            height: 176px;
+            padding: 8px;
+            border-radius: 8px;
+            background-color: #FFFFFF;
+            border: 1px solid var(--arc-border-subtle);
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-canvas-wrap.inactive {
+            background-color: var(--arc-surface);
+        }
+
+        .octo-account-qr-overlay {
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 12px;
+            border-radius: 7px;
+            background-color: rgba(20, 21, 25, 0.88);
+            color: #F4F4F5;
+            text-align: center;
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-overlay-title {
+            font-size: 12px;
+            font-weight: 600;
+            color: #F4F4F5;
         }
 
         .octo-account-qr-countdown {
@@ -208,23 +296,116 @@ public static class AwAccountStyles
             flex-direction: row;
             align-items: center;
             gap: 5px;
-            padding: 2px 8px;
+            padding: 3px 10px;
             border-radius: 999px;
-            background-color: var(--arc-surface-muted);
+            background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
             font-family: var(--arc-font-mono);
             font-size: 11px;
             color: var(--arc-text-secondary);
         }
 
-        .octo-account-qr-link-box {
+        .octo-account-qr-countdown.expired {
+            color: var(--arc-warning);
+            border-color: var(--arc-border);
+        }
+
+        .octo-account-qr-info-card {
             display: flex;
             flex-direction: column;
-            gap: 6px;
-            padding: 10px 12px;
-            border-radius: var(--arc-radius-control, 8px);
+            gap: 8px;
+            padding: 12px 14px;
+            border-radius: 10px;
             background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-uri-box {
+            padding: 7px 10px;
+            border-radius: 6px;
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            font-family: var(--arc-font-mono);
+            font-size: 11px;
+            line-height: 1.4;
+            color: var(--arc-text-secondary);
+            overflow: hidden;
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-uri-text {
+            display: block;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-family: var(--arc-font-mono);
+            font-size: 11px;
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-account-qr-devices-section {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-height: 0;
+        }
+
+        .octo-account-qr-devices-card {
+            display: flex;
+            flex-direction: column;
+            border-radius: 10px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            overflow: hidden;
+        }
+
+        .octo-account-qr-devices-list {
+            display: flex;
+            flex-direction: column;
+            max-height: 204px;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .octo-account-qr-device-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+        }
+
+        .octo-account-qr-device-row:last-child {
+            border-bottom: none;
+        }
+
+        .octo-account-qr-device-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-secondary);
+            flex-shrink: 0;
+        }
+
+        .octo-account-qr-device-icon.online {
+            color: var(--arc-success);
+        }
+
+        .octo-account-qr-device-time {
+            font-family: var(--arc-font-mono);
+            font-size: 11px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+            white-space: nowrap;
         }
 
         .octo-account-code-box {
@@ -240,9 +421,9 @@ public static class AwAccountStyles
 
         .octo-account-code-digits {
             font-family: var(--arc-font-mono);
-            font-size: 24px;
+            font-size: 21px;
             font-weight: 700;
-            letter-spacing: 3px;
+            letter-spacing: 2.5px;
             color: var(--arc-foreground);
         }
         """;

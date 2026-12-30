@@ -119,9 +119,15 @@
                                                 <div @key="botGroupTurnCard" data-hold="@KeyOf(botGroupEntryItem, turnIndex)" class="p surfaceCard">
                                                     <div class="v" style="gap: 8px;">
                                                         <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
-                                                            <div class="p badge @(botGroupTurnCard.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupTurnCard.AvatarBrush)">
-                                                                <text class="t" style="justify-self: center; align-self: center;">@botGroupTurnCard.Initial</text>
-                                                            </div>
+                                                            <BotAvatarView BotId="@botGroupTurnCard.BotId"
+                                                                           Name="@botGroupTurnCard.BotName"
+                                                                           Color="@botGroupTurnCard.BotColor"
+                                                                           Icon="@botGroupTurnCard.BotIcon"
+                                                                           Size="28"
+                                                                           CornerRadius="8"
+                                                                           IsWorking="@botGroupTurnCard.IsRunning"
+                                                                           Animate="@botGroupTurnCard.IsRunning"
+                                                                           Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
                                                             <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
                                                                 <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
                                                                     <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@botGroupTurnCard.BotName</text>
@@ -166,7 +172,7 @@
                 </MArea>
                 @if (_pin.ShowsReturn)
                 {
-                    <Tap Name="ScrollToBottomButton" Class="scrollDownCircle" Style="justify-self: end; align-self: end; margin: 0 16px 14px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)" OnClick="@(_ => _pin.ToEnd())">
+                    <Tap Name="ScrollToBottomButton" Class="scrollDownCircle" Style="justify-self: end; align-self: end; margin: 0 16px 14px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)" OnClick="@(_ => _pin.GlideToEnd())">
                         <Glyph Icon="@ArcIcons.ChevronDown" Size="18" Style="color: var(--arc-foreground);" />
                     </Tap>
                 }
@@ -256,9 +262,14 @@
                                 Watch(botGroupTargetChip);
                                 <Tap @key="botGroupTargetChip" Class="wsTabBtn @(botGroupTargetChip.IsSelected ? "active" : "")" OnClick="@Run(botGroupTargetChip.SelectCommand)" Disabled="@Off(botGroupTargetChip.SelectCommand)">
                                     <div class="h" style="gap: 5px;">
-                                        <div class="p" style="align-self: center; width: 16px; height: 16px; border-radius: 5px; @Css("background", botGroupTargetChip.AvatarBrush)">
-                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9px; font-weight: 700;">@botGroupTargetChip.Initial</text>
-                                        </div>
+                                        <BotAvatarView Bot="@botGroupTargetChip.Bot"
+                                                       BotId="@botGroupTargetChip.BotId"
+                                                       Name="@botGroupTargetChip.BotName"
+                                                       Color="@botGroupTargetChip.BotColor"
+                                                       Icon="@botGroupTargetChip.BotIcon"
+                                                       Size="16"
+                                                       CornerRadius="5"
+                                                       Style="align-self: center;" />
                                         <text class="t trim" style="align-self: center; max-width: 140px;">@botGroupTargetChip.BotName</text>
                                     </div>
                                 </Tap>
@@ -274,9 +285,14 @@
                             Watch(botGroupMentionCandidate);
                             <Tap @key="botGroupMentionCandidate" Class="wsTabBtn" OnClick="@Run(botGroupMentionCandidate.SelectCommand)" Disabled="@Off(botGroupMentionCandidate.SelectCommand)">
                                 <div class="h" style="gap: 5px;">
-                                    <div class="p" style="align-self: center; width: 16px; height: 16px; border-radius: 5px; @Css("background", botGroupMentionCandidate.AvatarBrush)">
-                                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9px; font-weight: 700;">@botGroupMentionCandidate.Initial</text>
-                                    </div>
+                                    <BotAvatarView Bot="@botGroupMentionCandidate.Bot"
+                                                   BotId="@botGroupMentionCandidate.BotId"
+                                                   Name="@botGroupMentionCandidate.BotName"
+                                                   Color="@botGroupMentionCandidate.BotColor"
+                                                   Icon="@botGroupMentionCandidate.BotIcon"
+                                                   Size="16"
+                                                   CornerRadius="5"
+                                                   Style="align-self: center;" />
                                     <text class="t trim" style="align-self: center; max-width: 140px;">@botGroupMentionCandidate.BotName</text>
                                 </div>
                             </Tap>
@@ -310,9 +326,14 @@
                             Watch(botGroupMemberToggle);
                             <MListCell @key="botGroupMemberToggle">
                                 <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
-                                    <div class="p badge @(botGroupMemberToggle.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupMemberToggle.AvatarBrush)">
-                                        <text class="t" style="justify-self: center; align-self: center;">@botGroupMemberToggle.Initial</text>
-                                    </div>
+                                    <BotAvatarView Bot="@botGroupMemberToggle.Bot"
+                                                   BotId="@botGroupMemberToggle.BotId"
+                                                   Name="@botGroupMemberToggle.BotName"
+                                                   Color="@botGroupMemberToggle.BotColor"
+                                                   Icon="@botGroupMemberToggle.BotIcon"
+                                                   Size="32"
+                                                   CornerRadius="9"
+                                                   Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
                                     <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
                                         <text class="t trim sessionTitle">@botGroupMemberToggle.BotName</text>
                                         <text class="t trim secondary">@botGroupMemberToggle.AgentLabel</text>

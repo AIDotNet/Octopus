@@ -197,23 +197,21 @@
                                 <div @onclick="@(e => e.StopPropagation())" @onpointerdown="@(e => e.StopPropagation())">
                                     @if (captured.CanUpgrade)
                                     {
-                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                                        Size="ControlSize.Small"
-                                                        IsLoading="@captured.IsBusy"
-                                                        Disabled="@(!captured.CanInstall)"
-                                                        OnClick="@(_ => HandleInstallOrUpdate(captured))">
-                                            @AwPluginMarketplaceState.Bi("可更新", "Update")
-                                        </AwA.Arc.Button>
+                                        <div class="@(captured.CanInstall && !captured.IsBusy ? "octo-mp-row-action-btn" : "octo-mp-row-action-btn disabled")"
+                                             role="button"
+                                             data-action="marketplace-row-update"
+                                             @onclick="@(() => { if (captured.CanInstall && !captured.IsBusy) HandleInstallOrUpdate(captured); })">
+                                            <text>@(captured.IsBusy ? "…" : AwPluginMarketplaceState.Bi("可更新", "Update"))</text>
+                                        </div>
                                     }
                                     else if (!captured.IsInstalled)
                                     {
-                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                                        Size="ControlSize.Small"
-                                                        IsLoading="@captured.IsBusy"
-                                                        Disabled="@(!captured.CanInstall)"
-                                                        OnClick="@(_ => HandleInstallOrUpdate(captured))">
-                                            @AwPluginMarketplaceState.Bi("安装", "Install")
-                                        </AwA.Arc.Button>
+                                        <div class="@(captured.CanInstall && !captured.IsBusy ? "octo-mp-row-action-btn" : "octo-mp-row-action-btn disabled")"
+                                             role="button"
+                                             data-action="marketplace-row-install"
+                                             @onclick="@(() => { if (captured.CanInstall && !captured.IsBusy) HandleInstallOrUpdate(captured); })">
+                                            <text>@(captured.IsBusy ? "…" : AwPluginMarketplaceState.Bi("安装", "Install"))</text>
+                                        </div>
                                     }
                                     else
                                     {
@@ -265,6 +263,7 @@
     private AwPluginMarketplaceState? _ownedState;
     private AwPluginMarketplaceState? _subscribedState;
     private bool _mounted;
+    private string _renderedLanguage = AppLangResources.CurrentLanguage;
 
     public AwPluginMarketplaceState? State
     {
@@ -298,9 +297,25 @@
     protected override void OnMount()
     {
         _mounted = true;
+        _renderedLanguage = AppLangResources.CurrentLanguage;
         AwPluginMarketplaceStyles.EnsureRegistered();
         EnsureSubscription();
         EffectiveState.EnsureLoaded();
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwPluginMarketplaceSidebarView o
+        && ReferenceEquals(o._state, _state)
+        && string.Equals(_renderedLanguage, AppLangResources.CurrentLanguage, StringComparison.Ordinal);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var o = (AwPluginMarketplaceSidebarView)other;
+        State = o._state;
+        OnClose = o.OnClose;
+        OnOpenFilePicker = o.OnOpenFilePicker;
+        OnOpenSkillModal = o.OnOpenSkillModal;
+        _renderedLanguage = AppLangResources.CurrentLanguage;
     }
 
     protected override void OnUnmount()

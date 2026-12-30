@@ -26,6 +26,8 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     /// <summary>Items that switched away from their initial session in-place (so the old resumed title no longer applies).</summary>
     private readonly HashSet<string> _sessionSwitched = [];
     private readonly Dictionary<string, long> _titleReadAt = [];
+    /// <summary>Items whose agent has background tasks running.</summary>
+    private readonly ConcurrentDictionary<string, byte> _backgroundWork = new(StringComparer.Ordinal);
     private readonly ISignalHub? _signals;
     private readonly Func<Bots.IBotService?>? _bots;
 
@@ -78,10 +80,29 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     public event EventHandler<string>? Changed;
     public event EventHandler<string>? TurnCancelled;
     public event EventHandler<string>? ActivityReset;
+    public event EventHandler<string>? BackgroundWorkFinished;
 
     private static void RunOnUi(Action action) => HostDispatcher.Run(action);
 
     public ItemActivity Of(string itemId) => _activity.GetValueOrDefault(itemId);
+
+    public bool HasBackgroundWork(string itemId) => _backgroundWork.ContainsKey(itemId);
+
+    public void ReportBackgroundWork(string itemId, bool running) => RunOnUi(() => SetBackgroundWork(itemId, running));
+
+    public void ClearBackgroundWork(string itemId) => RunOnUi(() => _backgroundWork.TryRemove(itemId, out _));
+
+    private void SetBackgroundWork(string itemId, bool running)
+    {
+        if (running)
+        {
+            _backgroundWork[itemId] = 0;
+        }
+        else if (_backgroundWork.TryRemove(itemId, out _))
+        {
+            BackgroundWorkFinished?.Invoke(this, itemId);
+        }
+    }
 
     public void ReportTitle(string itemId, string? rawTitle) => RunOnUi(() => ReportTitleCore(itemId, rawTitle));
 
@@ -125,6 +146,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _sessionIds.Remove(itemId);
         _sessionSwitched.Remove(itemId);
         _titleReadAt.Remove(itemId);
+        _backgroundWork.TryRemove(itemId, out _);
         // A program that ended leaves nothing to look at, whatever it was doing.
         Set(itemId, ItemActivity.Idle, finished: false);
     });
@@ -244,11 +266,18 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             return;
         }
         var status = SignalStatusMap.Resolve(definition, signal);
+        var background = SignalBackgroundTaskSummary.Empty;
+        // Every turn end lists the tasks still running, and a task that ends wakes a new turn: this stays current.
+        if (SignalStatusMap.Resolve(definition, signal.Channel) == SignalStatus.Done)
+        {
+            background = SignalBackgroundTasks.Read(signal.Payload);
+            SetBackgroundWork(signal.ItemId, background.HasActiveTask);
+        }
         // Remote cloud workflows and active teammates can keep the session busy (with a spinning terminal title) while
         // the main turn pauses; idle teammates and long-running cloud sessions stop the title spinner first.
         if (status == SignalStatus.Done
             && _titleWorking.GetValueOrDefault(signal.ItemId)
-            && SignalBackgroundTasks.Read(signal.Payload).HasActiveDelegatedWork)
+            && background.HasActiveDelegatedWork)
         {
             status = SignalStatus.Working;
         }
@@ -282,7 +311,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         {
             // A removed project's items go without an event each.
             var ids = _activity.Keys.Concat(_titleWorking.Keys).Concat(_sessionNamed).Concat(_promptTitled).Concat(_sessionIds.Keys).Concat(_titleReadAt.Keys)
-                .Distinct().Where(id => FindAnyItem(id) is null).ToList();
+                .Concat(_backgroundWork.Keys).Distinct().Where(id => FindAnyItem(id) is null).ToList();
             foreach (var id in ids) Forget(id);
         }
     }
@@ -296,6 +325,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _sessionIds.Remove(itemId);
         _sessionSwitched.Remove(itemId);
         _titleReadAt.Remove(itemId);
+        _backgroundWork.TryRemove(itemId, out _);
         _signals?.ForgetItem(itemId);
     }
 

@@ -53,7 +53,15 @@ public sealed class MobileRemote : IDisposable
         var markdownImageCacheDir = string.IsNullOrWhiteSpace(store.DataDirectory)
             ? null
             : Path.Combine(store.DataDirectory, "markdown-images");
-        _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory), _cowork, markdownImageCacheDir);
+        _workspace = new RemoteWorkspace(
+            _session,
+            _connections,
+            settings,
+            new MobileProjectIconCache(store.DataDirectory),
+            _cowork,
+            markdownImageCacheDir,
+            new MobileWorkspaceCache(store.DataDirectory),
+            new MobileConversationCache(store.DataDirectory));
         Account = new RelayAccountSession(_session, settings, deviceName);
         _pushSync = new RemotePushSyncCoordinator(
             MobileHost.PushTokens,
@@ -104,13 +112,13 @@ public sealed class MobileRemote : IDisposable
         MaxProtocol = RemoteProtocol.LatestVersion,
         AppVersion = typeof(MobileRemote).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "",
         Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityWorkspacesV2, RemoteMethods.CapabilityBrowse,
-            RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions,
+            RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions, RemoteMethods.CapabilityAcpSwitchAgent,
             // Looking at the projects' files and their uncommitted changes (Files/).
             RemoteMethods.CapabilityFiles, RemoteMethods.CapabilityGit,
             // Pictures for a terminal session's program (Terminals/).
             RemoteMethods.CapabilityUpload,
             RemoteMethods.CapabilityProtocolV2, RemoteMethods.CapabilityCompression, RemoteMethods.CapabilityFileStream,
-            RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
+            RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityWorkspaceSyncV2, RemoteMethods.CapabilityAcpResume, RemoteMethods.CapabilityBotGroupDelta, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
@@ -121,10 +129,14 @@ public sealed class MobileRemote : IDisposable
     };
 
     /// <summary>
-    /// Reads what is kept (is this phone signed in?) before the first page is chosen. Only the store is read, no
-    /// network: it may be waited for where the app starts.
+    /// Reads what is kept (is this phone signed in, and the cached workspace snapshot) before the first page is chosen.
+    /// Only the local store is read, no network: it may be waited for where the app starts.
     /// </summary>
-    public void Load() => Task.Run(() => _session.LoadAsync()).GetAwaiter().GetResult();
+    public void Load()
+    {
+        Task.Run(() => _session.LoadAsync()).GetAwaiter().GetResult();
+        _workspace.HydrateFromCache();
+    }
 
     public void Dispose()
     {

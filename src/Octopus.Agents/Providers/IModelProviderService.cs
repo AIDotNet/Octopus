@@ -9,12 +9,20 @@ public sealed record ProviderTestResult(bool Succeeded, int LatencyMs, string? E
 /// <summary>Logical grouping for built-in provider templates in the Add Provider gallery.</summary>
 public enum ProviderPresetCategory
 {
+    Subscription,
     Domestic,
     Official,
     Gateway,
     Local,
     Custom,
 }
+
+/// <summary>One protocol endpoint template bundled inside a multi-protocol <see cref="ProviderPreset"/>.</summary>
+public sealed record ProviderPresetEndpoint(
+    ProviderProtocol Protocol,
+    string BaseUrl,
+    string? AuthEnvPreference = null,
+    bool EnabledByDefault = true);
 
 /// <summary>One built-in provider template shown in the "Add Provider" template gallery (Settings Scheme B).</summary>
 public sealed record ProviderPreset(
@@ -33,7 +41,17 @@ public sealed record ProviderPreset(
     bool IsFeatured = false,
     bool RequiresApiKey = true,
     string KeyPlaceholder = "sk-...",
-    string? DocsUrl = null);
+    string? DocsUrl = null,
+    IReadOnlyList<ProviderPresetEndpoint>? Endpoints = null,
+    ProviderAuthKind AuthKind = ProviderAuthKind.ApiKey,
+    string? SubscriptionKind = null,
+    string? ModelVendor = null)
+{
+    public IReadOnlyList<ProviderPresetEndpoint> GetEffectiveEndpoints() =>
+        Endpoints is { Count: > 0 }
+            ? Endpoints
+            : [new ProviderPresetEndpoint(Protocol, BaseUrl, AuthEnvPreference, EnabledByDefault: true)];
+}
 
 /// <summary>Output of materializing a managed provider (or remote tunnel descriptor) for a specific agent CLI.</summary>
 public sealed record ProviderMaterialization(
@@ -53,7 +71,12 @@ public sealed record ResolvedAgentBackend(
     IReadOnlyDictionary<string, string>? Environment,
     IReadOnlyList<string>? UnsetEnvironment,
     string? ModelPrefix = null,
-    IReadOnlyList<string>? ExtraArgs = null);
+    IReadOnlyList<string>? ExtraArgs = null,
+    ProviderSessionLease? Lease = null)
+{
+    public bool RequiresTerminal { get; init; }
+    public bool FollowsTakeover { get; init; }
+}
 
 /// <summary>
 /// Manages cross-agent model providers (<c>providers.json</c> + <c>ISecretStore</c>), connectivity testing,

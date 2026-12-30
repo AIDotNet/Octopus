@@ -240,7 +240,7 @@ public sealed class AwSessionsPanelView : Component
                     },
                     Children =
                     {
-                        new AgentIcon { AgentId = agent.AgentId, AgentName = agent.Name, Size = 20 },
+                        new AgentIcon { Key = $"agent-icon:{agent.AgentId}", AgentId = agent.AgentId, AgentName = agent.Name, Size = 20 },
                         new Div
                         {
                             Style = "display: flex; flex-direction: column; flex: 1; min-width: 0;",
@@ -260,7 +260,7 @@ public sealed class AwSessionsPanelView : Component
                                 },
                             },
                         },
-                        new Icon { Document = ArcIcons.ChevronRight, Size = "13px" },
+                        new Icon { Key = $"agent-chevron:{agent.AgentId}", Document = ArcIcons.ChevronRight, Size = "13px" },
                     },
                 });
             }
@@ -309,7 +309,7 @@ public sealed class AwSessionsPanelView : Component
                         Style = "display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 5px 10px; opacity: 0.62;",
                         Children =
                         {
-                            new AgentIcon { AgentId = quiet.AgentId, AgentName = quiet.Name, Size = 18 },
+                            new AgentIcon { Key = $"quiet-icon:{quiet.AgentId}", AgentId = quiet.AgentId, AgentName = quiet.Name, Size = 18 },
                             new Div
                             {
                                 Style = "display: flex; flex-direction: column; flex: 1; min-width: 0;",
@@ -483,7 +483,7 @@ public sealed class AwSessionsPanelView : Component
                         e.StopPropagation();
                         OnMigrateSession?.Invoke(captured);
                     },
-                    Children = [new Icon { Document = AwExplorerIcons.ArrowLeftRight, Size = "12px" }],
+                    Children = [new Icon { Key = $"migrate-icon:{item.SessionId}", Document = AwExplorerIcons.ArrowLeftRight, Size = "12px" }],
                 });
             }
 
@@ -499,6 +499,7 @@ public sealed class AwSessionsPanelView : Component
                     [
                         new DropdownMenu
                         {
+                            Key = $"export-menu:{item.SessionId}",
                             Trigger = new Div
                             {
                                 Class = "octopus-explorer-icon-btn",
@@ -509,7 +510,7 @@ public sealed class AwSessionsPanelView : Component
                                     ["title"] = exportTip,
                                     ["aria-label"] = exportTip,
                                 },
-                                Children = [new Icon { Document = ArcIcons.Download, Size = "12px" }],
+                                Children = [new Icon { Key = $"export-icon:{item.SessionId}", Document = ArcIcons.Download, Size = "12px" }],
                             },
                             Items = BuildExportMenu(captured),
                         },

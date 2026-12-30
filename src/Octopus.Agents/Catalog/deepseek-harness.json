@@ -5,12 +5,17 @@
   "icon": "deepseek-harness",
   "homepage": "https://github.com/deepseek-ai/deepseek-harness",
   "verified": true,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["dsh"],
     "versionArgs": ["--version"],
     "versionRegex": "(\\d+\\.\\d+\\.\\d+(?:-[\\w.]+)?)",
     "installHints": [
-      { "kind": "npm", "command": "npm install -g @deepseek-ai/dsh" }
+      {
+        "kind": "npm",
+        "command": "npm install -g @deepseek-ai/dsh@latest --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+        "node": "^24.22.3 || >=26.13.1"
+      }
     ]
   },
   "capabilities": {
@@ -32,7 +37,12 @@
       "DEEPSEEK_BASE_URL",
       "OPENAI_API_KEY",
       "ANTHROPIC_API_KEY"
-    ]
+    ],
+    "keySetup": {
+      "preset": "deepseek-anthropic",
+      "env": "DEEPSEEK_API_KEY",
+      "ownFiles": ["$DSH_HOME/.credentials.yaml", "~/.dsh/.credentials.yaml", "~/.dsh/.env"]
+    }
   },
   "acp": {
     "mode": "native",

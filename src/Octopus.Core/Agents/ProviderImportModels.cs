@@ -60,4 +60,6 @@ public sealed class ProviderImportItem
     public string? TargetHost { get; init; }
     public List<ManagedModelSpec> Models { get; init; } = [];
     public List<string> PinAgents { get; init; } = [];
+    /// <summary>Optional multi-protocol endpoints imported together under one provider record.</summary>
+    public List<ProviderProtocolEndpoint> Endpoints { get; init; } = [];
 }

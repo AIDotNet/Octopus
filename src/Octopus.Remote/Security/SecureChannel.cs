@@ -53,6 +53,7 @@ public sealed class SecureChannel : IAsyncDisposable
 
     /// <summary>The device at the other end, proven by the handshake.</summary>
     public DevicePublicKey Peer { get; }
+    internal long LastSendProgressTick => _transport is ISendProgressTransport progress ? progress.LastSendProgressTick : 0;
     public DeviceDescription PeerDescription { get; }
     /// <summary>The six digits of this connection; equal on both ends exactly when nobody sits in between.</summary>
     public string Sas { get; }

@@ -30,6 +30,8 @@ public sealed class AwArcPopupSurface : Component
     private Ref<Element>? _cachedElementRef;
     private int? _cachedTabIndex;
     private Action<KeyEvent>? _cachedOnKeyDown;
+    private bool _cachedUsePortal;
+    private int _cachedPortalZOrder;
     private AttributeDictionary? _cachedAttributes;
     private bool _hasMountedOnce;
 
@@ -78,6 +80,15 @@ public sealed class AwArcPopupSurface : Component
     /// <summary>Optional motion level override for deterministic tests.</summary>
     public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
 
+    /// <summary>
+    /// When <c>true</c>, renders the popup surface inside a <see cref="Portal"/> targeting <see cref="OverlayRoot"/>
+    /// so AwAUI overlay occlusion detection triggers <c>AutoFreezeOnOverlay</c> on native controls (e.g. WebView2).
+    /// </summary>
+    public bool UsePortal { get; set; }
+
+    /// <summary>Z-order passed to <see cref="Portal.ZOrder"/> when <see cref="UsePortal"/> is <c>true</c>.</summary>
+    public int PortalZOrder { get; set; }
+
     [CaptureUnmatchedAttributes]
     public AttributeDictionary? Attributes { get; set; }
 
@@ -100,6 +111,8 @@ public sealed class AwArcPopupSurface : Component
             _cachedElementRef = ElementRef;
             _cachedTabIndex = TabIndex;
             _cachedOnKeyDown = OnKeyDown;
+            _cachedUsePortal = UsePortal;
+            _cachedPortalZOrder = PortalZOrder;
             _cachedAttributes = Attributes is { Count: > 0 } ? new AttributeDictionary(Attributes) : null;
         }
         else if (!animate || !_hasMountedOnce)
@@ -109,15 +122,23 @@ public sealed class AwArcPopupSurface : Component
         }
 
         var surface = BuildSurface(animate);
+        Node content = _cachedUsePortal
+            ? new Portal
+            {
+                ZOrder = _cachedPortalZOrder,
+                Children = [surface],
+            }
+            : surface;
+
         if (!animate)
         {
-            return surface;
+            return content;
         }
 
         return new PresenceGate
         {
             Present = Present,
-            Children = [surface],
+            Children = [content],
         };
     }
 
@@ -150,6 +171,8 @@ public sealed class AwArcPopupSurface : Component
         ContentFactory = o.ContentFactory;
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;
+        UsePortal = o.UsePortal;
+        PortalZOrder = o.PortalZOrder;
         Attributes = o.Attributes;
     }
 
@@ -223,6 +246,8 @@ public sealed class AwArcPopupSurface : Component
         _cachedSlot = null;
         _cachedElementRef = null;
         _cachedOnKeyDown = null;
+        _cachedUsePortal = false;
+        _cachedPortalZOrder = 0;
         _cachedAttributes = null;
     }
 

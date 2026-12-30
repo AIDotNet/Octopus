@@ -283,6 +283,7 @@ public sealed class AwCollabPanelView : Component
                             },
                             new Badge
                             {
+                                Key = $"agent:{approval.Id}",
                                 Variant = BadgeVariant.Warning,
                                 Children = new NodeList { new Text(approval.ChildAgentId) },
                             },
@@ -300,6 +301,7 @@ public sealed class AwCollabPanelView : Component
                         {
                             new ArcButton
                             {
+                                Key = $"allow:{approval.Id}",
                                 Variant = ButtonVariant.Primary,
                                 Size = ControlSize.Small,
                                 OnClick = _ => OnApprovalDecision?.Invoke(captured, true),
@@ -307,6 +309,7 @@ public sealed class AwCollabPanelView : Component
                             },
                             new ArcButton
                             {
+                                Key = $"deny:{approval.Id}",
                                 Variant = ButtonVariant.Secondary,
                                 Size = ControlSize.Small,
                                 OnClick = _ => OnApprovalDecision?.Invoke(captured, false),

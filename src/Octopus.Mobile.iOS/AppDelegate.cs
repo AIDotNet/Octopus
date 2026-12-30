@@ -35,8 +35,7 @@ internal static class IosHostBootstrap
         MobileHost.SupportsAppleSignIn = true;
         MobileHost.SupportsExternalTopUp = false;
         MobileHost.Haptic = IosHaptics.Perform;
-        var notifications = new IosNotificationPlatform();
-        MobileHost.Notifications = notifications;
+        MobileHost.Notifications = new IosNotificationPlatform();
         MobileHost.LiveStatus = new IosLiveStatusPlatform();
         var systemTools = new IosSystemToolsPlatform();
         MobileHost.SystemTools = systemTools;
@@ -69,8 +68,6 @@ internal static class IosHostBootstrap
             MobileHost.PushTokens = new IosPushTokenProvider();
             MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
         }
-
-        notifications.InstallDelegate();
     }
 
     /// <summary>What a computer shows for this phone. Since iOS 16 the name the person gave it needs an entitlement; without, it is "iPhone".</summary>
@@ -194,6 +191,9 @@ public sealed class AppDelegate : AwAUIAppDelegate
 
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
     {
+        // Not in ConfigureProcess: there is no UIApplication before UIApplication.Main. And not later than here, or the
+        // tap on a notification that started the app is lost.
+        (MobileHost.Notifications as IosNotificationPlatform)?.InstallDelegate();
         StartNetworkMonitor();
         if (!_prefsSubscribed)
         {

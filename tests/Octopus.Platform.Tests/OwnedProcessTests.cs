@@ -476,6 +476,17 @@ public class OwnedProcessTests
         }
     }
 
+    [Fact]
+    public void Spawn_failure_includes_errno_and_os_reason()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var missing = Path.Combine(Path.GetTempPath(), $"octopus-missing-{Guid.NewGuid():N}");
+        var ex = Assert.Throws<System.ComponentModel.Win32Exception>(() => OwnedProcess.Start(Redirected(missing)));
+        Assert.Contains("posix_spawn failed for", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("errno 2", ex.Message, StringComparison.Ordinal);
+    }
+
     private static ProcessStartInfo Redirected(string fileName) => new()
     {
         FileName = fileName,

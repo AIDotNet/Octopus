@@ -19,6 +19,8 @@ public interface IDesktopClient : IAsyncDisposable
     string ProtocolName { get; }
     bool SupportsRemoteResize { get; }
     bool SupportsRichClipboard { get; }
+    bool IsDisconnected { get; }
+    string? DisconnectReason { get; }
 
     event Action? FrameUpdated;
     event Action<int, int>? DesktopResized;

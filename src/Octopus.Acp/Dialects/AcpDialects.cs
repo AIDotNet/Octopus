@@ -992,17 +992,103 @@ public sealed partial class GeminiAcpDialect : IAcpDialect
 /// <summary>GitHub Copilot CLI (<c>copilot --acp</c>, Orca <c>copilot-dialect.ts</c>).</summary>
 public sealed class CopilotAcpDialect : IAcpDialect
 {
+    private const string SubagentMetaNamespace = "github.com/copilot";
+    private const string AgentResponsePrefix = "Agent response (agent_id:";
+
     public string Id => "copilot";
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout"];
 
+    public string? ExtractSubagentStreamId(JsonElement update) =>
+        ReadSubagentAgentId(DialectJsonHelpers.Obj(update, "_meta"));
+
+    public AcpSessionNotice? ExtractMessageChunkNotice(string sessionUpdateKind, JsonElement update, string text)
+    {
+        // Copilot's ACP bridge forwards session.info events (skill budget warnings, model execution failures) as a
+        // standalone agent_message_chunk with no messageId; real assistant message deltas always carry a messageId.
+        if (!string.Equals(sessionUpdateKind, "agent_message_chunk", StringComparison.Ordinal)
+            || !string.IsNullOrWhiteSpace(DialectJsonHelpers.Str(update, "messageId"))
+            || string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        var severity = trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("Error ", StringComparison.OrdinalIgnoreCase)
+                ? "error"
+                : trimmed.StartsWith("Warning", StringComparison.OrdinalIgnoreCase)
+                    ? "warning"
+                    : "info";
+        return new AcpSessionNotice
+        {
+            Severity = severity,
+            Title = AcpSignInUrlRedactor.Redact(trimmed),
+            Meta = DialectJsonHelpers.Obj(update, "_meta")?.Clone(),
+        };
+    }
+
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {
-        if (update.RawOutput is not { ValueKind: JsonValueKind.Object } raw) return;
-        var detailed = DialectJsonHelpers.Str(raw, "detailedContent") ?? DialectJsonHelpers.Str(raw, "content");
-        if (!string.IsNullOrEmpty(detailed) && update.Stdout is null)
+        if (update.RawOutput is { ValueKind: JsonValueKind.Object } raw)
         {
-            update.Stdout = detailed;
+            var detailed = DialectJsonHelpers.Str(raw, "detailedContent") ?? DialectJsonHelpers.Str(raw, "content");
+            if (!string.IsNullOrEmpty(detailed) && update.Stdout is null)
+            {
+                update.Stdout = detailed;
+            }
         }
+
+        if (ReadSubagentAgentId(update.Meta) is { } innerAgentId)
+        {
+            // Tools executed inside a subagent carry its agentId under _meta["github.com/copilot"]; launch frames do not.
+            update.ParentToolCallId ??= innerAgentId;
+            return;
+        }
+
+        if (string.Equals(update.Name, "search_code_subagent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(update.Title, "search_code_subagent", StringComparison.OrdinalIgnoreCase))
+        {
+            update.Name ??= "search_code_subagent";
+            update.IsSubagentLaunch = true;
+            update.SubagentType ??= "search";
+            if (update.RawInput is { ValueKind: JsonValueKind.Object } input
+                && DialectJsonHelpers.Str(input, "query") is { Length: > 0 } query)
+            {
+                update.SubagentPrompt ??= query;
+                update.Description ??= FirstLineSummary(query);
+            }
+        }
+
+        // Synchronous task launches report the subagent's runtime id only inside the output text
+        // ("Agent response (agent_id: <id>): ..."); bind it so agentId-tagged frames resolve to this launch.
+        // Completion tool_call_update frames omit rawInput and isSubagentLaunch, so match on the output prefix.
+        if (string.IsNullOrEmpty(update.SubagentChildSessionId)
+            && update.Stdout is { } output
+            && output.StartsWith(AgentResponsePrefix, StringComparison.Ordinal))
+        {
+            var closeParen = output.IndexOf(')');
+            if (closeParen > AgentResponsePrefix.Length)
+            {
+                var childId = output[AgentResponsePrefix.Length..closeParen].Trim();
+                if (childId.Length > 0)
+                {
+                    update.SubagentChildSessionId = childId;
+                }
+            }
+        }
+    }
+
+    private static string? ReadSubagentAgentId(JsonElement? meta) =>
+        DialectJsonHelpers.Str(DialectJsonHelpers.Obj(meta, SubagentMetaNamespace), "agentId") is { Length: > 0 } agentId
+            ? agentId
+            : null;
+
+    private static string FirstLineSummary(string text)
+    {
+        var firstLine = text.Replace("\r\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault() ?? text.Trim();
+        return firstLine.Length > 100 ? firstLine[..100] + "…" : firstLine;
     }
 }
 
@@ -1711,6 +1797,77 @@ public sealed class CodexAdapterDialect : IAcpDialect
             return "api-key";
         }
         return null;
+    }
+
+    public AcpDialectRequestHandling? TryHandleRequest(string method, JsonElement? parameters, string requestId)
+    {
+        if (method != "session/request_permission" || parameters is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return null;
+        }
+
+        var tc = DialectJsonHelpers.Obj(obj, "toolCall");
+        var kind = DialectJsonHelpers.Str(tc, "kind") ?? "";
+        var title = DialectJsonHelpers.Str(tc, "title") ?? "";
+        var hasPlanOption = false;
+        if (obj.TryGetProperty("options", out var optionsEl) && optionsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var opt in optionsEl.EnumerateArray())
+            {
+                var optId = DialectJsonHelpers.Str(opt, "optionId") ?? DialectJsonHelpers.Str(opt, "id") ?? "";
+                if (string.Equals(optId, "implement_plan", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(optId, "revise_plan", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasPlanOption = true;
+                    break;
+                }
+            }
+        }
+
+        var isPlanSwitch = hasPlanOption
+            || (string.Equals(kind, "switch_mode", StringComparison.OrdinalIgnoreCase)
+                && title.Contains("implement", StringComparison.OrdinalIgnoreCase)
+                && title.Contains("plan", StringComparison.OrdinalIgnoreCase));
+        if (!isPlanSwitch)
+        {
+            return null;
+        }
+
+        var rawInput = DialectJsonHelpers.Obj(tc, "rawInput");
+        var plan = DialectJsonHelpers.Str(rawInput, "plan")
+            ?? DialectJsonHelpers.Str(rawInput, "planMarkdown");
+        if (string.IsNullOrWhiteSpace(plan)
+            && tc is { ValueKind: JsonValueKind.Object } tcObj
+            && tcObj.TryGetProperty("content", out var contentArr)
+            && contentArr.ValueKind == JsonValueKind.Array)
+        {
+            var parts = new List<string>();
+            foreach (var block in contentArr.EnumerateArray())
+            {
+                if (DialectJsonHelpers.Str(block, "type") == "content"
+                    && DialectJsonHelpers.Obj(block, "content") is { } inner
+                    && DialectJsonHelpers.Str(inner, "text") is { Length: > 0 } text)
+                {
+                    parts.Add(text);
+                }
+                else if (DialectJsonHelpers.Str(block, "text") is { Length: > 0 } directText)
+                {
+                    parts.Add(directText);
+                }
+            }
+
+            if (parts.Count > 0)
+            {
+                plan = string.Join("\n\n", parts);
+            }
+        }
+
+        return new AcpDialectRequestHandling
+        {
+            RequireManualApproval = true,
+            IsPlanApproval = true,
+            PlanMarkdown = plan,
+        };
     }
 
     private static readonly HashSet<string> CodexCollabToolNames = new(StringComparer.OrdinalIgnoreCase)

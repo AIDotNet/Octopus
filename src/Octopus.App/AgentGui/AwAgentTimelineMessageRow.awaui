@@ -20,7 +20,16 @@
             <AwCollabMessageCard Item="@Item"
                                  Envelope="@collab"
                                  OnOpenSession="@OnOpenPeerSession"
-                                 OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)" />
+                                 OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)"
+                                 Services="@EffectiveServices"
+                                 ImageBaseUri="@(collab.FromDevice is null ? MarkdownImageBase : null)"
+                                 OnLinkClicked="HandleMarkdownLinkClicked"
+                                 OnBodyReady="RegisterCollabMarkdown"
+                                 OnBodySelectionChanged="@(() => HandleMarkdownSelectionChanged(CollabMarkdownId))" />
+        }
+        else if (Item.SystemTrigger is { } systemTrigger)
+        {
+            <AwSystemTriggerRow Item="@Item" Envelope="@systemTrigger" />
         }
         else if (Item.Kind == AwTimelineItemKind.User)
         {
@@ -38,6 +47,18 @@
                             @if (Item.IsGuest)
                             {
                                 <Badge Variant="BadgeVariant.Warning">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "访客" : "Guest")</Badge>
+                            }
+                        </div>
+                    }
+                    @if (Item.SentSkills is { Count: > 0 } sentSkills)
+                    {
+                        <div class="aw-composer-skills" data-slot="timeline-user-skills">
+                            @foreach (var skill in sentSkills)
+                            {
+                                <div @key="@skill" class="aw-skill-tag">
+                                    <Icon Document="@ArcIcons.Sparkles" Size="11px" />
+                                    <text>@skill</text>
+                                </div>
                             }
                         </div>
                     }
@@ -119,7 +140,8 @@
                     }
                 </div>
 
-                <div class="aw-user-turn-actions">
+                <div class="aw-user-turn-footer">
+                    <div class="aw-user-turn-actions">
                     @if (OnQuoteMessage is not null)
                     {
                         var quoteTip = AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel);
@@ -132,6 +154,7 @@
                                   data-slot="timeline-quote-user-message"
                                   title="@quoteTip"
                                   aria-label="@quoteTip"
+                                  @onpointerdown="@(e => e.PreventDefault())"
                                   @onclick="HandleQuoteMessage">
                                 <Icon Document="@ArcIcons.Quote" Size="11px" />
                             </span>
@@ -260,6 +283,11 @@
                                 </Popover>
                             }
                         </span>
+                    }
+                    </div>
+                    @if (Item.HasTimestamp)
+                    {
+                        <text class="aw-msg-timestamp" data-slot="timeline-user-timestamp">@Item.TimestampText</text>
                     }
                 </div>
                 @if (_mountedTimelineCards.Count > 0)
@@ -596,6 +624,16 @@
                             }
                         </div>
                     }
+                    else if (segment is AwNoticeSegment notice)
+                    {
+                        <div @key="@notice.Id" class="aw-system-divider-wrap">
+                            <div class="aw-system-divider-rule"></div>
+                            <div class="aw-agent-switch-pill" data-slot="timeline-system-message">
+                                <text>@notice.Text</text>
+                            </div>
+                            <div class="aw-system-divider-rule"></div>
+                        </div>
+                    }
                     else if (segment is AwMarkdownSegment markdown && markdown.HasContent)
                     {
                         var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;
@@ -613,6 +651,8 @@
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
                                       Services="@EffectiveServices"
                                       ImageBaseUri="@MarkdownImageBase"
+                                      FontSize="@AgentChatMarkdownFontSize"
+                                      FontFamily="@AgentChatMarkdownFontFamily"
                                       StreamReveal="@EffectiveReveal"
                                       ShowStreamCaret="false"
                                       IsPaced="@liveMarkdown"
@@ -717,6 +757,7 @@
                                       data-slot="timeline-quote-assistant-message"
                                       title="@quoteTip"
                                       aria-label="@quoteTip"
+                                      @onpointerdown="@(e => e.PreventDefault())"
                                       @onclick="HandleQuoteMessage">
                                     <Icon Document="@ArcIcons.Quote" Size="11.5px" />
                                 </span>
@@ -824,6 +865,10 @@
                                     </Popover>
                                 }
                             </span>
+                        }
+                        @if (Item.HasTimestamp)
+                        {
+                            <text class="aw-msg-timestamp" data-slot="timeline-assistant-timestamp">@Item.TimestampText</text>
                         }
                     </div>
                 }
@@ -949,6 +994,18 @@
                     {
                         <text style="font-size: 11.5px; color: var(--arc-success); flex-shrink: 1; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@approval.ResolutionText</text>
                     }
+                    @if (approval.IsResolved
+                         && approval.Kind == AwApprovalKind.Plan
+                         && (approval.HasPlanMarkdown || approval.PlanSteps.Count > 0)
+                         && OnExpandPlan is not null)
+                    {
+                        <div data-slot="approval-plan-expand-header">
+                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
+                                <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
+                                <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
+                            </ArcButton>
+                        </div>
+                    }
                 </div>
 
                 <AwCollapsibleSection IsExpanded="@(!approval.IsResolved)"
@@ -968,9 +1025,12 @@
                                 <Markdown Text="@approval.PlanMarkdown"
                                           Services="@EffectiveServices"
                                           ImageBaseUri="@MarkdownImageBase"
+                                          FontSize="@AgentChatMarkdownFontSize"
+                                          FontFamily="@AgentChatMarkdownFontFamily"
                                           OpensLinks="false"
                                           OnReady="RegisterPlanMarkdown"
-                                          OnLinkClicked="HandleMarkdownLinkClicked" />
+                                          OnLinkClicked="HandleMarkdownLinkClicked"
+                                          OnSelectionChanged="@(() => HandleMarkdownSelectionChanged(PlanMarkdownId))" />
                             </div>
                         }
                         else if (approval.Kind == AwApprovalKind.Plan && approval.PlanSteps.Count > 0)
@@ -1165,15 +1225,15 @@
                                 @if (approval.HasPlanMarkdown)
                                 {
                                     <CopyButton Text="@approval.PlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                                    @if (OnExpandPlan is not null)
-                                    {
-                                        <div data-slot="approval-plan-expand">
-                                            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
-                                                <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
-                                                <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
-                                            </ArcButton>
-                                        </div>
-                                    }
+                                }
+                                @if ((approval.HasPlanMarkdown || approval.PlanSteps.Count > 0) && OnExpandPlan is not null)
+                                {
+                                    <div data-slot="approval-plan-expand">
+                                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
+                                            <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
+                                            <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
+                                        </ArcButton>
+                                    </div>
                                 }
                                 <div data-slot="approval-plan-revise-toggle">
                                     <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleTogglePlanRevision(approval))">
@@ -1231,6 +1291,10 @@
         }
         </div>
     </ContextMenu>
+    @if (_pathTrigger is not null)
+    {
+        <DropdownMenu Trigger="@_pathTrigger" Items="@ContextMenuItems" Open="true" OpenChanged="HandlePathMenuChanged" />
+    }
 </div>
 
 @code {
@@ -1287,6 +1351,8 @@
     private readonly List<AwToolCallStep> _subscribedToolSteps = [];
     private readonly List<AwApprovalQuestionState> _subscribedApprovalQuestions = [];
     private readonly List<AwPluginLiveSurface> _mountedTimelineCards = [];
+    private const string CollabMarkdownId = "collab-body";
+    private const string PlanMarkdownId = "plan-markdown";
     private readonly Dictionary<string, global::AwA.Arc.Markdown> _mountedMarkdowns = new(StringComparer.Ordinal);
     private readonly HashSet<string> _renderedMarkdownIds = new(StringComparer.Ordinal);
     private global::AwA.Arc.Markdown? _mountedPlanMarkdown;
@@ -1315,18 +1381,44 @@
     private string? _cachedMenuHoveredLinkUrl;
     private string? _cachedMenuSelectedText;
 
+    private string EffectiveWorkingDirectory =>
+        HostState is not null ? HostState.WorkingDirectory : WorkingDirectory;
+
+    private bool EffectiveLocalPathActionsEnabled =>
+        HostState is not null ? HostState.LocalPathActionsEnabled : LocalPathActionsEnabled;
+
     private MarkdownServices EffectiveServices
     {
         get
         {
             var services = Services ?? AwMarkdownServicesFactory.SharedTimeline;
-            return LocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
+            return EffectiveLocalPathActionsEnabled && Item.Collab?.FromDevice is null
+                ? AwMarkdownImages.ForLocalTimeline(services)
+                : AwMarkdownImages.ForRemoteContent(services);
         }
     }
 
-    private string? MarkdownImageBase => LocalPathActionsEnabled ? AwMarkdownImages.AllowDirectory(WorkingDirectory) : null;
+    private string? MarkdownImageBase
+    {
+        get
+        {
+            if (!EffectiveLocalPathActionsEnabled)
+            {
+                return null;
+            }
+
+            var projectBase = AwMarkdownImages.AllowDirectory(HostState?.ProjectDirectory);
+            return AwMarkdownImages.AllowDirectory(EffectiveWorkingDirectory) ?? projectBase;
+        }
+    }
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
+
+    private double AgentChatMarkdownFontSize => AwAgentChatTypographyRuntime.Current.MarkdownFontSize;
+
+    private IReadOnlyList<string>? AgentChatMarkdownFontFamily => AwAgentChatTypographyRuntime.Current.MarkdownFontFamilies;
+
+    private void HandleAgentChatTypographyChanged(object? sender, EventArgs e) => Invalidate();
 
     private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
         OnLinkClicked?.Invoke(args.Url);
@@ -1339,6 +1431,24 @@
         }
 
         SubscribeMarkdownLinkHover(markdown);
+    }
+
+    private void RegisterCollabMarkdown(global::AwA.Arc.Markdown? markdown)
+    {
+        if (markdown is not null)
+        {
+            RegisterMarkdownSegment(CollabMarkdownId, markdown);
+            return;
+        }
+
+        _mountedMarkdowns.Remove(CollabMarkdownId);
+        UnsubscribeAllMarkdownLinkHovers();
+        if (HostState is not null
+            && string.Equals(HostState.PendingSelectionMessageId, Item.Id, StringComparison.Ordinal)
+            && TryGetAnyMarkdownSelectedText() is null)
+        {
+            HostState.ClearPendingSelectionQuote();
+        }
     }
 
     private void RegisterPlanMarkdown(global::AwA.Arc.Markdown markdown)
@@ -1422,7 +1532,7 @@
         {
             _subscribedRoot = root;
             _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
-            _subscribedRoot.Input.PreviewPointerDown += FocusPressedMarkdownInPlace;
+            _subscribedRoot.Input.PreviewPointerDown += HandleRootPreviewPointerDown;
         }
     }
 
@@ -1434,7 +1544,7 @@
         }
 
         _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
-        _subscribedRoot.Input.PreviewPointerDown -= FocusPressedMarkdownInPlace;
+        _subscribedRoot.Input.PreviewPointerDown -= HandleRootPreviewPointerDown;
         _subscribedRoot = null;
     }
 
@@ -1562,6 +1672,12 @@
 
     private string? TryGetMarkdownSelectedText(string segmentId)
     {
+        if (string.Equals(segmentId, PlanMarkdownId, StringComparison.Ordinal))
+        {
+            var planText = _mountedPlanMarkdown?.GetSelectedText();
+            return string.IsNullOrWhiteSpace(planText) ? null : planText;
+        }
+
         if (_mountedMarkdowns.TryGetValue(segmentId, out var md))
         {
             var text = md.GetSelectedText();
@@ -1585,7 +1701,123 @@
             }
         }
 
-        return null;
+        var planText = _mountedPlanMarkdown?.GetSelectedText();
+        return string.IsNullOrWhiteSpace(planText) ? null : planText;
+    }
+
+    private Div? _pathTrigger;
+
+    private void HandlePathMenuChanged(bool open)
+    {
+        if (open) return;
+        _pathTrigger = null;
+        HandleContextMenuOpenChanged(false);
+        Invalidate();
+    }
+
+    // StreamMark consumes secondary presses. Intercept only a resolved local target so normal
+    // text and selection menus retain StreamMark's copy-as-Markdown and find commands.
+    private void TryOpenMarkdownPathMenu(PointerEvent e)
+    {
+        if (!EffectiveLocalPathActionsEnabled || Item.Collab?.FromDevice is not null || e.Target is null) return;
+        foreach (var markdown in _mountedMarkdowns.Values)
+        {
+            if (markdown.View is not { } view || !view.Selection.IsEmpty
+                || view.GetRootElements() is not { Count: > 0 } roots || !roots[0].IsInclusiveAncestorOf(e.Target)) continue;
+
+            var target = _hoveredLinkUrl;
+            if (string.IsNullOrEmpty(target))
+            {
+                var host = (StreamMark.AwAUI.Selection.ISelectionHost)view;
+                foreach (var segment in host.RealizedSegments())
+                {
+                    if (segment.Element is not { } element) continue;
+                    var rect = element.GetBoundingClientRect();
+                    if (e.Position.X < rect.Left || e.Position.X > rect.Right || e.Position.Y < rect.Top || e.Position.Y > rect.Bottom) continue;
+                    var offset = segment.HitTest(new global::AwAUI.Point(e.Position.X - rect.X, e.Position.Y - rect.Y));
+                    target = FilePathDetector.TokenAt(segment.Text, offset);
+                    if (target is not null) break;
+                }
+            }
+
+            var exists = PathExistsCheck ?? (static path => File.Exists(path) || Directory.Exists(path));
+            if (FilePathDetector.ResolveTarget(target, EffectiveWorkingDirectory, exists) is null) return;
+
+            var row = GetRootElements()[0].GetBoundingClientRect();
+            var x = e.Position.X - row.X;
+            var y = e.Position.Y - row.Y;
+            _pathTrigger = new Div { Style = FormattableString.Invariant($"position:absolute;left:{x}px;top:{y}px;width:1px;height:1px;") };
+            HandleContextMenuOpenChanged(true);
+            _contextMenuHoveredLinkUrl = target;
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+    }
+
+    private void HandleRootPreviewPointerDown(PointerEvent e)
+    {
+        if (e.Button == global::AwAUI.Platform.PointerButtons.Right)
+        {
+            TryOpenMarkdownPathMenu(e);
+            return;
+        }
+
+        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        ClearUnpressedMarkdownSelections(e.Target);
+        FocusPressedMarkdownInPlace(e);
+    }
+
+    private void ClearUnpressedMarkdownSelections(global::AwAUI.UI.Element? target)
+    {
+        if (AwAgentTimelineView.IsSelectionPreservingElement(target))
+        {
+            return;
+        }
+
+        foreach (var md in _mountedMarkdowns.Values)
+        {
+            if (md.View is { Selection.IsEmpty: false } view && !IsInsideMarkdown(md, target))
+            {
+                view.Selection.Clear();
+            }
+        }
+
+        if (_mountedPlanMarkdown is { View: { Selection.IsEmpty: false } planView }
+            && !IsInsideMarkdown(_mountedPlanMarkdown, target))
+        {
+            planView.Selection.Clear();
+        }
+    }
+
+    private static bool IsInsideMarkdown(global::AwA.Arc.Markdown? markdown, global::AwAUI.UI.Element? target)
+    {
+        if (target is null || markdown?.View is not { } view)
+        {
+            return false;
+        }
+
+        if (view.GetRootElements() is { Count: > 0 } roots && roots[0].IsInclusiveAncestorOf(target))
+        {
+            return true;
+        }
+
+        // StreamMark's MarkdownContextMenu (Copy / Copy as Markdown / Select All / Find) mounts in a root
+        // aw-portal overlay owned by this MarkdownView rather than inside its inline root element (#518).
+        for (var el = target; el is not null; el = el.Parent)
+        {
+            if (string.Equals(el.Tag, global::AwAUI.UI.OverlayRoot.LayerTag, StringComparison.Ordinal)
+                && ReferenceEquals(el.Owner, view))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1594,11 +1826,6 @@
     /// </summary>
     private void FocusPressedMarkdownInPlace(PointerEvent e)
     {
-        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
-        {
-            return;
-        }
-
         var target = e.Target;
         while (target is not null && !target.IsFocusable)
         {
@@ -1625,6 +1852,8 @@
         {
             md.View?.Selection.Clear();
         }
+
+        _mountedPlanMarkdown?.View?.Selection.Clear();
     }
 
     private void HandleClearSelectionRequested()
@@ -1634,14 +1863,13 @@
 
     private void HandleMarkdownSelectionChanged(string segmentId)
     {
-        if (HostState is null)
+        if (HostState is null || OnQuoteMessage is null)
         {
             return;
         }
 
         // AwA.Arc.Markdown maintains its own selection model separate from Root.Selection.
-        var selected = TryGetMarkdownSelectedText(segmentId)
-            ?? (Root?.Selection is { HasSelection: true } sel ? sel.SelectedText : null);
+        var selected = TryGetMarkdownSelectedText(segmentId);
         if (!string.IsNullOrWhiteSpace(selected))
         {
             var role = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";
@@ -1801,6 +2029,7 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        AwAgentChatTypographyRuntime.Changed += HandleAgentChatTypographyChanged;
         _layoutPassesSinceMount = 0;
         SubscribeRootLayout();
         SyncItemSubscription();
@@ -1813,7 +2042,9 @@
     protected override void OnUnmount()
     {
         SnapshotMarkdownHeights();
+        AwAgentChatTypographyRuntime.Changed -= HandleAgentChatTypographyChanged;
         UnsubscribeRootLayout();
+        _pathTrigger = null;
         _contextMenuOpened = false;
         _isContextMenuOpen = false;
         _cachedContextMenuItems = null;
@@ -1841,6 +2072,7 @@
             _mountedPlanMarkdown = null;
             _planMarkdownRendered = false;
             _layoutPassesSinceMount = 0;
+            _pathTrigger = null;
             _contextMenuOpened = false;
             _isContextMenuOpen = false;
             _cachedContextMenuItems = null;
@@ -2194,6 +2426,7 @@
         _subscribedHostState = HostState;
         if (_subscribedHostState is not null)
         {
+            _subscribedHostState.PropertyChanged += HandleHostStatePropertyChanged;
             _subscribedHostState.HostVisibilityChanged += HandleHostVisibilityChanged;
             _subscribedHostState.SelectionClearRequested += HandleClearSelectionRequested;
         }
@@ -2206,9 +2439,28 @@
             return;
         }
 
+        _subscribedHostState.PropertyChanged -= HandleHostStatePropertyChanged;
         _subscribedHostState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedHostState.SelectionClearRequested -= HandleClearSelectionRequested;
         _subscribedHostState = null;
+    }
+
+    private void HandleHostStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(AwAgentGuiTabState.WorkingDirectory)
+            or nameof(AwAgentGuiTabState.ProjectDirectory)
+            or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)))
+        {
+            return;
+        }
+
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
     }
 
     private void HandleHostVisibilityChanged(object? sender, bool visible)

@@ -33,7 +33,7 @@ public static class AwPreviewUrlPolicy
             return trimmed;
         }
 
-        if (Path.IsPathRooted(trimmed) && File.Exists(trimmed))
+        if (Path.IsPathRooted(trimmed) && !trimmed.StartsWith("//", StringComparison.Ordinal))
         {
             return new Uri(Path.GetFullPath(trimmed)).AbsoluteUri;
         }

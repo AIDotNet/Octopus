@@ -42,7 +42,9 @@
                     </ArcButton>
                 </div>
                 <div data-slot="queue-tray-toggle">
-                    <span class="aw-header-icon-btn icon-only" @onclick="HandleToggleExpanded">
+                    <span class="aw-header-icon-btn icon-only"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueToggle)"
+                          @onclick="HandleToggleExpanded">
                         <span class="@(State.IsQueueExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
                             <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
                         </span>

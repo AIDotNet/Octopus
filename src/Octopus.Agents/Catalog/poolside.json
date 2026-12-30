@@ -17,6 +17,14 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat"],
+    "strategy": "env",
+    "baseUrlEnv": "POOLSIDE_STANDALONE_BASE_URL",
+    "apiKeyEnv": "POOLSIDE_API_KEY",
+    "modelEnv": "POOLSIDE_STANDALONE_MODEL",
+    "unsetEnv": ["POOLSIDE_STANDALONE_CONTEXT_LENGTH"]
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

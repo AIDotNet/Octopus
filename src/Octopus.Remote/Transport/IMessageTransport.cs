@@ -23,6 +23,15 @@ public interface IMessageTransport : IAsyncDisposable
         RentedBuffer.Wrap(await ReceiveAsync(maxLength, cancellationToken).ConfigureAwait(false));
 }
 
+/// <summary>
+/// Optional transport hook reporting <see cref="Environment.TickCount64"/> of the most recent forward send progress
+/// (e.g. during multi-record failover replay) so connection send watchdogs do not abort an actively draining cutover.
+/// </summary>
+internal interface ISendProgressTransport
+{
+    long LastSendProgressTick { get; }
+}
+
 /// <summary>Two ends in one process, for tests and for a view of this computer's own sessions.</summary>
 public sealed class InMemoryTransport : IMessageTransport
 {

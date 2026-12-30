@@ -33,6 +33,71 @@ public static partial class ModelEffortInference
         ["auto"] = 10,
     };
 
+    /// <summary>
+    /// Returns the canonical ascending rank for a reasoning/thinking effort identifier or display label
+    /// (<c>off → none → minimal → low → medium → high → xhigh → max → ultra → persistent → auto</c>).
+    /// Unrecognized values return <see cref="int.MaxValue"/> so callers can preserve their relative order at the end.
+    /// </summary>
+    public static int GetEffortRank(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return int.MaxValue;
+        }
+
+        var canonical = NormalizeEffortToken(value);
+        if (canonical is not null && EffortRank.TryGetValue(canonical, out var rank))
+        {
+            return rank;
+        }
+
+        var trimmed = value.Trim();
+        return EffortRank.TryGetValue(trimmed, out rank) ? rank : int.MaxValue;
+    }
+
+    /// <summary>
+    /// Sorts effort options in canonical ascending order while preserving the relative order of any unrecognized items.
+    /// </summary>
+    public static List<T> SortByEffortRank<T>(
+        IReadOnlyList<T> items,
+        Func<T, string?> idSelector,
+        Func<T, string?>? labelSelector = null)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(idSelector);
+
+        if (items.Count <= 1)
+        {
+            return [.. items];
+        }
+
+        var result = new List<T>(items.Count);
+        var indexed = new (T Item, int Rank, int Index)[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var rank = GetEffortRank(idSelector(item));
+            if (rank == int.MaxValue && labelSelector is not null)
+            {
+                rank = GetEffortRank(labelSelector(item));
+            }
+            indexed[i] = (item, rank, i);
+        }
+
+        Array.Sort(indexed, static (a, b) =>
+        {
+            var cmp = a.Rank.CompareTo(b.Rank);
+            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+        });
+
+        result.Clear();
+        for (var i = 0; i < indexed.Length; i++)
+        {
+            result.Add(indexed[i].Item);
+        }
+        return result;
+    }
+
     private static readonly Lazy<Dictionary<string, IReadOnlyList<string>>> PresetEffortsById = new(() =>
     {
         Dictionary<string, IReadOnlyList<string>> map = [with(StringComparer.OrdinalIgnoreCase)];
@@ -272,13 +337,39 @@ public static partial class ModelEffortInference
         }
 
         // Other major families
-        if (clean.Contains("grok-4", StringComparison.Ordinal) || clean.Contains("kimi", StringComparison.Ordinal))
+        if (clean.Contains("grok-4.6", StringComparison.Ordinal) || clean.Contains("grok-4.7", StringComparison.Ordinal))
+        {
+            return 500_000;
+        }
+        if (clean.Contains("grok-4", StringComparison.Ordinal))
         {
             return 256_000;
+        }
+        if (clean.Contains("kimi-k3", StringComparison.Ordinal))
+        {
+            return 1_000_000;
+        }
+        if (clean.Contains("kimi", StringComparison.Ordinal))
+        {
+            return 256_000;
+        }
+        if (clean.Contains("qwen4", StringComparison.Ordinal)
+            || clean.Contains("qwen3.6", StringComparison.Ordinal)
+            || clean.Contains("qwen3.7", StringComparison.Ordinal)
+            || clean.Contains("qwen3.8", StringComparison.Ordinal))
+        {
+            return 1_000_000;
         }
         if (clean.Contains("qwen", StringComparison.Ordinal))
         {
             return 262_144;
+        }
+        if (clean.Contains("deepseek-v4", StringComparison.Ordinal)
+            || clean == "deepseek-flash"
+            || clean.Contains("glm-5", StringComparison.Ordinal)
+            || clean.Contains("minimax-m3.1-flash", StringComparison.Ordinal))
+        {
+            return 1_000_000;
         }
         if (clean.Contains("deepseek", StringComparison.Ordinal)
             || clean.Contains("glm", StringComparison.Ordinal)
@@ -490,7 +581,7 @@ public static partial class ModelEffortInference
         // 3. Google Gemini family
         if (clean.Contains("gemini", StringComparison.Ordinal))
         {
-            if (clean.Contains("gemini-4", StringComparison.Ordinal))
+            if (clean.Contains("gemini-4", StringComparison.Ordinal) || clean.Contains("gemini-helium", StringComparison.Ordinal))
             {
                 return ["low", "medium", "high", "xhigh"];
             }
@@ -503,6 +594,12 @@ public static partial class ModelEffortInference
                 return ["low", "medium"];
             }
             return ["low", "medium", "high"];
+        }
+
+        // 3b. xAI Grok family
+        if (clean.Contains("grok-4.6", StringComparison.Ordinal) || clean.Contains("grok-4.7", StringComparison.Ordinal))
+        {
+            return ["low", "medium", "high", "xhigh"];
         }
 
         // 4. DeepSeek family
@@ -703,7 +800,8 @@ public static partial class ModelEffortInference
     }
 
     private static bool IsClaude1MContextModel(string clean) =>
-        clean is "opus" or "sonnet"
+        clean is "fable" or "opus" or "sonnet"
+        || clean.Contains("claude-fable", StringComparison.Ordinal)
         || ((clean.Contains("claude-opus", StringComparison.Ordinal)
                 || clean.Contains("claude-sonnet", StringComparison.Ordinal))
             && IsClaudeVersionAtLeast(clean, 5, 6));

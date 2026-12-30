@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Octopus.App.AgentGui;
+using Octopus.App.Collab;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -8,6 +9,7 @@ using Octopus.App.Services.Workspaces;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -113,7 +115,7 @@ public sealed partial class AwWorkbenchRuntime
         {
             new(string.Empty, AppLangResources.Get(AppLangResourceKind.SessionDeviceLocal), string.Empty, AwDeviceKind.Local),
         };
-        foreach (var device in SidebarState.Devices)
+        foreach (var device in AwDeviceOrdering.OnlineFirst(SidebarState.Devices))
         {
             if (device.Kind is not (AwDeviceKind.Remote or AwDeviceKind.Cloud))
             {
@@ -238,6 +240,7 @@ public sealed partial class AwWorkbenchRuntime
     private static void CarryDraft(AwComposerState from, AwComposerState to)
     {
         to.InputText = from.InputText;
+        to.SetSkills(from.Skills);
         foreach (var attachment in from.Attachments) to.AddAttachment(attachment);
         foreach (var quote in from.Quotes) _ = to.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
         to.SelectPermission(from.SelectedPermissionId);
@@ -248,6 +251,8 @@ public sealed partial class AwWorkbenchRuntime
     {
         var state = draft.State;
         var composer = state.Composer;
+        composer.CanUseSkills = false;
+        composer.SetSkills(null);
         state.WorkingDirectory = SessionBaseDirectory(project, item);
         state.StreamRevealEffect = _themeService.StreamRevealEffect;
         state.StreamRevealUnit = _themeService.StreamRevealUnit;
@@ -474,7 +479,7 @@ public sealed partial class AwWorkbenchRuntime
     }
 
     /// <summary>Lists the models of one of the device's agents; <paramref name="backendRef"/> null takes the agent's default provider.</summary>
-    private static void ShowDeviceAgentInPicker(DeviceDraft draft, string agentId, string? backendRef)
+    private void ShowDeviceAgentInPicker(DeviceDraft draft, string agentId, string? backendRef)
     {
         if (draft.Find(agentId) is not { } agent)
         {
@@ -502,7 +507,9 @@ public sealed partial class AwWorkbenchRuntime
                 : null;
             var models = provider is { Models.Count: > 0 }
                 ? provider.Models.Select(static m => (m.Id, m.Label))
-                : offered.Models.Select(static m => (m.Id, m.Label));
+                : SessionDeviceRuntime?.DispatchModels(draft.HostId, offered) is { Count: > 0 } shared
+                    ? shared.Select(static m => (m.Id, Label: m.EffectiveLabel))
+                    : offered.Models.Select(static m => (m.Id, m.Label));
             foreach (var (id, label) in models)
             {
                 picker.Models.Add(new AwEngineModelItem(
@@ -542,12 +549,43 @@ public sealed partial class AwWorkbenchRuntime
         void ShowStage(AppLangResourceKind stage) =>
             RunOnUi(() => composer.DevicePicker.ShowStatus(AppLangResources.Get(stage), isBusy: true));
 
+        // Enforce zone policies (paused, confirmation gate, read-only override) before sending to a remote machine.
+        var zoneKey = DeviceKeys.Remote(draft.HostId);
+        var zonePolicy = _settings.Current.Fleet.PolicyOf(zoneKey);
+        var zoneConfig = _settings.Current.Fleet.FindZone(_settings.Current.Fleet.ZoneIdOf(zoneKey));
+        var zoneName = zoneConfig is { Id: FleetDeviceState.ProductionZone, Name: null or "" }
+            ? null
+            : zoneConfig?.Name ?? zoneConfig?.Id;
+        if (zonePolicy.DispatchPaused)
+        {
+            draft.Sending = null;
+            RunOnUi(() => RestoreDeviceDraft(draft, payload, AppLangResources.Get(AppLangResourceKind.FleetReasonZonePaused)));
+            return;
+        }
+
+        var selectedPermission = zonePolicy.IsReadOnly
+            ? PermissionModes.Plan
+            : Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId);
+
+        if (zonePolicy.RequireConfirmation
+            && (AwAppHost.TryGet<IDeviceDispatchGate>() is not { } gate
+                || !await gate.ConfirmAsync(
+                    new DeviceDispatchRequest(
+                        draft.HostId, draft.HostName, item.Id, item.DisplayTitle, agent.Id,
+                        selectedPermission, payload.RawText ?? payload.Text, IsFollowUp: false, zoneName),
+                    ct).ConfigureAwait(false)))
+        {
+            draft.Sending = null;
+            RunOnUi(() => RestoreDeviceDraft(draft, payload, AppLangResources.Get(AppLangResourceKind.FleetGateDeclined)));
+            return;
+        }
+
         ShowStage(AppLangResourceKind.SessionDeviceStageRepository);
         var launch = new AgentLaunchOptions
         {
             Model = composer.ShowModelSelector && composer.SelectedModelId.Length > 0 ? composer.SelectedModelId : null,
             Effort = draft.EffortIds.ElementAtOrDefault(composer.SelectedEffortIndex) is { Length: > 0 } effort ? effort : null,
-            Permission = Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId),
+            Permission = selectedPermission,
             BackendRef = composer.RunningBackendRef,
         };
         var includeUncommitted = composer.DevicePicker is { ShowUncommittedChoice: true, IncludeUncommitted: true };
@@ -634,6 +672,7 @@ public sealed partial class AwWorkbenchRuntime
     private static void PutBack(AwComposerState composer, AwComposerSendPayload payload)
     {
         composer.InputText = payload.RawText ?? payload.Text;
+        composer.SetSkills(payload.Skills);
         composer.ClearAttachments();
         foreach (var attachment in payload.Attachments) composer.AddAttachment(attachment);
         composer.ClearQuotes();

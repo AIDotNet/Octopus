@@ -61,8 +61,18 @@ public static class AwProvidersWorkbenchLogic
             Id = source.Id,
             Name = source.Name,
             ModelVendor = string.IsNullOrWhiteSpace(source.ModelVendor) ? null : source.ModelVendor.Trim().ToLowerInvariant(),
+            AuthKind = source.AuthKind,
+            Subscription = source.Subscription?.Clone(),
             Protocol = source.Protocol,
             BaseUrl = source.BaseUrl,
+            Endpoints = source.GetEffectiveEndpoints().Select(static ep => new ProviderProtocolEndpoint
+            {
+                Protocol = ep.Protocol,
+                BaseUrl = ep.BaseUrl,
+                Enabled = ep.Enabled,
+                AuthEnvPreference = ep.AuthEnvPreference,
+                Headers = new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal),
+            }).ToList(),
             AuthEnvPreference = string.IsNullOrWhiteSpace(source.AuthEnvPreference) ? null : source.AuthEnvPreference.Trim(),
             Headers = new Dictionary<string, string>(source.Headers, StringComparer.Ordinal),
             Enabled = source.Enabled,
@@ -77,7 +87,7 @@ public static class AwProvidersWorkbenchLogic
         };
     }
 
-    /// <summary>Deep-clones a <see cref="ManagedModelSpec"/> preserving display name, tier, efforts, and context window.</summary>
+    /// <summary>Deep-clones a <see cref="ManagedModelSpec"/> preserving display name, tier, efforts, protocols, and context window.</summary>
     public static ManagedModelSpec CloneModel(ManagedModelSpec source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -90,6 +100,7 @@ public static class AwProvidersWorkbenchLogic
             Tier = source.Tier,
             SupportedEfforts = source.SupportedEfforts is { Count: > 0 } ? [.. source.SupportedEfforts] : null,
             ContextWindow = source.ContextWindow,
+            Protocols = source.Protocols is { Count: > 0 } ? [.. source.Protocols] : null,
         };
     }
 
@@ -122,6 +133,14 @@ public static class AwProvidersWorkbenchLogic
         record.Protocol = protocol;
         record.BaseUrl = baseUrl;
         record.AllowRemoteTunnel = allowRemoteTunnel;
+        if (record.Endpoints.Count == 0)
+        {
+            record.Endpoints = [new ProviderProtocolEndpoint { Protocol = protocol, BaseUrl = baseUrl, Enabled = true, AuthEnvPreference = record.AuthEnvPreference }];
+        }
+        else
+        {
+            record.UpsertEndpoint(protocol, baseUrl, enabled: true);
+        }
 
         if (headersOverride is not null)
         {
@@ -167,7 +186,7 @@ public static class AwProvidersWorkbenchLogic
         return record;
     }
 
-    /// <summary>Creates a new provider record pre-populated from a built-in <see cref="ProviderPreset"/>.</summary>
+    /// <summary>Creates a new multi-protocol provider record pre-populated from a built-in <see cref="ProviderPreset"/>.</summary>
     public static ModelProviderRecord CreateFromPreset(
         ProviderPreset preset,
         IReadOnlyList<ModelProviderRecord> existing,
@@ -178,24 +197,14 @@ public static class AwProvidersWorkbenchLogic
         var (id, suffix) = AllocateUniqueId(preset.Id, existing);
         var baseName = isChinese ? preset.NameZh : preset.Name;
         var name = suffix <= 1 ? baseName : $"{baseName} {suffix}";
-
-        return new ModelProviderRecord
-        {
-            Id = id,
-            Name = name,
-            Protocol = preset.Protocol,
-            BaseUrl = preset.BaseUrl,
-            AuthEnvPreference = preset.AuthEnvPreference,
-            Enabled = true,
-            IsolateConfigDir = true,
-            AllowRemoteTunnel = preset.Category != ProviderPresetCategory.Local,
-            EnableAutoModeServer = false,
-            Models = [.. preset.DefaultModels.Select(CloneModel)],
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
+        var record = ProviderPresets.CreateRecord(preset, isChinese);
+        record.Id = id;
+        record.Name = name;
+        record.CreatedAt = DateTimeOffset.UtcNow;
+        return record;
     }
 
-    /// <summary>Creates a blank custom provider record for arbitrary gateways.</summary>
+    /// <summary>Creates a blank multi-protocol custom provider record for arbitrary gateways.</summary>
     public static ModelProviderRecord CreateCustomProvider(
         IReadOnlyList<ModelProviderRecord> existing,
         bool isChinese)
@@ -204,12 +213,19 @@ public static class AwProvidersWorkbenchLogic
         var baseName = isChinese ? "自定义网关" : "Custom Gateway";
         var name = suffix <= 1 ? baseName : $"{baseName} {suffix}";
 
-        return new ModelProviderRecord
+        var record = new ModelProviderRecord
         {
             Id = id,
             Name = name,
             Protocol = ProviderProtocol.OpenAIChat,
             BaseUrl = "",
+            Endpoints =
+            [
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIChat, BaseUrl = "", Enabled = true },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Anthropic, BaseUrl = "", Enabled = false, AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN" },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.OpenAIResponses, BaseUrl = "", Enabled = false },
+                new ProviderProtocolEndpoint { Protocol = ProviderProtocol.Gemini, BaseUrl = "", Enabled = false },
+            ],
             Enabled = true,
             IsolateConfigDir = true,
             AllowRemoteTunnel = true,
@@ -217,6 +233,33 @@ public static class AwProvidersWorkbenchLogic
             Models = [],
             CreatedAt = DateTimeOffset.UtcNow,
         };
+        record.SyncLegacyFieldsFromEndpoints();
+        return record;
+    }
+
+    /// <summary>Creates an editable duplicate of an existing provider (without copying its OS keychain secret).</summary>
+    public static ModelProviderRecord DuplicateProvider(
+        ModelProviderRecord source,
+        IReadOnlyList<ModelProviderRecord> existing,
+        bool isChinese)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        var copy = CloneProvider(source);
+        var baseId = string.IsNullOrWhiteSpace(source.Id) ? "provider" : source.Id;
+        var (id, suffix) = AllocateUniqueId($"{baseId}-copy", existing);
+        var label = string.IsNullOrWhiteSpace(source.Name) ? baseId : source.Name.Trim();
+        var copyTag = isChinese ? "副本" : "Copy";
+        copy.Id = id;
+        copy.Name = suffix <= 1 ? $"{label} ({copyTag})" : $"{label} ({copyTag} {suffix})";
+        copy.ExternalId = null;
+        copy.Source = null;
+        copy.CreatedAt = DateTimeOffset.UtcNow;
+        copy.Enabled = true;
+        // Never copy account bindings without secrets when duplicating a subscription provider.
+        copy.Subscription?.Accounts = [];
+        copy.SyncLegacyFieldsFromEndpoints();
+        return copy;
     }
 
     /// <summary>
@@ -286,7 +329,8 @@ public static class AwProvidersWorkbenchLogic
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        if (CoWorkProviderIds.IsCoWorkProvider(record.Id)
+        if (record.IsOAuthSubscription
+            || CoWorkProviderIds.IsCoWorkProvider(record.Id)
             || TeamProviderIds.IsTeamProvider(record.Id))
         {
             return false;
@@ -320,7 +364,17 @@ public static class AwProvidersWorkbenchLogic
             return ProviderHealthStatus.Disabled;
         }
 
-        if (RequiresApiKey(record) && !hasSecret)
+        if (record.IsOAuthSubscription)
+        {
+            var accounts = record.Subscription?.Accounts;
+            var hasActive = accounts is { Count: > 0 }
+                && accounts.Any(static a => a.Enabled && a.Status == SubscriptionAccountStatus.Active);
+            if (!hasActive)
+            {
+                return ProviderHealthStatus.MissingKey;
+            }
+        }
+        else if (RequiresApiKey(record) && !hasSecret)
         {
             return ProviderHealthStatus.MissingKey;
         }
@@ -361,6 +415,16 @@ public static class AwProvidersWorkbenchLogic
             || Contains(ProviderProtocolNames.DisplayLabel(record.Protocol), q))
         {
             return true;
+        }
+
+        foreach (var ep in record.GetEffectiveEndpoints())
+        {
+            if (Contains(ep.BaseUrl, q)
+                || Contains(ProviderProtocolNames.DisplayLabel(ep.Protocol), q)
+                || Contains(ProviderProtocolNames.ShortLabel(ep.Protocol), q))
+            {
+                return true;
+            }
         }
 
         foreach (var model in record.Models)
@@ -514,8 +578,7 @@ public static class AwProvidersWorkbenchLogic
     }
 
     public static (int TotalCompatible, IReadOnlyList<CompatibleAgentBadge> ShownAgents) GetCompatibleAgents(
-        ProviderProtocol protocol,
-        string providerId,
+        ModelProviderRecord provider,
         IAgentCatalog? catalog,
         IAgentScanner? scanner,
         AppSettingsModel? settings)
@@ -527,7 +590,7 @@ public static class AwProvidersWorkbenchLogic
 
         var profiles = settings?.Agents.Profiles;
         var hasScan = scanner is { Current.Installations.Count: > 0 };
-        var providerRef = AgentBackendRefs.Provider(providerId);
+        var providerRef = AgentBackendRefs.Provider(provider.Id);
 
         var total = 0;
         var installedList = new List<CompatibleAgentBadge>();
@@ -535,7 +598,7 @@ public static class AwProvidersWorkbenchLogic
 
         foreach (var def in catalog.Definitions)
         {
-            if (def.ProviderSupport is not { } support || !support.SupportsProtocol(protocol))
+            if (!ManagedClientConfiguration.Supports(def, provider))
             {
                 continue;
             }
@@ -557,6 +620,14 @@ public static class AwProvidersWorkbenchLogic
         var shown = hasScan ? installedList : allCompatible.Take(12).ToList();
         return (total, shown);
     }
+
+    public static (int TotalCompatible, IReadOnlyList<CompatibleAgentBadge> ShownAgents) GetCompatibleAgents(
+        ProviderProtocol protocol,
+        string providerId,
+        IAgentCatalog? catalog,
+        IAgentScanner? scanner,
+        AppSettingsModel? settings) =>
+        GetCompatibleAgents(new ModelProviderRecord { Id = providerId, Protocol = protocol }, catalog, scanner, settings);
 
     private static (string Id, int Suffix) AllocateUniqueId(string baseSlug, IReadOnlyList<ModelProviderRecord> existing)
     {
@@ -636,7 +707,9 @@ public static class AwProvidersWorkbenchLogic
             return "claude";
         }
 
-        if (s.Contains("openai", StringComparison.Ordinal))
+        if (s.Contains("openai", StringComparison.Ordinal)
+            || s.Contains("chatgpt", StringComparison.Ordinal)
+            || s.Contains("codex", StringComparison.Ordinal))
         {
             return "openai";
         }

@@ -6,6 +6,7 @@ using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Octopus.Platform;
@@ -27,6 +28,7 @@ public sealed class CollabDelegationTests : IDisposable
     private readonly InMemoryTestSettingsStore _settings = new();
     private readonly FakeSessionHost _sessions = new();
     private readonly FakeDevices _devices = new();
+    private readonly FakeDispatchGate _gate = new();
     private readonly FakeDeviceWorkspaces _deviceWorkspaces;
     private readonly ProjectService _projects;
     private readonly HeadlessCollabHandler _handler;
@@ -51,7 +53,7 @@ public sealed class CollabDelegationTests : IDisposable
         _deviceWorkspaces = new FakeDeviceWorkspaces(_projects);
         _handler = new HeadlessCollabHandler(
             _projects, new AgentCatalog(_paths), new FakeAgentScanner(), _settings, () => _sessions,
-            git: _gitService, paths: _paths, devices: _devices, deviceWorkspaces: _deviceWorkspaces);
+            git: _gitService, paths: _paths, devices: _devices, deviceWorkspaces: _deviceWorkspaces, dispatchGate: _gate);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -209,6 +211,113 @@ public sealed class CollabDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Production_device_gets_nothing_until_the_user_confirms()
+    {
+        AllowDevice();
+        PutDeviceIn(FleetZone.Production);
+
+        var error = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId }, expectError: true);
+
+        Assert.Contains("production", Text(error, "error"), StringComparison.Ordinal);
+        Assert.Empty(_devices.Connection.Created);
+        Assert.Empty(_project.Workspaces);
+        Assert.Equal([_lead], _project.Items);
+        var asked = Assert.Single(_gate.Requests);
+        Assert.Equal("Build", asked.Text);
+        Assert.Equal("Lead", asked.CallerTitle);
+        Assert.False(asked.IsFollowUp);
+
+        _gate.Answer = true;
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+        Assert.Single(_devices.Connection.Created);
+    }
+
+    [Fact]
+    public async Task Follow_up_to_a_production_device_is_confirmed_too()
+    {
+        AllowDevice();
+        var first = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+        _devices.Connection.Finish("Done.");
+        _ = await ReplyAsync(Text(first, "thread_id"));
+        Assert.Empty(_gate.Requests);
+        PutDeviceIn(FleetZone.Production);
+
+        _ = await CallAsync("send_message", new() { ["item_id"] = "remote-item", ["message"] = "Now deploy" }, expectError: true);
+
+        Assert.Empty(_devices.Connection.Prompts);
+        Assert.True(Assert.Single(_gate.Requests).IsFollowUp);
+    }
+
+    [Fact]
+    public async Task Lab_device_runs_without_asking_unless_the_agent_chose_a_permission()
+    {
+        AllowDevice();
+        _settings.Update(static s => s.Agents.Collab.DefaultRemotePermission = PermissionModes.Default);
+        PutDeviceIn(FleetZone.Lab);
+
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+
+        Assert.Equal(PermissionModes.Full, Assert.Single(_devices.Connection.Created).Permission);
+        Assert.Empty(_gate.Requests);
+    }
+
+    [Fact]
+    public async Task Custom_zone_policies_enforce_readonly_disallow_agents_and_pause()
+    {
+        AllowDevice();
+        var deviceKey = DeviceKeys.Remote(HostId);
+
+        // Read-only zone forces Plan permission even when caller requests full.
+        _settings.Update(s =>
+        {
+            var ro = FleetZoneConfig.CreatePreset("zone-ro", "Staging RO", FleetZonePreset.ReadOnly);
+            s.Fleet.EnsureMutableZones().Add(ro);
+            s.Fleet.For(deviceKey).Zone = ro.Id;
+        });
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Inspect", ["device"] = HostId, ["permission"] = PermissionModes.Full });
+        Assert.Equal(PermissionModes.Plan, Assert.Single(_devices.Connection.Created).Permission);
+
+        // Disallowing agent delegation blocks delegate_task immediately.
+        _settings.Update(s => s.Fleet.FindZone("zone-ro")!.AllowAgentDelegate = false);
+        var blocked = await CallAsync("delegate_task", new() { ["prompt"] = "Again", ["device"] = HostId }, expectError: true);
+        Assert.Contains("does not allow agent delegation", Text(blocked, "error"), StringComparison.Ordinal);
+
+        // Paused maintenance zone blocks delegate_task with pause message.
+        _settings.Update(s =>
+        {
+            var z = s.Fleet.FindZone("zone-ro")!;
+            z.AllowAgentDelegate = true;
+            z.DispatchPaused = true;
+        });
+        var paused = await CallAsync("delegate_task", new() { ["prompt"] = "Again", ["device"] = HostId }, expectError: true);
+        Assert.Contains("paused", Text(paused, "error"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fleet_asset_check_returns_the_mistakes_or_a_picture()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_paths.Root, "my-mini")).FullName;
+        var file = Path.Combine(folder, "asset.json");
+        await File.WriteAllTextAsync(file, """{"format":1,"kind":"device"}""", Ct);
+        var bad = await CallAsync("check_fleet_asset", new() { ["path"] = file });
+        Assert.False(bad["valid"]!.GetValue<bool>());
+        Assert.NotEmpty(bad["errors"]!.AsArray());
+        Assert.Null(bad["preview_path"]);
+
+        var asset = FleetAssetCatalog.Builtin.Single(static e => e.Key == "mini").Asset!;
+        await File.WriteAllTextAsync(file, FleetAssetReader.Write(asset with { Id = "my-mini" }), Ct);
+        var good = await CallAsync("check_fleet_asset", new() { ["path"] = folder });
+        Assert.True(good["valid"]!.GetValue<bool>(), good.ToJsonString());
+        Assert.True(new FileInfo(Text(good, "preview_path")).Length > 1000);
+        File.Delete(Text(good, "preview_path"));
+
+        _ = await CallAsync("check_fleet_asset", new() { ["path"] = "asset.json" }, expectError: true);
+    }
+
+    private void PutDeviceIn(FleetZone zone) =>
+        _settings.Update(s => s.Fleet.For(DeviceKeys.Remote(HostId)).ZoneValue = zone);
+
+    [Fact]
     public async Task Device_delegation_without_auto_fetch_leaves_the_work_there()
     {
         AllowDevice();
@@ -247,6 +356,19 @@ public sealed class CollabDelegationTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_session_advertises_and_validates_its_limits()
+    {
+        var tool = Assert.Single(_handler.ListTools()!, t => t?["name"]?.GetValue<string>() == "read_session");
+        var properties = tool!["inputSchema"]!["properties"]!;
+        foreach (var key in new[] { "max_turns", "max_chars" })
+        {
+            Assert.Equal("integer", properties[key]?["type"]?.GetValue<string>());
+            var error = await CallAsync("read_session", new() { ["item_id"] = "unused", [key] = int.MaxValue }, expectError: true);
+            Assert.Contains(key, Text(error, "error"), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Follow_up_message_and_reading_go_to_the_device_and_never_start_a_local_agent()
     {
         AllowDevice();
@@ -256,13 +378,16 @@ public sealed class CollabDelegationTests : IDisposable
 
         var sent = await CallAsync("send_message", new() { ["item_id"] = "remote-item", ["message"] = "Now test it" });
         Assert.Contains("Now test it", Assert.Single(_devices.Connection.Prompts), StringComparison.Ordinal);
-        _devices.Connection.Finish("Tests pass.");
+        var answer = "Tests pass." + new string('x', 1500);
+        _devices.Connection.Finish(answer);
         var reply = await ReplyAsync(Text(sent, "thread_id"));
         var read = await CallAsync("read_session", new() { ["item_id"] = "remote-item" });
 
         Assert.Contains("Tests pass.", Text(reply, "summary"), StringComparison.Ordinal);
         Assert.DoesNotContain("Done.", Text(reply, "summary"), StringComparison.Ordinal);
-        Assert.Contains("Tests pass.", Text(read, "summary"), StringComparison.Ordinal);
+        Assert.Contains(answer, Text(read, "summary"), StringComparison.Ordinal);
+        var limited = await CallAsync("read_session", new() { ["item_id"] = "remote-item", ["max_chars"] = 32 });
+        Assert.EndsWith("… [truncated]", Text(limited, "summary"), StringComparison.Ordinal);
         Assert.False(_sessions.HasSession("remote-item"));
     }
 
@@ -371,13 +496,15 @@ public sealed class CollabDelegationTests : IDisposable
 
     private async Task<JsonObject> ReplyAsync(string threadId)
     {
-        for (var attempt = 0; attempt < 20; attempt++)
+        // Reading from the start returns at once when there are older events, so the waiting has to be done here.
+        for (var attempt = 0; attempt < 500; attempt++)
         {
-            var events = (await CallAsync("await_events", new() { ["timeout_seconds"] = 1, ["after_seq"] = 0 }))["events"]!.AsArray();
+            var events = (await CallAsync("await_events", new() { ["timeout_seconds"] = 0, ["after_seq"] = 0 }))["events"]!.AsArray();
             if (events.OfType<JsonObject>().LastOrDefault(e => Text(e, "kind") == "reply_thread" && Text(e, "thread_id") == threadId) is { } reply)
             {
                 return reply;
             }
+            await Task.Delay(20, Ct);
         }
         throw new TimeoutException("No answer arrived.");
     }
@@ -395,6 +522,19 @@ public sealed class CollabDelegationTests : IDisposable
         public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyDictionary<string, string>>(
                 new Dictionary<string, string> { ["PATH"] = Environment.GetEnvironmentVariable("PATH") ?? "" });
+    }
+
+    private sealed class FakeDispatchGate : IDeviceDispatchGate
+    {
+        public bool Answer { get; set; }
+
+        public List<DeviceDispatchRequest> Requests { get; } = [];
+
+        public Task<bool> ConfirmAsync(DeviceDispatchRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Answer);
+        }
     }
 
     private sealed class FakeDevices : ICollabDevices
@@ -497,6 +637,8 @@ public sealed class CollabDelegationTests : IDisposable
     private sealed class FakeDeviceWorkspaces(ProjectService projects) : IDeviceWorkspaces
     {
         public int Fetches { get; private set; }
+
+        public Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
         public static ProjectWorkspace NewWorkspace(string path) => new()
         {

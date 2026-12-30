@@ -274,7 +274,7 @@ public sealed partial class AgentJobQueue : IAgentJobQueue, IDisposable
     }
 
     private static bool SameVersion(string? installed, string? target) =>
-        AgentUpgradePlanner.TryParseSemver(installed, out var a) && AgentUpgradePlanner.TryParseSemver(target, out var b) && a == b;
+        AgentUpgradePlanner.CompareVersions(installed, target) == 0;
 
     private static bool IsBelow(string path, string directory)
     {

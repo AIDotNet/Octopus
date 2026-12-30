@@ -107,7 +107,7 @@ public sealed class AwSearchPanelView : Component
 
             var headerChildren = new NodeList
             {
-                new FileIconView { IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
+                new FileIconView { Key = $"file-icon:{filePath}", IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
                 new Span
                 {
                     Style = "font-size: var(--arc-type-sm, 12px); font-weight: 500; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 145px;",
@@ -158,14 +158,14 @@ public sealed class AwSearchPanelView : Component
                         e.StopPropagation();
                         OnReplaceInFileRequested?.Invoke(filePath);
                     },
-                    Children = [new Icon { Document = ArcIcons.ReplaceAll, Size = "12px" }],
+                    Children = [new Icon { Key = $"replace-icon:{filePath}", Document = ArcIcons.ReplaceAll, Size = "12px" }],
                 });
             }
 
             headerChildren.Add(new Div
             {
                 Class = isExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
-                Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
+                Children = { new Icon { Key = $"chevron:{filePath}", Document = ArcIcons.ChevronDown, Size = "12px" } },
             });
 
             var groupDiv = new Div

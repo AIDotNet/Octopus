@@ -6,9 +6,9 @@ using AwAUI.UI;
 namespace Octopus.App.Shell;
 
 /// <summary>
-/// Manages frameless / extended-client-area custom window chrome (<see cref="WindowDecorations.ExtendClientArea"/> on macOS,
-/// <see cref="WindowDecorations.None"/> on Windows/Linux) for desktop AwAUI windows:
-/// OS non-client hit testing (top drag strip, Windows 11 Snap Layouts, 8-edge resize borders),
+/// Manages frameless / extended-client-area custom window chrome (<see cref="WindowDecorations.ExtendClientArea"/> on macOS and Windows,
+/// <see cref="WindowDecorations.None"/> on Linux) for desktop AwAUI windows:
+/// OS non-client hit testing (top drag strip, Windows Aero Snap &amp; Windows 11 Snap Layouts, 8-edge resize borders),
 /// drag-move, 8-edge drag-resize, minimize/maximize-restore/close actions, and platform caption button geometry.
 /// 1:1 AwAUI counterpart of <c>Octopus.App.Shell.Chrome.WindowChrome</c>.
 /// </summary>
@@ -19,26 +19,69 @@ public sealed class AwWindowChromeController : IDisposable
     public const double MacTrafficLightMinimumInset = 72.0;
 
     private bool _disposed;
+    private WindowState _lastKnownWindowState = WindowState.Normal;
+    private int _stateChangedVersion;
 
-    public AwWindowChromeController(Window? window = null, WindowCaptionStyle? captionStyleOverride = null)
+    public AwWindowChromeController(
+        Window? window = null,
+        WindowCaptionStyle? captionStyleOverride = null,
+        bool? supportsSnapLayoutsOverride = null,
+        bool? usesClientResizeGripsOverride = null,
+        bool? preferExtendedClientAreaOverride = null)
     {
         CaptionStyle = captionStyleOverride ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
+        SupportsSnapLayouts = supportsSnapLayoutsOverride ?? OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        UsesClientResizeGrips = usesClientResizeGripsOverride ?? OperatingSystem.IsWindows();
+        PreferExtendedClientArea = preferExtendedClientAreaOverride ?? (CaptionStyle == WindowCaptionStyle.MacOS || OperatingSystem.IsWindows());
         if (window is not null)
         {
             Window = window;
+            _lastKnownWindowState = window.WindowState;
             SubscribeWindowEvents(window);
         }
     }
 
     public static WindowDecorations PreferredFramelessDecorations =>
-        OperatingSystem.IsMacOS() ? WindowDecorations.ExtendClientArea : WindowDecorations.None;
+        GetPreferredFramelessDecorations(
+            OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows,
+            OperatingSystem.IsWindows());
 
     public static WindowDecorations GetPreferredFramelessDecorations(WindowCaptionStyle style) =>
-        style == WindowCaptionStyle.MacOS ? WindowDecorations.ExtendClientArea : WindowDecorations.None;
+        GetPreferredFramelessDecorations(style, isWindows: style == WindowCaptionStyle.Windows && OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// Returns <see cref="WindowDecorations.ExtendClientArea"/> on macOS and Windows so Windows retains
+    /// <c>WS_OVERLAPPEDWINDOW</c> (<c>WS_THICKFRAME</c> + <c>WS_MAXIMIZEBOX</c>) for native Aero Snap on drag,
+    /// native 8-edge resize borders, and Win11 Snap Layouts (#534), while Linux uses <see cref="WindowDecorations.None"/>.
+    /// </summary>
+    public static WindowDecorations GetPreferredFramelessDecorations(WindowCaptionStyle style, bool isWindows) =>
+        style == WindowCaptionStyle.MacOS || isWindows
+            ? WindowDecorations.ExtendClientArea
+            : WindowDecorations.None;
 
     public Window? Window { get; private set; }
 
     public WindowCaptionStyle CaptionStyle { get; }
+
+    /// <summary>
+    /// True on macOS and Windows where frameless windows default to <see cref="WindowDecorations.ExtendClientArea"/>
+    /// instead of <see cref="WindowDecorations.None"/> (#534).
+    /// </summary>
+    public bool PreferExtendedClientArea { get; }
+
+    /// <summary>
+    /// True on Windows 11+ where returning <see cref="WindowHitTestKind.MaximizeButton"/> enables the native
+    /// Snap Layouts flyout. False on Windows 10 and Linux so maximize button clicks stay on the standard client path (#483).
+    /// </summary>
+    public bool SupportsSnapLayouts { get; }
+
+    /// <summary>
+    /// True on Windows where <see cref="WindowDecorations.None"/> creates a <c>WS_POPUP</c> window without
+    /// <c>WS_THICKFRAME</c>: Win32 <c>DefWindowProc</c> ignores <c>WM_NCHITTEST</c> resize borders and hides
+    /// resize cursors on such windows, so perimeter edges must resolve as <see cref="WindowHitTestKind.Client"/>
+    /// and route through the mounted <c>.octopus-resize-grip-*</c> overlays (<see cref="BeginDragResize"/>) (#531).
+    /// </summary>
+    public bool UsesClientResizeGrips { get; }
 
     public double TopRowHeight { get; set; } = DefaultTopRowHeight;
 
@@ -107,7 +150,7 @@ public sealed class AwWindowChromeController : IDisposable
     public void Attach(Window window, bool borderless = true)
     {
         var decorations = borderless
-            ? GetPreferredFramelessDecorations(CaptionStyle)
+            ? (PreferExtendedClientArea ? WindowDecorations.ExtendClientArea : WindowDecorations.None)
             : WindowDecorations.System;
         Attach(window, decorations);
     }
@@ -123,12 +166,17 @@ public sealed class AwWindowChromeController : IDisposable
             }
 
             Window = window;
+            _lastKnownWindowState = window.WindowState;
             SubscribeWindowEvents(window);
         }
 
         if (!window.IsShown)
         {
             window.Decorations = decorations;
+        }
+        else
+        {
+            WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(window);
         }
 
         if (window.Decorations is WindowDecorations.None or WindowDecorations.ExtendClientArea)
@@ -172,14 +220,22 @@ public sealed class AwWindowChromeController : IDisposable
             var top = clientPoint.Y >= 0f && clientPoint.Y < border;
             var bottom = clientPoint.Y <= size.Height && clientPoint.Y >= size.Height - border;
 
-            if (top && left) return WindowHitTestKind.ResizeNorthWest;
-            if (top && right) return WindowHitTestKind.ResizeNorthEast;
-            if (bottom && left) return WindowHitTestKind.ResizeSouthWest;
-            if (bottom && right) return WindowHitTestKind.ResizeSouthEast;
-            if (top) return WindowHitTestKind.ResizeNorth;
-            if (bottom) return WindowHitTestKind.ResizeSouth;
-            if (left) return WindowHitTestKind.ResizeWest;
-            if (right) return WindowHitTestKind.ResizeEast;
+            if (top || bottom || left || right)
+            {
+                if (UsesClientResizeGrips && window.Decorations == WindowDecorations.None)
+                {
+                    return WindowHitTestKind.Client;
+                }
+
+                if (top && left) return WindowHitTestKind.ResizeNorthWest;
+                if (top && right) return WindowHitTestKind.ResizeNorthEast;
+                if (bottom && left) return WindowHitTestKind.ResizeSouthWest;
+                if (bottom && right) return WindowHitTestKind.ResizeSouthEast;
+                if (top) return WindowHitTestKind.ResizeNorth;
+                if (bottom) return WindowHitTestKind.ResizeSouth;
+                if (left) return WindowHitTestKind.ResizeWest;
+                if (right) return WindowHitTestKind.ResizeEast;
+            }
         }
 
         // Keep the macOS traffic-light safe zone out of caption drag handling so native window buttons stay responsive.
@@ -249,7 +305,35 @@ public sealed class AwWindowChromeController : IDisposable
             return false;
         }
 
-        return Window.ToggleMaximize();
+        var previousState = Window.WindowState;
+        if (previousState is not (WindowState.Maximized or WindowState.FullScreen) && !Window.Resizable)
+        {
+            return false;
+        }
+
+        WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(Window);
+        _lastKnownWindowState = previousState;
+        var stateVersionBefore = _stateChangedVersion;
+
+        if (!Window.ToggleMaximize())
+        {
+            return false;
+        }
+
+        var currentState = Window.WindowState;
+        if (_stateChangedVersion == stateVersionBefore && currentState != previousState)
+        {
+            var restoredFromMaximized = previousState == WindowState.Maximized && currentState == WindowState.Normal;
+            _lastKnownWindowState = currentState;
+            if (restoredFromMaximized)
+            {
+                _ = AwWindowPlacementTracker.EnsureDistinctNormalBounds(Window);
+            }
+
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return true;
     }
 
     public void Close()
@@ -292,9 +376,13 @@ public sealed class AwWindowChromeController : IDisposable
         for (var current = element; current is not null; current = current.Parent)
         {
             var slot = current.GetAttribute("data-slot");
-            if (CaptionStyle != WindowCaptionStyle.MacOS && string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
+            if (CaptionStyle != WindowCaptionStyle.MacOS
+                && SupportsSnapLayouts
+                && Window is not { Resizable: false }
+                && string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
             {
-                // Expose MaximizeButton to Win32 WM_NCHITTEST so Windows 11 Snap Layouts flyout activates on hover.
+                // Expose MaximizeButton to Win32 WM_NCHITTEST on Windows 11+ so Snap Layouts flyout activates on hover.
+                // On Windows 10 and Linux, let it resolve as Client so clicks follow the same direct client path as Minimize/Close (#483).
                 return WindowHitTestKind.MaximizeButton;
             }
 
@@ -369,7 +457,14 @@ public sealed class AwWindowChromeController : IDisposable
             return false;
         }
 
-        if (element.IsFocusable)
+        // Programmatic-only focus containers (tabindex="-1" on non-control shells such as octopus-shell) must not
+        // classify the entire top drag strip as Client when walking ancestors during WM_NCHITTEST (#531).
+        if (string.Equals(element.GetAttribute("data-slot"), "octopus-shell", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (element.IsFocusable && (element.IsFocusableByDefault || element.TabIndex is null or >= 0))
         {
             return true;
         }
@@ -427,14 +522,38 @@ public sealed class AwWindowChromeController : IDisposable
 
     private void SubscribeWindowEvents(Window window)
     {
+        window.Opened += OnWindowOpened;
         window.TitleBarInsetsChanged += OnWindowChromeMetricsChanged;
-        window.StateChanged += OnWindowChromeMetricsChanged;
+        window.StateChanged += OnWindowStateChanged;
     }
 
     private void UnsubscribeWindowEvents(Window window)
     {
+        window.Opened -= OnWindowOpened;
         window.TitleBarInsetsChanged -= OnWindowChromeMetricsChanged;
-        window.StateChanged -= OnWindowChromeMetricsChanged;
+        window.StateChanged -= OnWindowStateChanged;
+    }
+
+    private void OnWindowOpened(Window window)
+    {
+        _lastKnownWindowState = window.WindowState;
+        WindowsMinimizeRestoreGuard.EnsureMaximizeCapability(window);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnWindowStateChanged(Window window)
+    {
+        _stateChangedVersion++;
+        var previousState = _lastKnownWindowState;
+        var currentState = window.WindowState;
+        _lastKnownWindowState = currentState;
+
+        if (previousState == WindowState.Maximized && currentState == WindowState.Normal)
+        {
+            _ = AwWindowPlacementTracker.EnsureDistinctNormalBounds(window);
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnWindowChromeMetricsChanged(Window _) => Changed?.Invoke(this, EventArgs.Empty);

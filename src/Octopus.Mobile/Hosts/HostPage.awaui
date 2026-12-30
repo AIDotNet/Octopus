@@ -397,7 +397,7 @@
                                                                                         @* Sub-agent children toggle pill *@
                                                                                         @if (sessionRow.HasChildren)
                                                                                         {
-                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@(e => ToggleChildren(e, sessionRow))" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
                                                                                                 <div class="p in">
                                                                                                     <div class="h" style="gap: 4px;">
                                                                                                         <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
@@ -818,7 +818,7 @@
                                                                                                                         @* Sub-agent children toggle pill *@
                                                                                                                         @if (sessionRow.HasChildren)
                                                                                                                         {
-                                                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@(e => ToggleChildren(e, sessionRow))" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
                                                                                                                                 <div class="p in">
                                                                                                                                     <div class="h" style="gap: 4px;">
                                                                                                                                         <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
@@ -1150,7 +1150,7 @@
                                                                             @* Sub-agent children toggle pill *@
                                                                             @if (sessionRow.HasChildren)
                                                                             {
-                                                                                <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@(e => ToggleChildren(e, sessionRow))" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
                                                                                     <div class="p in">
                                                                                         <div class="h" style="gap: 4px;">
                                                                                             <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />

@@ -23,6 +23,11 @@
       "allowCustom": true
     }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat", "openaiResponses", "anthropic"],
+    "strategy": "droidConfigOverlay",
+    "modelPrefix": "custom:octopus-"
+  },
   "acp": {
     "mode": "native",
     "args": [

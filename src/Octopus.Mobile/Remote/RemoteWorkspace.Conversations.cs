@@ -60,28 +60,68 @@ internal sealed partial class RemoteWorkspace
         return conversation;
     }
 
-    /// <summary>Asks the host for a fresh snapshot and shows it; one attach per conversation at a time (asked again meanwhile: once more after).</summary>
-    private async Task AttachAsync(HostConversation conversation, RemoteHostClient client, CancellationToken cancellationToken = default, bool reconnect = false)
+    /// <summary>Asks the host for a fresh snapshot (or incremental resume/diff when <c>acp.resume</c> is negotiated) and shows it.</summary>
+    private async Task AttachAsync(
+        HostConversation conversation,
+        RemoteHostClient client,
+        CancellationToken cancellationToken = default,
+        bool reconnect = false,
+        bool forceFullSnapshot = false)
     {
         try
         {
+            var hostId = conversation.Session.Project.Host.Id;
+            var itemId = conversation.Session.Id;
+            var supportsResume = client.SupportsAcpResume && !forceFullSnapshot;
+            CachedConversationSnapshot? cached = null;
+            AcpAttachMessage attachRequest;
+            if (supportsResume)
+            {
+                cached = _conversationCache.TryLoad(hostId, itemId);
+                attachRequest = _conversationCache.BuildAttachRequest(hostId, itemId, reconnect, supportsResume: true);
+            }
+            else
+            {
+                attachRequest = new AcpAttachMessage { ItemId = itemId, Reconnect = reconnect };
+            }
+
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(CallTimeout);
-            var snapshot = await client.AttachConversationAsync(conversation.Session.Id, tunnelProvider: null, reconnect: reconnect, limit.Token).ConfigureAwait(false);
+            var snapshot = await client.AttachConversationAsync(attachRequest, limit.Token).ConfigureAwait(false);
+            var mergedCache = _conversationCache.MergeAndStore(hostId, itemId, snapshot, persistToDisk: true);
             var result = await UiAsync(() =>
             {
                 // The page left, or the connection was replaced while the answer was on its way: that one counts.
                 if (conversation.IsDisposed || !ReferenceEquals(conversation.Client, client)) return ConversationUpdateResult.Ignored;
+                conversation.WaitsForComputer = false;
+                // If this is a newly opened page receiving a Tier 1 resumed or Tier 2 entry-hash diff response,
+                // hydrate the timeline from the local cached base snapshot before applying the incremental response.
+                if ((snapshot.Resumed || snapshot.EntryOrder is not null)
+                    && conversation.Entries.Count == 0
+                    && cached is not null)
+                {
+                    conversation.Timeline.ApplySnapshot(cached.Snapshot);
+                }
                 var applied = conversation.Timeline.ApplySnapshot(snapshot);
+                if (applied == ConversationUpdateResult.Gap && mergedCache.Snapshot.Entries.Count > 0)
+                {
+                    // Fallback to the already-reconstructed cache snapshot only if it matches the host's latest sequence;
+                    // otherwise let the caller trigger a clean full reattach.
+                    conversation.Timeline.ClearResumeState();
+                }
                 if (conversation.State == ConversationState.Error) ScheduleAutoReconnect(conversation);
                 else conversation.AutoReconnectAttempts = 0;
                 return applied;
             }).ConfigureAwait(false);
-            if (result == ConversationUpdateResult.Gap) ReattachSoon(conversation);
+            if (result == ConversationUpdateResult.Gap) ReattachSoon(conversation, reconnect: false, forceFullSnapshot: true);
         }
         catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
         {
             throw new IOException("The conversation did not answer in time.", e);
+        }
+        catch (RemoteException e) when (e.Code == RemoteMethods.Conflict)
+        {
+            throw new ConversationBusyException(MobileLangResources.Get(MobileLangResourceKind.ConversationBusyOnComputer), e);
         }
         catch (RemoteException e)
         {
@@ -126,19 +166,28 @@ internal sealed partial class RemoteWorkspace
                 || (forceBackgroundPaused && wasPaused))
             {
                 conversation.AutoReconnectAttempts = 0;
-                ReattachSoon(conversation, reconnect: conversation.State == ConversationState.Error);
+                ReattachSoon(
+                    conversation,
+                    reconnect: conversation.State == ConversationState.Error,
+                    forceFullSnapshot: false,
+                    resetTimeline: !currentClient.SupportsAcpResume);
             }
         }
     });
 
     // In the background: what goes wrong shows in the conversation's state line.
-    private void ReattachSoon(HostConversation conversation, bool reconnect = false) => Ui(() =>
+    private void ReattachSoon(
+        HostConversation conversation,
+        bool reconnect = false,
+        bool forceFullSnapshot = false,
+        bool resetTimeline = true) => Ui(() =>
     {
         if (conversation.IsDisposed) return;
         if (conversation.Attaching)
         {
             conversation.AttachAgain = true;
             if (reconnect) conversation.ReconnectAgain = true;
+            if (forceFullSnapshot) conversation.ForceFullAgain = true;
             return;
         }
         if (_connections.ClientOf(conversation.Session.Project.Host.Id) is not { } client)
@@ -149,22 +198,31 @@ internal sealed partial class RemoteWorkspace
         }
         conversation.Attaching = true;
         conversation.Client = client;
-        conversation.Timeline.Reset();
+        if (resetTimeline || !client.SupportsAcpResume || forceFullSnapshot)
+        {
+            conversation.Timeline.Reset();
+            if (forceFullSnapshot) conversation.Timeline.ClearResumeState();
+        }
         Listen(conversation.Session.Project.Host.Id, client);
-        _ = ReattachAsync(conversation, client, reconnect);
+        _ = ReattachAsync(conversation, client, reconnect, forceFullSnapshot);
     });
 
-    private async Task ReattachAsync(HostConversation conversation, RemoteHostClient client, bool reconnect = false)
+    private async Task ReattachAsync(HostConversation conversation, RemoteHostClient client, bool reconnect = false, bool forceFullSnapshot = false)
     {
         try
         {
-            await AttachAsync(conversation, client, reconnect: reconnect).ConfigureAwait(false);
+            await AttachAsync(conversation, client, reconnect: reconnect, forceFullSnapshot: forceFullSnapshot).ConfigureAwait(false);
+        }
+        catch (ConversationBusyException e)
+        {
+            Ui(() => WaitForComputer(conversation, e.Message));
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
             Ui(() =>
             {
                 if (conversation.IsDisposed) return;
+                conversation.WaitsForComputer = false;
                 conversation.State = ConversationState.Error;
                 conversation.ErrorText = e.Message;
                 ScheduleAutoReconnect(conversation);
@@ -179,13 +237,42 @@ internal sealed partial class RemoteWorkspace
                 conversation.AttachAgain = false;
                 var reconnectNext = conversation.ReconnectAgain;
                 conversation.ReconnectAgain = false;
-                ReattachSoon(conversation, reconnectNext);
+                var forceFullNext = conversation.ForceFullAgain;
+                conversation.ForceFullAgain = false;
+                ReattachSoon(conversation, reconnectNext, forceFullNext, resetTimeline: forceFullNext);
             });
         }
     }
 
+    // Not a failure: what is shown stays, and the conversation is asked for until the computer's turn ends.
+    private void WaitForComputer(HostConversation conversation, string text)
+    {
+        if (conversation.IsDisposed) return;
+        conversation.WaitsForComputer = true;
+        conversation.State = ConversationState.Connecting;
+        conversation.StatusDetail = text;
+        conversation.ErrorText = null;
+        if (conversation.BusyRetryScheduled) return;
+        conversation.BusyRetryScheduled = true;
+        _ = DelayThenAskAgainAsync(conversation);
+    }
+
+    private async Task DelayThenAskAgainAsync(HostConversation conversation)
+    {
+        await Task.Delay(ConversationBusyException.RetryDelay).ConfigureAwait(false);
+        Ui(() =>
+        {
+            conversation.BusyRetryScheduled = false;
+            // In the background nobody waits; coming back attaches again (ReattachOpenConversationsIfNeeded).
+            if (_disposed || _isBackgrounded || conversation.PausedInBackground) return;
+            if (conversation.IsDisposed || !conversation.WaitsForComputer) return;
+            ReattachSoon(conversation, reconnect: true);
+        });
+    }
+
     private static void ShowConnecting(HostConversation conversation)
     {
+        conversation.WaitsForComputer = false;
         conversation.Timeline.Reset();
         conversation.State = ConversationState.Connecting;
         conversation.StatusDetail = null;
@@ -239,10 +326,17 @@ internal sealed partial class RemoteWorkspace
 
     private void OnAcpUpdate(RemoteHostClient client, AcpUpdateMessage update)
     {
+        if (_acpListeners.TryGetValue(client, out var meta))
+        {
+            _conversationCache.ApplyLiveUpdate(meta.HostId, update.ItemId, update);
+        }
         foreach (var conversation in _conversations.ToList())
         {
             if (!ReferenceEquals(conversation.Client, client) || conversation.Session.Id != update.ItemId) continue;
-            if (conversation.Timeline.Apply(update) == ConversationUpdateResult.Gap) ReattachSoon(conversation);
+            if (conversation.Timeline.Apply(update) == ConversationUpdateResult.Gap)
+            {
+                ReattachSoon(conversation, reconnect: false, forceFullSnapshot: false, resetTimeline: !client.SupportsAcpResume);
+            }
             if (conversation.State == ConversationState.Error) ScheduleAutoReconnect(conversation);
             else conversation.AutoReconnectAttempts = 0;
         }
@@ -307,7 +401,7 @@ internal sealed partial class RemoteWorkspace
             }
             else if (!ReferenceEquals(conversation.Client, client))
             {
-                ReattachSoon(conversation);
+                ReattachSoon(conversation, reconnect: false, forceFullSnapshot: false, resetTimeline: !client.SupportsAcpResume);
             }
         }
         ForgetUnusedListeners();
@@ -325,6 +419,9 @@ internal sealed partial class RemoteWorkspace
 
     private void Release(HostConversation conversation)
     {
+        var hostId = conversation.Session.Project.Host.Id;
+        var itemId = conversation.Session.Id;
+        _ = Task.Run(() => _conversationCache.Flush(hostId, itemId));
         Ui(() =>
         {
             _conversations.Remove(conversation);
@@ -365,9 +462,13 @@ internal sealed partial class RemoteWorkspace
         public bool Attaching;
         public bool AttachAgain;
         public bool ReconnectAgain;
+        public bool ForceFullAgain;
         public bool PausedInBackground;
         public bool AutoReconnectScheduled;
         public int AutoReconnectAttempts;
+        /// <summary>The computer is using the conversation: it is asked for again until it is free.</summary>
+        public bool WaitsForComputer;
+        public bool BusyRetryScheduled;
         public bool IsDisposed { get; private set; }
 
         private RemoteHost Host => Session.Project.Host;
@@ -415,8 +516,51 @@ internal sealed partial class RemoteWorkspace
         public override Task SetOptionAsync(ConversationOptionKind kind, string value, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.SetConversationOptionAsync(Session.Id, ConversationTimeline.KindOf(kind), value, cancellationToken));
 
+        public override bool SupportsAgentSwitch => Client?.SupportsAcpSwitchAgent == true;
+
+        public override async Task SwitchAgentAsync(
+            string targetAgentId,
+            string? targetModelId = null,
+            bool carryContext = true,
+            CancellationToken cancellationToken = default)
+        {
+            if (!SupportsAgentSwitch) throw new IOException("Agent switching is not supported on this host.");
+            await workspace.WithClientAsync(Host, client => client.SwitchConversationAgentAsync(
+                Session.Id,
+                targetAgentId,
+                carryContext,
+                AcpSwitchAgentActions.Switch,
+                cancellationToken,
+                targetModelId: string.IsNullOrWhiteSpace(targetModelId) ? null : targetModelId)).ConfigureAwait(false);
+            // Reattach to pick up the switched agent's fresh snapshot (headless/cloud hosts close and relaunch on attach).
+            workspace.ReattachSoon(this, reconnect: true);
+        }
+
         public override Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.ManageQueueAsync(Session.Id, action, promptId, cancellationToken));
+
+        public override bool SupportsHistory => Client?.SupportsAcpHistory == true;
+
+        public override async Task LoadEarlierAsync(CancellationToken cancellationToken = default)
+        {
+            if (!SupportsHistory || !HasEarlier || Entries.Count == 0) return;
+            var beforeId = Entries[0].Id;
+            Timeline.ExpectEarlier();
+            AcpHistoryMessage? page = null;
+            try
+            {
+                await workspace.WithClientAsync(Host, async client =>
+                    page = await client.ReadConversationHistoryAsync(Session.Id, beforeId, cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+            catch (IOException e) when (e.InnerException is RemoteException { Code: RemoteMethods.Conflict })
+            {
+                throw new IOException(MobileLangResources.Get(MobileLangResourceKind.ConversationHistoryOnComputer), e);
+            }
+            await UiAsync(() =>
+            {
+                if (!IsDisposed) Timeline.PrependEarlier(beforeId, page!);
+            }).ConfigureAwait(false);
+        }
 
         public override Task ReloadAsync(CancellationToken cancellationToken = default)
         {

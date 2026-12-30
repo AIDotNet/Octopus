@@ -107,6 +107,8 @@ public sealed class RfbClient : IDesktopClient
     private volatile bool _supportsExtendedClipboard;
     private uint _primaryScreenId = 1;
     private int _disposed;
+    private int _disconnected;
+    private string? _disconnectReason;
 
     // Adaptive quality & idle lossless refinement state
     private int _activeJpegQuality;
@@ -144,6 +146,8 @@ public sealed class RfbClient : IDesktopClient
     public bool SupportsRemoteResize => _supportsExtendedDesktopSize;
     public bool SupportsRichClipboard => _supportsExtendedClipboard;
     public bool ContinuousUpdatesActive => _continuousUpdatesActive;
+    public bool IsDisconnected => Volatile.Read(ref _disconnected) != 0;
+    public string? DisconnectReason => Volatile.Read(ref _disconnectReason);
 
     public RfbStats GetStats() => new(
         Volatile.Read(ref _framesReceived),
@@ -625,6 +629,8 @@ public sealed class RfbClient : IDesktopClient
         }
         finally
         {
+            Volatile.Write(ref _disconnectReason, disconnectReason);
+            Volatile.Write(ref _disconnected, 1);
             Disconnected?.Invoke(disconnectReason);
         }
     }

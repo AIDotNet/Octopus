@@ -39,6 +39,7 @@ public sealed partial class MobileShell : Component, INavigator
     private readonly bool _useMainTabsRoot;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Component> _pages = [];
+    private readonly MobileIconTooltip _iconTip = new();
     private MobileNavigationStack? _stack;
     private int _stackId;
     private IDisposable? _back;
@@ -113,7 +114,12 @@ public sealed partial class MobileShell : Component, INavigator
     protected override Node Build() => new Div
     {
         Class = MobilePreferences.Current.CompactDensity ? "m-shell compact" : "m-shell",
-        Children = _stack is null ? [] : [_stack],
+        OnPointerMoveCapture = _iconTip.Track,
+        OnPointerLeave = _ => _iconTip.Hide(),
+        OnPointerDownCapture = _ => _iconTip.Hide(),
+        OnWheel = _ => _iconTip.Hide(),
+        OnKeyDownCapture = _ => _iconTip.Hide(),
+        Children = _stack is null ? [] : [_stack, _iconTip],
     };
 
     private void OnPreferencesChanged() => UiDispatcher.Run(() =>
@@ -520,9 +526,9 @@ public sealed partial class MobileShell : Component, INavigator
     }
 
     private bool IsShowingSession(RemoteSession session) =>
-        (Top is ConversationPage { Vm: { } cvm } && ReferenceEquals(cvm.Session, session))
-        || (Top is TerminalPage { Vm: { } tvm } && ReferenceEquals(tvm.Session, session))
-        || (Top is SessionDetailPage { Vm: { } svm } && ReferenceEquals(svm.Session, session));
+        (Top is ConversationPage { Vm: { } cvm } && RemoteSession.HasSameIdentity(cvm.Session, session))
+        || (Top is TerminalPage { Vm: { } tvm } && RemoteSession.HasSameIdentity(tvm.Session, session))
+        || (Top is SessionDetailPage { Vm: { } svm } && RemoteSession.HasSameIdentity(svm.Session, session));
 
     private void ShowResolvedSession(RemoteSession session)
     {
@@ -698,7 +704,7 @@ public sealed partial class MobileShell : Component, INavigator
         }
         else if (forceConversation)
         {
-            if (Top is ConversationPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+            if (Top is ConversationPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
             Push(new ConversationPage { Vm = new ConversationViewModel(session, _workspace, this, _openBrowser) });
         }
         else
@@ -995,13 +1001,13 @@ public sealed partial class MobileShell : Component, INavigator
         {
             MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
         }
-        if (Top is ConversationPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+        if (Top is ConversationPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
         Push(new ConversationPage { Vm = new ConversationViewModel(session, _workspace, this, _openBrowser) });
     }
 
     public void ShowSessionDetails(RemoteSession session)
     {
-        if (Top is SessionDetailPage { Vm: { } existing } && ReferenceEquals(existing.Session, session)) return;
+        if (Top is SessionDetailPage { Vm: { } existing } && RemoteSession.HasSameIdentity(existing.Session, session)) return;
         Push(new SessionDetailPage { Vm = new SessionDetailViewModel(session, _workspace, this) });
     }
 
@@ -1274,7 +1280,7 @@ public sealed partial class MobileShell : Component, INavigator
         {
             MobileDiagnostics.NotePage(top.GetType().Name);
         }
-        if (_stack?.Top is ConversationPage conversation)
+        if (kind == MobileNavigationKind.Pop && _stack?.Top is ConversationPage conversation)
         {
             conversation.ScrollToBottomOnEntry();
         }

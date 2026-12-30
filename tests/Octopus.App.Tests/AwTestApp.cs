@@ -100,6 +100,14 @@ public sealed class AwTestSession : IDisposable
 
     public AwThemeService ThemeService { get; }
 
+    /// <summary>Puts the theme on the classic layout, whose sizes and colors differ from those of the default one.</summary>
+    public void UseClassicLayout() => Settings.Update(static settings =>
+    {
+        settings.Layout.Preset = WorkbenchLayoutPresets.Classic;
+        settings.Layout.SidebarMode = SidebarLayoutModes.Classic;
+        settings.Layout.ShowActivityBar = true;
+    });
+
     /// <summary>Advances the headless platform by <paramref name="count"/> deterministic 60Hz frames.</summary>
     public void PumpFrames(int count = 2)
     {
@@ -219,7 +227,7 @@ public sealed class AwTestSession : IDisposable
     }
 
     /// <summary>Mounts an arbitrary AwAUI <see cref="Node"/> on a <see cref="HeadlessWindow"/> with ArcTheme attached.</summary>
-    public AwMountedNodeHandle MountNode(Node node, Size? size = null)
+    public AwMountedNodeHandle MountNode(Node node, Size? size = null, Action<UIHost>? beforeMount = null)
     {
         ArgumentNullException.ThrowIfNull(node);
         var window = (HeadlessWindow)Platform.CreateWindow(new WindowOptions
@@ -230,6 +238,7 @@ public sealed class AwTestSession : IDisposable
         var host = new UIHost(window, Renderer, TextEngine, Platform.Dispatcher, Platform.HeadlessSettings);
         host.Root.UseArcFonts();
         ThemeService.Attach(host.Root);
+        beforeMount?.Invoke(host);
         host.Mount(node);
         window.Show();
         host.RequestFrame();

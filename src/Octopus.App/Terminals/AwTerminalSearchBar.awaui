@@ -20,23 +20,29 @@
             <Badge Variant="@CountBadgeVariant">@CountLabel</Badge>
         </div>
     }
-    <ArcButton Variant="ButtonVariant.Ghost"
-            Size="ControlSize.Small"
-            Disabled="@(!CanNavigate)"
-            OnClick="HandlePreviousClick">
-        <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
-    </ArcButton>
-    <ArcButton Variant="ButtonVariant.Ghost"
-            Size="ControlSize.Small"
-            Disabled="@(!CanNavigate)"
-            OnClick="HandleNextClick">
-        <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
-    </ArcButton>
-    <ArcButton Variant="ButtonVariant.Ghost"
-            Size="ControlSize.Small"
-            OnClick="HandleCloseClick">
-        <Icon Document="@ArcIcons.X" Size="14px" />
-    </ArcButton>
+    <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPrevious)">
+        <ArcButton Variant="ButtonVariant.Ghost"
+                Size="ControlSize.Small"
+                Disabled="@(!CanNavigate)"
+                OnClick="HandlePreviousClick">
+            <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
+        </ArcButton>
+    </AwA.Arc.Tooltip>
+    <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchNext)">
+        <ArcButton Variant="ButtonVariant.Ghost"
+                Size="ControlSize.Small"
+                Disabled="@(!CanNavigate)"
+                OnClick="HandleNextClick">
+            <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
+        </ArcButton>
+    </AwA.Arc.Tooltip>
+    <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.TerminalSearchClose)">
+        <ArcButton Variant="ButtonVariant.Ghost"
+                Size="ControlSize.Small"
+                OnClick="HandleCloseClick">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </ArcButton>
+    </AwA.Arc.Tooltip>
 </div>
 
 @code {
@@ -210,7 +216,7 @@
             return null;
         }
 
-        return new ArcButton
+        var clear = new ArcButton
         {
             Variant = ButtonVariant.Ghost,
             Size = ControlSize.Small,
@@ -226,6 +232,11 @@
                     Style = "width: 12px; height: 12px;",
                 },
             },
+        };
+        return new global::AwA.Arc.Tooltip
+        {
+            Content = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryClearSearch),
+            Children = [clear],
         };
     }
 

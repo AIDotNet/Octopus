@@ -1,4 +1,5 @@
 using Octopus.Acp.Process;
+using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Core.Settings;
 using Octopus.Platform;
@@ -20,6 +21,119 @@ public class AcpLaunchResolverTests
             {
                 ["PATH"] = "/usr/local/bin:/usr/bin",
             });
+    }
+
+    [Theory]
+    [InlineData("/bin/sh")]
+    [InlineData("/bin/dash")]
+    public async Task Host_mode_routes_rpc_children_through_one_host_area(string shell)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "rpi Host areas are Unix-only.");
+        if (OperatingSystem.IsWindows()) return;
+        Assert.SkipWhen(shell == "/bin/dash" && !File.Exists(shell), "dash is not installed.");
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        var binDir = Path.Combine(paths.DataDirectory, "bin with space");
+        Directory.CreateDirectory(binDir);
+        var fakeRpi = Path.Combine(binDir, "rpi");
+        await File.WriteAllTextAsync(fakeRpi, "#!/bin/sh\nprintf '%s|' \"$@\"\n", ct);
+        File.SetUnixFileMode(fakeRpi, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var locator = new FakeLocator(new() { ["rpi"] = fakeRpi });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), appPaths: paths);
+        var def = new AgentDefinition
+        {
+            Id = "rpi",
+            Name = "rpi",
+            Detect = new() { Executables = ["rpi"] },
+            Acp = new() { Mode = "native", Args = ["--acp"], HostMode = true },
+        };
+        var install = new AgentInstallation { AgentId = "rpi", Path = fakeRpi, Version = "1.4.0" };
+
+        var plan = await resolver.ResolveAsync(def, install, new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: ct);
+
+        Assert.True(plan.Environment.TryGetValue("RPI_BIN", out var wrapper));
+        Assert.NotNull(wrapper);
+        Assert.True(File.Exists(wrapper));
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+            File.GetUnixFileMode(wrapper));
+        // The ACP server itself still starts as usual; only its rpc children are re-routed.
+        Assert.Equal("--acp", plan.Arguments.Single());
+
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(shell, wrapper, ["--mode", "rpc"], ct));
+        Assert.Equal("--host|octopus|--mode=rpc|", await RunWrapperAsync(shell, wrapper, ["--mode=rpc"], ct));
+        Assert.Equal("--host|custom|--mode|rpc|", await RunWrapperAsync(shell, wrapper, ["--host", "custom", "--mode", "rpc"], ct));
+        Assert.Equal("--version|", await RunWrapperAsync(shell, wrapper, ["--version"], ct));
+
+        // Command override with prefix arguments preserves prefix args in the generated wrapper.
+        var envRunner = "/usr/bin/env";
+        var prefixSettings = new AgentSettings();
+        prefixSettings.ProfileOf("rpi").Command = $"{envRunner} RPI_TEST_FLAG=1 \"{fakeRpi}\"";
+        var prefixPlan = await resolver.ResolveAsync(def, install, prefixSettings, "/tmp/repo", PermissionModes.Default, cancellationToken: ct);
+        Assert.True(prefixPlan.Environment.TryGetValue("RPI_BIN", out var prefixWrapper));
+        Assert.NotNull(prefixWrapper);
+        Assert.Equal("--host|octopus|--mode|rpc|", await RunWrapperAsync(shell, prefixWrapper, ["--mode", "rpc"], ct));
+    }
+
+    private static async Task<string> RunWrapperAsync(string shell, string wrapperPath, string[] args, CancellationToken ct)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(shell)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add(wrapperPath);
+        foreach (var arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+        await proc.WaitForExitAsync(ct);
+        Assert.Equal(0, proc.ExitCode);
+        return stdout;
+    }
+
+    [Theory]
+    [InlineData("droid", "droid")]
+    [InlineData("crow", "crow-cli")]
+    public async Task Gateway_settings_reach_the_native_or_adapter_acp_subcommand(string agentId, string executable)
+    {
+        using var paths = new TempAppPaths();
+        var ct = TestContext.Current.CancellationToken;
+        var agent = new Octopus.Agents.AgentCatalog(paths).Find(agentId);
+        Assert.NotNull(agent);
+        var materializer = new ProviderMaterializer(paths, paths.DataDirectory);
+        var gateway = new RemoteTunnelProviderSpec
+        {
+            GrantToken = "test-only",
+            Protocol = ProviderProtocol.OpenAIChat,
+            Models = [new() { Id = "first" }, new() { Id = "chosen" }],
+        };
+        var config = materializer.MaterializeTunnel(agent, gateway, "http://127.0.0.1:45111/v1", "chosen");
+        var locator = new FakeLocator(new() { [executable] = Path.Combine(paths.DataDirectory, executable) });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), appPaths: paths);
+        var plan = await resolver.ResolveAsync(agent, null, new AgentSettings(), paths.DataDirectory, PermissionModes.Default,
+            accountEnv: config.Environment, unsetEnv: config.UnsetEnvironment, extraArgs: config.ExtraArgs,
+            initialModelId: config.ModelPrefix + "chosen", cancellationToken: ct);
+
+        Assert.Equal("oct-tunnel-test-only", plan.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        Assert.DoesNotContain("oct-tunnel-test-only", plan.Arguments);
+        if (agentId == "crow")
+        {
+            var directory = plan.Environment["CROW_CONFIG_DIR"];
+            Assert.Equal(["acp", "--config-dir", directory], plan.Arguments);
+            Assert.True(File.Exists(Path.Combine(directory, "config.yaml")));
+        }
+        else
+        {
+            Assert.NotNull(config.ExtraArgs);
+            var settingsFile = config.ExtraArgs[1];
+            Assert.Equal(["exec", "--output-format", "acp", "--settings", settingsFile, "--model", "custom:octopus-chosen"], plan.Arguments);
+            Assert.True(File.Exists(settingsFile));
+        }
     }
 
     [Fact]
@@ -48,6 +162,25 @@ public class AcpLaunchResolverTests
         Assert.Equal(["agent", "--always-approve", "stdio"], plan.Arguments);
         Assert.Equal("1", plan.Environment["GROK_ACP"]);
         Assert.Equal("grok", plan.DialectId);
+    }
+
+    [Fact]
+    public async Task An_agent_in_the_managed_node_folder_finds_that_node_before_the_users()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses the Unix layout of an npm prefix.");
+        using var paths = new TempAppPaths();
+        var bin = Path.Combine(paths.DataDirectory, "node", "v1.0.0", "bin");
+        Directory.CreateDirectory(bin);
+        await File.WriteAllTextAsync(Path.Combine(bin, "..", ".octopus-node"), "", TestContext.Current.CancellationToken);
+        var dsh = Path.Combine(bin, "dsh");
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("deepseek-harness")!;
+        var resolver = new AcpLaunchResolver(new FakeLocator(new() { [dsh] = dsh }), new FakeLoginEnv());
+
+        var plan = await resolver.ResolveAsync(definition, new AgentInstallation { AgentId = definition.Id, Path = dsh },
+            new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(dsh, plan.Executable);
+        Assert.StartsWith(bin + ":", plan.Environment["PATH"], StringComparison.Ordinal);
     }
 
     [Theory]
@@ -336,6 +469,41 @@ public class AcpLaunchResolverTests
     }
 
     [Fact]
+    public async Task Codex_adapter_injects_browser_access_host_environment()
+    {
+        using var paths = new TempAppPaths();
+        using var browserAccessHost = new Octopus.Agents.Providers.CodexBrowserAccessHost(paths);
+        var registry = new AcpRegistryClient(paths);
+        var installer = new AcpAdapterInstaller(paths, registry);
+
+        var binDir = Path.Combine(installer.AdapterRoot("codex"), "npm", "node_modules", ".bin");
+        Directory.CreateDirectory(binDir);
+        var fakeAdapter = Path.Combine(binDir, OperatingSystem.IsWindows() ? "codex-acp.cmd" : "codex-acp");
+        await File.WriteAllTextAsync(fakeAdapter, "#!/bin/sh\n", TestContext.Current.CancellationToken);
+
+        var codexDef = new Octopus.Agents.AgentCatalog(paths).Find("codex")!;
+        var resolver = new AcpLaunchResolver(
+            new FakeLocator(new()),
+            new FakeLoginEnv(),
+            adapterInstaller: installer,
+            codexBrowserAccessHost: browserAccessHost);
+
+        var install = new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex", Version = "0.171.0" };
+        var plan = await resolver.ResolveAsync(
+            codexDef,
+            install,
+            new AgentSettings(),
+            "/tmp/repo",
+            PermissionModes.Default,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(browserAccessHost.IsRunning);
+        Assert.Equal(browserAccessHost.PipePath, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.PipePathEnv]);
+        Assert.Equal(browserAccessHost.ExecutorId, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.ExecutorIdEnv]);
+        Assert.Equal(browserAccessHost.VerifyingIdentityBase64, plan.Environment[Octopus.Agents.Providers.CodexBrowserAccessHost.VerifyingIdentityEnv]);
+    }
+
+    [Fact]
     public async Task Native_acp_enforces_min_version_and_allows_profile_command_override()
     {
         var locator = new FakeLocator(new()
@@ -415,20 +583,29 @@ public class AcpLaunchResolverTests
     [Fact]
     public async Task Pi_native_acp_used_when_version_meets_minimum()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var paths = new TempAppPaths();
         var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
         var resolver = new AcpLaunchResolver(new FakeLocator(new() { ["pi"] = "/usr/local/bin/pi" }), new FakeLoginEnv());
         var installation = new AgentInstallation { AgentId = "pi", Path = "/usr/local/bin/pi", Version = "0.99.0" };
 
         Assert.True(resolver.CanLaunchAcp(definition, installation, new AgentSettings()));
-        var plan = await resolver.ResolveAsync(definition, installation, new AgentSettings(), "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+        var plan = await resolver.ResolveAsync(
+            definition,
+            installation,
+            new AgentSettings(),
+            "/tmp/repo",
+            PermissionModes.Default,
+            cancellationToken: ct);
         Assert.Equal("/usr/local/bin/pi", plan.Executable);
         Assert.Equal("pi-rpc", plan.Transport);
+        Assert.Equal("1", plan.Environment["PI_SKIP_VERSION_CHECK"]);
     }
 
     [Fact]
     public async Task Pi_below_min_version_falls_back_to_pi_acp_adapter_with_stdio_transport()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var paths = new TempAppPaths();
         var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
         var resolver = new AcpLaunchResolver(
@@ -438,14 +615,22 @@ public class AcpLaunchResolverTests
         var settings = new AgentSettings { AcpAdapterPolicy = AcpAdapterPolicy.UseLocalRunners };
 
         Assert.True(resolver.CanLaunchAcp(definition, installation, settings));
-        var plan = await resolver.ResolveAsync(definition, installation, settings, "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken);
+        var plan = await resolver.ResolveAsync(
+            definition,
+            installation,
+            settings,
+            "/tmp/repo",
+            PermissionModes.Default,
+            cancellationToken: ct);
         Assert.Equal("/usr/local/bin/pi-acp", plan.Executable);
         Assert.Equal("stdio", plan.Transport);
+        Assert.Equal("/usr/local/bin/pi", plan.Environment["PI_ACP_PI_COMMAND"]);
     }
 
     [Fact]
     public async Task Pi_below_min_version_native_only_without_adapter_fails_with_upgrade_message()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var paths = new TempAppPaths();
         var definition = new Octopus.Agents.AgentCatalog(paths).Find("pi")!;
         var resolver = new AcpLaunchResolver(
@@ -456,10 +641,73 @@ public class AcpLaunchResolverTests
 
         Assert.False(resolver.CanLaunchAcp(definition, installation, settings));
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            resolver.ResolveAsync(definition, installation, settings, "/tmp/repo", PermissionModes.Default, cancellationToken: TestContext.Current.CancellationToken));
+            resolver.ResolveAsync(definition, installation, settings, "/tmp/repo", PermissionModes.Default, cancellationToken: ct));
         Assert.Contains("0.73.1", ex.Message);
         Assert.Contains("0.99.0", ex.Message);
         Assert.Contains("upgrade", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Codex_launch_resolution_resyncs_isolated_codex_home_before_spawn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        var fakeHome = Path.Combine(paths.DataDirectory, "home");
+        var nativeCodexDir = Path.Combine(fakeHome, ".codex");
+        Directory.CreateDirectory(nativeCodexDir);
+        var nativeConfig = Path.Combine(nativeCodexDir, "config.toml");
+        const string pipeA = @"\\.\pipe\codex-computer-use-1111";
+        const string pipeB = @"\\.\pipe\codex-computer-use-2222";
+
+        await File.WriteAllTextAsync(
+            nativeConfig,
+            $$"""
+            [mcp_servers.node_repl]
+            command = "node_repl.exe"
+
+            [mcp_servers.node_repl.env]
+            SKY_CUA_NATIVE_PIPE_DIRECTORY = "{{pipeA.Replace("\\", "\\\\", StringComparison.Ordinal)}}"
+            """,
+            ct);
+
+        var codex = new Octopus.Agents.AgentCatalog(paths).Find("codex")!;
+        var materializer = new ProviderMaterializer(paths, fakeHome);
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex-acp-sync",
+            Name = "Relay",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://relay.example/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+        var mat = materializer.Materialize(codex, provider, "sk-codex");
+        var isolatedConfig = Path.Combine(mat.Environment["CODEX_HOME"], "config.toml");
+        Assert.Equal(pipeA, CodexNativeConfigSync.TryReadSkyCuaPipe(isolatedConfig));
+
+        await File.WriteAllTextAsync(
+            nativeConfig,
+            $$"""
+            [mcp_servers.node_repl]
+            command = "node_repl.exe"
+
+            [mcp_servers.node_repl.env]
+            SKY_CUA_NATIVE_PIPE_DIRECTORY = "{{pipeB.Replace("\\", "\\\\", StringComparison.Ordinal)}}"
+            """,
+            ct);
+
+        var locator = new FakeLocator(new() { ["codex-acp"] = "/usr/local/bin/codex-acp" });
+        var resolver = new AcpLaunchResolver(locator, new FakeLoginEnv(), providerMaterializer: materializer);
+        var plan = await resolver.ResolveAsync(
+            codex,
+            new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex" },
+            new AgentSettings(),
+            paths.DataDirectory,
+            PermissionModes.Default,
+            accountEnv: mat.Environment,
+            cancellationToken: ct);
+
+        Assert.Equal(mat.Environment["CODEX_HOME"], plan.Environment["CODEX_HOME"]);
+        Assert.Equal(pipeB, CodexNativeConfigSync.TryReadSkyCuaPipe(isolatedConfig));
     }
 
     private sealed class FakeLoginEnvWithVar(string key, string value) : ILoginEnvironment

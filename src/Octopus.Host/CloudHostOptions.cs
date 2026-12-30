@@ -19,6 +19,7 @@ internal sealed class CloudHostOptions
     public string? AccessPassword { get; init; }
     public bool TrustAccountDevices { get; init; } = true;
     public bool LanEnabled { get; init; }
+    public bool DesktopDirect { get; init; }
     public bool PrintAccessPassword { get; init; }
     /// <summary>When set, boots this cloud host in Team Mode (<c>design/team/04</c> §2): disables personal CoWork sync, personal auto-trust, and <c>DefaultPermission = Full</c>.</summary>
     public bool TeamMode { get; init; }
@@ -43,6 +44,7 @@ internal sealed class CloudHostOptions
             AccessPassword = NonEmpty("OCTOPUS_ACCESS_PASSWORD"),
             TrustAccountDevices = !teamMode && Flag("OCTOPUS_CLOUD_TRUST_ACCOUNT", defaultValue: true),
             LanEnabled = Flag("OCTOPUS_LAN_ENABLED", defaultValue: false),
+            DesktopDirect = Flag("OCTOPUS_DESKTOP_DIRECT", defaultValue: false),
             PrintAccessPassword = Flag("OCTOPUS_CLOUD_PRINT_PASSWORD", defaultValue: false),
             TeamMode = teamMode,
             TeamId = teamId,

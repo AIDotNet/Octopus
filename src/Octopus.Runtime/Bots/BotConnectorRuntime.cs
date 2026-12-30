@@ -42,7 +42,10 @@ public sealed class BotConnectorRuntime
         _secrets = secrets;
         _http = httpClient ?? SharedHttpClient;
         _oauth = new BotMcpOAuthClient(_http, url => opener?.OpenUrl(url) ?? false);
+        GoogleWorkspace = new GoogleWorkspaceOAuth(_oauth, secrets);
     }
+
+    internal GoogleWorkspaceOAuth GoogleWorkspace { get; }
 
     public static string SecretName(string botId, string connectorId) => $"{botId}:{connectorId}";
 
@@ -140,13 +143,13 @@ public sealed class BotConnectorRuntime
         {
             if (!conn.Enabled || string.IsNullOrWhiteSpace(conn.Url)) continue;
             if (!TryValidateHttpUrl(conn.Url, out var uri)) continue;
+            if (conn.AppId == "google" && uri.AbsoluteUri != BotCatalog.GoogleWorkspaceUrl) continue;
 
             var baseName = BotCatalog.NormalizeMcpServerName(
                 string.Equals(conn.AppId, "custom-url", StringComparison.OrdinalIgnoreCase)
                     ? conn.DisplayName
                     : conn.AppId,
                 fallback: "connector");
-            var name = EnsureUniqueName(baseName, usedNames);
 
             var transport = string.Equals(conn.Transport, "sse", StringComparison.OrdinalIgnoreCase)
                 ? "sse"
@@ -162,14 +165,17 @@ public sealed class BotConnectorRuntime
                 }
             }
 
-            result.Add(new AcpMcpServerConfig
+            foreach (var endpoint in GoogleWorkspaceOAuth.Endpoints(conn, baseName, uri.AbsoluteUri))
             {
-                Name = name,
-                Transport = transport,
-                Url = uri.AbsoluteUri,
-                Headers = headers,
-                Enabled = true,
-            });
+                result.Add(new AcpMcpServerConfig
+                {
+                    Name = EnsureUniqueName(endpoint.Name, usedNames),
+                    Transport = transport,
+                    Url = endpoint.Url,
+                    Headers = headers,
+                    Enabled = true,
+                });
+            }
         }
 
         return result;

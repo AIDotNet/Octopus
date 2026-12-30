@@ -87,6 +87,9 @@ public sealed class ModelPriceCatalogTests
         Assert.Equal(0.5, catalog.Find("gemini-3.8-flash-high")?.Input);
         Assert.Equal(2, catalog.Find("grok-4.7-build")?.Input);
         Assert.Equal(2, catalog.Find("grok-4.7-build-fast")?.Input);
+        Assert.Equal(2, catalog.Find("grok-4.7-high-fast")?.Input);
+        Assert.Equal(4, catalog.Find("claude-opus-5-6")?.Input);
+        Assert.Equal(2, catalog.Find("claude-sonnet-5-6")?.Input);
     }
 
     [Fact]

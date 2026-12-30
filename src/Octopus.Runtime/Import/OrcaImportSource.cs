@@ -995,6 +995,14 @@ public sealed class OrcaImportSource(
                 {
                     return (normalized, null);
                 }
+                if (string.Equals(Path.GetFileName(normalized), "profiles", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parentDir = Path.GetDirectoryName(normalized);
+                    if (parentDir is not null && HasOrcaData(parentDir))
+                    {
+                        return (parentDir, null);
+                    }
+                }
             }
             return null;
         }

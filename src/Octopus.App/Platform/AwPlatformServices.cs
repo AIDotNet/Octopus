@@ -23,7 +23,7 @@ public sealed class AwPlatformServices : IDisposable
             _root?.Platform.Files is { IsSupported: true } rootFiles ? rootFiles : _platform?.StorageProvider);
         Launcher = new AwLauncher(() =>
             _root?.Platform.Launcher is { IsSupported: true } rootLauncher ? rootLauncher : _platform?.Launcher);
-        Tray = new AwTrayService(platform?.GetService<TrayIconProvider>());
+        Tray = new AwTrayService(platform?.GetService<TrayIconProvider>(), Dispatcher);
         Notifications = new AwNotificationService(platform?.Notifications ?? platform?.GetService<NotificationService>());
         AppearancePreference = platform?.GetService<IAppearancePreference>();
         ReducedMotionPreference = platform?.GetService<IReducedMotionPreference>();

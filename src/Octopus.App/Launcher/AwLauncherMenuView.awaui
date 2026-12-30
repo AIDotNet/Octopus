@@ -1,3 +1,4 @@
+@using Octopus.App.Localization
 @namespace Octopus.App.AgentLauncher
 @using Octopus.Agents
 @using Octopus.App.Common
@@ -73,7 +74,8 @@
                     </div>
                     @if (OnUnpinPreset is not null)
                     {
-                        <div class="octopus-launcher-chevron"
+                        <div title="@AppLangResources.Get(AppLangResourceKind.UnpinItem)"
+                             class="octopus-launcher-chevron"
                              data-action="launcher-unpin-preset"
                              data-preset-id="@capturedPreset.Id"
                              aria-label="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
@@ -156,7 +158,8 @@
                         <span class="octopus-launcher-badge accent" style="padding: 1px 4px; font-size: 9.5px;">@AppLangResources.Get(AppLangResourceKind.DefaultBadge)</span>
                     }
 
-                    <div class="octopus-launcher-chevron"
+                    <div title="@AppLangResources.Get(AppLangResourceKind.ShowLaunchOptions)"
+                         class="octopus-launcher-chevron"
                          data-action="launcher-expand-agent"
                          data-agent-id="@captured.Id"
                          aria-label="@AppLangResources.Get(AppLangResourceKind.ShowLaunchOptions)"

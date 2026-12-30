@@ -35,6 +35,10 @@ internal sealed class Computer : IAsyncDisposable
         if (advertiseGit) capabilities.Add(RemoteMethods.CapabilityGit);
         if (advertiseAcpGui) capabilities.Add(RemoteMethods.CapabilityAcpGui);
         if (advertiseAcpMentions) capabilities.Add(RemoteMethods.CapabilityAcpMentions);
+        capabilities.Add(RemoteMethods.CapabilityAcpHistory);
+        capabilities.Add(RemoteMethods.CapabilityWorkspaceSyncV2);
+        capabilities.Add(RemoteMethods.CapabilityAcpResume);
+        capabilities.Add(RemoteMethods.CapabilityBotGroupDelta);
         capabilities.Add(RemoteMethods.CapabilityProjectIcons);
         capabilities.Add(RemoteMethods.CapabilityProjectGroups);
         capabilities.Add(RemoteMethods.CapabilityAcpInbox);

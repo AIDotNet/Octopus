@@ -64,6 +64,7 @@ public sealed class AwDiffTabView : Component
     protected override void OnMount()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         SubscribeState(State);
     }
 
@@ -76,6 +77,7 @@ public sealed class AwDiffTabView : Component
     protected override Node Build()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         SubscribeState(State);
 
         var trailing = new List<Node>
@@ -396,6 +398,7 @@ public sealed class AwDiffTabView : Component
                             {
                                 new ArcButton
                                 {
+                                    Key = $"hunk-ours:{hunkIndex}",
                                     Variant = ButtonVariant.Secondary,
                                     Size = ControlSize.Small,
                                     OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Ours),
@@ -404,6 +407,7 @@ public sealed class AwDiffTabView : Component
                                 },
                                 new ArcButton
                                 {
+                                    Key = $"hunk-theirs:{hunkIndex}",
                                     Variant = ButtonVariant.Secondary,
                                     Size = ControlSize.Small,
                                     OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Theirs),
@@ -412,6 +416,7 @@ public sealed class AwDiffTabView : Component
                                 },
                                 new ArcButton
                                 {
+                                    Key = $"hunk-both:{hunkIndex}",
                                     Variant = ButtonVariant.Ghost,
                                     Size = ControlSize.Small,
                                     OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Both),
@@ -527,6 +532,7 @@ public sealed class AwDiffTabView : Component
                     },
                     new Badge
                     {
+                        Key = $"comment-loc:{comment.Id}",
                         Variant = BadgeVariant.Accent,
                         Children = new NodeList { new Text(comment.Location) },
                     },
@@ -538,10 +544,12 @@ public sealed class AwDiffTabView : Component
                 var commentId = comment.Id;
                 headerRow.Children.Add(new ArcButton
                 {
+                    Key = $"comment-remove:{commentId}",
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipRemoveReviewComment) },
                     OnClick = _ => State.RemovePendingReviewComment(commentId),
-                    Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "12px" } },
+                    Children = new NodeList { new Icon { Key = $"comment-remove-icon:{commentId}", Document = ArcIcons.X, Size = "12px" } },
                 });
             }
 

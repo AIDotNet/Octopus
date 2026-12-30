@@ -108,6 +108,7 @@ public static class AwMultiAgentTimelineLoader
                     {
                         Kind = "user",
                         Text = item.Text,
+                        Timestamp = item.TimestampUtc,
                         Attachments = item.Attachments.Count > 0
                             ? item.Attachments.Select(static a => new AwSavedAttachment
                             {
@@ -143,6 +144,7 @@ public static class AwMultiAgentTimelineLoader
                         AgentName = string.IsNullOrWhiteSpace(item.AuthorName) ? null : item.AuthorName,
                         Text = item.MarkdownText,
                         Thought = Truncate(item.ThinkingText, MaxThoughtChars),
+                        Timestamp = item.TimestampUtc,
                         Tools = tools,
                     });
                     break;
@@ -298,6 +300,8 @@ public sealed class AwSavedTimelineEntry
     public string Kind { get; set; } = string.Empty;
 
     public string? Text { get; set; }
+
+    public DateTimeOffset? Timestamp { get; set; }
 
     public string? Thought { get; set; }
 

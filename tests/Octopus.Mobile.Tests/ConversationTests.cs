@@ -9,6 +9,7 @@ using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Sessions;
+using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
@@ -133,7 +134,7 @@ public class ConversationTests
                     Id = "a1", Kind = AcpEntryKinds.Assistant, Text = "updated", Thought = "thinking", IsStreaming = false, Duration = "4s",
                     Tools = [new() { Id = "t1", Title = "edit", Kind = "edit", Status = "completed", Diff = ["+line"] }],
                 },
-                new() { Id = "u2", Kind = AcpEntryKinds.User, Text = "next", AfterId = "missing-id" },
+                new() { Id = "u2", Kind = AcpEntryKinds.User, Text = "next", AfterId = "a1" },
             ],
         });
 
@@ -488,6 +489,63 @@ public class ConversationTests
         Assert.Equal("低", vm.Composer.EffortLabel);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void New_session_sheet_keeps_gui_choice_when_agents_refresh(bool defaultGui)
+    {
+        using var phone = new Phone();
+        var mac = phone.Workspace.Hosts[0];
+        var agent = mac.Agents[0] with { DefaultGui = defaultGui };
+        mac.Agents = [agent];
+        phone.Shell.ShowHost(mac);
+        Phone.Settle();
+        var host = phone.Model<HostViewModel>();
+        host.OpenNewSessionCommand.Execute(null);
+        Phone.Settle();
+        var sheet = host.NewSession;
+        Assert.Equal(defaultGui, sheet.LaunchAsGui);
+        phone.Screen.Tap("LaunchAsGuiSwitch");
+        Phone.Settle();
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+
+        var changes = 0;
+        sheet.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(sheet.LaunchAsGui)) changes++;
+        };
+        var before = mac.Agents;
+        mac.Agents = [agent with { Name = "Renamed" }];
+        sheet.ApplyRefreshedAgents(before);
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+
+        before = mac.Agents;
+        mac.Agents = [agent with { Id = "another" }, agent];
+        sheet.ApplyRefreshedAgents(before);
+        Phone.Settle();
+        Assert.Equal(!defaultGui, sheet.LaunchAsGui);
+        Assert.Equal(agent.Id, sheet.KindItems[sheet.SelectedKind].AgentId);
+        Assert.Equal(0, changes);
+        var toggle = phone.Screen.Get("LaunchAsGuiSwitch");
+        Assert.Equal(!defaultGui, toggle.HasClass("on"));
+        Assert.Equal(defaultGui ? "false" : "true", toggle.GetAttribute("aria-checked"));
+        Assert.Equal(defaultGui ? "启动" : "以 GUI 启动", sheet.StartButtonText);
+        sheet.CreateCommand.Execute(null);
+        Assert.True(Phone.Until(() => defaultGui ? phone.Shell.Top is TerminalPage : phone.Shell.Top is ConversationPage));
+
+        phone.Shell.Back();
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
+        host.OpenNewSessionCommand.Execute(null);
+        sheet.SelectedKind = 1;
+        Assert.Equal(defaultGui, sheet.LaunchAsGui);
+
+        before = mac.Agents;
+        mac.Agents = [before[0], agent with { SupportsAcp = false }];
+        sheet.ApplyRefreshedAgents(before);
+        Assert.False(sheet.CanLaunchAsGui);
+        Assert.False(sheet.LaunchAsGui);
+    }
+
     [Fact]
     public void New_session_sheet_supports_launching_an_agent_as_gui_and_disables_it_when_unsupported()
     {
@@ -634,6 +692,51 @@ public class ConversationTests
         Assert.Equal("/repo/app/README.md", MobileFileLinks.ResolveRemotePath("file:///repo/app/README.md#L1", "/repo/app"));
         Assert.Equal(@"C:\code\Octopus\src\App.cs", MobileFileLinks.ResolveRemotePath("src/App.cs:42", @"C:\code\Octopus"));
         Assert.Null(MobileFileLinks.ResolveRemotePath("javascript:alert(1)", "/repo/app"));
+    }
+
+    [Theory]
+    [InlineData(390, 844)]
+    [InlineData(360, 720)]
+    public void Expanded_task_tray_reserves_space_in_the_first_layout_and_releases_it_on_collapse(int width, int height)
+    {
+        using var phone = new Phone();
+        var (page, vm, session) = OpenDemoConversation(phone);
+        var screen = phone.Screen;
+        screen.Resize(width, height);
+        var conversation = vm.Conversation;
+        Assert.NotNull(conversation);
+        conversation.Timeline.Apply(new AcpUpdateMessage
+        {
+            ItemId = session.Id,
+            Sequence = conversation.Timeline.Sequence + 1,
+            Tasks =
+            [
+                new() { Id = "1", Title = "Check the first batch and regenerate the preview", Status = "completed" },
+                new() { Id = "2", Title = "Verify samples", Status = "completed" },
+                new() { Id = "3", Title = "Compare the candidate sets across all batches", Status = "in_progress" },
+                new() { Id = "4", Title = "Freeze the results", Status = "pending" },
+                new() { Id = "5", Title = "Run diagnostics", Status = "pending" },
+                new() { Id = "6", Title = "Publish results", Status = "pending" },
+            ],
+        });
+        Phone.Settle();
+        Assert.Equal(6, vm.Tasks.Count);
+        var originalHeight = screen.Get("TimelineScroll").BoundingRect.Height;
+        double? firstGap = null;
+        screen.Host.Root.LayoutCompleted += _ =>
+        {
+            if (firstGap is null && screen.Find("TaskListBody") is not null)
+            {
+                firstGap = screen.Get("TaskListTray").BoundingRect.Top - screen.Get("TimelineScroll").BoundingRect.Bottom;
+            }
+        };
+        screen.TapWhenReady("TaskListToggle");
+        Assert.True(firstGap >= -1, $"First layout gap: {firstGap}");
+        Assert.True(page.IsPinnedToBottom);
+        Assert.True(screen.Get("Timeline").BoundingRect.Bottom <= screen.Get("TaskListTray").BoundingRect.Top + 1);
+        screen.TapWhenReady("TaskListToggle");
+        Assert.False(vm.IsTaskListExpanded);
+        Assert.True(Math.Abs(originalHeight - screen.Get("TimelineScroll").BoundingRect.Height) <= 1);
     }
 
     [Fact]

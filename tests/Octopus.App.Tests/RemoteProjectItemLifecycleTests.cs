@@ -32,6 +32,38 @@ public sealed partial class RemoteProjectItemLifecycleTests
     [ThreadStatic]
     private static HeadlessPlatform? s_platform;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Remote_sessions_use_host_catalog_and_resume_only_with_host_support(bool supported)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct, extraCapabilities: supported ? [RemoteMethods.CapabilityProjectSessions] : []);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+        WaitFor(harness.Runtime.RefreshExplorerSessionsAsync(ct), TimeSpan.FromSeconds(10), ct);
+        var state = harness.Runtime.ExplorerState.Sessions;
+        Assert.Equal(3, state.InstalledCount);
+        Assert.Equal(supported ? 2 : 3, state.QuietAgents.Count);
+        if (!supported)
+        {
+            Assert.Empty(state.Agents);
+            return;
+        }
+
+        var agent = Assert.Single(state.Agents);
+        Assert.Equal("codex", agent.AgentId);
+        var saved = Assert.Single(agent.Sessions ?? []);
+        Assert.Null(saved.SourceInfo);
+        harness.Runtime.ContinueExplorerSession(saved);
+        WaitUntil(() => project.Items.Any(i => i.Id == harness.HostWorkspace.LastCreatedId), TimeSpan.FromSeconds(5), ct);
+        var request = harness.HostWorkspace.LastResume;
+        Assert.NotNull(request);
+        Assert.Equal(project.RemoteId, request.ProjectId);
+        Assert.Equal("saved-1", request.SessionId);
+        Assert.Equal("codex", request.AgentId);
+    }
+
     [Fact]
     public void Projects_changed_on_other_threads_update_the_sidebar_on_the_ui_thread_only()
     {
@@ -385,6 +417,115 @@ public sealed partial class RemoteProjectItemLifecycleTests
 
         WaitFor(harness.Runtime.ActiveProjectDock!.CloseTabAsync(opened.Id, force: true), TimeSpan.FromSeconds(5), ct);
         WaitUntil(() => telemetry.Get(opened.Id) is null, TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
+    public void Remote_telemetry_updates_turn_status_composer_card_plugin_bar_and_survives_reattach()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+
+        harness.HostWorkspace.SnapshotTelemetry = new AcpTelemetryMessage
+        {
+            CurrentTps = 55.0,
+            AverageTps = 48.0,
+            CacheHitRate = 0.75,
+            SessionCacheHitRate = 0.7,
+            InputTokens = 2_000,
+            CachedTokens = 6_000,
+            OutputTokens = 400,
+            TotalTokens = 8_400,
+            TurnCount = 2,
+            ContextUsed = 60_000,
+            ContextSize = 200_000,
+            CostAmount = 0.15m,
+            CostCurrency = "USD",
+            LastTurnDurationSeconds = 4.2,
+        };
+
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.NotNull(opened);
+        var view = Assert.IsType<AwRemoteAgentGuiTabView>(opened.Content);
+        var composer = view.State.Session.Composer;
+        var telemetry = harness.Runtime.PluginHost!.TelemetryService;
+
+        // Initial attach snapshot populates composer telemetry card, session counters, and plugin telemetry service.
+        WaitUntil(() => telemetry.Active?.TotalTokens == 8_400 && composer.HasDetailedTelemetry, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("55 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("48 tok/s", composer.TelemetryAverageTpsText);
+        Assert.Equal("75%", composer.TelemetryCacheHitText);
+        Assert.Equal("70%", composer.TelemetrySessionCacheHitText);
+        Assert.Equal("2000 tok", composer.TelemetryInputTokensText);
+        Assert.Equal("400 tok", composer.TelemetryOutputTokensText);
+        Assert.Equal("60k / 200k", composer.ContextUsageText);
+        Assert.Equal("USD 0.15", composer.TelemetrySessionCostText);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiTelemetryStatusTurns, 2), composer.TelemetryStatusText);
+        Assert.Equal("gemini-neon-high", telemetry.Active?.ModelId);
+        Assert.Equal(2, view.State.Session.SessionTurnCount);
+        Assert.False(composer.IsTurnActive);
+
+        // Live streaming turn switches composer into active turn with estimated TPS and clears turn-count badge.
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            State = AcpStates.Working,
+            Telemetry = new AcpTelemetryMessage
+            {
+                IsStreaming = true,
+                CurrentTps = 62.4,
+                IsTpsEstimated = true,
+                TurnCount = 2,
+                TotalTokens = 8_400,
+            },
+        });
+        WaitUntil(() => composer.IsTurnActive && telemetry.Active?.IsStreaming == true, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("~62.4 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal(string.Empty, composer.TelemetryStatusText);
+
+        // Completing the turn updates live telemetry, clears IsTurnActive, and restores turn status badge.
+        var afterTurn = new AcpTelemetryMessage
+        {
+            IsStreaming = false,
+            CurrentTps = 71.5,
+            AverageTps = 56.0,
+            CacheHitRate = 0.85,
+            SessionCacheHitRate = 0.78,
+            InputTokens = 3_000,
+            CachedTokens = 11_000,
+            OutputTokens = 700,
+            TotalTokens = 14_700,
+            TurnCount = 3,
+            ContextUsed = 80_000,
+            ContextSize = 200_000,
+            CostAmount = 0.28m,
+            CostCurrency = "USD",
+            LastTurnDurationSeconds = 5.1,
+        };
+        harness.HostWorkspace.SnapshotTelemetry = afterTurn;
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            State = AcpStates.Ready,
+            Telemetry = afterTurn,
+        });
+        WaitUntil(() => !composer.IsTurnActive && telemetry.Active?.TurnCount == 3, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("71.5 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("85%", composer.TelemetryCacheHitText);
+        Assert.Equal("80k / 200k", composer.ContextUsageText);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiTelemetryStatusTurns, 3), composer.TelemetryStatusText);
+        Assert.Equal(14_700, telemetry.Active!.TotalTokens);
+
+        // Re-attaching (Reload) preserves full telemetry from the host snapshot.
+        view.OnReload!.Invoke();
+        WaitUntil(() => view.State.LifecycleState == AwRemoteLifecycleState.Connected && telemetry.Active?.TurnCount == 3, TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("71.5 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("80k / 200k", composer.ContextUsageText);
+        Assert.Equal(14_700, telemetry.Active!.TotalTokens);
     }
 
     [Fact]
@@ -860,6 +1001,8 @@ public sealed partial class RemoteProjectItemLifecycleTests
 
         public List<AcpEntryMessage> SnapshotEntries { get; set; } = [];
 
+        public AcpTelemetryMessage? SnapshotTelemetry { get; set; }
+
         public void PushAcpUpdate(AcpUpdateMessage update)
         {
             if (_acpListeners.TryGetValue(update.ItemId, out var listener))
@@ -942,6 +1085,28 @@ public sealed partial class RemoteProjectItemLifecycleTests
             return Task.CompletedTask;
         }
 
+        public ResumeProjectSessionRequest? LastResume { get; private set; }
+
+        public Task<ProjectSessionsMessage> ListProjectSessionsAsync(string projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProjectSessionsMessage
+            {
+                Sessions = projectId == ProjectId
+                    ? [new ProjectSessionMessage { AgentId = "codex", SessionId = "saved-1", Title = "Remote history" }]
+                    : [],
+            });
+
+        public Task<ItemMessage> ResumeProjectSessionAsync(ResumeProjectSessionRequest request, CancellationToken cancellationToken)
+        {
+            LastResume = request;
+            return CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = request.ProjectId,
+                AgentId = request.AgentId,
+                Kind = ItemKinds.Agent,
+                Surface = ItemSurfaces.Gui,
+            });
+        }
+
         public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() =>
             Task.FromResult(Agents ??
             [
@@ -950,8 +1115,15 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 new AgentMessage { Id = "antigravity", Name = "Antigravity CLI", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui },
             ]);
 
-        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+        public Func<string, Task>? OnAttachConversationAsync { get; set; }
+
+        public async Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
         {
+            if (OnAttachConversationAsync is { } onAttach)
+            {
+                await onAttach(itemId).ConfigureAwait(false);
+            }
+
             _acpListeners[itemId] = updated;
             var item = _items.TryGetValue(itemId, out var existing) ? existing : null;
             var snapshot = new AcpSnapshotMessage
@@ -961,6 +1133,7 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 AgentName = item?.Title ?? "Antigravity CLI",
                 State = AcpStates.Ready,
                 Entries = SnapshotEntries,
+                Telemetry = SnapshotTelemetry,
                 Composer = new AcpComposerMessage
                 {
                     Models =
@@ -973,7 +1146,7 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 },
             };
 
-            return Task.FromResult<IAcpAttachment>(new FakeAcpAttachment(snapshot, () => _acpListeners.TryRemove(itemId, out _)));
+            return new FakeAcpAttachment(snapshot, () => _acpListeners.TryRemove(itemId, out _));
         }
 
         public Task SetConversationOptionAsync(AcpSetOptionMessage option)

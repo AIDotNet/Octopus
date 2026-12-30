@@ -21,6 +21,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Compile Include="../../src/Octopus.Mobile.Ohos/OhosFilePicker.cs" Link="OhosFilePicker.cs" />
         <!-- The stand-in relay of the remote library's tests: the phone runs against the same one. -->
         <Compile Include="../Octopus.Remote.Tests/FakeRelay.cs" Link="FakeRelay.cs" />
     </ItemGroup>

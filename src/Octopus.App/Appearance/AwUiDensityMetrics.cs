@@ -17,6 +17,17 @@ public sealed record AwUiDensityMetrics
     public required string Key { get; init; }
     public required double CornerScale { get; init; }
 
+    /// <summary>
+    /// These metrics with the taller top bar, tabs and sidebar rows of the inset layout, whose single column shows fewer
+    /// kinds of rows and separates them by space instead of lines.
+    /// </summary>
+    public AwUiDensityMetrics ForInsetLayout() => this with
+    {
+        TopRowHeight = TopRowHeight + 6,
+        DockTabHeight = DockTabHeight + 2,
+        ItemRowHeight = Math.Max(ItemRowHeight, 30),
+    };
+
     // ---- Shell & top bar ----
     public required double TopRowHeight { get; init; }
     public required double IconButtonSize { get; init; }
@@ -561,7 +572,7 @@ public sealed record AwUiDensityMetrics
         target["--arc-dock-tab-gap"] = Px(DockTabGap);
         target["--arc-popover-panel-max-width"] = "640px";
         target["--arc-popover-panel-padding"] = PopoverPanelPadding.ToCss();
-        target["--arc-menu-context-max-height"] = "none";
+        target["--arc-menu-context-max-height"] = "calc(100vh - 16px)";
         target["--arc-tree-indent-width"] = Px(TreeIndentWidth);
         target["--arc-tree-row-inline-padding"] = Px(TreeRowInlinePadding);
         target["--arc-tree-content-gap"] = Px(TreeContentGap);

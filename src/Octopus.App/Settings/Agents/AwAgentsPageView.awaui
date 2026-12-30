@@ -5,15 +5,17 @@
 @using global::Octopus.Agents
 @using global::Octopus.Agents.Accounts
 @using global::Octopus.Agents.Jobs
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Platform
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Settings
+@using global::Octopus.Platform
 @using global::Octopus.Storage
 
 <div class="octo-agents-defaults-shell" data-slot="settings-agents-page" data-lang="@LangVersion" data-rev="@Revision" data-tick="@TickRevision">
     @if (!string.IsNullOrEmpty(EditingAgentId))
     {
-        <div class="octo-agents-defaults-scroll">
+        <div class="octo-agents-defaults-scroll" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 <AwAgentEditorView AgentId="@EditingAgentId"
                                    DisplayName="@EditingAgentName"
@@ -43,7 +45,7 @@
                                       Size="ControlSize.Small" />
         </div>
 
-        <div class="octo-agents-defaults-scroll" data-slot="agents-defaults-panel">
+        <div class="octo-agents-defaults-scroll" data-slot="agents-defaults-panel" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 <!-- Launch Section -->
                 <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.AgentDefaultsSectionLaunch)</text>
@@ -187,6 +189,7 @@
                 <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.AgentDefaultsSectionAcp)</text>
                 <AwSettingsGroup Card="true">
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)"
+                                   Description="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyDescription)"
                                    Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyHint)">
                         <div style="width: 240px;">
                             <AwA.Arc.Select Value="@AcpAdapterPolicyKey"
@@ -277,7 +280,7 @@
             </AwA.Arc.Button>
         </div>
 
-        <div class="octo-agents-defaults-scroll" data-slot="agents-acp-registry-panel">
+        <div class="octo-agents-defaults-scroll" data-slot="agents-acp-registry-panel" @ref="_defaultsScrollRef">
             <div class="octo-agents-defaults-inner">
                 @if (!string.IsNullOrWhiteSpace(StatusBanner))
                 {
@@ -344,7 +347,8 @@
                                 <div class="octo-row-inline" style="gap: 6px;">
                                     @if (!string.IsNullOrWhiteSpace(captured.ProjectUrl))
                                     {
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.ProjectUrl!))">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiUrlElicitationOpen) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.ProjectUrl!))">
                                             <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
                                         </AwA.Arc.Button>
                                     }
@@ -392,10 +396,14 @@
                                          Size="ControlSize.Small" />
                 </div>
 
-                <div class="octo-agents-list-scroll">
+                <div class="octo-agents-list-scroll"
+                     @ref="_listRef"
+                     @onpointermove="OnListPointerMove"
+                     @onpointerup="OnListPointerUp"
+                     @onpointercancel="OnListPointerCancel">
                     @if (attention.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-attention">
+                        <div @key="@("group-attention")" class="octo-agents-group-header" data-slot="agents-group-attention">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupNeedsAttention)</text>
                             <text>@attention.Count</text>
                         </div>
@@ -427,7 +435,7 @@
 
                     @if (updatable.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-updatable">
+                        <div @key="@("group-updatable")" class="octo-agents-group-header" data-slot="agents-group-updatable">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupUpdatable)</text>
                             <text>@updatable.Count</text>
                         </div>
@@ -460,7 +468,7 @@
 
                     @if (installed.Count > 0)
                     {
-                        <div class="octo-agents-group-header" data-slot="agents-group-installed">
+                        <div @key="@("group-installed")" class="octo-agents-group-header" data-slot="agents-group-installed">
                             <text>@AppLangResources.Get(AppLangResourceKind.SettingsInstalled)</text>
                             <text>@installed.Count</text>
                         </div>
@@ -471,10 +479,12 @@
                             var isPinned = _updates?.IsPinned(captured.Id) == true;
                             var isSel = selected is not null && string.Equals(selected.Id, captured.Id, StringComparison.OrdinalIgnoreCase);
                             <div @key="@($"ins-{captured.Id}")"
-                                 class="@ListItemClass(isSel, captured.Enabled)"
+                                 class="@InstalledItemClass(isSel, captured)"
                                  data-slot="agent-list-item"
                                  data-agent-id="@captured.Id"
-                                 @onclick="@(() => SelectAgent(captured.Id))">
+                                 data-agent-reorder="@(CanReorder(captured) ? "true" : "false")"
+                                 @onpointerdown="@(e => BeginAgentDrag(captured, e))"
+                                 @onclick="@(() => OnInstalledRowClick(captured.Id))">
                                 <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="17" />
                                 <text class="octo-agents-list-item-name">@captured.Name</text>
                                 <div class="octo-agents-list-item-right">
@@ -484,6 +494,13 @@
                                     }
                                     else
                                     {
+                                        @if (AwSettingsServices.Resolve<AgentTakeoverService>(null)?.Find(captured.Id) is not null
+                                            || AwSettingsServices.Resolve<AgentGatewayService>(null)?.Find(captured.Id) is { Enabled: true })
+                                        {
+                                            <span style="color: var(--arc-success); display: inline-flex;" title="@AwSettingsText.Bi("已由 Octopus 接管", "Managed by Octopus")">
+                                                <Icon Document="@ArcIcons.Zap" Size="11px" />
+                                            </span>
+                                        }
                                         @if (isPinned)
                                         {
                                             <Icon Document="@ArcIcons.Pin" Size="11px" />
@@ -500,7 +517,8 @@
 
                     @if (notInstalled.Count > 0)
                     {
-                        <div class="octo-agents-group-header interactive"
+                        <div @key="@("group-uninstalled")"
+                             class="octo-agents-group-header interactive"
                              data-slot="agents-group-uninstalled"
                              @onclick="@(() => IsNotInstalledExpanded = !IsNotInstalledExpanded)">
                             <text>@AppLangResources.Get(AppLangResourceKind.AgentGroupNotInstalled)</text>
@@ -553,6 +571,7 @@
                                             Size="ControlSize.Small"
                                             Disabled="@(IsScanning || updCheck.IsChecking)"
                                             IsLoading="@updCheck.IsChecking"
+                                            Rest="@(new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateCheck) })"
                                             OnClick="@(_ => CheckUpdates())">
                                 <span data-slot="agent-cli-check">
                                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
@@ -571,10 +590,12 @@
                         </AwA.Arc.Button>
                     }
 
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenRegistry">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipOpenAgentRegistry) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenRegistry">
                         <Icon Document="@ArcIcons.Globe" Size="13px" />
                     </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
+                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsAddAgent) })"
+                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
                         <Icon Document="@ArcIcons.Plus" Size="13px" />
                     </AwA.Arc.Button>
                 </div>
@@ -719,7 +740,7 @@
                     </div>
 
                     <!-- Detail Body -->
-                    <div class="octo-agents-detail-scroll">
+                    <div class="octo-agents-detail-scroll" @ref="_detailScrollRef">
                         <div class="octo-agents-detail-body">
                             @if (!string.IsNullOrWhiteSpace(StatusBanner))
                             {
@@ -772,7 +793,8 @@
                                             <span style="color: var(--arc-warning); display: inline-flex;"><Icon Document="@ArcIcons.Lock" Size="15px" /></span>
                                             <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.AgentJobNeedsAdminTitle)</text>
                                         </div>
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(adminJob.Id))">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(adminJob.Id))">
                                             <Icon Document="@ArcIcons.X" Size="12px" />
                                         </AwA.Arc.Button>
                                     </div>
@@ -808,7 +830,8 @@
                                             <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SelectDetailTab("log"))">
                                                 @AppLangResources.Get(AppLangResourceKind.AgentJobViewLog)
                                             </AwA.Arc.Button>
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(failJob.Id))">
+                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(failJob.Id))">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />
                                             </AwA.Arc.Button>
                                         </div>
@@ -833,6 +856,13 @@
                                             </div>
                                         </div>
                                         <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                            @if (doneJob.Kind == AgentJobKind.Install && _updates?.NeedsKeySetup(selected.Id) == true)
+                                            {
+                                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small"
+                                                                OnClick="@(_ => OpenKeySetup(selected.Id))">
+                                                    <span data-slot="agent-key-setup-btn">@AppLangResources.Get(AppLangResourceKind.AgentKeySetupBannerAction)</span>
+                                                </AwA.Arc.Button>
+                                            }
                                             @if (canRollback)
                                             {
                                                 var backVer = doneJob.FromVersion!;
@@ -842,7 +872,8 @@
                                                     <span>@AppLangResources.Format(AppLangResourceKind.AgentJobRollbackTo, [backVer])</span>
                                                 </AwA.Arc.Button>
                                             }
-                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(doneJob.Id))">
+                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss) })"
+                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DismissJob(doneJob.Id))">
                                                 <Icon Document="@ArcIcons.X" Size="12px" />
                                             </AwA.Arc.Button>
                                         </div>
@@ -914,13 +945,10 @@
                                                                                 OnClick="@(_ => UseCopy(selected.Id, copy.Path))">
                                                                     <span data-slot="agent-copy-use">@AppLangResources.Get(AppLangResourceKind.AgentCopyUseThis)</span>
                                                                 </AwA.Arc.Button>
-                                                                @if (copySource.CanRemove)
-                                                                {
-                                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
-                                                                                    OnClick="@(_ => RemoveAgent(selected.Id, copy))">
-                                                                        <span data-slot="agent-copy-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentConfirmDeleteCopyAction)</span>
-                                                                    </AwA.Arc.Button>
-                                                                }
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                                                OnClick="@(_ => RemoveAgent(selected.Id, copy))">
+                                                                    <span data-slot="agent-copy-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentConfirmDeleteCopyAction)</span>
+                                                                </AwA.Arc.Button>
                                                             </div>
                                                         }
                                                     </div>
@@ -976,13 +1004,21 @@
                                             <span>@AppLangResources.Get(AppLangResourceKind.AgentActionEditDefinition)</span>
                                         </AwA.Arc.Button>
                                         <div style="flex: 1;" />
-                                        @if (source.CanRemove)
+                                        @if (CanDeleteOrResetDefinition(selected.Id))
                                         {
+                                            var isOverride = IsBuiltInDefinition(selected.Id);
                                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
-                                                            OnClick="@(_ => RemoveAgent(selected.Id, specificCopy: null))">
-                                                <span data-slot="agent-cli-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentActionUninstall)</span>
+                                                            OnClick="@(_ => ConfirmDeleteOrResetDefinition(selected))">
+                                                <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                                <span data-slot="agent-definition-delete" style="color: var(--arc-danger);">
+                                                    @AppLangResources.Get(isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent)
+                                                </span>
                                             </AwA.Arc.Button>
                                         }
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                        OnClick="@(_ => RemoveAgent(selected.Id, specificCopy: null))">
+                                            <span data-slot="agent-cli-remove" style="color: var(--arc-danger);">@AppLangResources.Get(AppLangResourceKind.AgentActionUninstall)</span>
+                                        </AwA.Arc.Button>
                                     </div>
                                 }
                                 else
@@ -1019,13 +1055,15 @@
                                                         </div>
                                                         @if (opt.Page is { } pageUri)
                                                         {
-                                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(pageUri.AbsoluteUri))">
+                                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiUrlElicitationOpen) })"
+                                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(pageUri.AbsoluteUri))">
                                                                 <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
                                                             </AwA.Arc.Button>
                                                         }
                                                         else
                                                         {
-                                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyText(opt.Hint.Command))">
+                                                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.FleetCopyCommand) })"
+                                                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyText(opt.Hint.Command))">
                                                                 <Icon Document="@ArcIcons.Copy" Size="12px" />
                                                             </AwA.Arc.Button>
                                                         }
@@ -1064,11 +1102,22 @@
                                         </div>
                                     </div>
 
-                                    <div class="octo-row-inline">
+                                    <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
                                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenAgentEditor(selected))">
                                             <Icon Document="@ArcIcons.Pencil" Size="12px" />
                                             <span>@AppLangResources.Get(AppLangResourceKind.AgentActionEditDefinition)</span>
                                         </AwA.Arc.Button>
+                                        @if (CanDeleteOrResetDefinition(selected.Id))
+                                        {
+                                            var isOverride = IsBuiltInDefinition(selected.Id);
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                            OnClick="@(_ => ConfirmDeleteOrResetDefinition(selected))">
+                                                <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                                <span data-slot="agent-definition-delete" style="color: var(--arc-danger);">
+                                                    @AppLangResources.Get(isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent)
+                                                </span>
+                                            </AwA.Arc.Button>
+                                        }
                                     </div>
                                 }
                             }
@@ -1160,11 +1209,10 @@
                                                     SupportsAcp="@selected.SupportsAcp"
                                                     AcpSummary="@selected.AcpSummary"
                                                     Settings="@EffectiveSettings"
-                                                    ProviderStore="@EffectiveProviderStore"
                                                     Catalog="@EffectiveCatalog"
                                                     AccountService="@EffectiveAccountService"
                                                     OnEditDefinition="@(() => OpenAgentEditor(selected))"
-                                                    OnOpenProviders="@(() => OnNavigateSection?.Invoke("providers"))"
+                                                    OnOpenProviders="@(() => OnManageGateway?.Invoke(selected.Id))"
                                                     OnProfileChanged="LoadAgents" />
                             }
                             else if (effectiveTab == "log")
@@ -1263,13 +1311,15 @@
     public IAgentCatalog? Catalog { get; set; }
     public IAccountStore? AccountStore { get; set; }
     public IAgentAccountService? AccountService { get; set; }
-    public IProviderStore? ProviderStore { get; set; }
+    public Action<string>? OnManageGateway { get; set; }
     public AgentCliUpdates? Updates { get; set; }
     public IAgentScanner? Scanner { get; set; }
     public IAgentDefinitionStore? DefinitionStore { get; set; }
     public IAgentInstaller? Installer { get; set; }
     public AcpRegistryClient? RegistryClient { get; set; }
     public AcpAdapterInstaller? AdapterInstaller { get; set; }
+    public string? InitialAgentId { get; set; }
+    public string? InitialDetailTab { get; set; }
     public Action<string>? OnNavigateSection { get; set; }
 
     private AgentCliUpdates? _updates;
@@ -1299,6 +1349,24 @@
 
     [State]
     private bool _isNotInstalledExpanded;
+
+    [State]
+    private string _dragAgentId = "";
+
+    [State]
+    private string _dropTargetId = "";
+
+    [State]
+    private bool _dropAfter;
+
+    private const double AgentDragThreshold = 6.0;
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _listRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _detailScrollRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _defaultsScrollRef = new();
+    private global::AwAUI.UI.UIRoot? _scrollLayoutRoot;
+    private string? _dragPressId;
+    private double _dragStartY;
+    private string _suppressClickId = "";
 
     [State]
     private bool _isLoadingReleases;
@@ -1415,7 +1483,6 @@
     private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
     private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
     private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
-    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
     private IAgentScanner? EffectiveScanner => AwSettingsServices.Resolve(Scanner);
     private IAgentDefinitionStore? EffectiveDefinitionStore => AwSettingsServices.Resolve(DefinitionStore);
     private IAgentInstaller? EffectiveInstaller => AwSettingsServices.Resolve(Installer);
@@ -1561,18 +1628,82 @@
         AwSettingsStyles.EnsureRegistered();
         SyncGlobalsFromSettings();
         LoadAgents();
+        if (!string.IsNullOrWhiteSpace(InitialAgentId)
+            && _agents.Any(a => string.Equals(a.Id, InitialAgentId, StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectedAgentId = _agents.First(a => string.Equals(a.Id, InitialAgentId, StringComparison.OrdinalIgnoreCase)).Id;
+            if (!string.IsNullOrWhiteSpace(InitialDetailTab))
+            {
+                DetailTab = InitialDetailTab!;
+            }
+        }
         EnsureSelectedAgentDataLoaded();
         SyncElapsedTimer();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SubscribeScrollLayout();
     }
 
     protected override void OnUnmount()
     {
         _mounted = false;
+        UnsubscribeScrollLayout();
         _elapsedTimer?.Dispose();
         _elapsedTimer = null;
         if (_updates is not null) _updates.Changed -= OnUpdatesChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void SubscribeScrollLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_scrollLayoutRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeScrollLayout();
+        if (root is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot = root;
+        _scrollLayoutRoot.LayoutCompleted += OnScrollLayoutCompleted;
+    }
+
+    private void UnsubscribeScrollLayout()
+    {
+        if (_scrollLayoutRoot is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot.LayoutCompleted -= OnScrollLayoutCompleted;
+        _scrollLayoutRoot = null;
+    }
+
+    // AwAgentsPageView mounts inside the full-bleed settings slot with its own overflow scrollers,
+    // bypassing AwSettingsView's _contentScrollRef. Disable AwAUI's default scroll anchoring so
+    // background update checks and detail reflows cannot rewrite the user's scroll offset (#500).
+    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot _)
+    {
+        DisableScrollAnchoring(_listRef.Current);
+        DisableScrollAnchoring(_detailScrollRef.Current);
+        DisableScrollAnchoring(_defaultsScrollRef.Current);
+    }
+
+    private static void DisableScrollAnchoring(global::AwAUI.UI.Element? element)
+    {
+        if (element is not { IsAttached: true })
+        {
+            return;
+        }
+
+        var scroll = element.ScrollController;
+        if (scroll.ScrollAnchoring)
+        {
+            scroll.ScrollAnchoring = false;
+        }
     }
 
     private void OnUpdatesChanged(object? sender, EventArgs e)
@@ -1787,6 +1918,11 @@
         if (_updates is not null) _ = _updates.InstallAsync(id, plan);
     }
 
+    private void OpenKeySetup(string id)
+    {
+        if (_updates is not null) _ = _updates.OpenKeySetupAsync(id);
+    }
+
     private void SwitchVersion(string id, string version)
     {
         if (_updates is not null) _ = _updates.SwitchVersionAsync(id, version);
@@ -1794,7 +1930,67 @@
 
     private void RemoveAgent(string id, AgentInstallation? specificCopy)
     {
-        if (_updates is not null) _ = _updates.RemoveAsync(id, specificCopy);
+        if (_updates is not null)
+        {
+            _ = _updates.RemoveAsync(id, specificCopy);
+        }
+        else if (specificCopy?.Path is { Length: > 0 } copyPath)
+        {
+            AwSettingsServices.Resolve<IFileOpener>(null)?.Reveal(copyPath);
+        }
+        else if (EffectiveScanner?.Find(id) is { Path.Length: > 0 } active)
+        {
+            AwSettingsServices.Resolve<IFileOpener>(null)?.Reveal(active.Path);
+        }
+    }
+
+    private bool CanDeleteOrResetDefinition(string id) =>
+        EffectiveDefinitionStore?.HasUserFile(id) == true;
+
+    private bool IsBuiltInDefinition(string id) =>
+        EffectiveDefinitionStore?.IsBuiltIn(id) ?? AgentCatalog.FindBuiltInDefinition(id) is not null;
+
+    private void ConfirmDeleteOrResetDefinition(AgentCatalogRow entry) =>
+        _ = ConfirmDeleteOrResetDefinitionAsync(entry);
+
+    private async Task ConfirmDeleteOrResetDefinitionAsync(AgentCatalogRow entry)
+    {
+        if (EffectiveDefinitionStore is not { } store || !store.HasUserFile(entry.Id))
+        {
+            return;
+        }
+
+        var isOverride = IsBuiltInDefinition(entry.Id);
+        if (AwSettingsServices.Resolve<Octopus.App.Dialogs.AwDialogCoordinator>(null) is { } dialogs)
+        {
+            var title = AppLangResources.Format(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgentTitle : AppLangResourceKind.SettingsDeleteAgentTitle,
+                [entry.Name]);
+            var body = AppLangResources.Get(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgentDescription : AppLangResourceKind.SettingsDeleteAgentDescription);
+            var action = AppLangResources.Get(
+                isOverride ? AppLangResourceKind.SettingsRestoreAgent : AppLangResourceKind.SettingsDeleteAgent);
+            if (!await dialogs.ShowLongTextAsync(title, body, action).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            store.Delete(entry.Id);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted) OnAgentDefinitionDeleted(entry.Id);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted) ErrorBanner = ex.Message;
+            });
+        }
     }
 
     private void UseCopy(string id, string path)
@@ -1908,6 +2104,7 @@
                     IsCustom: isCustom,
                     Enabled: profile?.Enabled ?? true));
             }
+            SortAgents();
         }
         else if (profiles is { Count: > 0 })
         {
@@ -1929,8 +2126,178 @@
                     IsCustom: false,
                     Enabled: profile.Enabled));
             }
+            SortAgents();
         }
         Revision++;
+    }
+
+    private bool CanReorder(AgentCatalogRow a) => a.Enabled && a.Installed && string.IsNullOrWhiteSpace(SearchQuery);
+
+    private string InstalledItemClass(bool isSelected, AgentCatalogRow a)
+    {
+        var cls = ListItemClass(isSelected, a.Enabled);
+        if (string.Equals(DragAgentId, a.Id, StringComparison.Ordinal))
+        {
+            return cls + " dragging";
+        }
+        if (string.Equals(DropTargetId, a.Id, StringComparison.Ordinal))
+        {
+            return cls + (DropAfter ? " drop-after" : " drop-before");
+        }
+        return cls;
+    }
+
+    // Enabled agents first in the dragged order, disabled ones last.
+    private void SortAgents()
+    {
+        var order = EffectiveSettings?.Current.Agents.ListOrder ?? [];
+        var sorted = AgentListOrdering.Arrange(_agents, static a => a.Id, static a => a.Enabled, order);
+        _agents.Clear();
+        _agents.AddRange(sorted);
+    }
+
+    private void BeginAgentDrag(AgentCatalogRow row, global::AwAUI.UI.PointerEvent e)
+    {
+        _suppressClickId = "";
+        _dragPressId = null;
+        if (!CanReorder(row))
+        {
+            return;
+        }
+        if (e.PointerType == global::AwAUI.Platform.PointerType.Mouse
+            && !e.Buttons.HasFlag(global::AwAUI.Platform.PointerButtons.Left)
+            && e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+        _dragPressId = row.Id;
+        _dragStartY = e.Position.Y;
+    }
+
+    private void OnListPointerMove(global::AwAUI.UI.PointerEvent e)
+    {
+        if (_dragPressId is null)
+        {
+            return;
+        }
+        if (DragAgentId.Length == 0)
+        {
+            if (e.PointerType == global::AwAUI.Platform.PointerType.Mouse && !e.Buttons.HasFlag(global::AwAUI.Platform.PointerButtons.Left))
+            {
+                _dragPressId = null;
+                return;
+            }
+            if (Math.Abs(e.Position.Y - _dragStartY) < AgentDragThreshold)
+            {
+                return;
+            }
+            DragAgentId = _dragPressId;
+            // The click that ends a drag must not also select the row.
+            _suppressClickId = _dragPressId;
+            e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        }
+        UpdateDropTarget(e.Position.Y);
+        e.StopPropagation();
+    }
+
+    private void OnListPointerUp(global::AwAUI.UI.PointerEvent e)
+    {
+        if (DragAgentId.Length == 0)
+        {
+            _dragPressId = null;
+            return;
+        }
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        var source = DragAgentId;
+        var target = DropTargetId;
+        var after = DropAfter;
+        EndAgentDrag();
+        if (target.Length > 0)
+        {
+            var order = AgentListOrdering.Move([.. _agents.Select(static a => a.Id)], source, target, after);
+            EffectiveSettings?.Update(s => s.Agents.ListOrder = order);
+            SortAgents();
+            Revision++;
+        }
+        e.StopPropagation();
+    }
+
+    private void OnListPointerCancel(global::AwAUI.UI.PointerEvent e)
+    {
+        if (DragAgentId.Length > 0)
+        {
+            e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        }
+        EndAgentDrag();
+    }
+
+    private void EndAgentDrag()
+    {
+        _dragPressId = null;
+        DragAgentId = "";
+        DropTargetId = "";
+        DropAfter = false;
+    }
+
+    private void OnInstalledRowClick(string agentId)
+    {
+        if (string.Equals(_suppressClickId, agentId, StringComparison.Ordinal))
+        {
+            _suppressClickId = "";
+            return;
+        }
+        SelectAgent(agentId);
+    }
+
+    private void UpdateDropTarget(double pointerY)
+    {
+        var rows = new List<(string Id, double Top, double Bottom)>();
+        if (_listRef.Current is { } host)
+        {
+            CollectReorderRows(host, rows);
+        }
+
+        // Each row owns the pointer up to its midpoint, so there is no dead zone between rows.
+        var target = "";
+        var after = false;
+        foreach (var (id, top, bottom) in rows)
+        {
+            if (pointerY < (top + bottom) / 2.0)
+            {
+                target = id;
+                break;
+            }
+        }
+        if (target.Length == 0 && rows.Count > 0)
+        {
+            target = rows[^1].Id;
+            after = true;
+        }
+        if (string.Equals(target, DragAgentId, StringComparison.Ordinal))
+        {
+            target = "";
+            after = false;
+        }
+        DropTargetId = target;
+        DropAfter = after;
+    }
+
+    private static void CollectReorderRows(global::AwAUI.UI.Element node, List<(string Id, double Top, double Bottom)> rows)
+    {
+        if (string.Equals(node.GetAttribute("data-agent-reorder"), "true", StringComparison.Ordinal))
+        {
+            var bounds = node.GetBoundingRect();
+            if (node.GetAttribute("data-agent-id") is { Length: > 0 } id && bounds.Height > 0)
+            {
+                rows.Add((id, bounds.Top, bounds.Bottom));
+            }
+            return;
+        }
+        var children = node.ElementChildren;
+        for (var i = 0; i < children.Count; i++)
+        {
+            CollectReorderRows(children[i], rows);
+        }
     }
 
     private static string ListItemClass(bool isSelected, bool enabled) =>
@@ -1987,6 +2354,7 @@
         {
             return AppLangResources.Format(AppLangResourceKind.AgentInstallMethodMissingTool, [option.MissingTool]);
         }
+        if (option.Plan is { UsesManagedNode: true }) return AppLangResources.Get(AppLangResourceKind.AgentInstallMethodManagedNodeCaps);
         return option.Source switch
         {
             AgentSourceKind.Script => AppLangResources.Get(AppLangResourceKind.AgentInstallMethodScriptCaps),
@@ -2048,7 +2416,7 @@
 
     private static bool SameSemver(string? first, string? second) =>
         first is not null && second is not null
-        && ((AgentUpgradePlanner.TryParseSemver(first, out var a) && AgentUpgradePlanner.TryParseSemver(second, out var b) && a == b)
+        && (AgentUpgradePlanner.CompareVersions(first, second) == 0
             || string.Equals(first.TrimStart('v'), second.TrimStart('v'), StringComparison.OrdinalIgnoreCase));
 
     private static string? BuildAcpSummary(AgentDefinition def)
@@ -2250,6 +2618,7 @@
         if (idx >= 0)
         {
             _agents[idx] = _agents[idx] with { Enabled = enabled };
+            SortAgents();
             Revision++;
         }
     }

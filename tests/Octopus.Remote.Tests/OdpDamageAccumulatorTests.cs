@@ -24,6 +24,15 @@ public sealed class OdpDamageAccumulatorTests
     }
 
     [Fact]
+    public void OverlappingScrollUpdates_CoalesceWithoutFillingTheGapToUnrelatedDamage()
+    {
+        var damage = new OdpDamageAccumulator();
+        for (var i = 0; i < 500; i++) damage.Add(10, i % 20, 320, 100);
+        damage.Add(900, 500, 10, 10);
+        Assert.Equal([(10, 0, 320, 119), (900, 500, 10, 10)], damage.Rects.ToArray());
+    }
+
+    [Fact]
     public void Add_BeyondTheLimit_CollapsesWithoutLosingArea()
     {
         var damage = new OdpDamageAccumulator();

@@ -62,7 +62,12 @@ public sealed partial class MNavbar : Component
             leading.Add(new Button
             {
                 AriaLabel = Localization.MobileLangResources.Get(Localization.MobileLangResourceKind.Back),
-                OnClick = _ => OnBack?.Invoke(),
+                OnPointerDown = KitParts.PreserveFocusOnPointerDown,
+                OnClick = e =>
+                {
+                    KitParts.CommitActiveComposition(e);
+                    OnBack?.Invoke();
+                },
                 Children = [new Div { Class = "m-nav-back", Children = back }],
             }.With("tap m-btn plain", null, "PART_Back"));
         }

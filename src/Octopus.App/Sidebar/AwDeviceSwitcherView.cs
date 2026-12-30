@@ -2,20 +2,32 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.UI;
+using Octopus.App.Account;
+using Octopus.App.Bots;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
+using Octopus.App.Settings;
 using Octopus.App.Shell;
+using Octopus.Remote.Relay;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
 /// Merged Account + multi-device / cloud host / SSH host switcher popover (1:1 AwAUI counterpart of
 /// <c>ShellView.DevicePopover</c> combining <c>AccountMenuHeaderView</c>, <c>DeviceSwitcherView</c>,
-/// and compact account actions).
+/// compact wallet summary, and compact footer actions).
 /// </summary>
 public sealed class AwDeviceSwitcherView : Component
 {
+    private ICoWorkWalletService? _subscribedWallet;
+    private CancellationTokenSource? _walletCts;
+    private bool _walletLoading;
+    private bool _walletRefreshRequested;
+
     public AwSidebarState? State { get; set; }
+
+    public ICoWorkWalletService? WalletService { get; set; }
 
     public bool? IsAccountSignedIn { get; set; }
 
@@ -27,11 +39,19 @@ public sealed class AwDeviceSwitcherView : Component
 
     public string? AccountRelayState { get; set; }
 
+    public string? AccountPlanName { get; set; }
+
+    public bool? AccountIsPaidPlan { get; set; }
+
+    public string? WalletSummaryText { get; set; }
+
     public Action? OnSignIn { get; set; }
 
     public Action? OnSignOut { get; set; }
 
     public Action? OnOpenAccountSettings { get; set; }
+
+    public Action? OnOpenWallet { get; set; }
 
     public Action? OnManageRemoteHosts { get; set; }
 
@@ -39,23 +59,119 @@ public sealed class AwDeviceSwitcherView : Component
 
     public Action<AwDeviceEntry>? OnCustomizeDevice { get; set; }
 
+    private ICoWorkWalletService? EffectiveWallet => AwSettingsServices.Resolve(WalletService);
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
         State?.Changed += OnStateChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        AttachWalletService();
+        MaybeRefreshWallet();
     }
 
     protected override void OnUnmount()
     {
         State?.Changed -= OnStateChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        DetachWalletService();
+        CancelWalletRefresh();
     }
 
-    private void OnStateChanged(object? sender, EventArgs e) => Invalidate();
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        MaybeRefreshWallet();
+        Invalidate();
+    }
 
     private void OnLanguageChanged(object? sender, string _) => Invalidate();
+
+    private void AttachWalletService()
+    {
+        var wallet = EffectiveWallet;
+        if (ReferenceEquals(_subscribedWallet, wallet))
+        {
+            return;
+        }
+
+        DetachWalletService();
+        _subscribedWallet = wallet;
+        _subscribedWallet?.Changed += OnWalletChanged;
+    }
+
+    private void DetachWalletService()
+    {
+        _subscribedWallet?.Changed -= OnWalletChanged;
+        _subscribedWallet = null;
+    }
+
+    private void CancelWalletRefresh()
+    {
+        if (_walletCts is not null)
+        {
+            _walletCts.Cancel();
+            _walletCts.Dispose();
+            _walletCts = null;
+        }
+    }
+
+    private void OnWalletChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+        });
+
+    private void MaybeRefreshWallet()
+    {
+        if (_walletRefreshRequested
+            || !string.IsNullOrWhiteSpace(WalletSummaryText)
+            || !IsSignedInEffective())
+        {
+            return;
+        }
+
+        var wallet = _subscribedWallet;
+        if (wallet is null || !wallet.IsSignedIn || wallet.BillingSummary is not null || wallet.Status is not null)
+        {
+            return;
+        }
+
+        _walletRefreshRequested = true;
+        _walletLoading = true;
+        CancelWalletRefresh();
+        _walletCts = new CancellationTokenSource();
+        var ct = _walletCts.Token;
+        _ = RefreshWalletInBackgroundAsync(wallet, ct);
+    }
+
+    private async Task RefreshWalletInBackgroundAsync(ICoWorkWalletService wallet, CancellationToken ct)
+    {
+        try
+        {
+            await wallet.RefreshStatusAsync(autoSyncProviders: false, cancellationToken: ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or RelayException)
+        {
+            // Keep the popover responsive when offline or when the relay does not expose billing endpoints.
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                _walletLoading = false;
+                if (IsMounted)
+                {
+                    Invalidate();
+                }
+            });
+        }
+    }
+
+    private bool IsSignedInEffective() => IsAccountSignedIn ?? State?.IsAccountSignedIn ?? false;
 
     protected override Node Build()
     {
@@ -74,9 +190,10 @@ public sealed class AwDeviceSwitcherView : Component
             ? AccountRelayState
             : (state.IsRelayOnline ? "online" : state.IsRelayConnecting ? "connecting" : "off");
 
-        var local = state.Devices.Where(static d => d.Kind == AwDeviceKind.Local).ToList();
-        var remote = state.Devices.Where(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud).ToList();
-        var ssh = state.Devices.Where(static d => d.Kind == AwDeviceKind.Ssh).ToList();
+        var orderedDevices = AwDeviceOrdering.OnlineFirst(state.Devices);
+        var local = orderedDevices.Where(static d => d.Kind == AwDeviceKind.Local).ToList();
+        var remote = orderedDevices.Where(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud).ToList();
+        var ssh = orderedDevices.Where(static d => d.Kind == AwDeviceKind.Ssh).ToList();
 
         var sections = new NodeList();
         if (local.Count > 0)
@@ -114,14 +231,8 @@ public sealed class AwDeviceSwitcherView : Component
                 Children = sections,
             },
             new Div { Class = "octopus-device-popover-divider" },
-            BuildFooterButtons(),
+            BuildFooterButtons(isSignedIn),
         };
-
-        if (isSignedIn)
-        {
-            children.Add(new Div { Class = "octopus-device-popover-divider" });
-            children.Add(BuildSignedInAccountActions());
-        }
 
         var root = new Div
         {
@@ -184,9 +295,29 @@ public sealed class AwDeviceSwitcherView : Component
         var displayName = string.IsNullOrWhiteSpace(accountName) ? "Octopus" : accountName;
         var initial = char.ConvertFromUtf32(char.ConvertToUtf32(displayName.Trim(), 0)).ToUpperInvariant();
         var acctImage = AwSidebarStyles.TryLoadIconImage(avatarPath);
-        Node avatarInner = acctImage is not null
-            ? new Image { Source = acctImage, Alt = displayName, Class = "octopus-rail-chip-img" }
-            : new Text(initial);
+        var isRemoteAvatar = acctImage is null
+            && !string.IsNullOrWhiteSpace(avatarPath)
+            && Uri.TryCreate(avatarPath, UriKind.Absolute, out var avatarUri)
+            && avatarUri.Scheme is "http" or "https";
+        Node avatarNode = isRemoteAvatar
+            ? new AwAccountAvatarView
+            {
+                DisplayName = displayName,
+                Initials = initial,
+                AvatarUrl = avatarPath,
+                ShowPresence = false,
+                Size = ControlSize.Small,
+            }
+            : new Div
+            {
+                Class = "octopus-device-popover-account-avatar signed-in",
+                Children =
+                [
+                    acctImage is not null
+                        ? new Image { Source = acctImage, Alt = displayName, Class = "octopus-rail-chip-img" }
+                        : new Text(initial),
+                ],
+            };
 
         var normalizedRelayState = relayState.Trim().ToLowerInvariant();
         var (relayClass, relayLabel) = normalizedRelayState switch
@@ -212,10 +343,41 @@ public sealed class AwDeviceSwitcherView : Component
         };
         relayPill.Attributes["data-slot"] = "device-popover-relay-pill";
 
-        var subtitle = string.IsNullOrWhiteSpace(accountEmail)
+        var wallet = EffectiveWallet;
+        var billing = wallet?.BillingSummary;
+        var cowork = wallet?.Status;
+        var planName = !string.IsNullOrWhiteSpace(AccountPlanName) ? AccountPlanName.Trim() : billing?.EffectivePlanName;
+        var isPaidPlan = AccountIsPaidPlan ?? billing?.IsPaidPlan ?? false;
+
+        var titleRowChildren = new NodeList
+        {
+            new Text(displayName)
+            {
+                Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
+            },
+        };
+        if (!string.IsNullOrWhiteSpace(planName))
+        {
+            var planPill = new Div
+            {
+                Class = isPaidPlan ? "octopus-device-plan-pill paid" : "octopus-device-plan-pill",
+                Children = [new Text(planName)],
+            };
+            planPill.Attributes["data-slot"] = "device-popover-plan-pill";
+            titleRowChildren.Add(planPill);
+        }
+
+        titleRowChildren.Add(relayPill);
+
+        var teamName = cowork?.SelectedTeamName?.Trim();
+        var baseSubtitle = string.IsNullOrWhiteSpace(accountEmail)
             ? AppLangResources.Get(AppLangResourceKind.AccountOpenAccountDevices)
             : accountEmail;
+        var subtitle = !string.IsNullOrWhiteSpace(teamName) && !string.IsNullOrWhiteSpace(accountEmail)
+            ? $"{baseSubtitle} · {teamName}"
+            : baseSubtitle;
 
+        var accountTip = AppLangResources.Get(AppLangResourceKind.AccountOpenAccountDevices);
         var signedInRow = new Div
         {
             Class = "octopus-device-popover-account-row",
@@ -226,11 +388,7 @@ public sealed class AwDeviceSwitcherView : Component
             },
             Children =
             [
-                new Div
-                {
-                    Class = "octopus-device-popover-account-avatar signed-in",
-                    Children = [avatarInner],
-                },
+                avatarNode,
                 new Div
                 {
                     Style = "display:flex;flex-direction:column;flex:1;min-width:0;gap:2px;",
@@ -238,15 +396,8 @@ public sealed class AwDeviceSwitcherView : Component
                     [
                         new Div
                         {
-                            Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;",
-                            Children =
-                            [
-                                new Text(displayName)
-                                {
-                                    Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
-                                },
-                                relayPill,
-                            ],
+                            Style = "display:flex;flex-direction:row;align-items:center;gap:5px;min-width:0;",
+                            Children = titleRowChildren,
                         },
                         new Text(subtitle)
                         {
@@ -258,10 +409,63 @@ public sealed class AwDeviceSwitcherView : Component
             ],
         };
         signedInRow.Attributes["data-slot"] = "device-popover-account";
-        return signedInRow;
+        signedInRow.Attributes["title"] = accountTip;
+
+        var walletRow = BuildWalletStrip(billing, cowork, state);
+        return new Div
+        {
+            Class = "octopus-device-popover-account-block",
+            Children = [signedInRow, walletRow],
+        };
     }
 
-    private Div BuildFooterButtons()
+    private Div BuildWalletStrip(BillingSummaryInfo? billing, CoWorkIntegrationStatus? cowork, AwSidebarState state)
+    {
+        var summary = !string.IsNullOrWhiteSpace(WalletSummaryText)
+            ? WalletSummaryText.Trim()
+            : FormatWalletSummary(billing, cowork);
+        var hasValue = !string.IsNullOrWhiteSpace(summary);
+        var valueText = hasValue
+            ? summary!
+            : (_walletLoading ? "…" : AppLangResources.Get(AppLangResourceKind.DevicePopoverWalletView));
+
+        var walletValueNode = new Text(valueText)
+        {
+            Class = hasValue ? "octopus-device-popover-wallet-value" : "octopus-device-popover-wallet-hint",
+        };
+        walletValueNode.Attributes["data-slot"] = "device-popover-wallet-value";
+
+        var walletLabel = AppLangResources.Get(AppLangResourceKind.DevicePopoverWallet);
+        var walletStrip = new Div
+        {
+            Class = "octopus-device-popover-wallet-row",
+            OnClick = _ =>
+            {
+                state.CloseDeviceSwitcher();
+                if (OnOpenWallet is not null)
+                {
+                    OnOpenWallet.Invoke();
+                }
+                else
+                {
+                    OnOpenAccountSettings?.Invoke();
+                }
+            },
+            Children =
+            [
+                new Svg(ArcIcons.CreditCard) { Style = "width:12px;height:12px;color:var(--arc-text-muted);flex-shrink:0;" },
+                new Text(walletLabel) { Class = "octopus-device-popover-wallet-label" },
+                new Div { Style = "flex:1;min-width:4px;" },
+                walletValueNode,
+                new Svg(ArcIcons.ChevronRight) { Style = "width:12px;height:12px;color:var(--arc-text-muted);flex-shrink:0;" },
+            ],
+        };
+        walletStrip.Attributes["data-slot"] = "device-popover-wallet";
+        walletStrip.Attributes["title"] = walletLabel;
+        return walletStrip;
+    }
+
+    private Div BuildFooterButtons(bool isSignedIn)
     {
         var remoteBtn = new Div
         {
@@ -295,52 +499,79 @@ public sealed class AwDeviceSwitcherView : Component
         };
         sshBtn.Attributes["data-slot"] = "device-manage-ssh-btn";
 
-        return new Div
+        var footerChildren = new NodeList { remoteBtn, sshBtn };
+        if (isSignedIn)
+        {
+            var signOutLabel = AppLangResources.Get(AppLangResourceKind.AccountSignOut);
+            var signOutBtn = new Div
+            {
+                Class = "octopus-device-popover-footer-btn danger",
+                OnClick = _ =>
+                {
+                    State?.CloseDeviceSwitcher();
+                    OnSignOut?.Invoke();
+                },
+                Children =
+                [
+                    new Svg(ArcIcons.LogOut) { Style = "width:12px;height:12px;flex-shrink:0;" },
+                    new Text(signOutLabel) { Style = "white-space:nowrap;" },
+                ],
+            };
+            signOutBtn.Attributes["data-slot"] = "device-popover-signout";
+            signOutBtn.Attributes["title"] = signOutLabel;
+            footerChildren.Add(new Div { Style = "flex:1;" });
+            footerChildren.Add(signOutBtn);
+        }
+
+        var footer = new Div
         {
             Class = "octopus-device-popover-footer",
-            Children = [remoteBtn, sshBtn],
+            Children = footerChildren,
         };
+        footer.Attributes["data-slot"] = "device-popover-footer";
+        return footer;
     }
 
-    private Div BuildSignedInAccountActions()
+    internal static string? FormatWalletSummary(BillingSummaryInfo? billing, CoWorkIntegrationStatus? cowork)
     {
-        var devicesBtn = new Div
+        string? creditsText = null;
+        if (billing is not null && (billing.TotalCredits > 0m || billing.RemainingCredits > 0m))
         {
-            Class = "octopus-device-popover-footer-btn",
-            OnClick = _ =>
-            {
-                State?.CloseDeviceSwitcher();
-                OnOpenAccountSettings?.Invoke();
-            },
-            Children =
-            [
-                new Svg(ArcIcons.Smartphone) { Style = "width:12px;height:12px;flex-shrink:0;" },
-                new Text(AppLangResources.Get(AppLangResourceKind.AccountOpenAccountDevices)) { Style = "white-space:nowrap;" },
-            ],
-        };
-        devicesBtn.Attributes["data-slot"] = "device-popover-account-devices";
+            var creditsNum = billing.RemainingCredits == decimal.Truncate(billing.RemainingCredits)
+                ? string.Create(CultureInfo.InvariantCulture, $"{billing.RemainingCredits:N0}")
+                : string.Create(CultureInfo.InvariantCulture, $"{billing.RemainingCredits:N2}");
+            creditsText = $"{creditsNum} Credits";
+        }
 
-        var signOutBtn = new Div
+        string? moneyText = null;
+        if (billing?.Wallet is { Bound: true } billingWallet)
         {
-            Class = "octopus-device-popover-footer-btn danger",
-            OnClick = _ =>
-            {
-                State?.CloseDeviceSwitcher();
-                OnSignOut?.Invoke();
-            },
-            Children =
-            [
-                new Svg(ArcIcons.LogOut) { Style = "width:12px;height:12px;flex-shrink:0;" },
-                new Text(AppLangResources.Get(AppLangResourceKind.AccountSignOut)) { Style = "white-space:nowrap;" },
-            ],
-        };
-        signOutBtn.Attributes["data-slot"] = "device-popover-signout";
+            moneyText = FormatMoney(billingWallet.Currency, billingWallet.AvailableBalance);
+        }
+        else if (cowork?.Wallet is { } coworkWallet)
+        {
+            moneyText = FormatMoney(coworkWallet.Currency, coworkWallet.AvailableBalance);
+        }
 
-        return new Div
+        if (creditsText is not null && moneyText is not null)
         {
-            Class = "octopus-device-popover-footer",
-            Children = [devicesBtn, signOutBtn],
+            return $"{creditsText} · {moneyText}";
+        }
+
+        return creditsText ?? moneyText;
+    }
+
+    private static string FormatMoney(string? currency, decimal amount)
+    {
+        var symbol = currency?.ToUpperInvariant() switch
+        {
+            "CNY" or "JPY" => "¥",
+            "EUR" => "€",
+            "GBP" => "£",
+            "HKD" => "HK$",
+            _ => "$",
         };
+        return string.Create(CultureInfo.InvariantCulture, $"{symbol}{amount:0.00}");
     }
 
     private void AppendSection(NodeList target, string header, IReadOnlyList<AwDeviceEntry> devices, AwSidebarState state)
@@ -366,7 +597,7 @@ public sealed class AwDeviceSwitcherView : Component
 
             var deviceImage = AwSidebarStyles.TryLoadIconImage(captured.IconImagePath, "device-" + captured.Id);
             var avatarContent = BuildDeviceAvatarNode(captured, deviceImage);
-            var avatarBg = deviceImage is not null ? "transparent" : captured.BackgroundHex;
+            var avatarBg = deviceImage is not null || captured.EffectiveBloubIcon is not null ? "transparent" : captured.BackgroundHex;
             var avatarOpacity = captured.Status == AwDeviceConnectionStatus.Offline ? "opacity:0.58;" : string.Empty;
 
             var rightNodes = new NodeList();
@@ -509,7 +740,7 @@ public sealed class AwDeviceSwitcherView : Component
         return button;
     }
 
-    private static Node BuildDeviceAvatarNode(AwDeviceEntry device, ImageSource? image)
+    internal static Node BuildDeviceAvatarNode(AwDeviceEntry device, ImageSource? image)
     {
         if (image is not null)
         {
@@ -518,6 +749,19 @@ public sealed class AwDeviceSwitcherView : Component
                 Source = image,
                 Alt = device.Name,
                 Class = "octopus-rail-chip-img",
+            };
+        }
+
+        if (device.EffectiveBloubIcon is { } bloubIcon)
+        {
+            return new AwBotAvatarView
+            {
+                BotId = "device-" + device.Id,
+                Name = device.Name,
+                Color = device.BackgroundHex,
+                Icon = bloubIcon,
+                Size = 22f,
+                CornerRadius = 11f,
             };
         }
 
@@ -607,11 +851,15 @@ public sealed class AwDeviceSwitcherView : Component
     protected override bool PropsEqual(Component other) =>
         other is AwDeviceSwitcherView o
         && ReferenceEquals(o.State, State)
+        && ReferenceEquals(o.WalletService, WalletService)
         && o.IsAccountSignedIn == IsAccountSignedIn
         && string.Equals(o.AccountDisplayName, AccountDisplayName, StringComparison.Ordinal)
         && string.Equals(o.AccountEmail, AccountEmail, StringComparison.Ordinal)
         && string.Equals(o.AccountAvatarUrl, AccountAvatarUrl, StringComparison.Ordinal)
-        && string.Equals(o.AccountRelayState, AccountRelayState, StringComparison.Ordinal);
+        && string.Equals(o.AccountRelayState, AccountRelayState, StringComparison.Ordinal)
+        && string.Equals(o.AccountPlanName, AccountPlanName, StringComparison.Ordinal)
+        && o.AccountIsPaidPlan == AccountIsPaidPlan
+        && string.Equals(o.WalletSummaryText, WalletSummaryText, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {
@@ -630,16 +878,27 @@ public sealed class AwDeviceSwitcherView : Component
             }
         }
 
+        WalletService = o.WalletService;
         IsAccountSignedIn = o.IsAccountSignedIn;
         AccountDisplayName = o.AccountDisplayName;
         AccountEmail = o.AccountEmail;
         AccountAvatarUrl = o.AccountAvatarUrl;
         AccountRelayState = o.AccountRelayState;
+        AccountPlanName = o.AccountPlanName;
+        AccountIsPaidPlan = o.AccountIsPaidPlan;
+        WalletSummaryText = o.WalletSummaryText;
         OnSignIn = o.OnSignIn;
         OnSignOut = o.OnSignOut;
         OnOpenAccountSettings = o.OnOpenAccountSettings;
+        OnOpenWallet = o.OnOpenWallet;
         OnManageRemoteHosts = o.OnManageRemoteHosts;
         OnManageSshHosts = o.OnManageSshHosts;
         OnCustomizeDevice = o.OnCustomizeDevice;
+
+        if (IsMounted)
+        {
+            AttachWalletService();
+            MaybeRefreshWallet();
+        }
     }
 }

@@ -607,9 +607,9 @@ public sealed class InlineAiClient : IInlineAiClient
         if (!string.IsNullOrWhiteSpace(preferredProviderId))
         {
             var explicitRecord = _providers.Find(preferredProviderId.Trim());
-            if (explicitRecord is { Enabled: true } && IsSupportedProtocol(explicitRecord.Protocol))
+            if (explicitRecord is { Enabled: true } && TryResolveInlineProtocol(explicitRecord, out var explicitProto))
             {
-                var resolved = await TryMaterializeProviderAsync(explicitRecord, effectivePreferredModel, cancellationToken)
+                var resolved = await TryMaterializeProviderAsync(explicitRecord.WithProtocolView(explicitProto), effectivePreferredModel, cancellationToken)
                     .ConfigureAwait(false);
                 if (resolved is not null)
                 {
@@ -623,12 +623,12 @@ public sealed class InlineAiClient : IInlineAiClient
         // 2. Auto-pick first enabled non-CoWork API-key (or loopback local) provider with a supported wire protocol.
         foreach (var provider in allProviders)
         {
-            if (!provider.Enabled || !IsSupportedProtocol(provider.Protocol) || CoWorkProviderIds.IsCoWorkProvider(provider.Id))
+            if (!provider.Enabled || CoWorkProviderIds.IsCoWorkProvider(provider.Id) || !TryResolveInlineProtocol(provider, out var proto))
             {
                 continue;
             }
 
-            var resolved = await TryMaterializeProviderAsync(provider, effectivePreferredModel, cancellationToken)
+            var resolved = await TryMaterializeProviderAsync(provider.WithProtocolView(proto), effectivePreferredModel, cancellationToken)
                 .ConfigureAwait(false);
             if (resolved is not null)
             {
@@ -638,10 +638,11 @@ public sealed class InlineAiClient : IInlineAiClient
 
         // 3. Auto-pick enabled CoWork managed provider (preferring Anthropic then OpenAI Chat).
         foreach (var provider in allProviders
-            .Where(p => p.Enabled && IsSupportedProtocol(p.Protocol) && CoWorkProviderIds.IsCoWorkProvider(p.Id))
-            .OrderBy(p => p.Protocol == ProviderProtocol.Anthropic ? 0 : 1))
+            .Where(p => p.Enabled && CoWorkProviderIds.IsCoWorkProvider(p.Id) && TryResolveInlineProtocol(p, out _))
+            .OrderBy(p => p.SupportsProtocol(ProviderProtocol.Anthropic) ? 0 : 1))
         {
-            var resolved = await TryMaterializeProviderAsync(provider, effectivePreferredModel, cancellationToken)
+            if (!TryResolveInlineProtocol(provider, out var proto)) continue;
+            var resolved = await TryMaterializeProviderAsync(provider.WithProtocolView(proto), effectivePreferredModel, cancellationToken)
                 .ConfigureAwait(false);
             if (resolved is not null)
             {
@@ -652,6 +653,22 @@ public sealed class InlineAiClient : IInlineAiClient
         // 4. Direct CoWork bridge / loopback proxy fallback when no provider record exists yet.
         var directCoWork = await TryResolveDirectCoWorkAsync(effectivePreferredModel, cancellationToken).ConfigureAwait(false);
         return directCoWork;
+    }
+
+    private static bool TryResolveInlineProtocol(ModelProviderRecord provider, out ProviderProtocol protocol)
+    {
+        if (provider.SupportsProtocol(ProviderProtocol.Anthropic))
+        {
+            protocol = ProviderProtocol.Anthropic;
+            return true;
+        }
+        if (provider.SupportsProtocol(ProviderProtocol.OpenAIChat))
+        {
+            protocol = ProviderProtocol.OpenAIChat;
+            return true;
+        }
+        protocol = provider.Protocol;
+        return false;
     }
 
     private async Task<ResolvedTarget?> TryMaterializeProviderAsync(
@@ -745,9 +762,6 @@ public sealed class InlineAiClient : IInlineAiClient
 
         return null;
     }
-
-    private static bool IsSupportedProtocol(ProviderProtocol protocol) =>
-        protocol is ProviderProtocol.OpenAIChat or ProviderProtocol.Anthropic;
 
     private static string ResolveBaseUrl(ProviderProtocol protocol, string? configured)
     {

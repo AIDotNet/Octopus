@@ -185,4 +185,57 @@ public class ProcessRunnerTests
         }
         finally { directory.Delete(true); }
     }
+
+    [Fact]
+    public async Task Unix_helper_command_runs_in_isolated_session_and_records_pid_563()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        var parentPs = await _runner.RunAsync(
+            "/bin/sh",
+            ["-c", $"ps -o pgid= -p {Environment.ProcessId}"],
+            cancellationToken: ct);
+        Assert.Equal(0, parentPs.ExitCode);
+        var parentPgid = int.Parse(parentPs.StandardOutput.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+        var childResult = await _runner.RunAsync(
+            "/bin/sh",
+            ["-c", "ps -o pid=,pgid=,stat= -p $$"],
+            cancellationToken: ct);
+        Assert.Equal(0, childResult.ExitCode);
+        var childTokens = childResult.StandardOutput.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(childTokens.Length >= 3, $"Unexpected ps output: {childResult.StandardOutput}");
+        var childPid = int.Parse(childTokens[0], System.Globalization.CultureInfo.InvariantCulture);
+        var childPgid = int.Parse(childTokens[1], System.Globalization.CultureInfo.InvariantCulture);
+        var childStat = childTokens[2];
+
+        Assert.Equal(childPid, childPgid);
+        Assert.NotEqual(parentPgid, childPgid);
+        // 's' in POSIX/BSD ps STAT indicates the process is a session leader (POSIX_SPAWN_SETSID).
+        Assert.Contains('s', childStat);
+
+        var recent = ProcessLaunchLog.Snapshot();
+        Assert.Contains(recent, e => e.Pid == childPid && e.Program == "sh" && e.Summary == "sh (args=2)");
+    }
+
+    [Fact]
+    public void Process_launch_log_sanitizes_git_arguments_and_only_counts_other_args_563()
+    {
+        var gitSummary = ProcessLaunchLog.FormatCommandSummary(
+            "/usr/bin/git",
+            ["-C", "/Users/alice/private-repo", "-c", "credential.helper=store", "log", "--pretty=format:%H", "--topo-order", "origin/secret-branch", "--", "src/secret.cs"]);
+        Assert.DoesNotContain("alice", gitSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private-repo", gitSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("credential.helper", gitSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secret-branch", gitSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secret.cs", gitSummary, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("git -C <redacted> -c <redacted> log --pretty=<redacted> --topo-order <arg> -- <1 arg(s)>", gitSummary, StringComparison.Ordinal);
+
+        var otherSummary = ProcessLaunchLog.FormatCommandSummary(
+            "/usr/bin/dscl",
+            [".", "-read", "/Users/alice", "UserShell"]);
+        Assert.Equal("dscl (args=4)", otherSummary);
+        Assert.DoesNotContain("alice", otherSummary, StringComparison.OrdinalIgnoreCase);
+    }
 }

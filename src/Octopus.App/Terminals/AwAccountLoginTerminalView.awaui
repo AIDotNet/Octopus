@@ -40,13 +40,16 @@
                             @AppLangResources.Get(AppLangResourceKind.AccountLoginPasteTerminal)
                         </ArcButton>
                     </div>
-                    <div data-slot="account-login-copy-link">
-                        <ArcButton Variant="ButtonVariant.Ghost"
-                                Size="ControlSize.Small"
-                                OnClick="HandleCopyLinkClick">
-                            <Icon Document="@(State.LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
-                        </ArcButton>
-                    </div>
+                    <AwA.Arc.Tooltip Content="@CopyLinkTip">
+                        <div title="@CopyLinkTip"
+                             data-slot="account-login-copy-link">
+                            <ArcButton Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="HandleCopyLinkClick">
+                                <Icon Document="@(State.LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                            </ArcButton>
+                        </div>
+                    </AwA.Arc.Tooltip>
                 }
 
                 @if (State.Status == AwAccountLoginStatus.Failed)
@@ -64,12 +67,14 @@
                 else
                 {
                     <div data-slot="account-login-restart">
-                        <ArcButton Variant="ButtonVariant.Ghost"
-                                Size="ControlSize.Small"
-                                Disabled="@State.IsRestarting"
-                                OnClick="HandleRestartClick">
-                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
-                        </ArcButton>
+                        <AwA.Arc.Tooltip Content="@AppLangResources.Get(AppLangResourceKind.AccountLoginRestart)">
+                            <ArcButton Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    Disabled="@State.IsRestarting"
+                                    OnClick="HandleRestartClick">
+                                <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                            </ArcButton>
+                        </AwA.Arc.Tooltip>
                     </div>
                 }
             </div>
@@ -88,6 +93,10 @@
 </div>
 
 @code {
+    private string CopyLinkTip => AppLangResources.Get(State.LinkCopied
+        ? AppLangResourceKind.AccountLoginCopiedLink
+        : AppLangResourceKind.AccountLoginCopyLink);
+
     public AwAccountLoginTerminalState State { get; set; } = new();
 
     public Action<string>? OnOpenUrl { get; set; }

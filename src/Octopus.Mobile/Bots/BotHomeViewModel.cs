@@ -361,6 +361,36 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         await RefreshAndEnsureBootstrapAsync();
     }
 
+    internal Task RefreshOnPollAsync()
+    {
+        if (_disposed) return Task.CompletedTask;
+        var last = Volatile.Read(ref _lastRefreshCompletedTick);
+        if (ActiveHomeSession is not null
+            && _workspace.IsPresenceStreamActive
+            && last > 0
+            && Environment.TickCount64 - last < 60_000)
+        {
+            return Task.CompletedTask;
+        }
+        return RefreshAsync();
+    }
+
+    internal Task RefreshOnRevealAsync()
+    {
+        if (_disposed) return Task.CompletedTask;
+        var last = Volatile.Read(ref _lastRefreshCompletedTick);
+        if (ActiveHomeSession is not null
+            && _workspace.IsPresenceStreamActive
+            && last > 0
+            && Environment.TickCount64 - last < 10_000)
+        {
+            return Task.CompletedTask;
+        }
+        return RefreshAsync();
+    }
+
+    private long _lastRefreshCompletedTick;
+
     private async Task RefreshAndEnsureBootstrapAsync()
     {
         var isFirstSync = !_initialSyncDone;
@@ -412,6 +442,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
             {
                 _initialSyncDone = true;
                 IsInitialSyncing = false;
+                Volatile.Write(ref _lastRefreshCompletedTick, Environment.TickCount64);
                 UpdateCloudAndSetupState();
             }
         }
@@ -808,7 +839,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(ActiveBot, bot)) return;
         ActiveChat = homeChat;
         var session = homeChat.ToRemoteSession();
-        if (!ReferenceEquals(ActiveHomeSession, session))
+        if (!RemoteSession.HasSameIdentity(ActiveHomeSession, session))
         {
             ActiveHomeSession = session;
         }

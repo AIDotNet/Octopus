@@ -31,7 +31,8 @@
                     </text>
                 </div>
             </div>
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseOverlay())">
+            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseOverlay())">
                 <Icon Document="@ArcIcons.X" Size="14px" />
             </AwA.Arc.Button>
         </div>

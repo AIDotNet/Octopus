@@ -205,6 +205,10 @@
     <unit id="ConversationWaiting"><segment><source>Waiting for you</source><target state="translated">等你确认</target></segment></unit>
     <unit id="ConversationFailed"><segment><source>Failed</source><target state="translated">出错了</target></segment></unit>
     <unit id="ConversationEarlier"><segment><source>Earlier messages are on the computer.</source><target state="translated">更早的消息在电脑上。</target></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">加载更早的消息</target></segment></unit>
+    <unit id="ConversationBusyOnComputer"><segment><source>In use on the computer. Opens when it is done.</source><target state="translated">电脑正在使用，结束后自动载入</target></segment></unit>
+    <unit id="ConversationContinuedOnComputer"><segment><source>Continued on the computer</source><target state="translated">已在电脑上继续</target></segment></unit>
+    <unit id="ConversationHistoryOnComputer"><segment><source>The conversation continued on the computer. Reload it to read earlier messages.</source><target state="translated">对话已在电脑上继续，重新载入后可查看更早的消息</target></segment></unit>
     <unit id="ConversationEmpty"><segment><source>No messages yet. Send one to start.</source><target state="translated">还没有消息，发一条开始吧。</target></segment></unit>
     <unit id="ConversationThought"><segment><source>Thought</source><target state="translated">思考过程</target></segment></unit>
     <unit id="ConversationPlan"><segment><source>Plan {0}/{1}</source><target state="translated">计划 {0}/{1}</target></segment></unit>
@@ -1206,6 +1210,15 @@
     <unit id="BotsSettingsTidyMemoryHint"><segment><source>Consolidate and archive daily context into long-term memory</source><target state="translated">自动整理并归档每日上下文与长期记忆</target></segment></unit>
     <unit id="BotsSettingsRenameTitle"><segment><source>Rename Bot</source><target state="translated">重命名 Bot</target></segment></unit>
     <unit id="BotsSettingsRenamePlaceholder"><segment><source>Bot name</source><target state="translated">输入新的 Bot 名称</target></segment></unit>
+    <unit id="BotAvatarCustomizeTitle"><segment><source>Customize Avatar</source><target state="translated">自定义头像</target></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source><target state="translated">造型</target></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source><target state="translated">材质</target></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source><target state="translated">表情</target></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source><target state="translated">#RRGGBB</target></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source><target state="translated">随机</target></segment></unit>
+    <unit id="BotAvatarResetCustomImage"><segment><source>Use Bloub avatar</source><target state="translated">恢复 Bloub 头像</target></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Tap to react · Drag to comb plush</source><target state="translated">轻点互动 · 毛绒可滑动抚摸</target></segment></unit>
     <unit id="BotsSettingsStatChats"><segment><source>Active chats</source><target state="translated">活跃会话</target></segment></unit>
     <unit id="BotsSettingsStatConnectors"><segment><source>Connectors</source><target state="translated">连接器</target></segment></unit>
     <unit id="BotsSettingsStatItems"><segment><source>Open items</source><target state="translated">待处理</target></segment></unit>
@@ -1693,5 +1706,16 @@
     <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source><target state="translated">协作回复，来自</target></segment></unit>
     <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source><target state="translated">协作更新</target></segment></unit>
     <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source><target state="translated">打开该会话</target></segment></unit>
+    <unit id="ConversationAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source><target state="translated">切换到 {0}</target></segment></unit>
+    <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source><target state="translated">正在切换到 {0}…</target></segment></unit>
+    <unit id="ConversationAgentRunningBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
+    <unit id="ConversationSystemTriggerLookAround"><segment><source>Look-around</source><target state="translated">定期巡视</target></segment></unit>
+    <unit id="ConversationSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source><target state="translated">记忆维护</target></segment></unit>
+    <unit id="ConversationSystemTriggerScheduled"><segment><source>Scheduled run</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="ConversationSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source><target state="translated">定时任务 · {0}</target></segment></unit>
+    <unit id="ConversationSystemTriggerAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="ConversationSystemTriggerEscalationBadge"><segment><source>Needs attention</source><target state="translated">需关注</target></segment></unit>
+    <unit id="ConversationSystemTriggerWorkItemLabel"><segment><source>Work item</source><target state="translated">关联任务</target></segment></unit>
   </file>
 </xliff>

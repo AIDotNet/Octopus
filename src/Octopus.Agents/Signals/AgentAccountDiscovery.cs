@@ -35,6 +35,8 @@ public sealed class AgentAccountDiscovery : IAgentAccountDiscovery
     private readonly IAgentCatalog _catalog;
     private readonly ILoginEnvironment _login;
     private readonly IAccountStore? _accountStore;
+    private readonly string _dataDirectory;
+    private readonly string? _legacyDataDirectory;
     private readonly string _file;
     private readonly string _home;
     private readonly TimeProvider _time;
@@ -55,8 +57,12 @@ public sealed class AgentAccountDiscovery : IAgentAccountDiscovery
         _catalog = catalog;
         _login = login;
         _accountStore = accountStore;
-        _file = Path.Combine(paths.DataDirectory, FileName);
         _home = home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        _dataDirectory = SignalAccounts.NormalizeDirectory(paths.DataDirectory, _home);
+        _legacyDataDirectory = string.IsNullOrWhiteSpace(paths.LegacyDataDirectory)
+            ? null
+            : SignalAccounts.NormalizeDirectory(paths.LegacyDataDirectory, _home);
+        _file = Path.Combine(paths.DataDirectory, FileName);
         _time = time ?? TimeProvider.System;
     }
 
@@ -73,26 +79,49 @@ public sealed class AgentAccountDiscovery : IAgentAccountDiscovery
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
             var configured = (_accountStore?.Current.Accounts ?? [])
                 .Where(a => a.AgentId == definition.Id && !string.IsNullOrWhiteSpace(a.Directory))
                 .ToList();
+            var configuredDirs = new HashSet<string>(pathComparer);
             foreach (var record in configured)
             {
                 if (Directory.Exists(record.Directory))
                 {
+                    configuredDirs.Add(SignalAccounts.NormalizeDirectory(record.Directory!, _home));
                     _hub.RegisterAccount(definition.Id, record.Directory!, record.Label);
                 }
             }
 
+            var pruned = false;
+            foreach (var account in _hub.Accounts(definition.Id))
+            {
+                if (ShouldExclude(account.Directory, definition.Id, configuredDirs))
+                {
+                    pruned |= _hub.UnregisterAccount(definition.Id, account.Directory);
+                }
+            }
+
             var now = _time.GetUtcNow();
-            if (_scanned.TryGetValue(definition.Id, out var last) && now - last < ScanEvery) return _hub.Accounts(definition.Id);
+            if (_scanned.TryGetValue(definition.Id, out var last) && now - last < ScanEvery)
+            {
+                var cached = _hub.Accounts(definition.Id);
+                if (pruned)
+                {
+                    Remember(definition.Id, cached.Select(a => a.Directory));
+                }
+                return cached;
+            }
 
             var environment = await _login.GetAsync(cancellationToken).ConfigureAwait(false);
             var remembered = Remembered();
             var candidates = new List<string>();
             void Add(string? directory)
             {
-                if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)) candidates.Add(directory);
+                if (!string.IsNullOrWhiteSpace(directory) && !ShouldExclude(directory, definition.Id, configuredDirs))
+                {
+                    candidates.Add(directory);
+                }
             }
 
             Add(SignalAccounts.ResolveDirectory(definition, null, _home));
@@ -126,6 +155,55 @@ public sealed class AgentAccountDiscovery : IAgentAccountDiscovery
         }
     }
 
+    private bool ShouldExclude(string directory, string agentId, HashSet<string> configuredDirs) =>
+        !Directory.Exists(directory)
+        || IsProviderHome(directory, agentId)
+        || IsOrphanedManagedAccount(directory, agentId, configuredDirs);
+
+    /// <summary>
+    /// Provider overlays (<c>provider-homes/&lt;agent&gt;/...</c>) are API-key overlays, not subscription accounts.
+    /// </summary>
+    private bool IsProviderHome(string directory, string agentId)
+    {
+        var normalized = SignalAccounts.NormalizeDirectory(directory, _home);
+        var currentRoot = SignalAccounts.NormalizeDirectory(Path.Combine(_dataDirectory, "provider-homes", agentId), _home);
+        if (IsUnderRoot(normalized, currentRoot)) return true;
+        if (_legacyDataDirectory is not null)
+        {
+            var legacyRoot = SignalAccounts.NormalizeDirectory(Path.Combine(_legacyDataDirectory, "provider-homes", agentId), _home);
+            if (IsUnderRoot(normalized, legacyRoot)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Managed account directories (<c>accounts/&lt;agent&gt;/...</c>, including legacy migrated paths) that are no
+    /// longer in <c>accounts.json</c> were deleted or orphaned and must not be probed as active accounts.
+    /// </summary>
+    private bool IsOrphanedManagedAccount(string directory, string agentId, HashSet<string> configuredDirs)
+    {
+        if (_accountStore is null) return false;
+        var normalized = SignalAccounts.NormalizeDirectory(directory, _home);
+        if (configuredDirs.Contains(normalized)) return false;
+        var currentRoot = SignalAccounts.NormalizeDirectory(Path.Combine(_dataDirectory, "accounts", agentId), _home);
+        if (IsUnderRoot(normalized, currentRoot)) return true;
+        if (_legacyDataDirectory is not null)
+        {
+            var legacyRoot = SignalAccounts.NormalizeDirectory(Path.Combine(_legacyDataDirectory, "accounts", agentId), _home);
+            if (IsUnderRoot(normalized, legacyRoot)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsUnderRoot(string normalizedDirectory, string root)
+    {
+        if (normalizedDirectory.Length <= root.Length) return false;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (!normalizedDirectory.StartsWith(root, comparison)) return false;
+        var next = normalizedDirectory[root.Length];
+        return next == Path.DirectorySeparatorChar || next == Path.AltDirectorySeparatorChar;
+    }
+
     private Dictionary<string, HashSet<string>> Remembered()
     {
         if (_remembered is not null) return _remembered;
@@ -151,15 +229,36 @@ public sealed class AgentAccountDiscovery : IAgentAccountDiscovery
     private void Remember(string agentId, IEnumerable<string> directories)
     {
         var known = Remembered();
-        var set = known.TryGetValue(agentId, out var existing) ? existing : (known[agentId] = []);
-        var grew = false;
-        foreach (var directory in directories) grew |= set.Add(directory);
-        if (!grew) return;
+        var next = new HashSet<string>(directories, StringComparer.Ordinal);
+        if (known.TryGetValue(agentId, out var existing) && existing.SetEquals(next))
+        {
+            return;
+        }
+        if (next.Count == 0 && !known.ContainsKey(agentId))
+        {
+            return;
+        }
+        if (next.Count == 0)
+        {
+            known.Remove(agentId);
+        }
+        else
+        {
+            known[agentId] = next;
+        }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
             var root = new JsonObject();
-            foreach (var (agent, list) in known) root[agent] = new JsonArray([.. list.Order(StringComparer.Ordinal).Select(d => (JsonNode)JsonValue.Create(d)!)]);
+            foreach (var (agent, list) in known)
+            {
+                var array = new JsonArray();
+                foreach (var dir in list.Order(StringComparer.Ordinal))
+                {
+                    array.Add((JsonNode)JsonValue.Create(dir)!);
+                }
+                root[agent] = array;
+            }
             var temp = $"{_file}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(temp, root.ToJsonString());
             File.Move(temp, _file, overwrite: true);

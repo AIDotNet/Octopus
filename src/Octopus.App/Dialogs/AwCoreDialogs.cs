@@ -1,8 +1,11 @@
 using System.Globalization;
 using AwA.Arc;
+using AwA.Bloub;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.Agents.Providers;
+using Octopus.App.Bots;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
@@ -10,6 +13,7 @@ using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.Core.Bots;
 using Octopus.FileSystem;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
@@ -254,6 +258,13 @@ public sealed class AwModalDialogHost : Component
                     OnAction = () => coordinator.Complete(true),
                     OnClose = () => coordinator.Complete(false),
                 },
+            AwDialogKind.AgentKeySetup when coordinator.ActivePayload is AwAgentKeySetupDialogRequest req =>
+                new AwAgentKeySetupDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
             AwDialogKind.FolderBrowser when coordinator.ActivePayload is AwFolderBrowserRequest req =>
                 new AwFolderBrowserDialogView
                 {
@@ -276,6 +287,7 @@ public sealed class AwModalDialogHost : Component
                 or AwDialogKind.NameInput
                 or AwDialogKind.AccessPassword
                 or AwDialogKind.SshPassword
+                or AwDialogKind.AgentKeySetup
                 or AwDialogKind.CloseWindowAction => "octopus-modal-card octo-dialog-card compact",
             AwDialogKind.CreateWorkspace
                 or AwDialogKind.FanOutDispatch
@@ -1709,6 +1721,8 @@ public sealed class AwAppearanceDialogView : Component
     private string? _imagePath;
     private string _search = string.Empty;
     private string _category = "line";
+    private string _customHexDraft = "#6366F1";
+    private bool _showCustomHex;
     private bool _initialized;
 
     public AwAppearanceDialogRequest? Request { get; set; }
@@ -1723,6 +1737,7 @@ public sealed class AwAppearanceDialogView : Component
     {
         AwDialogStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
+        AwBotsStyles.EnsureRegistered();
     }
 
     public void HandleKeyDown(KeyEvent e)
@@ -1755,59 +1770,165 @@ public sealed class AwAppearanceDialogView : Component
             _color = string.IsNullOrWhiteSpace(req.InitialColor) ? PaletteColors[0] : req.InitialColor;
             _icon = req.InitialIcon;
             _imagePath = req.InitialImagePath;
+            _customHexDraft = _color;
+            _category = BotAvatarSpec.IsBloubIcon(_icon) ? "bloub" : "line";
+            _showCustomHex = BotAvatarSpec.IsBloubIcon(_icon) && BotAvatarSpec.FindSwatchByHex(_color) is null;
             _initialized = true;
         }
 
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var isDark = ArcThemeManager.Current.Appearance == ArcAppearance.Dark;
         var initial = string.IsNullOrWhiteSpace(req.EntityName)
             ? "?"
             : char.ConvertFromUtf32(char.ConvertToUtf32(req.EntityName.Trim(), 0)).ToUpperInvariant();
         var loadedImg = AwSidebarStyles.TryLoadIconImage(_imagePath);
+        var isBloub = loadedImg is null && BotAvatarSpec.IsBloubIcon(_icon);
+        var bloubSpec = isBloub || string.Equals(_category, "bloub", StringComparison.Ordinal)
+            ? BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName)
+            : null;
 
         Node previewInner;
+        string previewTileStyle;
         if (loadedImg is not null)
         {
             previewInner = new Image { Source = loadedImg, Alt = req.EntityName, Class = "octopus-rail-chip-img" };
+            previewTileStyle = "background-color:transparent;";
+        }
+        else if (isBloub && bloubSpec is not null)
+        {
+            previewInner = new AwBotAvatarView
+            {
+                Name = req.EntityName,
+                Color = _color,
+                Icon = _icon,
+                Size = 48f,
+                CornerRadius = req.IsDevice ? 24f : 10f,
+                Animate = true,
+                Interactive = true,
+            };
+            previewTileStyle = string.Equals(bloubSpec.ColorKey, "ink", StringComparison.OrdinalIgnoreCase)
+                ? (isDark ? "background-color:#ffffff12;border:1px solid #ffffff24;" : "background-color:#18181b0f;border:1px solid #18181b1f;")
+                : (BotAvatarSpec.TryNormalizeHex(bloubSpec.ColorHex, out var tintHex)
+                    ? $"background-color:{tintHex}18;border:1px solid {tintHex}36;"
+                    : "background-color:var(--arc-surface-muted);");
         }
         else if (PixelIcons.Parse(_icon) is { } pixel)
         {
             previewInner = new PixelIconView { Icon = pixel, Size = 36, Foreground = Color.White };
+            previewTileStyle = $"background-color:{_color};";
         }
         else if (AwSidebarStyles.ResolveProjectLucideIcon(_icon) is { } lucideSvg)
         {
             previewInner = new Svg(lucideSvg) { Style = "width:26px;height:26px;color:#FFFFFF;" };
+            previewTileStyle = $"background-color:{_color};";
         }
         else
         {
             previewInner = new Text(initial) { Style = "font-size:20px;font-weight:700;color:#FFFFFF;" };
+            previewTileStyle = $"background-color:{_color};";
         }
 
         var swatches = new NodeList();
-        foreach (var hex in PaletteColors)
+        if (string.Equals(_category, "bloub", StringComparison.Ordinal) || isBloub)
         {
-            var captured = hex;
-            var isSelected = string.Equals(_color, captured, StringComparison.OrdinalIgnoreCase);
-            swatches.Add(new Div
+            foreach (var swatch in BotAvatarSpec.Palette)
             {
-                Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                var capturedSwatch = swatch;
+                var swatchHex = isDark ? capturedSwatch.DarkHex : capturedSwatch.LightHex;
+                var isSelected = bloubSpec is not null
+                    && (string.Equals(bloubSpec.ColorKey, capturedSwatch.Key, StringComparison.OrdinalIgnoreCase)
+                        || (string.IsNullOrWhiteSpace(bloubSpec.ColorKey)
+                            && string.Equals(_color, capturedSwatch.LightHex, StringComparison.OrdinalIgnoreCase)));
+                var ring = new Div
+                {
+                    Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                    OnClick = _ =>
+                    {
+                        _color = capturedSwatch.LightHex;
+                        _customHexDraft = capturedSwatch.LightHex;
+                        _imagePath = null;
+                        if (BotAvatarSpec.IsBloubIcon(_icon) || string.Equals(_category, "bloub", StringComparison.Ordinal))
+                        {
+                            var baseSpec = BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName);
+                            _icon = (baseSpec with { ColorKey = capturedSwatch.Key, ColorHex = capturedSwatch.LightHex }).FormatIcon();
+                        }
+                        Invalidate();
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octo-appearance-swatch",
+                            Style = $"background-color:{swatchHex};",
+                        },
+                    ],
+                };
+                ring.Attributes["data-color-key"] = capturedSwatch.Key;
+                ring.Attributes["title"] = isZh ? capturedSwatch.LabelZh : capturedSwatch.LabelEn;
+                swatches.Add(ring);
+            }
+
+            var isCustomNonPaletteHex = bloubSpec is not null && string.IsNullOrWhiteSpace(bloubSpec.ColorKey);
+            var customBtn = new Div
+            {
+                Class = _showCustomHex || isCustomNonPaletteHex ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
                 OnClick = _ =>
                 {
-                    _color = captured;
-                    _imagePath = null;
+                    _showCustomHex = !_showCustomHex;
                     Invalidate();
                 },
                 Children =
                 [
-                    new Div
-                    {
-                        Class = "octo-appearance-swatch",
-                        Style = $"background-color:{captured};",
-                    },
+                    isCustomNonPaletteHex
+                        ? new Div { Class = "octo-appearance-swatch", Style = $"background-color:{_color};" }
+                        : new Svg(ArcIcons.Palette) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
                 ],
-            });
+            };
+            customBtn.Attributes["data-action"] = "appearance-custom-color";
+            customBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.BotAvatarCustomColorPlaceholder);
+            swatches.Add(customBtn);
+        }
+        else
+        {
+            foreach (var hex in PaletteColors)
+            {
+                var captured = hex;
+                var isSelected = string.Equals(_color, captured, StringComparison.OrdinalIgnoreCase);
+                swatches.Add(new Div
+                {
+                    Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                    OnClick = _ =>
+                    {
+                        _color = captured;
+                        _customHexDraft = captured;
+                        _imagePath = null;
+                        Invalidate();
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octo-appearance-swatch",
+                            Style = $"background-color:{captured};",
+                        },
+                    ],
+                });
+            }
         }
 
         var categories = new NodeList();
         AppendCategoryPill(categories, "line", AppLangResources.Get(AppLangResourceKind.IconCategoryLine));
+        AppendCategoryPill(categories, "bloub", AppLangResources.Get(AppLangResourceKind.IconCategoryBloub), () =>
+        {
+            _imagePath = null;
+            if (!BotAvatarSpec.IsBloubIcon(_icon))
+            {
+                var seeded = BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName);
+                _icon = seeded.FormatIcon();
+                _color = seeded.ColorHex;
+                _customHexDraft = seeded.ColorHex;
+            }
+        });
         AppendCategoryPill(categories, "fun", AppLangResources.Get(AppLangResourceKind.IconCategoryFun));
         AppendCategoryPill(categories, "nature", AppLangResources.Get(AppLangResourceKind.IconCategoryNature));
         AppendCategoryPill(categories, "life", AppLangResources.Get(AppLangResourceKind.IconCategoryLife));
@@ -1817,7 +1938,10 @@ public sealed class AwAppearanceDialogView : Component
         AppendCategoryPill(categories, "letters", AppLangResources.Get(AppLangResourceKind.IconCategoryLetters));
         AppendCategoryPill(categories, "other", AppLangResources.Get(AppLangResourceKind.IconCategoryOther));
 
-        var iconCells = BuildIconGridCells();
+        var isBloubTab = string.IsNullOrWhiteSpace(_search) && string.Equals(_category, "bloub", StringComparison.Ordinal);
+        Node iconArea = isBloubTab
+            ? BuildBloubCustomizerPanel(req, bloubSpec ?? BotAvatarSpec.Resolve(_icon, _color, botName: req.EntityName), isZh, isDark)
+            : new Div { Class = "octo-appearance-icon-grid", Children = BuildIconGridCells() };
 
         var searchInput = new UiInput
         {
@@ -1831,6 +1955,48 @@ public sealed class AwAppearanceDialogView : Component
             },
             OnKeyDown = HandleKeyDown,
         };
+
+        var colorFieldChildren = new NodeList
+        {
+            new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceColor)) { Class = "octo-dialog-label" },
+            new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;", Children = swatches },
+        };
+        if (_showCustomHex && (string.Equals(_category, "bloub", StringComparison.Ordinal) || isBloub))
+        {
+            var hexRow = new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;gap:8px;margin-top:4px;",
+                Children =
+                [
+                    new Div { Class = "octo-bloub-hex-preview-dot", Style = $"background-color:{_color};" },
+                    new UiInput
+                    {
+                        Value = _customHexDraft,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.BotAvatarCustomColorPlaceholder),
+                        Class = "octo-dialog-input",
+                        Style = "flex:1;min-width:0;",
+                        OnInput = e =>
+                        {
+                            _customHexDraft = e.Value;
+                            if (BotAvatarSpec.TryNormalizeHex(e.Value, out var normalized))
+                            {
+                                _color = normalized;
+                                if (BotAvatarSpec.IsBloubIcon(_icon) || string.Equals(_category, "bloub", StringComparison.Ordinal))
+                                {
+                                    var baseSpec = BotAvatarSpec.Resolve(_icon, normalized, botName: req.EntityName);
+                                    var matchedKey = BotAvatarSpec.FindSwatchByHex(normalized)?.Key;
+                                    _icon = (baseSpec with { ColorKey = matchedKey, ColorHex = normalized }).FormatIcon();
+                                }
+                                Invalidate();
+                            }
+                        },
+                        OnKeyDown = HandleKeyDown,
+                    },
+                ],
+            };
+            hexRow.Attributes["data-slot"] = "appearance-bloub-hex-input";
+            colorFieldChildren.Add(hexRow);
+        }
 
         var pickImageBtn = new ArcButton
         {
@@ -1881,7 +2047,7 @@ public sealed class AwAppearanceDialogView : Component
                                 new Div
                                 {
                                     Class = req.IsDevice ? "octo-appearance-preview-tile round" : "octo-appearance-preview-tile",
-                                    Style = $"background-color:{(loadedImg is not null ? "transparent" : _color)};",
+                                    Style = previewTileStyle,
                                     Children = [previewInner],
                                 },
                                 new Div
@@ -1890,7 +2056,7 @@ public sealed class AwAppearanceDialogView : Component
                                     Children =
                                     [
                                         new Text(req.EntityName) { Style = "font-size:13.5px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
-                                        new Text(req.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                                        new Text(isBloub && bloubSpec is not null ? bloubSpec.FormatSummary(isZh) : req.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
                                     ],
                                 },
                             ],
@@ -1898,11 +2064,7 @@ public sealed class AwAppearanceDialogView : Component
                         new Div
                         {
                             Class = "octo-dialog-field",
-                            Children =
-                            [
-                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceColor)) { Class = "octo-dialog-label" },
-                                new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;", Children = swatches },
-                            ],
+                            Children = colorFieldChildren,
                         },
                         new Div
                         {
@@ -1912,7 +2074,7 @@ public sealed class AwAppearanceDialogView : Component
                                 new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceIcon)) { Class = "octo-dialog-label" },
                                 searchInput,
                                 new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:2px;", Children = categories },
-                                new Div { Class = "octo-appearance-icon-grid", Children = iconCells },
+                                iconArea,
                             ],
                         },
                         new Div
@@ -1940,20 +2102,150 @@ public sealed class AwAppearanceDialogView : Component
         return root;
     }
 
-    private void AppendCategoryPill(NodeList target, string id, string label)
+    private void AppendCategoryPill(NodeList target, string id, string label, Action? onSelected = null)
     {
         var active = string.IsNullOrWhiteSpace(_search) && string.Equals(_category, id, StringComparison.Ordinal);
-        target.Add(new Div
+        var pill = new Div
         {
             Class = active ? "octo-appearance-cat-pill active" : "octo-appearance-cat-pill",
             OnClick = _ =>
             {
                 _category = id;
                 _search = string.Empty;
+                onSelected?.Invoke();
                 Invalidate();
             },
             Children = [new Text(label)],
-        });
+        };
+        pill.Attributes["data-category-key"] = id;
+        target.Add(pill);
+    }
+
+    private Div BuildBloubCustomizerPanel(AwAppearanceDialogRequest req, BotAvatarSpec spec, bool isZh, bool isDark)
+    {
+        var previewTheme = isDark ? BloubTheme.Dark : BloubTheme.Light;
+        var activeColorValue = BotBloubMapper.ToColor(spec);
+
+        var randomBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ =>
+            {
+                var next = BotAvatarSpec.Randomize();
+                _imagePath = null;
+                _color = next.ColorHex;
+                _customHexDraft = next.ColorHex;
+                _icon = next.FormatIcon();
+                Invalidate();
+            },
+            Children =
+            [
+                new Svg(ArcIcons.Sparkles) { Style = "width:12px;height:12px;" },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarRandomize)),
+            ],
+        };
+        var randomWrap = new Div { Children = [randomBtn] };
+        randomWrap.Attributes["data-action"] = "appearance-bloub-randomize";
+
+        var materialNodes = new NodeList();
+        foreach (var mat in BotAvatarSpec.Materials)
+        {
+            var capturedMat = mat.Key;
+            var active = string.Equals(spec.Material, capturedMat, StringComparison.OrdinalIgnoreCase);
+            var pill = new Div
+            {
+                Class = active ? "octo-bloub-chip octo-bloub-material-pill selected" : "octo-bloub-chip octo-bloub-material-pill",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Material = capturedMat }).FormatIcon();
+                    Invalidate();
+                },
+                Children = [new Text(isZh ? mat.LabelZh : mat.LabelEn)],
+            };
+            pill.Attributes["data-material-key"] = capturedMat;
+            materialNodes.Add(pill);
+        }
+
+        var shapeNodes = new NodeList();
+        foreach (var shape in BotAvatarSpec.Shapes)
+        {
+            var capturedShape = shape.Key;
+            var active = string.Equals(spec.Shape, capturedShape, StringComparison.OrdinalIgnoreCase);
+            var tile = new Div
+            {
+                Class = active ? "octo-bloub-shape-tile selected" : "octo-bloub-shape-tile",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Shape = capturedShape }).FormatIcon();
+                    Invalidate();
+                },
+                Children =
+                [
+                    new BloubBot
+                    {
+                        Key = $"app-bloub-shape-{capturedShape}",
+                        Shape = BotBloubMapper.ToShape(capturedShape),
+                        Material = BloubMaterialId.Flat,
+                        Color = activeColorValue,
+                        Expression = BotBloubMapper.ToExpression(spec.Expression),
+                        Theme = previewTheme,
+                        Size = 22f,
+                        Paused = true,
+                        Style = "pointer-events: none;",
+                    },
+                ],
+            };
+            tile.Attributes["data-bloub-shape"] = capturedShape;
+            tile.Attributes["title"] = isZh ? shape.LabelZh : shape.LabelEn;
+            shapeNodes.Add(tile);
+        }
+
+        var exprNodes = new NodeList();
+        foreach (var expr in BotAvatarSpec.Expressions)
+        {
+            var capturedExpr = expr.Key;
+            var active = string.Equals(spec.Expression, capturedExpr, StringComparison.OrdinalIgnoreCase);
+            var chip = new Div
+            {
+                Class = active ? "octo-bloub-chip selected" : "octo-bloub-chip",
+                OnClick = _ =>
+                {
+                    _imagePath = null;
+                    _icon = (spec with { Expression = capturedExpr }).FormatIcon();
+                    Invalidate();
+                },
+                Children = [new Text(isZh ? expr.LabelZh : expr.LabelEn)],
+            };
+            chip.Attributes["data-expression-key"] = capturedExpr;
+            exprNodes.Add(chip);
+        }
+
+        var panel = new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:8px;padding-top:4px;",
+            Children =
+            [
+                new Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;",
+                    Children =
+                    [
+                        new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarMaterialLabel)) { Class = "octo-bloub-section-label" },
+                        randomWrap,
+                    ],
+                },
+                new Div { Class = "octo-bloub-material-grid", Children = materialNodes },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarShapeLabel)) { Class = "octo-bloub-section-label" },
+                new Div { Class = "octo-bloub-shape-grid", Children = shapeNodes },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotAvatarExpressionLabel)) { Class = "octo-bloub-section-label" },
+                new Div { Class = "octo-bloub-chip-row", Children = exprNodes },
+            ],
+        };
+        panel.Attributes["data-slot"] = "appearance-bloub-panel";
+        return panel;
     }
 
     private NodeList BuildIconGridCells()
@@ -1994,6 +2286,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
+                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2022,6 +2315,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
+                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2053,7 +2347,8 @@ public sealed class AwAppearanceDialogView : Component
                     _imagePath = null;
                     Invalidate();
                 },
-                Children = [new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White }],
+                Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), pixel.Name) },
+                Children = [new PixelIconView { Key = stored, Icon = pixel, Size = 18, Foreground = Color.White }],
             });
         }
 
@@ -2469,7 +2764,11 @@ public sealed class AwAccessPasswordDialogView : Component
                 _showPassword = !_showPassword;
                 Invalidate();
             },
-            Rest = new AttributeDictionary { ["data-dialog-action"] = "toggle-password-visibility" },
+            Rest = new AttributeDictionary
+            {
+                ["data-dialog-action"] = "toggle-password-visibility",
+                ["aria-label"] = AppLangResources.Get(_showPassword ? AppLangResourceKind.SshPasswordDialogHidePassword : AppLangResourceKind.SshPasswordDialogShowPassword),
+            },
             Children = [new Svg(_showPassword ? ArcIcons.EyeOff : ArcIcons.Eye) { Style = "width:14px;height:14px;" }],
         };
 
@@ -3269,6 +3568,387 @@ public sealed class AwCloseWindowActionDialogView : Component
         var o = (AwCloseWindowActionDialogView)other;
         OnDecision = o.OnDecision;
         OnCancel = o.OnCancel;
+    }
+}
+
+/// <summary>
+/// Post-install onboarding dialog that lets the user bind an existing same-vendor provider in one click or enter and
+/// verify a new API key without leaving the current screen.
+/// </summary>
+public sealed class AwAgentKeySetupDialogView : Component
+{
+    private string _apiKey = string.Empty;
+    private bool _useNewKey;
+    private bool _isSubmitting;
+    private bool _unmounted;
+    private string? _error;
+    private CancellationTokenSource? _submitCts;
+
+    public AwAgentKeySetupDialogRequest? Request { get; set; }
+
+    public Action<AwAgentKeySetupDialogResult>? OnSubmit { get; set; }
+
+    public Action? OnCancel { get; set; }
+
+    public Action<string>? OnOpenUrl { get; set; }
+
+    public string CurrentApiKey => _apiKey;
+
+    public bool IsSubmitting => _isSubmitting;
+
+    public string? ErrorMessage => _error;
+
+    protected override void OnMount()
+    {
+        _unmounted = false;
+        AwDialogStyles.EnsureRegistered();
+    }
+
+    protected override void OnUnmount()
+    {
+        _unmounted = true;
+        CancelInFlight();
+    }
+
+    public void SetApiKey(string value)
+    {
+        _apiKey = value ?? string.Empty;
+        _error = null;
+        Invalidate();
+    }
+
+    public async Task SubmitAsync()
+    {
+        var req = Request;
+        if (req is null || _isSubmitting)
+        {
+            return;
+        }
+
+        if (IsExistingMode(req))
+        {
+            OnSubmit?.Invoke(new AwAgentKeySetupDialogResult(req.ExistingBackendRef!));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_apiKey))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorRejected);
+            Invalidate();
+            return;
+        }
+
+        CancelInFlight();
+        var cts = new CancellationTokenSource();
+        _submitCts = cts;
+        _isSubmitting = true;
+        _error = null;
+        Invalidate();
+
+        try
+        {
+            var result = await req.SubmitKeyAsync(_apiKey, cts.Token).ConfigureAwait(false);
+            if (_unmounted || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.Status == AgentKeySetupStatus.Saved && !string.IsNullOrWhiteSpace(result.BackendRef))
+            {
+                var backendRef = result.BackendRef;
+                RunOnUiThread(() =>
+                {
+                    if (!_unmounted)
+                    {
+                        _isSubmitting = false;
+                        OnSubmit?.Invoke(new AwAgentKeySetupDialogResult(backendRef));
+                    }
+                });
+                return;
+            }
+
+            var message = result.Status switch
+            {
+                AgentKeySetupStatus.Rejected => AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorRejected),
+                AgentKeySetupStatus.Unreachable => AppLangResources.Format(AppLangResourceKind.AgentKeySetupErrorUnreachable, [req.VendorHost]),
+                _ => AppLangResources.Get(AppLangResourceKind.AgentKeySetupErrorNotStored),
+            };
+            RunOnUiThread(() =>
+            {
+                if (!_unmounted)
+                {
+                    _isSubmitting = false;
+                    _error = message;
+                    Invalidate();
+                }
+            });
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _unmounted)
+        {
+            // Closing or cancelling the dialog aborts the in-flight verification.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Agent key setup verification failed ({0}).", ex.GetType().Name);
+            RunOnUiThread(() =>
+            {
+                if (!_unmounted)
+                {
+                    _isSubmitting = false;
+                    _error = AppLangResources.Format(AppLangResourceKind.AgentKeySetupErrorUnreachable, [req.VendorHost]);
+                    Invalidate();
+                }
+            });
+        }
+        finally
+        {
+            if (ReferenceEquals(_submitCts, cts))
+            {
+                _submitCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    public void CancelDialog()
+    {
+        CancelInFlight();
+        OnCancel?.Invoke();
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CancelDialog();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            _ = SubmitAsync();
+        }
+    }
+
+    protected override Node Build()
+    {
+        var req = Request;
+        if (req is null)
+        {
+            return new Fragment([]);
+        }
+
+        var title = AppLangResources.Format(AppLangResourceKind.AgentKeySetupTitle, [req.AgentName]);
+        var existingMode = IsExistingMode(req);
+        var description = existingMode
+            ? AppLangResources.Format(AppLangResourceKind.AgentKeySetupExistingDesc, [req.AgentName, req.ExistingProviderName!])
+            : AppLangResources.Format(AppLangResourceKind.AgentKeySetupNewDesc, [req.AgentName, req.ProviderName]);
+
+        var contentChildren = new NodeList();
+        if (existingMode)
+        {
+            contentChildren.Add(new Div
+            {
+                Class = "octo-dialog-preview",
+                Children =
+                [
+                    new Text(req.ExistingProviderName!) { Class = "octo-dialog-label" },
+                    new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupExistingHint)) { Class = "octo-dialog-hint" },
+                ],
+            });
+
+            var switchBtn = new Div
+            {
+                Class = "octo-dialog-link-btn",
+                OnClick = _ =>
+                {
+                    _useNewKey = true;
+                    _error = null;
+                    Invalidate();
+                },
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupUseAnotherKey))],
+            };
+            switchBtn.Attributes["data-dialog-action"] = "switch-new-key";
+            contentChildren.Add(switchBtn);
+        }
+        else
+        {
+            var labelRowChildren = new NodeList
+            {
+                new Text("API Key") { Class = "octo-dialog-label" },
+            };
+            if (!string.IsNullOrWhiteSpace(req.DocsUrl))
+            {
+                var docsUrl = req.DocsUrl;
+                var docsLink = new Div
+                {
+                    Class = "octo-dialog-link-btn",
+                    OnClick = _ => OpenDocsUrl(docsUrl),
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.AgentKeySetupGetKey))],
+                };
+                docsLink.Attributes["data-dialog-action"] = "open-docs";
+                labelRowChildren.Add(docsLink);
+            }
+
+            var passwordInput = new PasswordField
+            {
+                Value = _apiKey,
+                Placeholder = req.KeyPlaceholder,
+                Size = ControlSize.Medium,
+                Disabled = _isSubmitting,
+                ValueChanged = v =>
+                {
+                    _apiKey = v;
+                    _error = null;
+                    Invalidate();
+                },
+                Rest = new AttributeDictionary { ["data-dialog-input"] = "api-key" },
+            };
+
+            contentChildren.Add(new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Div { Class = "octo-dialog-label-row", Children = labelRowChildren },
+                    passwordInput,
+                ],
+            });
+
+            if (!string.IsNullOrWhiteSpace(req.ExistingProviderName) && !string.IsNullOrWhiteSpace(req.ExistingBackendRef))
+            {
+                var backBtn = new Div
+                {
+                    Class = "octo-dialog-link-btn",
+                    OnClick = _ =>
+                    {
+                        if (!_isSubmitting)
+                        {
+                            _useNewKey = false;
+                            _error = null;
+                            Invalidate();
+                        }
+                    },
+                    Children = [new Text(AppLangResources.Format(AppLangResourceKind.AgentKeySetupBackToExisting, [req.ExistingProviderName]))],
+                };
+                backBtn.Attributes["data-dialog-action"] = "use-existing";
+                contentChildren.Add(backBtn);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_error))
+            {
+                contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            }
+        }
+
+        var confirmLabel = existingMode
+            ? AppLangResources.Format(AppLangResourceKind.AgentKeySetupUseExisting, [req.ExistingProviderName!])
+            : (_isSubmitting
+                ? AppLangResources.Get(AppLangResourceKind.AgentKeySetupVerifying)
+                : AppLangResources.Get(AppLangResourceKind.AgentKeySetupSave));
+        var confirmDisabled = _isSubmitting || (!existingMode && string.IsNullOrWhiteSpace(_apiKey));
+
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children =
+            [
+                AwDialogUiHelper.BuildHeader(title, description, CancelDialog),
+                new Div
+                {
+                    Class = "octo-dialog-content",
+                    Children = contentChildren,
+                },
+                AwDialogUiHelper.BuildFooter(
+                    AppLangResources.Get(AppLangResourceKind.AgentKeySetupLater),
+                    confirmLabel,
+                    ButtonVariant.Primary,
+                    confirmDisabled,
+                    CancelDialog,
+                    () => { _ = SubmitAsync(); }),
+            ],
+        };
+        root.Attributes["data-slot"] = "agent-key-setup-dialog-body";
+        return root;
+    }
+
+    protected override bool PropsEqual(Component other) =>
+        other is AwAgentKeySetupDialogView o && Equals(o.Request, Request);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwAgentKeySetupDialogView)other;
+        if (!Equals(Request, o.Request))
+        {
+            CancelInFlight();
+            _apiKey = string.Empty;
+            _useNewKey = false;
+            _isSubmitting = false;
+            _error = null;
+        }
+
+        Request = o.Request;
+        OnSubmit = o.OnSubmit;
+        OnCancel = o.OnCancel;
+        OnOpenUrl = o.OnOpenUrl;
+    }
+
+    private bool IsExistingMode(AwAgentKeySetupDialogRequest req) =>
+        !_useNewKey
+        && !string.IsNullOrWhiteSpace(req.ExistingProviderName)
+        && !string.IsNullOrWhiteSpace(req.ExistingBackendRef);
+
+    private void CancelInFlight()
+    {
+        var cts = _submitCts;
+        _submitCts = null;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OpenDocsUrl(string url)
+    {
+        if (OnOpenUrl is not null)
+        {
+            OnOpenUrl(url);
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher }
+            && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
     }
 }
 

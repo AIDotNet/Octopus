@@ -61,6 +61,9 @@ public static class OctopusThemeStyles
             --octopus-traffic-yellow: #FEBC2E;
             --octopus-traffic-green: #28C840;
             --octopus-brand-accent-gradient: linear-gradient(135deg, #FF7A38 0%, #FF9F43 100%);
+            --octopus-scrollbar-thumb: #0F172A3D;
+            --octopus-scrollbar-track: transparent;
+            scrollbar-color: var(--octopus-theme-scrollbar-thumb, var(--octopus-scrollbar-thumb)) var(--octopus-theme-scrollbar-track, var(--octopus-scrollbar-track));
         }
 
         [data-arc-theme="dark"] {
@@ -111,6 +114,9 @@ public static class OctopusThemeStyles
             --octopus-traffic-yellow: #FEBC2E;
             --octopus-traffic-green: #28C840;
             --octopus-brand-accent-gradient: linear-gradient(135deg, #FF7A38 0%, #FF9F43 100%);
+            --octopus-scrollbar-thumb: #FFFFFF3D;
+            --octopus-scrollbar-track: transparent;
+            scrollbar-color: var(--octopus-theme-scrollbar-thumb, var(--octopus-scrollbar-thumb)) var(--octopus-theme-scrollbar-track, var(--octopus-scrollbar-track));
         }
 
         .octopus-shell {
@@ -208,6 +214,12 @@ public static class OctopusThemeStyles
             flex-shrink: 0;
         }
 
+        .octopus-arc-popup {
+            color: var(--arc-foreground);
+            font-family: var(--arc-font-body);
+            font-size: var(--arc-type-base);
+        }
+
         .octopus-arc-popup[data-side="bottom"] {
             --arc-popup-x: 0px;
             --arc-popup-y: -5px;
@@ -298,6 +310,46 @@ public static class OctopusThemeStyles
             min-height: 24px;
             padding: 0;
             border-radius: 6px;
+        }
+
+        /* Constrain Arc floating menus (ContextMenu, DropdownMenu, UserMenu) inside the viewport
+           and allow vertical scrolling when a tall menu exceeds the available window height (#511).
+           Scrolling on the outer surface keeps ArcListHighlight's inner container aligned while scrolling. */
+        [data-slot="arc-menu-content"] {
+            box-sizing: border-box;
+            max-width: calc(100vw - 16px);
+            max-height: var(--arc-menu-context-max-height, calc(100vh - 16px));
+            overflow-x: hidden;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+
+        [data-slot="arc-menu-content"] > * {
+            flex-shrink: 0;
+        }
+
+        button.octopus-plugin-link {
+            min-width: 0;
+            max-width: 100%;
+            flex-shrink: 1;
+            overflow: hidden;
+            justify-content: flex-start;
+        }
+
+        button.octopus-plugin-link > span {
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            justify-content: flex-start;
+        }
+
+        .octopus-plugin-link-label {
+            display: block;
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         /* Work around AwAUI 0.3.16 RenderPipeline.PaintUnit hit-only replay freeing

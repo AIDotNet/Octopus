@@ -125,6 +125,7 @@ public sealed class AwFileTabView : Component
     protected override void OnMount()
     {
         AwFileStyles.EnsureRegistered();
+        AwCodeEditorLanguages.EnsureRegistered();
         _markdownScrollController.Scrolled += HandleMarkdownScrolled;
         _markdownScrollController.ScrollEnd += HandleMarkdownScrollEnd;
         SubscribeState(State);
@@ -1036,6 +1037,7 @@ public sealed class AwFileTabView : Component
                 {
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
+                    Rest = new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose) },
                     OnClick = _ => State.IsGoToLineOpen = false,
                     Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "13px" } },
                 },
@@ -1076,7 +1078,7 @@ public sealed class AwFileTabView : Component
                         Variant = ButtonVariant.Ghost,
                         Size = ControlSize.Small,
                         OnClick = ev => State.DismissGhostCompletion(),
-                        Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss" },
+                        Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipDismissCompletion) },
                         Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "12px" } },
                     },
                 },
@@ -1142,7 +1144,7 @@ public sealed class AwFileTabView : Component
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
                             OnClick = ev => State.DismissGhostCompletion(),
-                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss" },
+                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss", ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TipDismissCompletion) },
                             Children = new NodeList { new Text($"Esc · {AppLangResources.Get(AppLangResourceKind.InlineAiDiscard)}") },
                         },
                     },
@@ -1177,6 +1179,7 @@ public sealed class AwFileTabView : Component
 
     private Node BuildCodeBody()
     {
+        AwCodeEditorLanguages.EnsureRegistered();
         return new CodeEditor(State.GetOrCreateEditorDocument())
         {
             Key = "code-editor",
@@ -1306,6 +1309,7 @@ public sealed class AwFileTabView : Component
                 {
                     new Checkbox
                     {
+                        Key = string.Create(CultureInfo.InvariantCulture, $"md-check-{lineNumber}"),
                         Checked = item.IsChecked,
                         Label = item.Text,
                         Disabled = State.IsReadOnly,

@@ -308,4 +308,128 @@ public sealed class KeymapAndInputTests
         Assert.Equal(new ViewportPoint(79, 23), TerminalInputRouter.ClampToGrid(new ViewportPoint(500, 300), new TerminalSize(80, 24)));
         Assert.Equal(new ViewportPoint(0, 0), TerminalInputRouter.ClampToGrid(new ViewportPoint(-3, -1), new TerminalSize(80, 24)));
     }
+
+    [Theory]
+    [InlineData(TerminalKey.Digit2, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit3, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit4, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit8, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.A, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Minus, KeyMods.Shift, 1)]
+    [InlineData(TerminalKey.Digit2, KeyMods.Shift, 3)]
+    public void KittyDisambiguate_DoesNotEncodeShiftPrintableKeys_536(TerminalKey key, KeyMods mods, byte kittyFlags)
+    {
+        using var encoder = new InputEncoder();
+        encoder.Apply(InputModes.Defaults with { KittyFlags = kittyFlags });
+        var buffer = new byte[64];
+        var input = TerminalInputRouter.WithCodepoint(new KeyInput(key, KeyAction.Press, mods));
+        var n = encoder.EncodeKey(input, buffer);
+        Assert.Equal(0, n);
+    }
+
+    [Fact]
+    public void KittyDisambiguate_PreservesModifiedFunctionalAndControlKeys_AndFlag8ReportsAll_536()
+    {
+        using var encoder = new InputEncoder();
+        var buffer = new byte[64];
+
+        // Flag 1 (disambiguate): Shift+Enter -> CSI 13;2u, Escape -> CSI 27u, plain Enter -> legacy \r
+        encoder.Apply(InputModes.Defaults with { KittyFlags = 1 });
+
+        var shiftEnter = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.Shift));
+        Assert.Equal("\x1b[13;2u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(shiftEnter, buffer)));
+
+        var escape = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Escape, KeyAction.Press, KeyMods.None));
+        Assert.Equal("\x1b[27u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(escape, buffer)));
+
+        var plainEnter = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.None));
+        Assert.Equal("\r", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(plainEnter, buffer)));
+
+        // Flag 8 (report all keys): Shift+2 IS encoded as CSI 50;2u
+        encoder.Apply(InputModes.Defaults with { KittyFlags = 8 });
+        var shift2 = TerminalInputRouter.WithCodepoint(new KeyInput(TerminalKey.Digit2, KeyAction.Press, KeyMods.Shift));
+        Assert.Equal("\x1b[50;2u", Encoding.ASCII.GetString(buffer, 0, encoder.EncodeKey(shift2, buffer)));
+    }
+
+    [Fact]
+    public void TerminalControl_DuplicateCommitGuard_TargetsOnlyPrintableHandledKeys_536()
+    {
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Space, KeyMods.None));
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Digit2, KeyMods.Shift));
+        Assert.True(TerminalControl.CanEmitDuplicateCommit(TerminalKey.A, KeyMods.Alt));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Enter, KeyMods.None));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.Backspace, KeyMods.None));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.C, KeyMods.Ctrl));
+        Assert.False(TerminalControl.CanEmitDuplicateCommit(TerminalKey.V, KeyMods.Super));
+    }
+
+    [Fact]
+    public async Task HandleText_WrapsBulkVoiceCommitInBracketedPaste_WhenEnabled_545()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            100,
+            () => false);
+        session.Start();
+        session.Use(c => c.Write("\u001b[?2004h"u8));
+
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { });
+
+        // Simulate a TUI erasing and repainting an OSC 8 link while Chinese commits arrive mid-codepoint.
+        var voiceBurst = new string('测', 150) + "输入";
+        var output = Encoding.UTF8.GetBytes("\u001b[H\u001b[2K\u001b]8;;file:///tmp/result\u0007路径/result\u001b]8;;\u0007");
+        var split = Array.IndexOf(output, (byte)7) + 2;
+        for (var pass = 0; pass < 12; pass++)
+        {
+            session.Use(core => core.Write(output.AsSpan(0, split)));
+            if (pass == 0) router.HandleText("你");
+            if (pass == 6) router.HandleText(voiceBurst);
+            session.Use(core => core.Write(output.AsSpan(split)));
+            var linked = session.Read(core => core.CaptureFrame(force: true));
+            Assert.NotNull(linked);
+            Assert.True(TCell.Hyperlink(linked.Rows[0].Cells[0]));
+
+            session.Use(core => core.Write("\u001b[H\u001b[2K完成"u8));
+            var cleared = session.Read(core => core.CaptureFrame(force: true));
+            Assert.NotNull(cleared);
+            Assert.Equal("完成", cleared.Rows[0].GetPlainText());
+            Assert.DoesNotContain(cleared.Rows[0].Cells.ToArray(), TCell.Hyperlink);
+            Assert.Equal("路径/result", linked.Rows[0].GetPlainText());
+        }
+
+        for (var i = 0; i < 50 && !rec.Text().Contains(voiceBurst, StringComparison.Ordinal); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        var sent = rec.Text().Replace("\x1b", "ESC");
+        Assert.Equal($"你ESC[200~{voiceBurst}ESC[201~", sent);
+    }
+
+    [Fact]
+    public void SyntheticUnicodeKeyEvent_And_ReplaceRangeDeduplication_PreventGhostAndDuplicateChars_545()
+    {
+        Assert.True(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.None, "中"));
+        Assert.True(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Alt, "测试语音输入"));
+        Assert.False(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Alt, "å"));
+        Assert.False(TerminalControl.IsSyntheticUnicodeTextKeyEvent(TerminalKey.A, KeyMods.Ctrl, "测试"));
+
+        var control = new TerminalControl();
+        control.RecordCommittedText("打开开关");
+        Assert.Equal("掉再重新", control.DeduplicateReplacementText("开关掉再重新"));
+        Assert.Equal("", control.DeduplicateReplacementText("开关"));
+        Assert.Equal("新内容", control.DeduplicateReplacementText("新内容"));
+    }
 }

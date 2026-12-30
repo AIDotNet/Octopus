@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using Octopus.Agents;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 
@@ -342,23 +343,7 @@ public sealed class AcpAdapterInstaller(IAppPaths paths, AcpRegistryClient regis
             && message.Contains("too old", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool IsNpmCachePermissionError(string stderr)
-    {
-        if (string.IsNullOrWhiteSpace(stderr))
-        {
-            return false;
-        }
-
-        if (!stderr.Contains("_cacache", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return stderr.Contains("EACCES", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("EPERM", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("permission denied", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("EEXIST", StringComparison.OrdinalIgnoreCase);
-    }
+    internal static bool IsNpmCachePermissionError(string stderr) => AgentInstaller.IsNpmCachePermissionError(stderr);
 
     private static async Task<(int ExitCode, string Stderr)> RunNpmInstallAsync(
         string npmExecutable,

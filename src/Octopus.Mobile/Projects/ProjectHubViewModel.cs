@@ -5,6 +5,7 @@ using AwA.Arc;
 using AwAUI.Svg;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Bots;
 using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.Mobile.Common;
@@ -184,6 +185,48 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? ChangesError { get; private set; }
     [ObservableProperty] public partial string? SessionError { get; private set; }
     [ObservableProperty] public partial string? GitBranch { get; private set; }
+    [ObservableProperty] public partial bool IsAvatarPickerOpen { get; set; }
+    [ObservableProperty] public partial bool IsSavingAvatar { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvatarError))]
+    public partial string? AvatarError { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvatarPreviewIcon))]
+    public partial string AvatarDraftShape { get; set; } = BotAvatarSpec.DefaultShape;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvatarPreviewIcon))]
+    public partial string AvatarDraftMaterial { get; set; } = BotAvatarSpec.DefaultMaterial;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvatarPreviewIcon))]
+    public partial string AvatarDraftExpression { get; set; } = BotAvatarSpec.DefaultExpression;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvatarPreviewIcon))]
+    public partial string AvatarDraftColor { get; set; } = BotAvatarSpec.DefaultColorHex;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AvatarPreviewIcon))]
+    public partial string AvatarDraftColorKey { get; set; } = "orange";
+    [ObservableProperty] public partial string AvatarCustomHex { get; set; } = BotAvatarSpec.DefaultColorHex;
+    [ObservableProperty] public partial bool HasCustomAvatarImage { get; private set; }
+
+    public bool HasAvatarError => !string.IsNullOrWhiteSpace(AvatarError);
+
+    public string AvatarPreviewIcon => new BotAvatarSpec(
+        AvatarDraftShape,
+        AvatarDraftMaterial,
+        AvatarDraftExpression,
+        string.IsNullOrWhiteSpace(AvatarDraftColorKey) ? null : AvatarDraftColorKey,
+        AvatarDraftColor).FormatIcon();
+
+    partial void OnAvatarCustomHexChanged(string value)
+    {
+        if (!BotAvatarSpec.TryNormalizeHex(value, out var normalized))
+        {
+            return;
+        }
+
+        AvatarDraftColor = normalized;
+        AvatarDraftColorKey = BotAvatarSpec.FindSwatchByHex(normalized)?.Key ?? "";
+    }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWorkspaceNotice))]
     public partial string? WorkspaceNotice { get; private set; }
@@ -258,6 +301,72 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenTunnels() => _navigator.ShowTunnels(Project.Host);
+
+    [RelayCommand]
+    private void OpenAvatarPicker()
+    {
+        var spec = BotAvatarSpec.Resolve(Project.Icon, Project.Color, Project.Id, Project.Name);
+        AvatarDraftShape = spec.Shape;
+        AvatarDraftMaterial = spec.Material;
+        AvatarDraftExpression = spec.Expression;
+        AvatarDraftColor = spec.ColorHex;
+        AvatarDraftColorKey = spec.ColorKey ?? "";
+        AvatarCustomHex = spec.ColorHex;
+        HasCustomAvatarImage = Project.ImageBitmap is not null || !string.IsNullOrWhiteSpace(Project.ImageKey);
+        AvatarError = null;
+        IsAvatarPickerOpen = true;
+    }
+
+    public void SelectAvatarShape(string shapeKey) =>
+        AvatarDraftShape = BotAvatarSpec.NormalizeShape(shapeKey);
+
+    public void SelectAvatarMaterial(string materialKey) =>
+        AvatarDraftMaterial = BotAvatarSpec.NormalizeMaterial(materialKey);
+
+    public void SelectAvatarExpression(string expressionKey) =>
+        AvatarDraftExpression = BotAvatarSpec.NormalizeExpression(expressionKey);
+
+    public void SelectAvatarColor(BotBloubColorSwatch swatch)
+    {
+        AvatarDraftColor = swatch.LightHex;
+        AvatarDraftColorKey = swatch.Key;
+        AvatarCustomHex = swatch.LightHex;
+    }
+
+    [RelayCommand]
+    private void RandomizeAvatar()
+    {
+        var next = BotAvatarSpec.Randomize();
+        AvatarDraftShape = next.Shape;
+        AvatarDraftMaterial = next.Material;
+        AvatarDraftExpression = next.Expression;
+        AvatarDraftColor = next.ColorHex;
+        AvatarDraftColorKey = next.ColorKey ?? "";
+        AvatarCustomHex = next.ColorHex;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmSaveAvatarAsync()
+    {
+        if (_disposed || IsSavingAvatar) return;
+        IsSavingAvatar = true;
+        AvatarError = null;
+        try
+        {
+            var color = AvatarDraftColor;
+            var icon = AvatarPreviewIcon;
+            await _workspace.UpdateProjectAppearanceAsync(Project, color, icon, clearImage: true);
+            if (!_disposed) IsAvatarPickerOpen = false;
+        }
+        catch (IOException e)
+        {
+            if (!_disposed) AvatarError = e.Message;
+        }
+        finally
+        {
+            IsSavingAvatar = false;
+        }
+    }
 
     [RelayCommand]
     private async Task QuickNewTerminalAsync()

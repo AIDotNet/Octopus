@@ -38,6 +38,9 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
     public string SessionId => _stream.SessionId;
     public string Protocol => _client.ProtocolName;
     public bool ChromeRunning => _stream.ChromeRunning;
+    public bool IsDedicated => _stream.IsDedicated;
+    public bool IsDirect => _stream.IsDirect;
+    public DesktopStreamCloseKind CloseKind => _stream.CloseKind;
 
     public static async Task<RemoteDesktopSession> AttachAsync(
         RemoteHostClient hostClient,
@@ -48,7 +51,8 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
         CancellationToken cancellationToken = default,
         string? preferredProtocol = "odp2",
         int tileCacheCapacity = 2048,
-        IOdpVideoDecoder? videoDecoder = null)
+        IOdpVideoDecoder? videoDecoder = null,
+        bool preferDedicatedLane = true)
     {
         ArgumentNullException.ThrowIfNull(hostClient);
         var stream = await hostClient.AttachDesktopAsync(
@@ -57,9 +61,10 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
             launchChrome,
             initialUrl,
             cancellationToken,
-            preferredProtocol).ConfigureAwait(false);
+            preferredProtocol,
+            preferDedicatedLane).ConfigureAwait(false);
 
-        Func<TimeSpan?> rttProvider = () => hostClient.Connection.LastRtt;
+        Func<TimeSpan?> rttProvider = () => stream.LastRtt;
         var isOdp = string.Equals(stream.Protocol, "odp2", StringComparison.OrdinalIgnoreCase);
         IOdpVideoDecoder? ownedDecoder = null;
         var effectiveVideoDecoder = videoDecoder;
@@ -79,6 +84,7 @@ public sealed class RemoteDesktopSession : IAsyncDisposable
                     VideoDecoder = effectiveVideoDecoder,
                     TileCacheCapacity = tileCacheCapacity,
                     RttProvider = rttProvider,
+                    ProbeRttAsync = stream.PingAsync,
                     EnableAudio = true,
                 })
             : new RfbClient(

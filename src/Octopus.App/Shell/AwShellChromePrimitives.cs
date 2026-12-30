@@ -110,11 +110,35 @@ public sealed class AwBrandLogoIcon : Component
 /// </summary>
 public sealed class AwWindowCaptionHost : Component
 {
+    private AwWindowChromeController? _subscribedChrome;
+
     public AwWindowChromeController? Chrome { get; set; }
 
     public string? Class { get; set; }
 
     public string? DataSlot { get; set; }
+
+    protected override void OnMount() => SyncChromeSubscription();
+
+    protected override void OnUnmount()
+    {
+        _subscribedChrome?.Changed -= OnChromeChanged;
+        _subscribedChrome = null;
+    }
+
+    private void OnChromeChanged(object? sender, EventArgs e) => Invalidate();
+
+    private void SyncChromeSubscription()
+    {
+        if (ReferenceEquals(_subscribedChrome, Chrome))
+        {
+            return;
+        }
+
+        _subscribedChrome?.Changed -= OnChromeChanged;
+        _subscribedChrome = Chrome;
+        _subscribedChrome?.Changed += OnChromeChanged;
+    }
 
     protected override Node Build()
     {
@@ -160,6 +184,10 @@ public sealed class AwWindowCaptionHost : Component
         Chrome = o.Chrome;
         Class = o.Class;
         DataSlot = o.DataSlot;
+        if (IsMounted)
+        {
+            SyncChromeSubscription();
+        }
     }
 }
 

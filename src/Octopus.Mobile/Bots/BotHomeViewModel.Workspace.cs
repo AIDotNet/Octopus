@@ -343,7 +343,7 @@ public sealed partial class BotHomeViewModel
         if (_disposed || ActiveBot is null || !ReferenceEquals(chat.Bot, ActiveBot)) return;
         ActiveChat = chat;
         var session = chat.ToRemoteSession();
-        if (!ReferenceEquals(ActiveHomeSession, session))
+        if (!RemoteSession.HasSameIdentity(ActiveHomeSession, session))
         {
             ActiveHomeSession = session;
         }

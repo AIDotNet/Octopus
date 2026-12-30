@@ -29,6 +29,7 @@ public sealed record TeamSessionProxyContext(
 public interface IHostWorkspace
 {
     HostInfoMessage Info { get; }
+    ILlmGatewayPublisher? LlmGateway => null;
     Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync();
     /// <summary>Desktop project groups in rail order; empty when no groups exist or unsupported.</summary>
     Task<IReadOnlyList<ProjectGroupMessage>> ListProjectGroupsAsync() => Task.FromResult<IReadOnlyList<ProjectGroupMessage>>([]);
@@ -40,6 +41,9 @@ public interface IHostWorkspace
     Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request);
     /// <summary>Reads the custom picture thumbnail of a project (<see cref="ProjectMessage.Image"/>); null when the project has none.</summary>
     Task<ProjectIconMessage?> GetProjectIconAsync(string projectId) => Task.FromResult<ProjectIconMessage?>(null);
+    /// <summary>Updates a project's color, icon (e.g. Bloub spec), or clears its custom picture.</summary>
+    Task<ProjectMessage> UpdateProjectAppearanceAsync(UpdateProjectAppearanceMessage request) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project appearance editing is not supported on this host.");
     Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId);
     /// <summary>Adds a terminal or agent to a project without bringing it to the front of this computer's window.</summary>
     Task<ItemMessage> CreateItemAsync(CreateItemMessage request);
@@ -80,6 +84,12 @@ public interface IHostWorkspace
     /// <summary>Creates an isolated git worktree workspace under <c>~/.octopus/workspaces/&lt;project&gt;/&lt;branch&gt;</c> on this host.</summary>
     Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Branch workspaces are not supported by this host.");
+    Task<ProjectSessionsMessage> ListProjectSessionsAsync(string projectId, CancellationToken cancellationToken) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project sessions unavailable.");
+
+    Task<ItemMessage> ResumeProjectSessionAsync(ResumeProjectSessionRequest request, CancellationToken cancellationToken) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Project sessions unavailable.");
+
     Task<IReadOnlyList<AgentMessage>> ListAgentsAsync();
     /// <summary>Lists installed and enabled agents; when <paramref name="rescan"/> is true, re-scans installed agents on the host first.</summary>
     Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default) => ListAgentsAsync();
@@ -357,6 +367,24 @@ public interface IHostWorkspace
     private static RemoteException NoBotChannels() =>
         new(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
 
+    // Cross-host Bot delegation management (bot/delegation/*).
+    bool SupportsBotDelegation => false;
+    Task<BotDelegationStateMessage> GetBotDelegationStateAsync(BotDelegationStateRequestMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+    Task<BotDelegationDiscoveryListMessage> DiscoverBotDelegationTargetsAsync(BotRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+    Task<BotDelegationGrantMessage> GrantBotDelegationAsync(GrantBotDelegationMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+    Task<BotDelegationGrantMessage> UpdateBotDelegationGrantAsync(UpdateBotDelegationGrantMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+    Task RevokeBotDelegationGrantAsync(RevokeBotDelegationGrantMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+    Task<CancelBotDelegationTaskResultMessage> CancelBotDelegationTaskAsync(CancelBotDelegationTaskMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotDelegation();
+
+    private static RemoteException NoBotDelegation() =>
+        new(RemoteProtocol.MethodNotFound, "Cross-host Bot delegation management is not supported by this host.");
+
     // Bot Groups (multi-bot collaborative rooms, BotGroupMessages.cs).
     bool SupportsBotGroups => false;
     bool SupportsCrossHostBotGroups => false;
@@ -399,6 +427,17 @@ public interface IAcpAttachment : IDisposable
 {
     /// <summary>The conversation when the view began; the first report is the first change after it.</summary>
     AcpSnapshotMessage Snapshot { get; }
+
+    /// <summary>
+    /// Attempts to return ordered missed updates since <paramref name="resumeSequence"/> for <paramref name="resumeEpoch"/>
+    /// from the conversation's bounded ring buffer (up to <see cref="Snapshot"/>'s sequence). Returns false when the epoch
+    /// does not match or the requested sequence was evicted from the buffer.
+    /// </summary>
+    bool TryGetMissedUpdates(string resumeEpoch, long resumeSequence, out IReadOnlyList<AcpUpdateMessage> missedUpdates)
+    {
+        missedUpdates = [];
+        return false;
+    }
 }
 
 /// <summary>

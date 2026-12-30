@@ -71,6 +71,8 @@ public sealed class CoWorkGatewayProxy : IDisposable
         {
             _upstreamHttp = new HttpClient(new SocketsHttpHandler
             {
+                AllowAutoRedirect = false,
+                UseCookies = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                 AutomaticDecompression = DecompressionMethods.None,
                 UseProxy = true,

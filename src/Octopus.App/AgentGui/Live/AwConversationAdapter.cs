@@ -1,5 +1,6 @@
 using System.ComponentModel;
-using System.Globalization;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using Octopus.Agents.Subagents;
 using Octopus.App.Common.Icons;
@@ -7,6 +8,7 @@ using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.Core.Agents;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Security;
 
 namespace Octopus.App.AgentGui.Live;
 
@@ -90,6 +92,7 @@ public class AwConversationAdapter : IDisposable
             }
         };
         tabView.OnStopSubagent = subagent => _ = StopSubagentAsync(subagent.Id);
+        tabView.OnDismissShell = id => State.ActivityTray.DismissBackgroundShell(id);
         tabView.OnSendQueuedNow = queued =>
         {
             if (queued is not null && !string.IsNullOrWhiteSpace(queued.Id))
@@ -281,8 +284,34 @@ public class AwConversationAdapter : IDisposable
             await call(linked.Token).ConfigureAwait(false);
             return true;
         }
-        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        catch (OperationCanceledException)
         {
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                RunOnUi(() =>
+                {
+                    if (!_disposed && string.IsNullOrWhiteSpace(State.ErrorBanner))
+                    {
+                        State.ErrorBanner = AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected);
+                    }
+                });
+            }
+
+            return false;
+        }
+        catch (ObjectDisposedException e)
+        {
+            if (!_disposed)
+            {
+                RunOnUi(() =>
+                {
+                    if (!_disposed)
+                    {
+                        State.ErrorBanner = e.Message;
+                    }
+                });
+            }
+
             return false;
         }
         catch (Exception e) when (e is RemoteException
@@ -290,7 +319,10 @@ public class AwConversationAdapter : IDisposable
             or InvalidDataException
             or InvalidOperationException
             or UnauthorizedAccessException
-            or TimeoutException)
+            or TimeoutException
+            or SocketException
+            or WebSocketException
+            or HandshakeException)
         {
             RunOnUi(() =>
             {
@@ -305,22 +337,12 @@ public class AwConversationAdapter : IDisposable
 
     private void RestoreDraft(AwComposerSendPayload payload)
     {
-        var composer = State.Composer;
-        if (_disposed || !string.IsNullOrEmpty(composer.InputText) || composer.HasAttachments || composer.HasQuotes)
+        if (_disposed || payload.KeepsDraft)
         {
             return;
         }
 
-        composer.InputText = payload.RawText ?? payload.Text;
-        foreach (var chip in payload.Attachments)
-        {
-            composer.AddAttachment(chip);
-        }
-
-        foreach (var quote in payload.RawText is null ? [] : payload.Quotes ?? [])
-        {
-            composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
-        }
+        State.Composer.RestoreDraft(payload);
     }
 
     private void ApplyAgent(string? agentId, string? agentName)
@@ -499,6 +521,7 @@ public class AwConversationAdapter : IDisposable
             {
                 if (removedSet.Contains(State.Messages[i].Id))
                 {
+                    State.ClosePlanPreviewForApproval(State.Messages[i].Approval);
                     State.Messages.RemoveAt(i);
                 }
             }
@@ -617,23 +640,50 @@ public class AwConversationAdapter : IDisposable
         var mapped = CreateTimelineMessage(entry);
         if (existingIndex >= 0)
         {
+            var previousApproval = State.Messages[existingIndex].Approval;
             State.Messages[existingIndex] = mapped;
+            if (previousApproval is not null && mapped.Approval is { IsResolved: true })
+            {
+                State.ClosePlanPreviewForApproval(previousApproval);
+            }
+
             return;
         }
 
         if (!string.IsNullOrWhiteSpace(entry.AfterId))
         {
+            var inserted = false;
             for (var i = 0; i < State.Messages.Count; i++)
             {
                 if (string.Equals(State.Messages[i].Id, entry.AfterId, StringComparison.Ordinal))
                 {
                     State.Messages.Insert(i + 1, mapped);
-                    return;
+                    inserted = true;
+                    break;
                 }
             }
+
+            if (!inserted)
+            {
+                State.Messages.Add(mapped);
+            }
+        }
+        else
+        {
+            State.Messages.Add(mapped);
         }
 
-        State.Messages.Add(mapped);
+        if (mapped.Approval is { Kind: AwApprovalKind.Plan, IsResolved: false } newPlan
+            && (newPlan.HasPlanMarkdown || newPlan.PlanSteps.Count > 0))
+        {
+            var previewMd = newPlan.HasPlanMarkdown
+                ? newPlan.PlanMarkdown
+                : string.Join("\n", newPlan.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
+            if (!string.IsNullOrWhiteSpace(previewMd))
+            {
+                State.OpenPlanPreview(newPlan.Title, previewMd, newPlan);
+            }
+        }
     }
 
     private void ApplyBlockDelta(AcpBlockDeltaMessage delta)
@@ -753,19 +803,34 @@ public class AwConversationAdapter : IDisposable
             }
         }
 
-        if (entry.Permission is { } permission)
-        {
-            item.Approval = BuildPermissionApprovalCard(entryId, permission);
-        }
-        else if (entry.Question is { } question)
-        {
-            item.Approval = BuildQuestionApprovalCard(entryId, question);
-        }
-
+        item.Approval = BuildApprovalCard(entry, entryId, State, ItemId,
+            answer => Discard(InvokeAsync(ct => Endpoint.RespondAsync(answer, ct))),
+            payload => Discard(SendPromptAsync(payload, immediate: false)));
         return item;
     }
 
-    private AwApprovalCardState BuildPermissionApprovalCard(string entryId, AcpPermissionMessage permission)
+    internal static AwApprovalCardState? BuildApprovalCard(
+        AcpEntryMessage entry,
+        string entryId,
+        AwAgentGuiTabState state,
+        string itemId,
+        Action<AcpRespondMessage> respond,
+        Action<AwComposerSendPayload> sendPrompt)
+    {
+        if (entry.Permission is { } permission)
+        {
+            return BuildPermissionApprovalCard(entryId, permission, state,
+                option => respond(new AcpRespondMessage { ItemId = itemId, EntryId = entryId, OptionId = option }), sendPrompt);
+        }
+
+        return entry.Question is { } question
+            ? BuildQuestionApprovalCard(entryId, question,
+                answers => respond(new AcpRespondMessage { ItemId = itemId, EntryId = entryId, Answers = answers }))
+            : null;
+    }
+
+    private static AwApprovalCardState BuildPermissionApprovalCard(
+        string entryId, AcpPermissionMessage permission, AwAgentGuiTabState state, Action<string?> respond, Action<AwComposerSendPayload> sendPrompt)
     {
         var allowOptionId = permission.Options.FirstOrDefault(static o =>
                 string.Equals(o.Detail, "allow_once", StringComparison.OrdinalIgnoreCase)
@@ -778,40 +843,88 @@ public class AwConversationAdapter : IDisposable
             || string.Equals(o.Detail, "reject_always", StringComparison.OrdinalIgnoreCase)
             || string.Equals(o.Detail, "reject", StringComparison.OrdinalIgnoreCase))?.Id;
 
+        var isPlan = string.Equals(permission.Title, "Approve plan", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(permission.Title, AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), StringComparison.OrdinalIgnoreCase);
+
         var card = new AwApprovalCardState
         {
             Id = entryId,
-            Kind = AwApprovalKind.ToolPermission,
-            Title = permission.Title ?? string.Empty,
-            Description = permission.Detail ?? string.Empty,
+            Kind = isPlan ? AwApprovalKind.Plan : AwApprovalKind.ToolPermission,
+            Title = isPlan ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : (permission.Title ?? string.Empty),
+            Description = isPlan ? string.Empty : (permission.Detail ?? string.Empty),
+            PlanMarkdown = isPlan ? (permission.Detail ?? string.Empty) : string.Empty,
             WarningMessage = permission.Warning ?? string.Empty,
-            SupportsApproveAlways = !string.IsNullOrWhiteSpace(allowAlwaysOptionId),
+            SupportsApproveAlways = !isPlan && !string.IsNullOrWhiteSpace(allowAlwaysOptionId),
             IsResolved = permission.IsResolved,
             ResolutionText = permission.ResolvedSummary ?? string.Empty,
         };
 
-        foreach (var opt in permission.Options)
+        if (!isPlan)
         {
-            var variant = opt.Detail is "allow_once" or "allow" or "allow_always"
-                ? "primary"
-                : opt.Detail is "reject_once" or "reject_always" or "reject"
-                    ? "danger"
-                    : "secondary";
-            card.ActionOptions.Add(new AwApprovalActionOption(
-                Id: opt.Id,
-                Label: string.IsNullOrWhiteSpace(opt.Label) ? opt.Id : opt.Label,
-                Variant: variant));
+            foreach (var opt in permission.Options)
+            {
+                var variant = opt.Detail is "allow_once" or "allow" or "allow_always"
+                    ? "primary"
+                    : opt.Detail is "reject_once" or "reject_always" or "reject"
+                        ? "danger"
+                        : "secondary";
+                card.ActionOptions.Add(new AwApprovalActionOption(
+                    Id: opt.Id,
+                    Label: string.IsNullOrWhiteSpace(opt.Label) ? opt.Id : opt.Label,
+                    Variant: variant));
+            }
         }
 
-        card.OnSelectActionOption = (_, optionId) => Discard(RespondPermissionAsync(entryId, optionId));
-        card.OnApprove = _ => Discard(RespondPermissionAsync(entryId, allowOptionId));
-        card.OnApproveAlways = _ => Discard(RespondPermissionAsync(entryId, allowAlwaysOptionId ?? allowOptionId));
-        card.OnReject = _ => Discard(RespondPermissionAsync(entryId, rejectOptionId));
-        card.OnDecline = _ => Discard(RespondPermissionAsync(entryId, rejectOptionId));
+        card.OnSelectActionOption = (_, optionId) => respond(optionId);
+        card.OnApprove = c =>
+        {
+            state.ClosePlanPreviewForApproval(c);
+            respond(allowOptionId);
+        };
+        card.OnApproveAlways = c =>
+        {
+            state.ClosePlanPreviewForApproval(c);
+            respond(allowAlwaysOptionId ?? allowOptionId);
+        };
+        card.OnReject = c =>
+        {
+            state.ClosePlanPreviewForApproval(c);
+            respond(rejectOptionId);
+        };
+        card.OnDecline = c =>
+        {
+            state.ClosePlanPreviewForApproval(c);
+            respond(rejectOptionId);
+        };
+        if (isPlan)
+        {
+            card.OnRequestRevisions = (c, feedback) =>
+            {
+                state.ClosePlanPreviewForApproval(c);
+                respond(rejectOptionId);
+                var trimmed = feedback?.Trim() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(trimmed))
+                {
+                    sendPrompt(
+                        new AwComposerSendPayload(
+                            Text: trimmed,
+                            Attachments: [],
+                            ModeId: state.Composer.SelectedModeId,
+                            CustomAgentId: state.Composer.SelectedCustomAgentId,
+                            ModelId: state.Composer.SelectedModelId,
+                            PermissionId: state.Composer.SelectedPermissionId,
+                            EffortIndex: state.Composer.SelectedEffortIndex,
+                            FastMode: state.Composer.FastMode,
+                            ThinkingEnabled: state.Composer.ThinkingEnabled));
+                }
+            };
+        }
+
         return card;
     }
 
-    private AwApprovalCardState BuildQuestionApprovalCard(string entryId, AcpQuestionMessage question)
+    private static AwApprovalCardState BuildQuestionApprovalCard(
+        string entryId, AcpQuestionMessage question, Action<Dictionary<string, List<string>>?> respond)
     {
         var card = new AwApprovalCardState
         {
@@ -855,7 +968,7 @@ public class AwConversationAdapter : IDisposable
                 answers[question.Fields[0].Id] = [answer];
             }
 
-            Discard(RespondQuestionAsync(entryId, answers));
+            respond(answers);
         };
         card.OnSubmitAnswers = (_, answers) =>
         {
@@ -865,10 +978,10 @@ public class AwConversationAdapter : IDisposable
                 converted[k] = [.. v];
             }
 
-            Discard(RespondQuestionAsync(entryId, converted));
+            respond(converted);
         };
-        card.OnReject = _ => Discard(RespondQuestionAsync(entryId, answers: null));
-        card.OnDecline = _ => Discard(RespondQuestionAsync(entryId, answers: null));
+        card.OnReject = _ => respond(null);
+        card.OnDecline = _ => respond(null);
         return card;
     }
 
@@ -1271,36 +1384,8 @@ public class AwConversationAdapter : IDisposable
         picker.NotifySlashCommandsChanged();
     }
 
-    private void ApplyTelemetry(AcpTelemetryMessage telemetry)
-    {
-        if (telemetry.ContextSize is > 0 && telemetry.ContextUsed is >= 0)
-        {
-            var percent = Math.Clamp((double)telemetry.ContextUsed.Value / telemetry.ContextSize.Value * 100.0, 0.0, 100.0);
-            State.ContextUsedTokens = telemetry.ContextUsed.Value;
-            State.ContextWindowTokens = telemetry.ContextSize.Value;
-            State.ContextUsagePercent = percent;
-            State.ContextUsageLabel = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
-        }
-
-        State.SessionInputTokens = telemetry.InputTokens;
-        State.SessionOutputTokens = telemetry.OutputTokens;
-        State.SessionCacheReadTokens = telemetry.CachedTokens;
-        State.SessionTotalTokens = telemetry.TotalTokens;
-        State.SessionTurnCount = telemetry.TurnCount;
-        State.SessionToolCallCount = telemetry.ToolCalls;
-        if (telemetry.CostAmount is > 0)
-        {
-            State.SessionCostAmount = (double)telemetry.CostAmount.Value;
-            if (!string.IsNullOrWhiteSpace(telemetry.CostCurrency))
-            {
-                State.SessionCostCurrency = telemetry.CostCurrency;
-            }
-        }
-
-        AwRemoteTelemetry.Apply(State.Composer, telemetry);
-    }
+    private void ApplyTelemetry(AcpTelemetryMessage telemetry) =>
+        AwRemoteTelemetry.Apply(State, telemetry);
 
     private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -1340,16 +1425,6 @@ public class AwConversationAdapter : IDisposable
                 break;
         }
     }
-
-    private Task RespondPermissionAsync(string entryId, string? optionId) =>
-        InvokeAsync(ct => Endpoint.RespondAsync(
-            new AcpRespondMessage { ItemId = ItemId, EntryId = entryId, OptionId = optionId },
-            ct));
-
-    private Task RespondQuestionAsync(string entryId, Dictionary<string, List<string>>? answers) =>
-        InvokeAsync(ct => Endpoint.RespondAsync(
-            new AcpRespondMessage { ItemId = ItemId, EntryId = entryId, Answers = answers },
-            ct));
 
     private Task SetOptionAsync(string kind, string value, string? configId = null) =>
         string.IsNullOrWhiteSpace(value)

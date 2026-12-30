@@ -9,7 +9,9 @@
             <Trailing>
                 @if (Vm.HasHosts)
                 {
-                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="UsageRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="UsageRefreshButton" Style="align-self: center;"
+                                 Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)"
+                                 Spinning="@Vm.IsLoading" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
                 }
             </Trailing>
         </MNavbar>

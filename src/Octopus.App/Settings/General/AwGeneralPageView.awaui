@@ -14,7 +14,7 @@
         <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsGeneralSubtitle)" />
     </div>
 
-    <AwSettingsGroup>
+    <AwSettingsGroup Card="true">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Language)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLanguageHint)">
             <div style="width: 200px;">
@@ -30,17 +30,36 @@
             <AwA.Arc.Switch Checked="@LaunchAtLogin" CheckedChanged="OnLaunchAtLoginChanged" />
         </AwSettingsRow>
 
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShow)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShowHint)">
+            <AwA.Arc.Switch Checked="@TrayEnabled" CheckedChanged="OnTrayEnabledChanged" />
+        </AwSettingsRow>
+
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTray)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTrayHint)">
             <AwA.Arc.Switch Checked="@StartInTray" Disabled="@(!TrayEnabled)" CheckedChanged="OnStartInTrayChanged" />
         </AwSettingsRow>
 
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAction)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseActionHint)">
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@CloseAction"
+                                ValueChanged="OnCloseActionChanged"
+                                Options="@CloseActionOptions"
+                                Disabled="@(!TrayEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Card="true" Header="@AppLangResources.Get(AppLangResourceKind.SettingsAgentRecoveryGroup)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgents)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgentsHint)">
             <AwA.Arc.Switch Checked="@RestoreItemsOnStartup" CheckedChanged="OnRestoreItemsChanged" />
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgents)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgentsDescription)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgentsHint)">
             <AwA.Arc.Switch Checked="@ResumeAgentsOnRestart" Disabled="@(!RestoreItemsOnStartup)" CheckedChanged="OnResumeAgentsChanged" />
         </AwSettingsRow>
@@ -51,8 +70,11 @@
                             Disabled="@(!(RestoreItemsOnStartup && ResumeAgentsOnRestart))"
                             CheckedChanged="OnAutoResumeChanged" />
         </AwSettingsRow>
+    </AwSettingsGroup>
 
+    <AwSettingsGroup Card="true" Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackgroundGroup)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgents)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgentsDescription)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgentsHint)">
             <AwA.Arc.Switch Checked="@AutoDisconnectIdleAgents"
                             CheckedChanged="OnAutoDisconnectIdleAgentsChanged" />
@@ -70,31 +92,16 @@
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleep)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepDescription)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepHint)">
             <AwA.Arc.SegmentedControl Value="@PreventSleep"
                                       ValueChanged="OnPreventSleepChanged"
                                       Options="@PreventSleepOptions"
                                       Size="ControlSize.Small" />
         </AwSettingsRow>
-
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShow)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShowHint)">
-            <AwA.Arc.Switch Checked="@TrayEnabled" CheckedChanged="OnTrayEnabledChanged" />
-        </AwSettingsRow>
-
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAction)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseActionHint)">
-            <div style="width: 200px;">
-                <AwA.Arc.Select Value="@CloseAction"
-                                ValueChanged="OnCloseActionChanged"
-                                Options="@CloseActionOptions"
-                                Disabled="@(!TrayEnabled)"
-                                Size="ControlSize.Small" />
-            </div>
-        </AwSettingsRow>
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotificationsGroup)">
+    <AwSettingsGroup Card="true" Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotificationsGroup)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotifications)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotificationsHint)">
             <AwA.Arc.Switch Checked="@SystemNotificationsEnabled" CheckedChanged="OnSystemNotificationsChanged" />
@@ -121,7 +128,7 @@
         </AwSettingsRow>
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheGroup)">
+    <AwSettingsGroup Card="true" Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheGroup)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsage)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsageHint)">
             <div class="octo-row-inline">
@@ -129,7 +136,8 @@
                     <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@CacheSummary</text>
                     <text class="octo-settings-row-desc">@CacheDetail</text>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.SettingsCacheRefresh) })"
+                                Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
                                 OnClick="OnRefreshCache">
                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
@@ -158,7 +166,7 @@
         </AwSettingsRow>
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupGroupHeader)">
+    <AwSettingsGroup Card="true" Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupGroupHeader)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowHeader)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowTip)">
             <div class="octo-row-inline">
@@ -215,7 +223,8 @@
                         <AwA.Arc.Badge Variant="BadgeVariant.Danger">@AwSettingsText.Bi("校验失败", "Invalid Checksum")</AwA.Arc.Badge>
                     }
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -276,7 +285,8 @@
         <div class="octo-settings-card-muted" style="gap: 8px;" data-slot="general-backup-reauth-checklist">
             <div class="octo-row-between">
                 <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsBackupChecklistTitle)</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _lastRestoreResult = null; Revision++; })">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CommonDismiss) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _lastRestoreResult = null; Revision++; })">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -296,7 +306,8 @@
         <div class="octo-settings-card" style="border-color: var(--arc-accent); gap: 10px;" data-slot="general-team-config-preview">
             <div class="octo-row-between">
                 <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.TeamConfigExportPreviewTitle)</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
+                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -432,6 +443,7 @@
     private BackupRestoreResult? _lastRestoreResult;
     private Project? _teamExportProject;
     private TeamConfigExportPreview? _teamExportPreview;
+    private ISettingsStore? _subscribedSettings;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
@@ -511,6 +523,12 @@
     {
         _mounted = true;
         AwSettingsStyles.EnsureRegistered();
+        _subscribedSettings = EffectiveSettings;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed += OnExternalSettingsChanged;
+        }
+
         SyncFromStore();
         RefreshCacheUsage();
         AppLangResources.LanguageChanged += HandleGlobalLanguageChanged;
@@ -520,7 +538,24 @@
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= HandleGlobalLanguageChanged;
+        if (_subscribedSettings is not null)
+        {
+            _subscribedSettings.Changed -= OnExternalSettingsChanged;
+            _subscribedSettings = null;
+        }
     }
+
+    private void OnExternalSettingsChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted || EffectiveSettings is not { } store)
+            {
+                return;
+            }
+
+            TrayEnabled = store.Current.Tray.Enabled;
+            CloseAction = store.Current.Tray.EffectiveCloseAction();
+        });
 
     public void SetLanguage(string language) => OnLanguageSelected(language);
 

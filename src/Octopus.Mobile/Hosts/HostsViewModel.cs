@@ -66,6 +66,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private bool _walletLoadedOnce;
     private int _walletRefreshing;
     private int _refreshInFlight;
+    private long _lastRefreshCompletedTick;
+    private static readonly long PresencePollBackoffMs = 60_000;
+    private static readonly long RevealThrottleMs = 10_000;
     private bool _disposed;
 
     public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, int initialTab = TabActivity, bool canGoBack = false)
@@ -1368,17 +1371,47 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Reads the account's computers again; coalesces overlapping timer polls so slow relays cannot stack requests.</summary>
-    public async Task RefreshAsync()
+    public Task RefreshAsync() => RefreshCoreAsync(forceApprovals: true);
+
+    /// <summary>
+    /// Periodic fallback timer refresh: backs off to 60 seconds while the real-time SSE presence stream is healthy
+    /// and skips polling <c>acp/pendingApprovals</c> on idle hosts that have no waiting sessions or open approval cards.
+    /// </summary>
+    internal Task RefreshOnPollAsync()
+    {
+        if (_disposed) return Task.CompletedTask;
+        var last = Volatile.Read(ref _lastRefreshCompletedTick);
+        if (_workspace.IsPresenceStreamActive && last > 0 && Environment.TickCount64 - last < PresencePollBackoffMs)
+        {
+            return RefreshPendingApprovalsAsync(force: false);
+        }
+        return RefreshCoreAsync(forceApprovals: false);
+    }
+
+    /// <summary>Page-reveal refresh with short throttling so navigating back from a child page does not hammer the relay.</summary>
+    internal Task RefreshOnRevealAsync()
+    {
+        if (_disposed) return Task.CompletedTask;
+        var last = Volatile.Read(ref _lastRefreshCompletedTick);
+        if (_workspace.IsPresenceStreamActive && last > 0 && Environment.TickCount64 - last < RevealThrottleMs)
+        {
+            return RefreshPendingApprovalsAsync(force: false);
+        }
+        return RefreshCoreAsync(forceApprovals: true);
+    }
+
+    private async Task RefreshCoreAsync(bool forceApprovals)
     {
         if (_disposed || Interlocked.CompareExchange(ref _refreshInFlight, 1, 0) != 0) return;
         try
         {
             await _workspace.RefreshAsync();
-            await RefreshPendingApprovalsAsync();
+            await RefreshPendingApprovalsAsync(force: forceApprovals);
             if (IsAccountTab && IsSignedIn)
             {
                 _ = RefreshWalletQuietlyAsync();
             }
+            Volatile.Write(ref _lastRefreshCompletedTick, Environment.TickCount64);
         }
         finally
         {
@@ -1400,7 +1433,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Fetches unresolved ACP permission/plan approvals across online paired hosts for inline Activity inbox cards.</summary>
-    public async Task RefreshPendingApprovalsAsync()
+    public Task RefreshPendingApprovalsAsync() => RefreshPendingApprovalsAsync(force: true);
+
+    private async Task RefreshPendingApprovalsAsync(bool force)
     {
         if (_disposed || MobileHost.IsBackgrounded) return;
         var now = DateTimeOffset.UtcNow;
@@ -1416,12 +1451,24 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             offlineCard.RefreshRuntimeState(now);
         }
 
+        // During background timer polls, skip RPCs for online hosts that have neither any Waiting session nor existing cards.
+        var hostsToQuery = force
+            ? onlineHosts
+            : onlineHosts.Where(host =>
+                PendingApprovals.Any(c => string.Equals(c.Approval.Host.Id, host.Id, StringComparison.Ordinal))
+                || host.Projects.Any(p => p.Sessions.Any(s => s.Activity == SessionActivity.Waiting))
+                || host.Bots.Any(b => b.Chats.Any(c => c.Activity == SessionActivity.Waiting))).ToList();
+
         List<RemotePendingApproval> incoming = [];
-        if (onlineHosts.Count > 0)
+        if (hostsToQuery.Count > 0)
         {
-            var results = await Task.WhenAll(onlineHosts.Select(SafeListPendingApprovalsAsync));
+            var results = await Task.WhenAll(hostsToQuery.Select(SafeListPendingApprovalsAsync));
             if (_disposed) return;
             incoming = results.SelectMany(list => list).ToList();
+        }
+        else if (!force && existingOfflineCards.Count == 0 && PendingApprovals.Count == 0)
+        {
+            return;
         }
 
         var existingByKey = PendingApprovals.ToDictionary(c => c.Key, StringComparer.Ordinal);

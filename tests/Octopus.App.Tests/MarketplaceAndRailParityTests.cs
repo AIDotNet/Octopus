@@ -5,11 +5,12 @@ using Octopus.App.Localization;
 using Octopus.App.Plugins.Marketplace;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.Core.Settings;
 using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class MarketplaceAndRailParityTests
+public sealed partial class MarketplaceAndRailParityTests
 {
     [Fact]
     public void Plugin_marketplace_views_render_sidebar_workspace_tabs_and_skill_modal()
@@ -154,16 +155,21 @@ public sealed class MarketplaceAndRailParityTests
                 // Pinned marketplace badge '2' must render
                 Assert.Contains("2", railText);
             },
-            shellFactory: theme => new OctopusAwShell
+            shellFactory: theme =>
             {
-                ThemeService = theme,
-                SidebarState = sidebarState,
+                var shell = new OctopusAwShell
+                {
+                    ThemeService = theme,
+                    SidebarState = sidebarState,
+                };
+                shell.LayoutState.ApplyPreset(WorkbenchLayoutPresets.Classic);
+                return shell;
             });
 
         Assert.Equal(0, exitCode);
     }
 
-    private sealed class TestDualHost(Component left, Component right) : Component
+    private sealed partial class TestDualHost(Component left, Component right) : Component
     {
         protected override Node Build() => new Div
         {

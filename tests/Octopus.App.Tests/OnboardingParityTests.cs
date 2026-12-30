@@ -1,12 +1,16 @@
 using System.Runtime.ExceptionServices;
 using AwA.Arc.Special.Ai;
 using AwAUI;
+using AwAUI.Headless;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Appearance.Overlays;
+using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Onboarding;
 using Octopus.App.Runtime;
+using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -25,6 +29,92 @@ namespace Octopus.App.Tests;
 /// </summary>
 public sealed class OnboardingParityTests
 {
+    [Fact]
+    public async Task Folder_picker_distinguishes_cancel_from_missing_path_and_preserves_the_exact_directory_through_launch()
+    {
+        using var session = AwTestApp.Fresh();
+        var projects = new ProjectService(new JsonProjectStore(session.Paths), new PathComparer(false), session.Settings);
+        var path = Directory.CreateDirectory(Path.Combine(session.Paths.Root, "project\u3000")).FullName;
+        Directory.CreateDirectory(path.TrimEnd());
+        var view = new AwOnboardingView { ProjectService = projects, Settings = session.Settings, PlatformServices = session.PlatformServices };
+        using var mounted = session.MountNode(view, new Size(1280, 820));
+        view.GoToStep(AwOnboardingView.StepProject);
+        session.PumpFrames(10);
+        var root = mounted.Root.RootElement;
+
+        void Browse(HeadlessStorageFolder? folder)
+        {
+            session.Platform.HeadlessStorageProvider.EnqueueOpenFolder(folder);
+            var button = FindBySlot(root, "onboarding-browse-folder");
+            Assert.NotNull(button);
+            mounted.Click(button);
+            session.PumpFrames(4);
+            Assert.Equal(0, session.Platform.HeadlessStorageProvider.PendingFolders);
+        }
+
+        Element? ProjectAlert()
+        {
+            var stage = FindBySlot(root, "onboarding-project-stage");
+            Assert.NotNull(stage);
+            return FindBySlot(stage, "arc-alert");
+        }
+
+        Browse(null);
+        Assert.Null(ProjectAlert());
+        Browse(new HeadlessStorageFolder("virtual"));
+        Assert.Equal("danger", ProjectAlert()?.GetAttribute("data-tone"));
+        Assert.Empty(projects.Projects);
+
+        Browse(HeadlessStorageFolder.FromTempPath(path));
+        Assert.Null(ProjectAlert());
+        Assert.NotNull(FindBySlot(root, "onboarding-project-row"));
+        Assert.Equal(path, view.CurrentProjectPath);
+        Assert.Equal(path, Assert.Single(projects.Projects).Path);
+
+        view.GoToStep(AwOnboardingView.StepLaunch);
+        var request = await view.CompleteOnboardingAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(request);
+        Assert.Equal(path, request.ProjectPath);
+        Assert.Equal(Assert.Single(projects.Projects).Id, request.ProjectId);
+        await projects.FlushAsync();
+    }
+
+    [Fact]
+    public async Task Project_step_rejects_empty_or_missing_folders_and_restores_a_hidden_local_project()
+    {
+        using var session = AwTestApp.Fresh();
+        var projects = new ProjectService(new JsonProjectStore(session.Paths), new PathComparer(false), session.Settings);
+        var path = Directory.CreateDirectory(Path.Combine(session.Paths.Root, "project space")).FullName;
+        var hidden = projects.AddProject(path);
+        projects.SetProjectHidden(hidden.Id, true);
+        var view = new AwOnboardingView { ProjectService = projects, Settings = session.Settings, PlatformServices = session.PlatformServices };
+        using var mounted = session.MountNode(view, new Size(1280, 820));
+        view.GoToStep(AwOnboardingView.StepProject);
+        session.PumpFrames(10);
+
+        void Next()
+        {
+            var footer = FindBySlot(mounted.Root.RootElement, "onboarding-footer");
+            Assert.NotNull(footer);
+            mounted.Click(footer.Children.Last().Children.Last());
+            session.PumpFrames(4);
+        }
+
+        Next();
+        Assert.Equal(AwOnboardingView.StepProject, view.CurrentStepIndex);
+        view.OnProjectPathChanged(Path.Combine(path, "missing"));
+        Next();
+        Assert.Equal(AwOnboardingView.StepProject, view.CurrentStepIndex);
+        Assert.True(hidden.IsHidden);
+
+        view.OnProjectPathChanged(path);
+        Next();
+        Assert.Equal(AwOnboardingView.StepAgent, view.CurrentStepIndex);
+        Assert.False(Assert.Single(projects.Projects).IsHidden);
+        Assert.Equal(path, view.CurrentProjectPath);
+        await projects.FlushAsync();
+    }
+
     [Fact]
     public void WelcomeStage_MountsFluidBackdrop_OrbitShowcase_FullSizeMascot_And3GlassCards()
     {
@@ -98,16 +188,33 @@ public sealed class OnboardingParityTests
         using var handle = session.MountNode(view, new Size(1280, 820));
         var root = handle.Root.RootElement;
 
-        // Stage 1: Workbench Layout (DotGrid backdrop + Classic/Codex wireframe cards + Stepper)
+        // Stage 1: The project tree has a choice of navigation, alongside the Classic and Codex cards.
         view.GoToStep(AwOnboardingView.StepLayout);
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-layout-stage"));
         Assert.Single(FindAllByClassContains(root, "octo-onb-dotgrid-layer"));
         Assert.NotNull(FindBySlot(root, "onboarding-aurora-wizard"));
         Assert.NotNull(FindBySlot(root, "onboarding-stepper"));
+        var split = FindBySlot(root, "onboarding-layout-split");
+        Assert.NotNull(split);
         Assert.NotNull(FindBySlot(root, "onboarding-layout-classic"));
         Assert.NotNull(FindBySlot(root, "onboarding-layout-codex"));
         Assert.NotNull(FindBySlot(root, "onboarding-footer"));
+
+        session.PumpFrames(20);
+        handle.Click(split);
+        session.PumpFrames(2);
+        Assert.Equal(WorkbenchLayoutPresets.Split, view.CurrentLayoutPreset);
+        Assert.Equal(SidebarLayoutModes.Split, session.Settings.Current.Layout.SidebarMode);
+        Assert.True(layoutState.ShowNavigationRail);
+
+        var single = FindBySlot(root, "onboarding-layout-inset");
+        Assert.NotNull(single);
+        handle.Click(single);
+        session.PumpFrames(2);
+        Assert.Equal(WorkbenchLayoutPresets.Inset, view.CurrentLayoutPreset);
+        Assert.False(session.Settings.Current.Layout.ShowActivityBar);
+        Assert.False(layoutState.ShowNavigationRail);
 
         view.SelectLayout(WorkbenchLayoutPresets.Codex);
         session.PumpFrames(2);
@@ -127,16 +234,21 @@ public sealed class OnboardingParityTests
         Assert.NotNull(FindBySlot(root, "onboarding-project-stage"));
         Assert.NotNull(FindBySlot(root, "onboarding-browse-folder"));
 
+        view.OnProjectPathChanged(projectDir);
+
         // Stage 3: Agent CLI (MorphLoader + TextShimmer scan bar)
         view.GoToStep(AwOnboardingView.StepAgent);
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-agent-stage"));
         Assert.Single(FindAllByClassContains(root, "octo-onb-scan-bar"));
 
-        // Stage 4: Model Backend (Native / NextCoWork / BYOK)
+        // Stage 4: Model Backend (Octopus / Native / BYOK)
         view.GoToStep(AwOnboardingView.StepBackend);
         session.PumpFrames(4);
         Assert.NotNull(FindBySlot(root, "onboarding-backend-stage"));
+        var octopusCard = Assert.Single(FindAllByClassContains(root, "octo-onb-cowork-card"));
+        Assert.Contains("selected", octopusCard.Classes);
+        Assert.Single(FindAllByClassContains(root, "octo-onb-cowork-body"));
 
         // Stage 5: Launch & CelebrateButton
         view.GoToStep(AwOnboardingView.StepLaunch);
@@ -243,6 +355,74 @@ public sealed class OnboardingParityTests
         session.PumpFrames(2);
         Assert.Equal("gemini", showcase.SelectedAgentId);
         Assert.Equal("gemini", FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase")!.GetAttribute("data-selected-agent"));
+    }
+
+    [Fact]
+    public void WelcomeStage_WithHostPrefersReducedMotion_DoesNotOverflowStack()
+    {
+        using var session = AwTestApp.Fresh();
+        AwThemeEffectsState.Current.Reset();
+        Assert.False(AwThemeEffectsState.Current.IsReduceMotionEnabled);
+
+        // Mirrors Windows with system animations disabled (SPI_GETCLIENTAREAANIMATION = 0):
+        // UIRoot/RenderPipeline reports PrefersReducedMotion=true while NoWindowGlass leaves
+        // AwThemeEffectsState.Current.IsReduceMotionEnabled=false.
+        var view = new AwOnboardingView
+        {
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            PlatformServices = session.PlatformServices,
+            ReduceMotion = false,
+        };
+
+        using var handle = session.MountNode(
+            view,
+            new Size(1280, 820),
+            beforeMount: static host => host.Pipeline.SetPrefersReducedMotion(true));
+        session.PumpFrames(4);
+
+        Assert.True(AwThemeEffectsState.IsReduceMotionActive(handle.Root));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-welcome-stage"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-backdrop-fluid"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase"));
+    }
+
+    [Fact]
+    public void WelcomeAnimations_ToggleHostPrefersReducedMotionMidFlight_DoesNotOverflowStack()
+    {
+        using var session = AwTestApp.Fresh();
+        AwThemeEffectsState.Current.Reset();
+
+        var backdrop = new AwOnboardingBackdrop { IsWelcomeMode = true, IsDarkTheme = true, ReduceMotion = false };
+        var showcase = new AwAgentOrbitShowcase { ReduceMotion = false };
+        var container = new Div { Children = { backdrop, showcase } };
+
+        using var handle = session.MountNode(container, new Size(800, 600));
+        session.PumpFrames(2);
+
+        // Flip OS reduced-motion while both looping tweens are active so MotionEngine completes them on tick.
+        handle.Host.Pipeline.SetPrefersReducedMotion(true);
+        session.PumpFrames(4);
+
+        Assert.True(AwThemeEffectsState.IsReduceMotionActive(handle.Root));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-backdrop-fluid"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase"));
+    }
+
+    [Fact]
+    public void DesktopApplication_PropagatesHostPrefersReducedMotion_WithoutNativeWindowGlass()
+    {
+        using var session = AwTestApp.Fresh();
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            ctx.Application.WindowGlassOverride = new NoWindowGlass();
+            ctx.MainHost.Pipeline.SetPrefersReducedMotion(true);
+            ctx.Application.ApplyWindowGlass();
+
+            Assert.True(ctx.Application.ThemeService!.WindowGlassRuntime.ReduceMotion);
+        });
+
+        Assert.Equal(0, exitCode);
     }
 
     [Fact]

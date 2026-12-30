@@ -6,6 +6,7 @@ using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Text;
 using AwAUI.UI;
+using Octopus.App.Common;
 
 namespace Octopus.App.AgentGui;
 
@@ -353,7 +354,7 @@ public sealed class AwTickerTargetText : Component
 
         if (repaint)
         {
-            (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            _surfaceRef.InvalidateIfRendered();
         }
 
         if (!IsTransitioning && !ShimmerActive)

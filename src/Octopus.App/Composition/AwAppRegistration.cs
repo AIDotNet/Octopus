@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
 using Octopus.Agents.Jobs;
+using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance;
@@ -18,7 +19,9 @@ using Octopus.App.Common.Abstractions;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
+using Octopus.App.Fleet;
 using Octopus.App.Platform;
+using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
 using Octopus.App.Remote;
 using Octopus.App.Runtime;
@@ -26,6 +29,7 @@ using Octopus.App.Services;
 using Octopus.App.Settings.Agents;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.App.Updates;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Updates;
@@ -42,6 +46,7 @@ using Octopus.Plugins.Security;
 using Octopus.Plugins.Usage;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -93,6 +98,11 @@ internal static class AwAppRegistration
         services.Replace(ServiceDescriptor.Singleton<ISandboxStore>(static sp =>
             new JsonSandboxStore(sp.GetRequiredService<IAppPaths>(), JsonSandboxStore.DefaultWriteDelay)));
 
+        services.Replace(ServiceDescriptor.Singleton(static sp => new AgentTakeoverService(
+            sp.GetRequiredService<IModelProviderService>(), sp.GetRequiredService<ProviderGateway>(),
+            sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<ISecretStore>(), sp.GetRequiredService<ILoginEnvironment>(),
+            sp.GetService<UserHome>()?.Path)));
+
         // Custom agent & skill discovery service (uses registered UserHome so tests stay isolated from real ~/).
         services.TryAddSingleton(static sp => new AgentCustomizationService(sp.GetService<UserHome>()?.Path));
 
@@ -124,6 +134,9 @@ internal static class AwAppRegistration
 
         services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();
+        services.AddSingleton(static sp => new AwDeviceDispatchGate(
+            sp.GetRequiredService<AwDialogCoordinator>(), sp.GetRequiredService<IUiDispatcher>(), sp.GetService<TimeProvider>()));
+        services.AddSingleton<IDeviceDispatchGate>(static sp => sp.GetRequiredService<AwDeviceDispatchGate>());
         services.AddSingleton<AwSidebarState>();
         services.TryAddSingleton(static sp => new AgentJobHistory(sp.GetRequiredService<IAppPaths>()));
         services.TryAddSingleton<IAgentJobTerminal>(static sp => new AwAgentJobTerminal(
@@ -160,7 +173,9 @@ internal static class AwAppRegistration
                     EventHandler handler = (_, _) => callback();
                     sidebar.Changed += handler;
                     return new SidebarSubscription(() => sidebar.Changed -= handler);
-                });
+                },
+                keySetup: sp.GetService<AgentKeySetupService>(),
+                opener: sp.GetService<IFileOpener>());
         });
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
         services.AddSingleton(static sp => new LayoutCustomizerState(sp.GetRequiredService<ISettingsStore>()));
@@ -199,7 +214,8 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>(),
             sp.GetRequiredService<AwDeferredPluginWorkbenchModule>(),
             sp.GetService<AwDeferredTextEditorBufferProvider>(),
-            gitService: sp.GetService<IGitService>()));
+            gitService: sp.GetService<IGitService>(),
+            pluginMcp: sp.GetService<PluginMcpServer>()));
 
         services.TryAddSingleton(static sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),
@@ -219,13 +235,26 @@ internal static class AwAppRegistration
             sp.GetService<IBotGroupService>(),
             sp.GetRequiredService<AwSidebarState>(),
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
-            sp.GetService<TimeProvider>()));
+            sp.GetService<TimeProvider>(),
+            channelRuntime: sp.GetService<BotChannelRuntime>(),
+            secretStore: sp.GetService<ISecretStore>(),
+            remoteGroups: sp.GetService<IBotGroupRemoteRuntime>()));
 
         services.TryAddSingleton<SystemConnectivityMonitor>();
 
         // Resolve RemoteHostRuntime (and its 38-dependency HeadlessHostWorkspace) lazily on demand so cold startup
         // skips it completely when both LAN and Relay hosting are disabled.
-        services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(sp.GetRequiredService<RemoteHostRuntime>));
+        services.AddSingleton(static sp => new RemoteUpdateCoordinator(
+            sp.GetRequiredService<IUpdateService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher,
+            static () => global::AwAUI.UI.Application.Current is OctopusAwApplication app && app.RequestExplicitQuit()));
+        services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(() =>
+        {
+            var host = sp.GetRequiredService<RemoteHostRuntime>();
+            sp.GetRequiredService<RemoteUpdateCoordinator>().Start(host);
+            return host;
+        }));
         services.AddSingleton(static sp => new AwRemoteHostBridge(
             sp.GetRequiredService<Lazy<RemoteHostRuntime>>(),
             sp.GetRequiredService<RemoteIdentityProvider>(),
@@ -266,17 +295,24 @@ internal static class AwAppRegistration
 
         // Wrap HeadlessSessionHost so collaboration MCP tools see already-open desktop AwAcpSessionController
         // tabs without spawning a duplicate headless ACP subprocess for the same ProjectItem, and wire
-        // HeadlessHostWorkspace.SessionHostResolver lazily so remote handoff never adds cold-startup cost (#470).
+        // HeadlessHostWorkspace.SessionHostResolver + DesktopConversationHostResolver lazily so remote devices
+        // share open desktop GUI conversations directly without adding cold-startup cost (#470).
+        services.AddSingleton<IDesktopConversationHost>(static sp => new AwDesktopConversationHost(
+            () => sp.GetService<AwWorkbenchRuntime>(),
+            sp.GetService<IProjectService>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher));
         services.Replace(ServiceDescriptor.Singleton<IHostWorkspaceRuntime>(static sp =>
         {
             var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
             workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
+            workspace.DesktopConversationHostResolver = () => sp.GetService<IDesktopConversationHost>();
             return workspace;
         }));
         services.Replace(ServiceDescriptor.Singleton<IRuntimeSessionHost>(static sp =>
         {
             var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
             workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
+            workspace.DesktopConversationHostResolver = () => sp.GetService<IDesktopConversationHost>();
             var headlessHost = new HeadlessSessionHost(
                 sp.GetRequiredService<HeadlessAcpManager>(),
                 sp.GetRequiredService<IAgentScanner>(),

@@ -16,7 +16,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, WindowsLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(_ => new WindowsTerminalEnvironment());
         services.AddSingleton<IFileOpener, WindowsFileOpener>();
-        services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
+        services.AddSingleton<ISystemNotificationService, WindowsSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<ISystemAppearance>(_ => new WindowsSystemAppearance());
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
@@ -24,6 +24,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory>(sp => new WindowsWebViewFactory(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
+        services.AddSingleton<IMemoryPages, WindowsMemoryPages>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
         services.AddSingleton<ISleepInhibitor>(_ => new WindowsSleepInhibitor());
         services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();

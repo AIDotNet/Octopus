@@ -96,22 +96,30 @@ public partial class RemoteHostConnections : IDisposable
 
     /// <summary>Optional controller-side reverse LLM API proxy handler attached automatically to every connected host.</summary>
     public RemoteLlmProxyHandler? LlmProxy { get; set; }
+    private readonly Octopus.Remote.Host.RemoteLlmLoopbackProxy _gatewayProxy = new(clientInitiated: true);
 
-    private async Task<IMessageTransport> DialAsync(Uri address, CancellationToken cancellationToken)
+    private Task<IMessageTransport> DialAsync(Uri address, CancellationToken cancellationToken) =>
+        DialAsync(address, false, cancellationToken);
+
+    private async Task<IMessageTransport> DialAsync(Uri address, bool desktop, CancellationToken cancellationToken)
     {
         if (address.Scheme != RelayScheme) return await Transports.ConnectAsync(address, cancellationToken).ConfigureAwait(false);
         if (_relay is null) throw new IOException("No relay is set up on this computer.");
         var relay = await _relay.GetAsync(false, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer is not signed in to a relay.");
         try
         {
-            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
+            return await ConnectAsync(relay).ConfigureAwait(false);
         }
         catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
         {
             // The token may only have run out a moment ago: once more with one made anew. Refused again, this computer is signed out.
             relay = await _relay.GetAsync(true, relay.Token, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer was signed out of the relay. Sign in again in the settings.", e);
-            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
+            return await ConnectAsync(relay).ConfigureAwait(false);
         }
+
+        Task<IMessageTransport> ConnectAsync(RelayEndpoint endpoint) => desktop
+            ? RelayDialer.ConnectDesktopAsync(endpoint, address.Host, cancellationToken)
+            : RelayDialer.ConnectAsync(endpoint, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken);
     }
 
     /// <summary>The address of a host through the relay this computer uses.</summary>
@@ -954,6 +962,7 @@ public partial class RemoteHostConnections : IDisposable
         catch (ObjectDisposedException) { }
         finally { wake.Dispose(); }
         foreach (var client in clients) _ = client.DisposeAsync().AsTask();
+        _ = _gatewayProxy.DisposeAsync().AsTask();
     }
 
     private async Task<RemoteHostClient> ConnectCoreAsync(string hostId, Link link)
@@ -1062,8 +1071,31 @@ public partial class RemoteHostConnections : IDisposable
                         throw new IOException("Local network access is unavailable.");
                     }
                     limit.CancelAfter(learned ? LanDialLimit : address.Scheme == RelayScheme ? relayLimit : ConnectLimit);
-                    var transport = await Dial(address, limit.Token).ConfigureAwait(false);
-                    var client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
+                    IMessageTransport transport;
+                    try
+                    {
+                        transport = await Dial(address, limit.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException oce) when (!all.Token.IsCancellationRequested)
+                    {
+                        throw new IOException(
+                            address.Scheme == RelayScheme
+                                ? "Timed out opening the relay tunnel."
+                                : "Timed out connecting to the host.",
+                            oce);
+                    }
+
+                    RemoteHostClient client;
+                    try
+                    {
+                        client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException oce) when (!all.Token.IsCancellationRequested)
+                    {
+                        await transport.DisposeAsync().ConfigureAwait(false);
+                        throw new IOException("The host did not finish the handshake in time.", oce);
+                    }
+
                     return (client, text, address);
                 }
                 catch (Exception e) when (e is HandshakeException or RemoteException or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
@@ -1105,6 +1137,21 @@ public partial class RemoteHostConnections : IDisposable
     private bool Adopt(string hostId, Link link, RemoteHostClient client, bool throughRelay = false, Uri? endpoint = null,
         RemoteHostClient? replacing = null, LanLink? lan = null)
     {
+        // Cloud hosts may identify themselves as desktops on the wire. Account pairing also identifies them.
+        if (throughRelay && !link.IsEphemeralTeam && client.TeamAuth is null
+            && (client.HostDescription.Kind == DeviceKind.Cloud || Hosts.Find(hostId)?.Via == PairedVia.Account))
+        {
+            client.DesktopDialer = async ct =>
+            {
+                var identity = await _identity().ConfigureAwait(false);
+                var address = RelayAddress(hostId);
+                var transport = await (Dial == DialAsync ? DialAsync(address, true, ct) : Dial(address, ct)).ConfigureAwait(false);
+                var lane = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(client.Host),
+                    _hello, cancellationToken: ct).ConfigureAwait(false);
+                return (lane, lane);
+            };
+        }
+
         long initialGeneration;
         var initialTcs = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
@@ -1126,7 +1173,7 @@ public partial class RemoteHostConnections : IDisposable
             link.Agents = [];
             if (!link.IsEphemeralTeam)
             {
-                link.Wanted |= _followPairedHosts;
+                link.Wanted |= _followPairedHosts && ShouldFollow(hostId);
                 _heldOff.Remove(hostId);
             }
             link.ThroughRelay = throughRelay;
@@ -1144,6 +1191,11 @@ public partial class RemoteHostConnections : IDisposable
         client.AgentCatalogChanged += () => InvalidateAgents(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
         client.TeamAuthChanged += _ => StateChanged?.Invoke(hostId);
+        if (client.SupportsLlmGateway)
+        {
+            client.SharedGatewayProxy = _gatewayProxy;
+            _gatewayProxy.ReconnectClient(client.Connection);
+        }
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
         _ = RunRefreshAgentsAsync(hostId, client, rescan: false, initialGeneration, initialTcs);

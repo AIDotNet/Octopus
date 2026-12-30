@@ -2,6 +2,7 @@ using System.ComponentModel;
 using AwAUI.UI;
 using Component = AwAUI.UI.Component;
 using Octopus.App.Common.Icons;
+using Octopus.Core.Bots;
 using Octopus.Mobile.Common.Ui;
 using Octopus.Mobile.Workspace;
 
@@ -36,7 +37,8 @@ public sealed partial class ProjectBadgeView : Component
     protected override Node Build()
     {
         if (IsMounted) Watch(Project);
-        var fill = Project is null ? UiBrush.Transparent : MobileProjectIcons.BrushOf(Project);
+        var isBloub = Project is { ImageBitmap: null } && BotAvatarSpec.IsBloubIcon(Project.Icon);
+        var fill = Project is null || isBloub ? UiBrush.Transparent : MobileProjectIcons.BrushOf(Project);
         return new Div { Children = Project is null ? [] : [Mark(Project)] }.With(
             "project-badge",
             null,
@@ -50,6 +52,18 @@ public sealed partial class ProjectBadgeView : Component
         if (project.ImageBitmap is { } bitmap)
         {
             return new Image { Source = ImageSource.FromBitmap(bitmap), Alt = "", Class = "project-badge-image" };
+        }
+        if (BotAvatarSpec.IsBloubIcon(project.Icon))
+        {
+            return new BotAvatarView
+            {
+                BotId = "project-" + project.Id,
+                Name = project.Name,
+                Color = project.Color,
+                Icon = project.Icon,
+                Size = (float)BadgeSize,
+                CornerRadius = (float)BadgeCornerRadius,
+            };
         }
         if (MobileProjectIcons.ParsePixel(project.Icon) is { } pixel)
         {
@@ -113,12 +127,31 @@ public sealed partial class ProjectGroup2x2View : Component
             var project = members[i];
             slots.Add(project.ImageBitmap is { } bitmap
                 ? new Image { Source = ImageSource.FromBitmap(bitmap), Alt = "", Class = "project-group-slot" }
-                : new Div
-                {
-                    Class = "project-group-slot",
-                    Style = $"background: {MobileProjectIcons.BrushOf(project).Css};",
-                    Children = [KitParts.Label(MobileProjectIcons.InitialOf(project.Name), "")],
-                });
+                : BotAvatarSpec.IsBloubIcon(project.Icon)
+                    ? new Div
+                    {
+                        Class = "project-group-slot",
+                        Style = "background: transparent;",
+                        Children =
+                        [
+                            new BotAvatarView
+                            {
+                                Key = $"proj-group-bloub-{i}-{project.Id}",
+                                BotId = "project-" + project.Id,
+                                Name = project.Name,
+                                Color = project.Color,
+                                Icon = project.Icon,
+                                Size = 14f,
+                                CornerRadius = 3f,
+                            },
+                        ],
+                    }
+                    : new Div
+                    {
+                        Class = "project-group-slot",
+                        Style = $"background: {MobileProjectIcons.BrushOf(project).Css};",
+                        Children = [KitParts.Label(MobileProjectIcons.InitialOf(project.Name), "")],
+                    });
         }
         var parts = new NodeList
         {

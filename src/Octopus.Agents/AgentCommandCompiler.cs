@@ -25,7 +25,11 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
 
         // Executable: the profile's command (may carry arguments), else the detected file name, else the first name.
         string executable;
-        if (!string.IsNullOrWhiteSpace(profile.Command))
+        if (request.AccountEnvironment is ManagedClientEnvironment { ValidatedExecutable: { } validated })
+        {
+            executable = validated;
+        }
+        else if (!string.IsNullOrWhiteSpace(profile.Command))
         {
             var parts = _shell.Split(profile.Command);
             if (parts.Count > 0)
@@ -37,6 +41,13 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             {
                 executable = DefaultExecutable(def, request.InstalledPath);
             }
+        }
+        else if (ManagedNodeRuntime.NodeFor(request.InstalledPath) is { } node && request.InstalledPath is { } managed)
+        {
+            // Octopus' own folder is not on the PATH of the user's shell, and neither is the Node the script asks for. On
+            // Windows npm's .cmd file finds the node.exe beside it.
+            executable = OperatingSystem.IsWindows() ? managed : node;
+            if (!OperatingSystem.IsWindows()) args.Add(managed);
         }
         else
         {
@@ -64,7 +75,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             args.AddRange(signals.Arguments);
         }
 
-        var model = Normalize(launch?.ModelPinned == true ? launch.Model : launch?.Model ?? profile.Model ?? request.DefaultModel);
+        var managedModel = request.AccountEnvironment is ManagedClientEnvironment client ? client.DefaultModel : null;
+        var model = Normalize(launch?.ModelPinned == true ? launch.Model : launch?.Model ?? managedModel ?? profile.Model ?? request.DefaultModel);
         var effort = Normalize(launch?.EffortPinned == true ? launch.Effort : launch?.Effort ?? profile.Effort);
         var fast = launch?.Fast ?? profile.Fast;
 
@@ -206,6 +218,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             }
         }
 
+        if (request.AccountEnvironment is ManagedClientEnvironment managedEnv) managedEnv.Apply(env, request.UnsetEnvironment);
         IReadOnlyList<string>? unsets = null;
         if (request.UnsetEnvironment is { Count: > 0 } requestedUnsets)
         {
@@ -236,6 +249,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             forced = [envName];
         }
 
+        if (request.AccountEnvironment is ManagedClientEnvironment overlay) forced = [.. overlay.Keys];
         return new AgentCommand(
             executable,
             args,
@@ -273,7 +287,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         }
         if (effort.PerModel is null || effort.PerModel.Count == 0)
         {
-            return effort.Options;
+            return ModelEffortInference.SortByEffortRank(effort.Options, static o => o.Id, static o => o.Label);
         }
         List<string>? allowed = null;
         if (!string.IsNullOrEmpty(model))
@@ -298,7 +312,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         {
             allowed = wildcard;
         }
-        return allowed is null ? effort.Options : effort.Options.Where(o => allowed.Contains(o.Id)).ToList();
+        var filtered = allowed is null ? effort.Options : effort.Options.Where(o => allowed.Contains(o.Id)).ToList();
+        return ModelEffortInference.SortByEffortRank(filtered, static o => o.Id, static o => o.Label);
     }
 
     public static bool MatchesModelFamilyToken(string model, string token)

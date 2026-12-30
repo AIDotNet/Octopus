@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Globalization;
 using System.Text;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
@@ -347,6 +347,39 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         return mirrored;
     }
 
+    internal async Task<IReadOnlyList<AwSessionAgentRow>> ListSessionRowsAsync(Project project, CancellationToken cancellationToken)
+    {
+        if (project.RemoteHost is not { Length: > 0 } hostId) return [];
+        var client = await RequireConnectedClientAsync(hostId, cancellationToken).ConfigureAwait(false);
+        var agents = await client.ListAgentsAsync(cancellationToken).ConfigureAwait(false);
+        var history = new ProjectSessionsMessage();
+        if (client.SupportsProjectSessions && project.RemoteId is { Length: > 0 } projectId)
+        {
+            history = await client.ListProjectSessionsAsync(projectId, cancellationToken).ConfigureAwait(false);
+        }
+
+        return BuildSessionRows(project.Id, agents, history);
+    }
+
+    internal static IReadOnlyList<AwSessionAgentRow> BuildSessionRows(
+        string projectId, IReadOnlyList<AgentMessage> agents, ProjectSessionsMessage history)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var groups = history.Sessions.OrderByDescending(s => s.UpdatedAt).ToLookup(s => s.AgentId, StringComparer.OrdinalIgnoreCase);
+        var rows = new List<AwSessionAgentRow>();
+        foreach (var agent in agents)
+        {
+            var items = groups[agent.Id].Select(s => new AwSessionItemRow(
+                s.SessionId, agent.Id, string.IsNullOrWhiteSpace(s.Title) ? s.SessionId : s.Title,
+                AwRelativeTime.Format(s.UpdatedAt, now), s.Model ?? agent.Name,
+                WorkspaceLabel: s.WorkspaceLabel, IsWorktree: s.WorkspaceId is not null,
+                WorkspaceId: s.WorkspaceId, RemoteProjectKey: projectId)).ToList();
+            var summary = AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryCount, items.Count);
+            rows.Add(new AwSessionAgentRow(agent.Id, agent.Name, summary, Sessions: items));
+        }
+        return rows;
+    }
+
     private async Task<RemoteHostClient> RequireConnectedClientAsync(string hostId, CancellationToken cancellationToken)
     {
         var normalizedHostId = hostId.Trim();
@@ -389,14 +422,10 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 _explorerState.WorkspaceBranchBanner = null;
                 _explorerState.RootFiles.Clear();
                 _explorerState.NameSearchResults = [];
-                _explorerState.GitRepositories.Clear();
+                _explorerState.ReplaceGitRepositories([]);
                 _explorerState.SearchResults.Clear();
                 _explorerState.SearchError = null;
                 _explorerState.IsSearchTruncated = false;
-                _explorerState.Sessions.Agents.Clear();
-                _explorerState.Sessions.QuietAgents.Clear();
-                _explorerState.Sessions.SelectedAgentId = null;
-                _explorerState.Sessions.IsLoading = false;
                 if (_explorerState.Subagent.HasTarget)
                 {
                     _explorerState.Subagent.Clear();
@@ -442,12 +471,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
                 using (_explorerState.BeginBatchUpdate())
                 {
-                    _explorerState.GitRepositories.Clear();
-                    foreach (var group in groups)
-                    {
-                        _explorerState.GitRepositories.Add(group);
-                    }
-
+                    _explorerState.ReplaceGitRepositories(groups);
                     _explorerState.WorkspaceBranchBanner = groups.FirstOrDefault()?.Branch;
                     _explorerState.RootFiles.Clear();
                     foreach (var node in nodes)
@@ -632,12 +656,14 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     /// Creates a terminal or agent item on <see cref="Project.RemoteHost"/> via <see cref="RemoteHostClient.CreateItemAsync"/>,
     /// mirrors the created host item into <see cref="IProjectService"/> with the host-assigned ID, and returns it.
     /// </summary>
+    /// <param name="activate">False leaves the user where they are.</param>
     public async Task<ProjectItem?> CreateItemAsync(
         Project project,
         string? agentId = null,
         AgentLaunchOptions? launch = null,
         string? workspaceId = null,
         string? title = null,
+        bool activate = true,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -705,20 +731,35 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         }
 
-        var created = await client.CreateItemAsync(new CreateItemMessage
+        ItemMessage created;
+        if (launch?.SessionId is { Length: > 0 } sessionId && normalizedAgentId is not null)
         {
-            ProjectId = remoteProjectId,
-            WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim(),
-            Kind = normalizedAgentId is null ? ItemKinds.Terminal : ItemKinds.Agent,
-            AgentId = normalizedAgentId,
-            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
-            Model = launch?.Model,
-            Effort = launch?.Effort,
-            Permission = launch?.Permission,
-            Prompt = launch?.Prompt,
-            Surface = requestedSurface,
-            BackendRef = hostBackendRef,
-        }, ct).ConfigureAwait(false);
+            created = await client.ResumeProjectSessionAsync(new ResumeProjectSessionRequest
+            {
+                ProjectId = remoteProjectId,
+                AgentId = normalizedAgentId,
+                SessionId = sessionId,
+                WorkspaceId = workspaceId,
+                BackendRef = hostBackendRef,
+            }, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            created = await client.CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = remoteProjectId,
+                WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim(),
+                Kind = normalizedAgentId is null ? ItemKinds.Terminal : ItemKinds.Agent,
+                AgentId = normalizedAgentId,
+                Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+                Model = launch?.Model,
+                Effort = launch?.Effort,
+                Permission = launch?.Permission,
+                Prompt = launch?.Prompt,
+                Surface = requestedSurface,
+                BackendRef = hostBackendRef,
+            }, ct).ConfigureAwait(false);
+        }
 
         ProjectItem? mirrored = null;
         await RunOnUiAsync(() =>
@@ -735,12 +776,14 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 if (mirrored is null)
                 {
                     mirrored = CreateMirroredItem(hostId, created);
-                    _projects.AddItem(project, mirrored, activate: true);
+                    // In the background it has no tab; its row opens one.
+                    mirrored.TabClosed = !activate;
+                    _projects.AddItem(project, mirrored, activate);
                 }
                 else
                 {
                     UpdateMirroredItem(mirrored, created, hostId);
-                    _projects.ActivateItem(mirrored.Id);
+                    if (activate) _projects.ActivateItem(mirrored.Id);
                 }
 
                 _customTitles[mirrored.Id] = mirrored.CustomTitle;
@@ -859,7 +902,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         Action<string>? onCopyMessageText = null,
         Action<string>? onLinkClicked = null,
         Action<AwRemoteAgentGuiTabState>? onFetchBackWorkspace = null,
-        Action? onRemoveWorkspace = null)
+        Action? onRemoveWorkspace = null,
+        Action<AwAgentGuiTabState>? onPickAttachment = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(item);
@@ -932,17 +976,18 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             OnReload = () => { _ = AttachRemoteConversationAsync(sessionEntry, reconnect: false); },
             OnFetchBackWorkspace = isDeviceWorkspace && onFetchBackWorkspace is not null ? () => onFetchBackWorkspace(remoteState) : null,
             OnRemoveWorkspace = isDeviceWorkspace ? onRemoveWorkspace : null,
-            OnSend = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
-            OnEnqueue = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
+            OnSend = payload => { _ = SendRemotePromptAsync(sessionEntry, payload); },
+            OnEnqueue = payload => { _ = SendRemotePromptAsync(sessionEntry, payload); },
             OnStop = () => { _ = CancelRemoteTurnAsync(hostId, item.Id); },
-            OnClearQueue = () => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.Clear, promptId: null); },
-            OnSendQueuedNow = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.SendNow, promptId); },
-            OnRemoveQueuedItem = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.Remove, promptId); },
-            OnMoveQueuedUp = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.MoveUp, promptId); },
-            OnMoveQueuedDown = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.MoveDown, promptId); },
+            OnClearQueue = () => { _ = ManageRemoteQueueAsync(sessionEntry, AcpQueueActions.Clear, promptId: null); },
+            OnSendQueuedNow = promptId => { _ = ManageRemoteQueueAsync(sessionEntry, AcpQueueActions.SendNow, promptId); },
+            OnRemoveQueuedItem = promptId => { _ = ManageRemoteQueueAsync(sessionEntry, AcpQueueActions.Remove, promptId); },
+            OnMoveQueuedUp = promptId => { _ = ManageRemoteQueueAsync(sessionEntry, AcpQueueActions.MoveUp, promptId); },
+            OnMoveQueuedDown = promptId => { _ = ManageRemoteQueueAsync(sessionEntry, AcpQueueActions.MoveDown, promptId); },
             OnRefreshModels = () => { _ = RefreshRemoteModelsAsync(sessionEntry); },
             OnEngineTabSelected = engineId => PreviewRemoteEngineInPicker(sessionEntry, engineId),
             OnSwitchAgent = (engineId, modelId) => { _ = SwitchRemoteAgentAsync(sessionEntry, engineId, modelId); },
+            OnPickAttachment = onPickAttachment is null ? null : () => onPickAttachment(remoteState.Session),
         };
 
         var view = CreateRemoteView();
@@ -1551,6 +1596,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         });
 
         Interlocked.Increment(ref sessionEntry.Attaching);
+        var attached = false;
         try
         {
             var ct = _disposeCts.Token;
@@ -1571,6 +1617,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
                     var snapshot = await client.AttachConversationAsync(itemId, tunnelProvider: null, reconnect, ct).ConfigureAwait(false);
                     sessionEntry.AttachedClient = client;
+                    attached = true;
 
                     RunOnUi(() =>
                     {
@@ -1613,6 +1660,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                             return;
                         }
 
+                        sessionEntry.Resyncing = false;
                         remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
                         remoteState.Session.Composer.EnginePicker.IsLoadingModels = false;
                         remoteState.ErrorBanner = ex.Message;
@@ -1624,18 +1672,72 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
         finally
         {
-            Interlocked.Decrement(ref sessionEntry.Attaching);
+            var remaining = Interlocked.Decrement(ref sessionEntry.Attaching);
+            if (!_disposed && remaining == 0)
+            {
+                if (!attached)
+                {
+                    RunOnUi(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            sessionEntry.Resyncing = false;
+                        }
+                    });
+                }
+
+                if (attached)
+                {
+                    ScheduleFlushPendingPrompts(sessionEntry);
+                }
+                else if (!IsSessionReconnecting(sessionEntry))
+                {
+                    RestorePendingPromptsToComposer(sessionEntry);
+                }
+            }
         }
     }
 
     /// <summary>
     /// A host connected (or connected again after a drop): every open conversation of it that is offline, or that was
     /// attached to the connection that is gone, attaches to the live one without the user pressing Reconnect.
+    /// When the host disconnects or enters background retry, reflect that state immediately so sends queue or restore.
     /// </summary>
     private void OnHostStateChanged(string hostId)
     {
-        if (_disposed || _clientRuntime.ClientOf(hostId) is not { } client)
+        if (_disposed)
         {
+            return;
+        }
+
+        if (_clientRuntime.ClientOf(hostId) is not { } client)
+        {
+            var hostState = _clientRuntime.StateOf(hostId);
+            foreach (var entry in _remoteSessions.Values)
+            {
+                if (!string.Equals(entry.HostId, hostId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                entry.AttachedClient = null;
+                var nextLifecycle = hostState == RemoteHostState.Connecting
+                    ? AwRemoteLifecycleState.Connecting
+                    : AwRemoteLifecycleState.Offline;
+                RunOnUi(() =>
+                {
+                    if (!_disposed && entry.State.LifecycleState != AwRemoteLifecycleState.Hibernated)
+                    {
+                        entry.State.LifecycleState = nextLifecycle;
+                    }
+                });
+
+                if (hostState == RemoteHostState.Disconnected && Volatile.Read(ref entry.Attaching) == 0)
+                {
+                    RestorePendingPromptsToComposer(entry);
+                }
+            }
+
             return;
         }
 
@@ -1934,52 +2036,473 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     }
 
     private async Task SendRemotePromptAsync(
-        string hostId,
-        string itemId,
-        AwComposerSendPayload payload,
-        AwRemoteAgentGuiTabState remoteState)
+        RemoteAgentSessionEntry sessionEntry,
+        AwComposerSendPayload payload)
     {
         if (_disposed || payload is null || (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0))
         {
             return;
         }
 
-        try
+        if (IsSessionReconnecting(sessionEntry) || HasPendingPrompts(sessionEntry))
         {
-            var ct = _disposeCts.Token;
-            var client = await EnsureConnectedClientAsync(
-                hostId,
-                isCloud: _clientRuntime.IsCloudHost(hostId),
-                ct).ConfigureAwait(false);
-            if (client is null)
+            EnqueuePendingPrompt(sessionEntry, payload, insertAtFront: false);
+            if (!IsSessionReconnecting(sessionEntry))
             {
-                RunOnUi(() => remoteState.LifecycleState = AwRemoteLifecycleState.Offline);
-                return;
+                ScheduleFlushPendingPrompts(sessionEntry);
             }
 
-            EnsureClientAttached(hostId, client);
+            return;
+        }
+
+        await DispatchRemotePromptAsync(sessionEntry, payload, queueIfReconnecting: false).ConfigureAwait(false);
+    }
+
+    private enum RemotePromptDispatchOutcome
+    {
+        Sent,
+        QueuedForReconnect,
+        FailedBeforeSend,
+        FailedDuringSend,
+        Disposed,
+    }
+
+    private async Task<RemotePromptDispatchOutcome> DispatchRemotePromptAsync(
+        RemoteAgentSessionEntry sessionEntry,
+        AwComposerSendPayload payload,
+        bool queueIfReconnecting,
+        bool insertQueuedAtFront = false,
+        string? existingPendingId = null)
+    {
+        var hostId = sessionEntry.HostId;
+        var itemId = sessionEntry.ItemId;
+        var remoteState = sessionEntry.State;
+        var ct = _disposeCts.Token;
+
+        RunOnUi(() =>
+        {
+            if (!_disposed)
+            {
+                remoteState.ErrorBanner = null;
+                remoteState.Session.ErrorBanner = null;
+            }
+        });
+
+        RemoteHostClient? client;
+        try
+        {
+            client = GetConnectedClient(hostId);
+            if (client is null || client.Completion.IsCompleted)
+            {
+                client = await EnsureConnectedClientAsync(
+                    hostId,
+                    isCloud: _clientRuntime.IsCloudHost(hostId),
+                    ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            return RemotePromptDispatchOutcome.Disposed;
+        }
+        catch (Exception ex)
+        {
+            if (queueIfReconnecting && Volatile.Read(ref sessionEntry.Attaching) > 0)
+            {
+                EnqueuePendingPrompt(sessionEntry, payload, insertQueuedAtFront, existingPendingId);
+                return RemotePromptDispatchOutcome.QueuedForReconnect;
+            }
+
+            ReportPromptFailureAndRestore(remoteState, payload, ex.Message, markOffline: true);
+            return RemotePromptDispatchOutcome.FailedBeforeSend;
+        }
+
+        if (client is null || client.Completion.IsCompleted)
+        {
+            if (queueIfReconnecting && Volatile.Read(ref sessionEntry.Attaching) > 0)
+            {
+                EnqueuePendingPrompt(sessionEntry, payload, insertQueuedAtFront, existingPendingId);
+                return RemotePromptDispatchOutcome.QueuedForReconnect;
+            }
+
+            var message = _clientRuntime.ErrorOf(hostId) ?? AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected);
+            ReportPromptFailureAndRestore(remoteState, payload, message, markOffline: true);
+            return RemotePromptDispatchOutcome.FailedBeforeSend;
+        }
+
+        EnsureClientAttached(hostId, client);
+
+        List<string> attachmentPaths;
+        try
+        {
             // The files are on this computer: the host only finds them once they were sent to it.
-            var attachmentPaths = await UploadAttachmentsAsync(client, itemId, payload, ct).ConfigureAwait(false);
+            attachmentPaths = await UploadAttachmentsAsync(client, itemId, payload, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            return RemotePromptDispatchOutcome.Disposed;
+        }
+        catch (Exception ex)
+        {
+            // Upload failed before acp/prompt was sent: safe to queue if a reconnect attach is already underway.
+            if (queueIfReconnecting
+                && client.Completion.IsCompleted
+                && Volatile.Read(ref sessionEntry.Attaching) > 0
+                && ex is IOException or ObjectDisposedException or TimeoutException)
+            {
+                EnqueuePendingPrompt(sessionEntry, payload, insertQueuedAtFront, existingPendingId);
+                return RemotePromptDispatchOutcome.QueuedForReconnect;
+            }
+
+            ReportPromptFailureAndRestore(remoteState, payload, ex.Message, markOffline: client.Completion.IsCompleted);
+            return RemotePromptDispatchOutcome.FailedBeforeSend;
+        }
+
+        if (client.Completion.IsCompleted)
+        {
+            if (queueIfReconnecting && Volatile.Read(ref sessionEntry.Attaching) > 0)
+            {
+                EnqueuePendingPrompt(sessionEntry, payload, insertQueuedAtFront, existingPendingId);
+                return RemotePromptDispatchOutcome.QueuedForReconnect;
+            }
+
+            var message = _clientRuntime.ErrorOf(hostId) ?? AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected);
+            ReportPromptFailureAndRestore(remoteState, payload, message, markOffline: true);
+            return RemotePromptDispatchOutcome.FailedBeforeSend;
+        }
+
+        try
+        {
+            var mentions = BuildRemoteMentions(client, payload);
             await client.SendPromptAsync(
                 itemId,
                 payload.Text,
                 attachmentPaths.Count > 0 ? attachmentPaths : null,
+                mentions,
+                immediate: false,
                 ct).ConfigureAwait(false);
+            return RemotePromptDispatchOutcome.Sent;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_disposed)
         {
+            return RemotePromptDispatchOutcome.Disposed;
         }
         catch (Exception ex)
         {
-            RunOnUi(() =>
-            {
-                if (!_disposed)
-                {
-                    remoteState.ErrorBanner = ex.Message;
-                    remoteState.Session.ErrorBanner = ex.Message;
-                }
-            });
+            // Transport broke or host rejected after SendPromptAsync was invoked: never auto-resend (would risk
+            // double-sending if the host accepted before the drop), but restore the draft to the composer (#517).
+            var message = ex is OperationCanceledException
+                ? AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected)
+                : ex.Message;
+            ReportPromptFailureAndRestore(
+                remoteState,
+                payload,
+                message,
+                markOffline: ex is not RemoteException && client.Completion.IsCompleted);
+            return RemotePromptDispatchOutcome.FailedDuringSend;
         }
+    }
+
+    private static List<AcpMentionMessage>? BuildRemoteMentions(RemoteHostClient client, AwComposerSendPayload payload)
+    {
+        if (!client.SupportsAcpMentions || payload.Mentions is not { Count: > 0 } mentions)
+        {
+            return null;
+        }
+
+        var text = payload.Text ?? string.Empty;
+        var active = mentions
+            .Where(m => !string.IsNullOrWhiteSpace(m.DisplayLabel) && text.Contains(m.DisplayLabel, StringComparison.Ordinal))
+            .Select(static m => new AcpMentionMessage
+            {
+                Kind = m.Kind,
+                TargetId = m.TargetId,
+                Text = m.DisplayLabel,
+                AgentId = m.AgentId,
+            })
+            .ToList();
+        return active.Count > 0 ? active : null;
+    }
+
+    private bool IsSessionReconnecting(RemoteAgentSessionEntry sessionEntry)
+    {
+        if (Volatile.Read(ref sessionEntry.Attaching) > 0)
+        {
+            return true;
+        }
+
+        var client = GetConnectedClient(sessionEntry.HostId);
+        if (client is null || client.Completion.IsCompleted)
+        {
+            if (_clientRuntime.StateOf(sessionEntry.HostId) == RemoteHostState.Connecting)
+            {
+                return true;
+            }
+
+            if (sessionEntry.State.LifecycleState == AwRemoteLifecycleState.Connecting)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasPendingPrompts(RemoteAgentSessionEntry sessionEntry)
+    {
+        lock (sessionEntry.PendingPromptsGate)
+        {
+            return sessionEntry.PendingPrompts.Count > 0;
+        }
+    }
+
+    private static bool IsLocalPendingPromptId(string? promptId) =>
+        !string.IsNullOrWhiteSpace(promptId)
+        && promptId.StartsWith(RemoteAgentSessionEntry.LocalPendingPrefix, StringComparison.Ordinal);
+
+    private void EnqueuePendingPrompt(
+        RemoteAgentSessionEntry sessionEntry,
+        AwComposerSendPayload payload,
+        bool insertAtFront,
+        string? existingId = null)
+    {
+        var id = existingId ?? (RemoteAgentSessionEntry.LocalPendingPrefix + Guid.NewGuid().ToString("N")[..8]);
+        var pending = new PendingRemotePrompt(id, payload);
+        lock (sessionEntry.PendingPromptsGate)
+        {
+            if (insertAtFront)
+            {
+                sessionEntry.PendingPrompts.Insert(0, pending);
+            }
+            else
+            {
+                sessionEntry.PendingPrompts.Add(pending);
+            }
+        }
+
+        RunOnUi(() =>
+        {
+            if (!_disposed)
+            {
+                SyncLocalPendingPromptsToQueueUi(sessionEntry);
+            }
+        });
+    }
+
+    private void ScheduleFlushPendingPrompts(RemoteAgentSessionEntry sessionEntry)
+    {
+        if (_disposed || !HasPendingPrompts(sessionEntry))
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref sessionEntry.FlushingPendingPrompts, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = FlushPendingPromptsAsync(sessionEntry);
+    }
+
+    private async Task FlushPendingPromptsAsync(RemoteAgentSessionEntry sessionEntry)
+    {
+        try
+        {
+            while (!_disposed)
+            {
+                if (IsSessionReconnecting(sessionEntry))
+                {
+                    break;
+                }
+
+                var client = GetConnectedClient(sessionEntry.HostId);
+                if (client is null || client.Completion.IsCompleted)
+                {
+                    if (!IsSessionReconnecting(sessionEntry))
+                    {
+                        RestorePendingPromptsToComposer(sessionEntry);
+                    }
+
+                    break;
+                }
+
+                PendingRemotePrompt? next;
+                lock (sessionEntry.PendingPromptsGate)
+                {
+                    if (sessionEntry.PendingPrompts.Count == 0)
+                    {
+                        break;
+                    }
+
+                    next = sessionEntry.PendingPrompts[0];
+                    sessionEntry.PendingPrompts.RemoveAt(0);
+                }
+
+                RunOnUi(() =>
+                {
+                    if (!_disposed)
+                    {
+                        SyncLocalPendingPromptsToQueueUi(sessionEntry);
+                    }
+                });
+
+                var outcome = await DispatchRemotePromptAsync(
+                    sessionEntry,
+                    next.Payload,
+                    queueIfReconnecting: true,
+                    insertQueuedAtFront: true,
+                    existingPendingId: next.Id).ConfigureAwait(false);
+                if (outcome == RemotePromptDispatchOutcome.Sent)
+                {
+                    continue;
+                }
+
+                if (outcome is RemotePromptDispatchOutcome.Disposed or RemotePromptDispatchOutcome.QueuedForReconnect)
+                {
+                    break;
+                }
+
+                if (!IsSessionReconnecting(sessionEntry)
+                    && (GetConnectedClient(sessionEntry.HostId) is not { } live || live.Completion.IsCompleted))
+                {
+                    RestorePendingPromptsToComposer(sessionEntry);
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref sessionEntry.FlushingPendingPrompts, 0);
+            if (!_disposed && HasPendingPrompts(sessionEntry) && !IsSessionReconnecting(sessionEntry))
+            {
+                var client = GetConnectedClient(sessionEntry.HostId);
+                if (client is not null && !client.Completion.IsCompleted)
+                {
+                    ScheduleFlushPendingPrompts(sessionEntry);
+                }
+            }
+        }
+    }
+
+    private void RestorePendingPromptsToComposer(RemoteAgentSessionEntry sessionEntry)
+    {
+        List<PendingRemotePrompt> pending;
+        lock (sessionEntry.PendingPromptsGate)
+        {
+            if (sessionEntry.PendingPrompts.Count == 0)
+            {
+                return;
+            }
+
+            pending = [.. sessionEntry.PendingPrompts];
+            sessionEntry.PendingPrompts.Clear();
+        }
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            SyncLocalPendingPromptsToQueueUi(sessionEntry);
+            // Restore in reverse order so prepending preserves original FIFO order if multiple prompts were queued.
+            for (var i = pending.Count - 1; i >= 0; i--)
+            {
+                if (!pending[i].Payload.KeepsDraft)
+                {
+                    sessionEntry.State.Session.Composer.RestoreDraft(pending[i].Payload);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(sessionEntry.State.ErrorBanner))
+            {
+                var message = _clientRuntime.ErrorOf(sessionEntry.HostId)
+                    ?? AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected);
+                sessionEntry.State.ErrorBanner = message;
+                sessionEntry.State.Session.ErrorBanner = message;
+            }
+        });
+    }
+
+    private void ReportPromptFailureAndRestore(
+        AwRemoteAgentGuiTabState remoteState,
+        AwComposerSendPayload payload,
+        string? errorMessage,
+        bool markOffline)
+    {
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (markOffline && remoteState.LifecycleState != AwRemoteLifecycleState.Hibernated)
+            {
+                remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
+            }
+
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                remoteState.ErrorBanner = errorMessage;
+                remoteState.Session.ErrorBanner = errorMessage;
+            }
+
+            if (!payload.KeepsDraft)
+            {
+                remoteState.Session.Composer.RestoreDraft(payload);
+            }
+        });
+    }
+
+    private static AwQueuedPromptItem CreateLocalPendingQueueItem(PendingRemotePrompt pending)
+    {
+        var payload = pending.Payload;
+        var raw = payload.Text ?? string.Empty;
+        var parsed = AwComposerState.SplitQuotedPrompt(AwBuiltinSkills.Strip(raw));
+        var summarySource = !string.IsNullOrWhiteSpace(payload.RawText)
+            ? payload.RawText
+            : (parsed.HasBody ? parsed.Body : (parsed.HasQuotes ? parsed.Quotes[0].Text : raw));
+        var preview = AwAgentGuiTabState.BuildSingleLinePreview(summarySource, 120);
+        if (string.IsNullOrWhiteSpace(preview) && payload.Attachments.Count > 0)
+        {
+            preview = string.Join(", ", payload.Attachments.Select(static a => a.Label));
+        }
+
+        return new AwQueuedPromptItem(
+            Id: pending.Id,
+            PreviewText: preview,
+            FullTooltip: AwBuiltinSkills.Strip(raw),
+            QuoteCount: payload.Quotes?.Count ?? parsed.Quotes.Count,
+            AttachmentCount: payload.Attachments.Count,
+            Payload: payload);
+    }
+
+    private static void SyncLocalPendingPromptsToQueueUi(RemoteAgentSessionEntry sessionEntry)
+    {
+        var session = sessionEntry.State.Session;
+        var items = session.QueuedPrompts.QueuedPrompts;
+        for (var i = items.Count - 1; i >= 0; i--)
+        {
+            if (IsLocalPendingPromptId(items[i].Id))
+            {
+                items.RemoveAt(i);
+            }
+        }
+
+        List<PendingRemotePrompt> snapshot;
+        lock (sessionEntry.PendingPromptsGate)
+        {
+            snapshot = [.. sessionEntry.PendingPrompts];
+        }
+
+        foreach (var pending in snapshot)
+        {
+            items.Add(CreateLocalPendingQueueItem(pending));
+        }
+
+        session.Composer.HasQueuedPrompts = items.Count > 0;
+        session.QueuedPrompts.NotifyChanged();
     }
 
     private static Task<List<string>> UploadAttachmentsAsync(
@@ -2008,10 +2531,72 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private async Task ManageRemoteQueueAsync(string hostId, string itemId, string action, string? promptId)
+    private async Task ManageRemoteQueueAsync(RemoteAgentSessionEntry sessionEntry, string action, string? promptId)
     {
+        var hostId = sessionEntry.HostId;
+        var itemId = sessionEntry.ItemId;
         if (_disposed || string.IsNullOrWhiteSpace(hostId) || string.IsNullOrWhiteSpace(itemId))
         {
+            return;
+        }
+
+        if (string.Equals(action, AcpQueueActions.Clear, StringComparison.Ordinal))
+        {
+            lock (sessionEntry.PendingPromptsGate)
+            {
+                sessionEntry.PendingPrompts.Clear();
+            }
+
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    SyncLocalPendingPromptsToQueueUi(sessionEntry);
+                }
+            });
+        }
+        else if (IsLocalPendingPromptId(promptId))
+        {
+            lock (sessionEntry.PendingPromptsGate)
+            {
+                var idx = sessionEntry.PendingPrompts.FindIndex(p => string.Equals(p.Id, promptId, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    switch (action)
+                    {
+                        case AcpQueueActions.Remove:
+                            sessionEntry.PendingPrompts.RemoveAt(idx);
+                            break;
+                        case AcpQueueActions.MoveUp when idx > 0:
+                            (sessionEntry.PendingPrompts[idx - 1], sessionEntry.PendingPrompts[idx]) =
+                                (sessionEntry.PendingPrompts[idx], sessionEntry.PendingPrompts[idx - 1]);
+                            break;
+                        case AcpQueueActions.MoveDown when idx < sessionEntry.PendingPrompts.Count - 1:
+                            (sessionEntry.PendingPrompts[idx], sessionEntry.PendingPrompts[idx + 1]) =
+                                (sessionEntry.PendingPrompts[idx + 1], sessionEntry.PendingPrompts[idx]);
+                            break;
+                        case AcpQueueActions.SendNow when idx > 0:
+                            var chosen = sessionEntry.PendingPrompts[idx];
+                            sessionEntry.PendingPrompts.RemoveAt(idx);
+                            sessionEntry.PendingPrompts.Insert(0, chosen);
+                            break;
+                    }
+                }
+            }
+
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    SyncLocalPendingPromptsToQueueUi(sessionEntry);
+                }
+            });
+
+            if (string.Equals(action, AcpQueueActions.SendNow, StringComparison.Ordinal) && !IsSessionReconnecting(sessionEntry))
+            {
+                ScheduleFlushPendingPrompts(sessionEntry);
+            }
+
             return;
         }
 
@@ -2035,6 +2620,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         var remoteState = sessionEntry.State;
         var session = remoteState.Session;
         remoteState.LifecycleState = AwRemoteLifecycleState.Connected;
+        sessionEntry.Sequence = snapshot.Sequence;
+        sessionEntry.HasSequence = true;
+        sessionEntry.Resyncing = false;
 
         var agentChanged = false;
         if (!string.IsNullOrWhiteSpace(snapshot.AgentId)
@@ -2062,7 +2650,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.Messages.Clear();
             foreach (var entry in snapshot.Entries)
             {
-                session.Messages.Add(CreateTimelineMessage(entry, session));
+                session.Messages.Add(CreateTimelineMessage(entry, sessionEntry));
             }
         }
         finally
@@ -2070,12 +2658,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             session.EndMessageBatch();
         }
 
-        ApplyRemoteQueuedPrompts(session, snapshot.QueuedPrompts);
+        ApplyRemoteQueuedPrompts(sessionEntry, snapshot.QueuedPrompts);
         ApplyRemoteTasks(session, snapshot.Tasks);
-        if (snapshot.Telemetry is not null)
-        {
-            ApplyRemoteTelemetry(sessionEntry, snapshot.Telemetry);
-        }
 
         if (agentChanged || session.Composer.EnginePicker.Engines.Count == 0)
         {
@@ -2087,6 +2671,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             ApplyRemoteComposer(sessionEntry, snapshot.Composer);
         }
 
+        if (snapshot.Telemetry is not null)
+        {
+            ApplyRemoteTelemetry(sessionEntry, snapshot.Telemetry);
+        }
+
         var isConnecting = string.Equals(snapshot.State, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
         session.Composer.EnginePicker.IsLoadingModels = isConnecting && !sessionEntry.HasLiveModels;
     }
@@ -2095,6 +2684,49 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     {
         var session = sessionEntry.State.Session;
         sessionEntry.State.LifecycleState = AwRemoteLifecycleState.Connected;
+
+        if (sessionEntry.Resyncing)
+        {
+            return;
+        }
+
+        if (update.Resync)
+        {
+            sessionEntry.Resyncing = true;
+            if (Volatile.Read(ref sessionEntry.Attaching) == 0)
+            {
+                _ = AttachRemoteConversationAsync(sessionEntry, reconnect: false);
+            }
+
+            return;
+        }
+
+        if (update.Sequence > 0)
+        {
+            if (sessionEntry.HasSequence)
+            {
+                if (update.Sequence <= sessionEntry.Sequence)
+                {
+                    return;
+                }
+
+                if (update.Sequence != sessionEntry.Sequence + 1)
+                {
+                    // The host skipped a number (for example on a Resync after the desktop app took the
+                    // live conversation back): attach again for a fresh snapshot instead of drifting.
+                    sessionEntry.Resyncing = true;
+                    if (Volatile.Read(ref sessionEntry.Attaching) == 0)
+                    {
+                        _ = AttachRemoteConversationAsync(sessionEntry, reconnect: false);
+                    }
+
+                    return;
+                }
+            }
+
+            sessionEntry.Sequence = update.Sequence;
+            sessionEntry.HasSequence = true;
+        }
 
         var agentChanged = false;
         if (!string.IsNullOrWhiteSpace(update.AgentId)
@@ -2133,7 +2765,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         {
             foreach (var upsert in update.Upserts)
             {
-                UpsertTimelineMessage(session, upsert);
+                UpsertTimelineMessage(sessionEntry, upsert);
             }
         }
 
@@ -2147,17 +2779,12 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         if (update.QueuedPrompts is not null)
         {
-            ApplyRemoteQueuedPrompts(session, update.QueuedPrompts);
+            ApplyRemoteQueuedPrompts(sessionEntry, update.QueuedPrompts);
         }
 
         if (update.Tasks is not null)
         {
             ApplyRemoteTasks(session, update.Tasks);
-        }
-
-        if (update.Telemetry is not null)
-        {
-            ApplyRemoteTelemetry(sessionEntry, update.Telemetry);
         }
 
         if (agentChanged)
@@ -2168,6 +2795,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         if (update.Composer is not null)
         {
             ApplyRemoteComposer(sessionEntry, update.Composer);
+        }
+
+        if (update.Telemetry is not null)
+        {
+            ApplyRemoteTelemetry(sessionEntry, update.Telemetry);
         }
 
         if (update.State is not null
@@ -2456,8 +3088,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private static void ApplyRemoteQueuedPrompts(AwAgentGuiTabState session, IReadOnlyList<AcpQueuedPromptMessage>? prompts)
+    private static void ApplyRemoteQueuedPrompts(RemoteAgentSessionEntry sessionEntry, IReadOnlyList<AcpQueuedPromptMessage>? prompts)
     {
+        var session = sessionEntry.State.Session;
         session.QueuedPrompts.QueuedPrompts.Clear();
         if (prompts is { Count: > 0 })
         {
@@ -2472,7 +3105,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         }
 
-        session.Composer.HasQueuedPrompts = session.QueuedPrompts.QueuedPrompts.Count > 0;
+        SyncLocalPendingPromptsToQueueUi(sessionEntry);
     }
 
     private static void ApplyRemoteTasks(AwAgentGuiTabState session, IReadOnlyList<AcpWorkflowTaskMessage>? tasks)
@@ -2498,16 +3131,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     private void ApplyRemoteTelemetry(RemoteAgentSessionEntry sessionEntry, AcpTelemetryMessage telemetry)
     {
         var session = sessionEntry.State.Session;
-        if (telemetry.ContextSize is > 0 && telemetry.ContextUsed is >= 0)
-        {
-            var percent = Math.Clamp((double)telemetry.ContextUsed.Value / telemetry.ContextSize.Value * 100.0, 0.0, 100.0);
-            session.Composer.ContextUsagePercent = percent;
-            session.Composer.ContextUsageText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
-        }
-
-        AwRemoteTelemetry.Apply(session.Composer, telemetry);
+        AwRemoteTelemetry.Apply(session, telemetry);
         _telemetry?.ReportSnapshot(AwRemoteTelemetry.ToSnapshot(sessionEntry.ItemId, session, telemetry));
     }
 
@@ -2541,9 +3165,15 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         var session = remoteState.Session;
         if (acpState is not null)
         {
-            var isBusy = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
-            session.IsBusy = isBusy;
+            var isConnecting = string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
+            var isWorking = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase);
+            var isWaiting = string.Equals(acpState, AcpStates.Waiting, StringComparison.OrdinalIgnoreCase);
+            session.IsBusy = isConnecting || isWorking;
+            session.Composer.IsTurnActive = isWorking || isWaiting;
+            if (!isWorking && !isWaiting)
+            {
+                session.Composer.IsCancelling = false;
+            }
 
             if (_activityService is not null)
             {
@@ -2571,8 +3201,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private static void UpsertTimelineMessage(AwAgentGuiTabState session, AcpEntryMessage entry)
+    private void UpsertTimelineMessage(RemoteAgentSessionEntry sessionEntry, AcpEntryMessage entry)
     {
+        var session = sessionEntry.State.Session;
         var existingIndex = -1;
         for (var i = 0; i < session.Messages.Count; i++)
         {
@@ -2583,7 +3214,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         }
 
-        var mapped = CreateTimelineMessage(entry, session);
+        var mapped = CreateTimelineMessage(entry, sessionEntry);
         if (existingIndex >= 0)
         {
             session.Messages[existingIndex] = mapped;
@@ -2642,7 +3273,48 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
     }
 
-    private static AwTimelineMessageItem CreateTimelineMessage(AcpEntryMessage entry, AwAgentGuiTabState session)
+    private async Task RespondToApprovalAsync(RemoteAgentSessionEntry sessionEntry, AcpRespondMessage answer)
+    {
+        var session = sessionEntry.State.Session;
+        var card = session.Messages.FirstOrDefault(m => m.Id == answer.EntryId)?.Approval;
+        if (_disposed || card is null || !sessionEntry.Responding.Add(answer.EntryId)) return;
+
+        card.IsResolved = true;
+        try
+        {
+            var ct = _disposeCts.Token;
+            var client = await EnsureConnectedClientAsync(
+                sessionEntry.HostId, _clientRuntime.IsCloudHost(sessionEntry.HostId), ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteNotConnected));
+
+            await client.RespondAsync(answer, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (Exception ex)
+        {
+            RunOnUi(() =>
+            {
+                if (_disposed) return;
+                card.IsResolved = false;
+                card.ResolutionText = string.Empty;
+                session.ErrorBanner = ex.Message;
+            });
+        }
+        finally
+        {
+            RunOnUi(() => sessionEntry.Responding.Remove(answer.EntryId));
+        }
+    }
+
+    private AwTimelineMessageItem CreateTimelineMessage(AcpEntryMessage entry, RemoteAgentSessionEntry sessionEntry) =>
+        CreateTimelineMessage(entry, sessionEntry.State.Session, sessionEntry.ItemId,
+            answer => _ = RespondToApprovalAsync(sessionEntry, answer),
+            payload => _ = SendRemotePromptAsync(sessionEntry, payload));
+
+    internal static AwTimelineMessageItem CreateTimelineMessage(
+        AcpEntryMessage entry, AwAgentGuiTabState session, string itemId, Action<AcpRespondMessage> respond, Action<AwComposerSendPayload> sendPrompt)
     {
         var kind = entry.Kind switch
         {
@@ -2665,6 +3337,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             ThinkingText = thinking,
             IsStreaming = entry.IsStreaming,
             LiveStatusText = entry.Duration ?? string.Empty,
+            Approval = AwConversationAdapter.BuildApprovalCard(entry, entry.Id, session, itemId, respond, sendPrompt),
         };
     }
 
@@ -2825,21 +3498,43 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
     private void NotifyChanged() => Changed?.Invoke(this, EventArgs.Empty);
 
+    private sealed record PendingRemotePrompt(string Id, AwComposerSendPayload Payload);
+
     private sealed class RemoteAgentSessionEntry(string hostId, string itemId, AwRemoteAgentGuiTabState state)
     {
+        public const string LocalPendingPrefix = "local-pending-";
+
         public string HostId { get; } = hostId;
 
         public string ItemId { get; } = itemId;
 
         public AwRemoteAgentGuiTabState State { get; } = state;
 
+        public HashSet<string> Responding { get; } = new(StringComparer.Ordinal);
+
         public bool SyncingComposer { get; set; }
+
+        /// <summary>Sequence of the last applied snapshot or update; gaps mean updates were missed and a fresh attach is needed.</summary>
+        public long Sequence { get; set; }
+
+        /// <summary>True once a snapshot established <see cref="Sequence"/>; updates before that are applied without gap checks.</summary>
+        public bool HasSequence { get; set; }
+
+        /// <summary>True while a gap-triggered reattach is in flight; updates of the old attachment are ignored until its snapshot arrives.</summary>
+        public bool Resyncing { get; set; }
 
         /// <summary>The connection the conversation was last attached over; a different live one means it must attach again.</summary>
         public volatile RemoteHostClient? AttachedClient;
 
         /// <summary>Attach calls in flight, so a host's state change does not start a second one.</summary>
         public int Attaching;
+
+        /// <summary>Prompts submitted while reconnecting; flushed in order once attached or restored on failure (#517).</summary>
+        public Lock PendingPromptsGate { get; } = new();
+
+        public List<PendingRemotePrompt> PendingPrompts { get; } = [];
+
+        public int FlushingPendingPrompts;
 
         public bool HasLiveModels { get; set; }
 

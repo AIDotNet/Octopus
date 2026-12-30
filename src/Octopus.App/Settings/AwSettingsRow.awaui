@@ -3,7 +3,7 @@
     var controlClass = BuildControlClass();
 }
 
-<div class="@rowClass" data-slot="settings-row">
+<div class="@rowClass" data-slot="settings-row" data-setting-title="@Header">
     <div class="octo-settings-row-info">
         <div class="octo-settings-row-title">
             <text>@Header</text>

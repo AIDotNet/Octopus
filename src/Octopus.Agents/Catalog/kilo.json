@@ -23,6 +23,11 @@
     },
     "extraArgs": true
   },
+  "providerSupport": {
+    "protocols": ["openaiResponses", "openaiChat", "anthropic", "gemini", "geminiOfficialKey"],
+    "strategy": "kiloConfigOverlay",
+    "modelPrefix": "octopus/"
+  },
   "acp": {
     "mode": "native",
     "args": [

@@ -358,43 +358,44 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             _proxy.EnsureStarted();
 
             var discovered = await FetchCoWorkModelsAsync(upstream, cancellationToken).ConfigureAwait(false);
-            var anthropicModels = discovered.Count > 0 ? FilterModels(discovered, isAnthropic: true) : [];
-            var openAiResponsesModels = discovered.Count > 0 ? FilterModels(discovered, isOpenAi: true) : [];
-            var openAiChatModels = discovered;
+            var anthropicSet = (discovered.Count > 0 ? FilterModels(discovered, isAnthropic: true) : DefaultAnthropicFallbackModels())
+                .Select(static m => m.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var openAiResponsesSet = (discovered.Count > 0 ? FilterModels(discovered, isOpenAi: true) : DefaultOpenAiFallbackModels())
+                .Select(static m => m.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var unifiedDiscovered = discovered.Count > 0
+                ? discovered.Select(m => TagCoWorkModelProtocols(m, anthropicSet, openAiResponsesSet)).ToList()
+                : [];
+            var unifiedFallback = DefaultChatFallbackModels()
+                .Select(m => TagCoWorkModelProtocols(m, anthropicSet, openAiResponsesSet))
+                .ToList();
 
             var now = DateTimeOffset.UtcNow;
-            await _providers.SaveAsync(MergeSyncedProvider(
-                _providers.Find(CoWorkProviderIds.Anthropic),
-                CoWorkProviderIds.Anthropic,
-                "CoWork (Anthropic)",
-                ProviderProtocol.Anthropic,
+            var existingUnified = _providers.Find(CoWorkProviderIds.Unified)
+                ?? _providers.Find(CoWorkProviderIds.Anthropic)
+                ?? _providers.Find(CoWorkProviderIds.OpenAIChat);
+
+            var synced = MergeSyncedUnifiedProvider(
+                existingUnified,
                 _proxy.AnthropicBaseUrl,
-                "ANTHROPIC_AUTH_TOKEN",
-                anthropicModels,
-                DefaultAnthropicFallbackModels(),
-                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
-
-            await _providers.SaveAsync(MergeSyncedProvider(
-                _providers.Find(CoWorkProviderIds.OpenAIResponses),
-                CoWorkProviderIds.OpenAIResponses,
-                "CoWork (OpenAI Responses)",
-                ProviderProtocol.OpenAIResponses,
                 _proxy.OpenAiBaseUrl,
-                defaultAuthEnv: null,
-                openAiResponsesModels,
-                DefaultOpenAiFallbackModels(),
-                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
+                unifiedDiscovered,
+                unifiedFallback,
+                now);
 
-            await _providers.SaveAsync(MergeSyncedProvider(
-                _providers.Find(CoWorkProviderIds.OpenAIChat),
-                CoWorkProviderIds.OpenAIChat,
-                "CoWork (OpenAI Chat)",
-                ProviderProtocol.OpenAIChat,
-                _proxy.OpenAiBaseUrl,
-                defaultAuthEnv: null,
-                openAiChatModels,
-                DefaultChatFallbackModels(),
-                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
+            await _providers.SaveAsync(synced, newApiKey: null, cancellationToken).ConfigureAwait(false);
+
+            // Clean up legacy split CoWork records if any remained.
+            string[] legacyIds = [CoWorkProviderIds.Anthropic, CoWorkProviderIds.OpenAIResponses, CoWorkProviderIds.OpenAIChat];
+            foreach (var legacyId in legacyIds)
+            {
+                if (_providers.ListProviders().Any(p => string.Equals(p.Id, legacyId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    await _providers.RemoveAsync(legacyId, cancellationToken).ConfigureAwait(false);
+                }
+            }
 
             Changed?.Invoke(this, EventArgs.Empty);
             return new ProviderSyncOk(discovered.Count);
@@ -833,6 +834,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
                             ? [.. prev.SupportedEfforts]
                             : fresh.SupportedEfforts is { Count: > 0 } ? [.. fresh.SupportedEfforts] : null,
                         ContextWindow = fresh.ContextWindow ?? prev.ContextWindow,
+                        Protocols = fresh.Protocols is { Count: > 0 } ? [.. fresh.Protocols] : prev.Protocols is { Count: > 0 } ? [.. prev.Protocols] : null,
                     });
                 }
                 else
@@ -867,6 +869,87 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         };
     }
 
+    private static ManagedModelSpec TagCoWorkModelProtocols(
+        ManagedModelSpec model,
+        HashSet<string> anthropicIds,
+        HashSet<string> openAiResponsesIds)
+    {
+        var protocols = new List<ProviderProtocol>(3);
+        if (anthropicIds.Contains(model.Id)) protocols.Add(ProviderProtocol.Anthropic);
+        if (openAiResponsesIds.Contains(model.Id)) protocols.Add(ProviderProtocol.OpenAIResponses);
+        protocols.Add(ProviderProtocol.OpenAIChat);
+        return new ManagedModelSpec
+        {
+            Id = model.Id,
+            DisplayName = model.DisplayName,
+            Enabled = model.Enabled,
+            Tier = model.Tier,
+            SupportedEfforts = model.SupportedEfforts is { Count: > 0 } ? [.. model.SupportedEfforts] : null,
+            ContextWindow = model.ContextWindow,
+            Protocols = protocols.Count == 3 ? null : protocols,
+        };
+    }
+
+    internal static ModelProviderRecord MergeSyncedUnifiedProvider(
+        ModelProviderRecord? existing,
+        string anthropicBaseUrl,
+        string openAiBaseUrl,
+        IReadOnlyList<ManagedModelSpec> discoveredModels,
+        IReadOnlyList<ManagedModelSpec> fallbackModels,
+        DateTimeOffset now)
+    {
+        var merged = MergeSyncedProvider(
+            existing,
+            CoWorkProviderIds.Unified,
+            "CoWork",
+            ProviderProtocol.Anthropic,
+            anthropicBaseUrl,
+            "ANTHROPIC_AUTH_TOKEN",
+            discoveredModels,
+            fallbackModels,
+            now);
+
+        // Normalize legacy "CoWork (Anthropic)" default name back to clean "CoWork".
+        if (existing is not null
+            && (string.Equals(existing.Name, "CoWork (Anthropic)", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(existing.Name, "CoWork (OpenAI Chat)", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(existing.Name, "CoWork (OpenAI Responses)", StringComparison.OrdinalIgnoreCase)))
+        {
+            merged.Name = "CoWork";
+        }
+
+        var prevEndpoints = existing?.GetEffectiveEndpoints().ToDictionary(static e => e.Protocol)
+            ?? new Dictionary<ProviderProtocol, ProviderProtocolEndpoint>();
+        merged.Endpoints =
+        [
+            new ProviderProtocolEndpoint
+            {
+                Protocol = ProviderProtocol.Anthropic,
+                BaseUrl = anthropicBaseUrl,
+                Enabled = prevEndpoints.TryGetValue(ProviderProtocol.Anthropic, out var a) ? a.Enabled : true,
+                AuthEnvPreference = !string.IsNullOrWhiteSpace(a?.AuthEnvPreference) ? a.AuthEnvPreference : "ANTHROPIC_AUTH_TOKEN",
+            },
+            new ProviderProtocolEndpoint
+            {
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = openAiBaseUrl,
+                Enabled = prevEndpoints.TryGetValue(ProviderProtocol.OpenAIResponses, out var r) ? r.Enabled : true,
+            },
+            new ProviderProtocolEndpoint
+            {
+                Protocol = ProviderProtocol.OpenAIChat,
+                BaseUrl = openAiBaseUrl,
+                Enabled = prevEndpoints.TryGetValue(ProviderProtocol.OpenAIChat, out var c) ? c.Enabled : true,
+            },
+        ];
+        if (merged.Endpoints.All(static e => !e.Enabled))
+        {
+            merged.Endpoints[0].Enabled = true;
+        }
+        merged.SyncLegacyFieldsFromEndpoints();
+        return merged;
+    }
+
     private static ManagedModelSpec CloneModelSpec(ManagedModelSpec spec) => new()
     {
         Id = spec.Id,
@@ -875,11 +958,12 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         Tier = spec.Tier,
         SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
         ContextWindow = spec.ContextWindow,
+        Protocols = spec.Protocols is { Count: > 0 } ? [.. spec.Protocols] : null,
     };
 
     private async Task RemoveManagedProvidersAsync(CancellationToken cancellationToken)
     {
-        string[] managedIds = [CoWorkProviderIds.Anthropic, CoWorkProviderIds.OpenAIResponses, CoWorkProviderIds.OpenAIChat];
+        string[] managedIds = [CoWorkProviderIds.Unified, CoWorkProviderIds.Anthropic, CoWorkProviderIds.OpenAIResponses, CoWorkProviderIds.OpenAIChat];
         foreach (var id in managedIds)
         {
             await _providers.RemoveAsync(id, cancellationToken).ConfigureAwait(false);

@@ -23,8 +23,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private const int ZPixmap = 2;
     private const int DamageReportRawRectangles = 0;
     private const ulong AllPlanes = ~0UL;
-    private const int MaxCaptureFps = 60;
-    private const int FrameIntervalMs = 1000 / MaxCaptureFps;
     private const int IpcPrivate = 0;
     private const int IpcCreate0600 = 0x200 | 0x180; // IPC_CREAT | 0600
     private const int IpcRmid = 0;
@@ -36,6 +34,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private readonly PipeOutputStream _outputStream;
     private readonly CancellationTokenSource _cts = new();
     private readonly Lock _x11Gate = new();
+    private readonly SemaphoreSlim _clipboardPollSignal = new(0, 1);
     private readonly nint _rootWindow;
     private readonly int _damageEventBase;
     private readonly int _screen;
@@ -55,10 +54,12 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private byte[] _framebuffer = [];
     private OdpEncoder? _encoder;
     private FfmpegH264Encoder? _h264Encoder;
-    private bool _h264Enabled;
     private int _consecutiveMotionFrames;
     private bool _needsIdleLosslessRefinement;
     private long _lastH264FrameTickMs;
+    private long _lastUserInputTickMs;
+    private bool _controlKeyDown;
+    private string? _lastSyncedClipboardText;
     private int _disposed;
 
     private X11OdpCaptureAttachment(
@@ -202,17 +203,16 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             var hello = await OdpProtocol.ReadClientHelloAsync(inputStream, ct).ConfigureAwait(false);
 
             var cacheCapacity = Math.Clamp((int)hello.TileCacheCapacity, OdpTileCache.MinCapacity, OdpTileCache.MaxCapacity);
-            _encoder = new OdpEncoder(cacheCapacity, maxInFlightFrames: 2);
+            _encoder = new OdpEncoder(cacheCapacity);
 
             var serverCaps = OdpCapabilities.TileCache
                 | OdpCapabilities.ZlibTile
-                | OdpCapabilities.FrameAck
+                | (hello.Capabilities & OdpCapabilities.FrameAck)
                 | OdpCapabilities.RichClipboard
                 | OdpCapabilities.DynamicResize;
 
             if ((hello.Capabilities & OdpCapabilities.H264Stream) != 0 && FfmpegH264Encoder.IsAvailable)
             {
-                _h264Enabled = true;
                 _h264Encoder = new FfmpegH264Encoder();
                 serverCaps |= OdpCapabilities.H264Stream;
             }
@@ -225,17 +225,36 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 serverCaps,
                 ct).ConfigureAwait(false);
 
-            // Start client control/input pump in parallel with XDamage capture loop.
+            // Start client control/input pump in parallel with XDamage capture loop and X11 clipboard monitor.
             var inputTask = Task.Run(() => PumpClientMessagesAsync(inputStream, ct), CancellationToken.None);
             var captureTask = Task.Run(() => PumpCaptureLoopAsync(ct), CancellationToken.None);
+            var clipboardTask = Task.Run(() => PumpClipboardMonitorAsync(ct), CancellationToken.None);
 
-            await Task.WhenAny(inputTask, captureTask).ConfigureAwait(false);
+            var first = await Task.WhenAny(inputTask, captureTask).ConfigureAwait(false);
+            if (!ct.IsCancellationRequested)
+            {
+                var role = ReferenceEquals(first, captureTask) ? "capture" : "input";
+                if (first.IsFaulted && first.Exception is { } agg)
+                {
+                    var inner = agg.GetBaseException();
+                    Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} {role} loop failed: {inner.GetType().Name}: {inner.Message}");
+                }
+                else if (ReferenceEquals(first, captureTask))
+                {
+                    Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} capture loop stopped.");
+                }
+            }
+
             await _cts.CancelAsync().ConfigureAwait(false);
-            try { await Task.WhenAll(inputTask, captureTask).ConfigureAwait(false); }
+            try { await Task.WhenAll(inputTask, captureTask, clipboardTask).ConfigureAwait(false); }
             catch (Exception) { }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or OperationCanceledException)
         {
+            if (!ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} closed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
         finally
         {
@@ -263,7 +282,15 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
             lock (_x11Gate)
             {
-                if (!IsDisplayUsable) break;
+                if (!IsDisplayUsable)
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        Console.Error.WriteLine($"[octopus-host] ODP desktop session {SessionId} lost X11 display {_displayName}.");
+                    }
+
+                    break;
+                }
                 if (XGetWindowAttributes(_display, _rootWindow, out var attrs) != 0
                     && attrs.Width > 0
                     && attrs.Height > 0
@@ -292,10 +319,10 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
             if (damage.HasDamage)
             {
-                // RDP FrameAck end-to-end backpressure: hold off encoding when client already has >=2 frames in flight.
-                if (!damage.IsFullFrame && encoder.ShouldThrottleFrame())
+                // Keep draining damage, including resizes, without capturing or encoding stale pixels.
+                if (encoder.ShouldThrottleFrame())
                 {
-                    await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+                    await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -312,53 +339,32 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 {
                     // Everything pending lies outside the screen.
                     damage.Clear();
-                    await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+                    await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                var (capX, capY, capW, capH) = capture;
-                var captured = CaptureRegionToFramebuffer(capX, capY, capW, capH, w, h);
-                if (captured)
+                var dirtyAreaRatio = (double)(capture.W * capture.H) / Math.Max(1, w * h);
+                _consecutiveMotionFrames = !damage.IsFullFrame && _h264Encoder is not null && dirtyAreaRatio >= 0.30
+                    ? _consecutiveMotionFrames + 1 : 0;
+                var video = _consecutiveMotionFrames >= 2 ? _h264Encoder : null;
+                // Select the capture region first. A video frame needs the entire screen, not two successive X11 reads.
+                var (capX, capY, capW, capH) = video is null ? capture : (0, 0, w, h);
+                if (CaptureRegionToFramebuffer(capX, capY, capW, capH, w, h))
                 {
                     var sentH264 = false;
-                    var dirtyAreaRatio = (double)(capW * capH) / Math.Max(1, w * h);
-                    if (!damage.IsFullFrame && _h264Enabled && _h264Encoder is not null && dirtyAreaRatio >= 0.30)
+                    if (video is not null)
                     {
-                        _consecutiveMotionFrames++;
-                        if (_consecutiveMotionFrames >= 2)
+                        var started = Stopwatch.GetTimestamp();
+                        var encodedUnit = await video.EncodeFrameAsync(
+                            _framebuffer.AsMemory(0, neededBytes), w, h, encoder.JpegQuality, ct).ConfigureAwait(false);
+                        if (encodedUnit is { } unit && unit.AnnexB.Length > 0)
                         {
-                            // Ensure full-screen framebuffer is fresh for inter-frame H.264 encoding.
-                            if (capW < w || capH < h)
-                            {
-                                _ = CaptureRegionToFramebuffer(0, 0, w, h, w, h);
-                            }
-
-                            var encodedUnit = await _h264Encoder.EncodeFrameAsync(
-                                _framebuffer.AsMemory(0, neededBytes),
-                                w,
-                                h,
-                                encoder.JpegQuality,
-                                ct).ConfigureAwait(false);
-                            if (encodedUnit is { } unit && unit.AnnexB.Length > 0)
-                            {
-                                await encoder.WriteH264FrameAsync(
-                                    _outputStream,
-                                    0,
-                                    0,
-                                    w,
-                                    h,
-                                    unit.AnnexB,
-                                    unit.IsKeyFrame,
-                                    ct).ConfigureAwait(false);
-                                _lastH264FrameTickMs = Environment.TickCount64;
-                                _needsIdleLosslessRefinement = true;
-                                sentH264 = true;
-                            }
+                            await encoder.WriteH264FrameAsync(
+                                _outputStream, 0, 0, w, h, unit.AnnexB, unit.IsKeyFrame, Stopwatch.GetElapsedTime(started), ct).ConfigureAwait(false);
+                            _lastH264FrameTickMs = Environment.TickCount64;
+                            _needsIdleLosslessRefinement = true;
+                            sentH264 = true;
                         }
-                    }
-                    else
-                    {
-                        _consecutiveMotionFrames = 0;
                     }
 
                     if (!sentH264)
@@ -381,7 +387,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 && !encoder.ShouldThrottleFrame())
             {
                 // MS-RDPEGFX Progressive-style idle lossless refinement: sharpen text to 100% lossless clarity once motion settles.
-                _needsIdleLosslessRefinement = false;
                 _consecutiveMotionFrames = 0;
                 var w = _width;
                 var h = _height;
@@ -396,18 +401,18 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                         ReadOnlyMemory<(int X, int Y, int W, int H)>.Empty,
                         forceLossless: true,
                         ct).ConfigureAwait(false);
+                    _needsIdleLosslessRefinement = false;
                 }
             }
 
-            await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+            await WaitRemainingFrameBudgetAsync(frameStartTs, encoder.TargetFps, ct).ConfigureAwait(false);
         }
     }
 
-    private static Task WaitRemainingFrameBudgetAsync(long frameStartTs, CancellationToken ct)
+    private static Task WaitRemainingFrameBudgetAsync(long frameStartTs, int targetFps, CancellationToken ct)
     {
-        var elapsedMs = (int)Stopwatch.GetElapsedTime(frameStartTs).TotalMilliseconds;
-        var remainingMs = FrameIntervalMs - elapsedMs;
-        return remainingMs > 1 ? Task.Delay(remainingMs, ct) : Task.CompletedTask;
+        var remainingMs = (1000d / targetFps) - Stopwatch.GetElapsedTime(frameStartTs).TotalMilliseconds;
+        return remainingMs > 0 ? Task.Delay((int)Math.Ceiling(remainingMs), ct) : Task.CompletedTask;
     }
 
     private unsafe void DrainDamageEventsLocked(OdpDamageAccumulator damage)
@@ -697,7 +702,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                     if (len is < 0 or > OdpProtocol.MaxPayloadBytes) throw new InvalidDataException($"Invalid ODP clipboard text length {len}.");
                     var buf = new byte[len];
                     if (len > 0) await input.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
-                    await WriteXClipAsync("text/plain;charset=utf-8", buf, ct).ConfigureAwait(false);
+                    Volatile.Write(ref _lastSyncedClipboardText, Encoding.UTF8.GetString(buf));
+                    await WriteXClipAsync(mimeType: null, buf, ct).ConfigureAwait(false);
                     break;
                 }
                 case OdpClientMessageType.ClipboardImage:
@@ -713,7 +719,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 case OdpClientMessageType.QualityHint:
                 {
                     await input.ReadExactlyAsync(scratch.AsMemory(0, 3), ct).ConfigureAwait(false);
-                    _encoder?.SetQualityHint(scratch[0]);
+                    _encoder?.SetQualityHint(scratch[0], BinaryPrimitives.ReadUInt16LittleEndian(scratch.AsSpan(1, 2)));
                     break;
                 }
                 default:
@@ -724,6 +730,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
     private void InjectPointerEvent(int x, int y, byte buttonMask)
     {
+        Volatile.Write(ref _lastUserInputTickMs, Environment.TickCount64);
+        var releasedButton = (_lastButtonMask & ~buttonMask) != 0;
         lock (_x11Gate)
         {
             if (!IsDisplayUsable) return;
@@ -742,11 +750,23 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             _lastButtonMask = buttonMask;
             _ = XFlush(_display);
         }
+
+        if (releasedButton)
+        {
+            SignalClipboardCheck();
+        }
     }
 
     private void InjectKeyEvent(uint keySym, bool down)
     {
         if (keySym == 0) return;
+        Volatile.Write(ref _lastUserInputTickMs, Environment.TickCount64);
+        if (keySym is RfbKeySyms.ControlL or RfbKeySyms.ControlR)
+        {
+            _controlKeyDown = down;
+        }
+
+        var mayHaveCopied = !down && _controlKeyDown && keySym is 'c' or 'C' or 'x' or 'X';
         lock (_x11Gate)
         {
             if (!IsDisplayUsable) return;
@@ -754,6 +774,11 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             if (keycode == 0) return;
             _ = XTestFakeKeyEvent(_display, keycode, down ? 1 : 0, 0);
             _ = XFlush(_display);
+        }
+
+        if (mayHaveCopied)
+        {
+            SignalClipboardCheck();
         }
     }
 
@@ -786,7 +811,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
 
         // For CJK / Emoji / non-ASCII Unicode, stage into X11 clipboard and trigger Ctrl+V.
-        await WriteXClipAsync("text/plain;charset=utf-8", Encoding.UTF8.GetBytes(text), ct).ConfigureAwait(false);
+        Volatile.Write(ref _lastSyncedClipboardText, text);
+        await WriteXClipAsync(mimeType: null, Encoding.UTF8.GetBytes(text), ct).ConfigureAwait(false);
         InjectKeyEvent(RfbKeySyms.ControlL, down: true);
         InjectKeyEvent('v', down: true);
         InjectKeyEvent('v', down: false);
@@ -834,7 +860,115 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
     }
 
-    private async Task WriteXClipAsync(string mimeType, byte[] data, CancellationToken ct)
+    private async Task WriteXClipAsync(string? mimeType, byte[] data, CancellationToken ct)
+    {
+        try
+        {
+            // Do not redirect stdout/stderr: xclip forks a background owner child that inherits pipes,
+            // and leaving stdout/stderr unredirected lets WaitForExitAsync return as soon as the parent
+            // has claimed the X11 CLIPBOARD selection (before a subsequent Ctrl+V is injected).
+            // For plain text, omit -t so xclip advertises UTF8_STRING, STRING, TEXT and text/plain;charset=utf-8.
+            var psi = new ProcessStartInfo
+            {
+                FileName = "xclip",
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false,
+            };
+            psi.Environment["DISPLAY"] = _displayName;
+            psi.ArgumentList.Add("-selection");
+            psi.ArgumentList.Add("clipboard");
+            if (!string.IsNullOrWhiteSpace(mimeType))
+            {
+                psi.ArgumentList.Add("-t");
+                psi.ArgumentList.Add(mimeType);
+            }
+
+            psi.ArgumentList.Add("-i");
+            using var proc = Process.Start(psi);
+            if (proc is not null)
+            {
+                await proc.StandardInput.BaseStream.WriteAsync(data, ct).ConfigureAwait(false);
+                proc.StandardInput.Close();
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                waitCts.CancelAfter(1500);
+                try
+                {
+                    await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        {
+        }
+    }
+
+    private void SignalClipboardCheck()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try
+        {
+            if (_clipboardPollSignal.CurrentCount == 0)
+            {
+                _clipboardPollSignal.Release();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (SemaphoreFullException)
+        {
+        }
+    }
+
+    private async Task PumpClipboardMonitorAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var recentlyActive = Environment.TickCount64 - Volatile.Read(ref _lastUserInputTickMs) < 5000;
+            var delayMs = recentlyActive ? 600 : 2000;
+            try
+            {
+                var signaled = await _clipboardPollSignal.WaitAsync(delayMs, ct).ConfigureAwait(false);
+                if (signaled)
+                {
+                    // Give the target X11 app (Chrome/XFCE) a brief moment to claim CLIPBOARD after Ctrl+C or menu Copy.
+                    await Task.Delay(90, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            if (_encoder is not { } encoder || !IsDisplayUsable) continue;
+            var currentText = await ReadXClipTextAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(currentText)) continue;
+
+            var previous = Volatile.Read(ref _lastSyncedClipboardText);
+            if (string.Equals(currentText, previous, StringComparison.Ordinal)) continue;
+
+            Volatile.Write(ref _lastSyncedClipboardText, currentText);
+            try
+            {
+                await encoder.WriteClipboardTextAsync(_outputStream, currentText, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task<string?> ReadXClipTextAsync(CancellationToken ct)
     {
         try
         {
@@ -842,25 +976,37 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             {
                 FileName = "xclip",
                 UseShellExecute = false,
-                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
             psi.Environment["DISPLAY"] = _displayName;
             psi.ArgumentList.Add("-selection");
             psi.ArgumentList.Add("clipboard");
-            psi.ArgumentList.Add("-t");
-            psi.ArgumentList.Add(mimeType);
-            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add("-o");
             using var proc = Process.Start(psi);
-            if (proc is not null)
+            if (proc is null) return null;
+
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            readCts.CancelAfter(1000);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(readCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(readCts.Token);
+            try
             {
-                await proc.StandardInput.BaseStream.WriteAsync(data, ct).ConfigureAwait(false);
-                proc.StandardInput.Close();
+                await proc.WaitForExitAsync(readCts.Token).ConfigureAwait(false);
+                var text = await stdoutTask.ConfigureAwait(false);
+                _ = await stderrTask.ConfigureAwait(false);
+                if (proc.ExitCode != 0 || text.Length == 0 || text.Length > 512 * 1024) return null;
+                return text;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { proc.Kill(); } catch { }
+                return null;
             }
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
+            return null;
         }
     }
 
@@ -901,6 +1047,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
 
         _resizer.Dispose();
+        _clipboardPollSignal.Dispose();
         _cts.Dispose();
         return ValueTask.CompletedTask;
     }

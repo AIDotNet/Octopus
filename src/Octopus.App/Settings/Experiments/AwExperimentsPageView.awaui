@@ -41,7 +41,7 @@
             <AwA.Arc.Switch Checked="@DiffEditor" CheckedChanged="OnDiffEditorChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpLsp)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpLspHint)">
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpLspHint)">
             <AwA.Arc.Switch Checked="@LanguageServer" Disabled="@(!CodeEditor)" CheckedChanged="OnLanguageServerChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)"
@@ -49,14 +49,16 @@
             <AwA.Arc.Switch Checked="@AutoCompleteEnabled" Disabled="@(!CodeEditor)" CheckedChanged="OnAutoCompleteChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionRemote)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionRemoteHint)">
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionRemoteHint)">
             <AwA.Arc.Switch Checked="@AutoCompleteAllowRemote"
                             Disabled="@(!(CodeEditor && AutoCompleteEnabled))"
                             CheckedChanged="OnAutoCompleteAllowRemoteChanged" />
         </AwSettingsRow>
         @if (CodeEditor && AutoCompleteEnabled)
         {
-            <AwSettingsRow Header="@AwSettingsText.Bi("触发防抖延迟 (ms)", "Inline completion debounce (ms)")">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsInlineCompletionDebounce)"
+                           Description="@AppLangResources.Get(AppLangResourceKind.SettingsInlineCompletionDebounceDescription)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsInlineCompletionDebounceHint)">
                 <div style="width: 220px;">
                     <AwA.Arc.Slider Value="@DebounceMs"
                                     ValueChanged="OnDebounceChanged"

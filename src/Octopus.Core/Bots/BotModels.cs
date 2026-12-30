@@ -6,6 +6,8 @@ namespace Octopus.Core.Bots;
 /// <summary>A long-lived autonomous or conversational agent with its own home folder, chats, connectors, and memory.</summary>
 public sealed class BotDefinition
 {
+    public const int DefaultLookAroundIntervalHours = 4;
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     /// <summary>Folder name under <c>~/.octopus/bots/&lt;slug&gt;</c>.</summary>
@@ -46,7 +48,7 @@ public sealed class BotDefinition
     /// <summary>Whether periodic background look-around ("巡视") is enabled.</summary>
     public bool LookAroundEnabled { get; set; } = true;
     /// <summary>Interval in hours between look-around runs.</summary>
-    public int LookAroundIntervalHours { get; set; } = 4;
+    public int LookAroundIntervalHours { get; set; } = DefaultLookAroundIntervalHours;
     /// <summary>Whether nightly memory maintenance ("记忆维护") is enabled.</summary>
     public bool TidyUpMemoryEnabled { get; set; } = true;
     /// <summary>Whether scheduled runs automatically compact context when usage reaches <see cref="AutoCompactThresholdPercent"/> (#351).</summary>
@@ -122,6 +124,7 @@ public sealed class BotChat
     public string? AccountId { get; set; }
     /// <summary>Optional persisted backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>""</c> for explicit default opt-out) for this chat.</summary>
     public string? BackendRef { get; set; }
+    public string? GatewayDeviceId { get; set; }
     /// <summary>Optional per-chat environment overrides.</summary>
     public Dictionary<string, string>? Env { get; set; }
     /// <summary>Optional per-chat MCP server allowlist override; null follows global/project/agent default rules.</summary>
@@ -356,11 +359,13 @@ public sealed class BotHomeManifest
     public string Slug { get; set; } = "";
     public string AgentId { get; set; } = "";
     public string? Model { get; set; }
+    public string? BackendRef { get; set; }
     public string HostDeviceKey { get; set; } = "local";
     public string Color { get; set; } = "";
     public bool IsPaused { get; set; }
     public string? HomeChatId { get; set; }
     public List<string> Connectors { get; set; } = [];
+    public List<Channels.BotChannelBinding> Channels { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -388,7 +393,7 @@ public sealed class BotSharePayload
     public string? TemplateId { get; set; }
     public string PermissionMode { get; set; } = "same_as_chat";
     public bool LookAroundEnabled { get; set; } = true;
-    public int LookAroundIntervalHours { get; set; } = 4;
+    public int LookAroundIntervalHours { get; set; } = BotDefinition.DefaultLookAroundIntervalHours;
     public bool TidyUpMemoryEnabled { get; set; } = true;
     public int StaleAfterDays { get; set; } = 5;
     public string? SetupNotes { get; set; }

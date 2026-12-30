@@ -2,37 +2,47 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using Octopus.App.Common
 @using Octopus.App.Localization
 @using Octopus.App.Plugins.Live
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
 
-<div class="aw-agent-tab" data-slot="agent-gui-tab-view">
-    <AwAgentConversationHeaderView State="@State"
-                                   Actions="@HeaderActions"
-                                   Extras="@HeaderExtras"
-                                   OnActivateCollabParent="@OnActivateCollabParent"
-                                   OnOpenHistory="@OnOpenHistory"
-                                   OnRefreshHistorySessions="@OnRefreshHistorySessions"
-                                   OnSelectHistorySession="@OnSelectHistorySession"
-                                   OnCopySessionId="@OnCopySessionId"
-                                   OnLoadMoreHistory="@OnLoadMoreHistory"
-                                   OnHistoryScopeChanged="@OnHistoryScopeChanged"
-                                   OnExportConversation="@OnExportConversation"
-                                   OnClearTimeline="@OnClearTimeline"
-                                   OnLogout="@OnLogout"
-                                   OnCopyConversation="@OnCopyConversation"
-                                   OnOpenMcp="@OnOpenMcp"
-                                   OnOpenMcpSettings="@OnOpenMcpSettings"
-                                   OnOpenCollab="@OnOpenCollab"
-                                   OnForkSession="@OnForkSession"
-                                   OnOpenPlan="@OnOpenPlan"
-                                   OnNewSession="@OnNewSession"
-                                   OnDetachSession="@OnDetachSession"
-                                   OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
-                                   OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
-                                   OnContinueInTerminal="@OnContinueInTerminal" />
+<div class="@(IsCompactCard ? "aw-agent-tab compact-card" : "aw-agent-tab")"
+     data-slot="agent-gui-tab-view"
+     data-compact="@(IsCompactCard ? "true" : "false")"
+     @onkeydown="HandleTabViewKeyDown">
+    @if (!IsCompactCard)
+    {
+        <AwPromptTocFocusSink ElementRef="@_tocFocusSinkRef" />
+        <AwAgentConversationHeaderView State="@State"
+                                       Actions="@HeaderActions"
+                                       Extras="@HeaderExtras"
+                                       OnActivateCollabParent="@OnActivateCollabParent"
+                                       OnOpenHistory="@OnOpenHistory"
+                                       OnRefreshHistorySessions="@OnRefreshHistorySessions"
+                                       OnSelectHistorySession="@OnSelectHistorySession"
+                                       OnCopySessionId="@OnCopySessionId"
+                                       OnLoadMoreHistory="@OnLoadMoreHistory"
+                                       OnHistoryScopeChanged="@OnHistoryScopeChanged"
+                                       OnExportConversation="@OnExportConversation"
+                                       OnClearTimeline="@OnClearTimeline"
+                                       OnLogout="@OnLogout"
+                                       OnCopyConversation="@OnCopyConversation"
+                                       OnOpenMcp="@OnOpenMcp"
+                                       OnOpenMcpSettings="@OnOpenMcpSettings"
+                                       OnToggleSessionMcp="@OnToggleSessionMcp"
+                                       OnApplySessionMcpChanges="@OnApplySessionMcpChanges"
+                                       OnOpenCollab="@OnOpenCollab"
+                                       OnForkSession="@OnForkSession"
+                                       OnOpenPlan="@OnOpenPlan"
+                                       OnNewSession="@OnNewSession"
+                                       OnDetachSession="@OnDetachSession"
+                                       OnOpenImpactedFileDiff="HandleReviewFile"
+                                       OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
+                                       OnContinueInTerminal="@OnContinueInTerminal" />
+    }
 
     @if (State.HasForkBanner)
     {
@@ -227,21 +237,23 @@
         {
             <AwAgentTimelineView @key="@("agent-timeline-view")"
                                  State="@State"
+                                 StreamPadding="@(IsCompactCard ? "8px 10px 14px 10px" : "12px 18px 24px 18px")"
+                                 ShowQuoteActions="@(!IsCompactCard)"
                                  MarkdownServices="@MarkdownServices"
-                                 PluginHost="@PluginHost"
+                                 PluginHost="@(IsCompactCard ? null : PluginHost)"
                                  PathExistsCheck="@PathExistsCheck"
                                  OnLinkClicked="@OnLinkClicked"
                                  OnEditTurn="HandleBeginEditTurn"
                                  OnReusePrompt="HandleReusePrompt"
                                  OnRetryTurn="@OnRetryTurn"
-                                 OnForkTurn="@OnForkTurn"
+                                 OnForkTurn="@(IsCompactCard ? null : OnForkTurn)"
                                  OnOpenPeerSession="@OnFocusCollab"
                                  OnQuoteMessage="HandleQuoteMessage"
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"
                                  OnPreviewImage="HandleOpenImagePreview"
                                  OnExpandPlan="HandleExpandPlan"
-                                 OnSideQuest="@OnSideQuest"
+                                 OnSideQuest="@(IsCompactCard ? null : OnSideQuest)"
                                  OnCopyMessageText="@OnCopyMessageText"
                                  OnCopyFilePath="@OnCopyFilePath"
                                  OnRevealFilePath="@OnRevealFilePath"
@@ -270,6 +282,13 @@
                                       OnEditItem="HandleEditQueuedItem"
                                       OnRemoveItem="@OnRemoveQueuedItem"
                                       OnMoveItem="@OnMoveQueuedItem" />
+
+        @if (!IsCompactCard)
+        {
+            <AwImpactedFilesTrayView State="@State"
+                                     OnOpenImpactedFileDiff="HandleReviewFile"
+                                     OnOpenImpactedFilePath="@OnOpenImpactedFilePath" />
+        }
 
         @if (State.BubbledApprovals.Count > 0)
         {
@@ -324,7 +343,8 @@
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Composer"
                              IsHostVisible="@State.IsHostVisible"
-                             PluginHost="@PluginHost"
+                             IsCompact="@IsCompactCard"
+                             PluginHost="@(IsCompactCard ? null : PluginHost)"
                              ItemId="@ItemId"
                              ProjectId="@ProjectId"
                              ProjectPath="@State.WorkingDirectory"
@@ -341,10 +361,12 @@
                              OnConfigureCustomAgents="@OnConfigureCustomAgents"
                              OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
                              OnOpenSettings="@OnOpenSettings"
+                             OnAddProviderRequested="@OnAddProviderRequested"
                              OnOpenSessionHistory="@OnOpenHistory"
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
                              OnBackendSelected="@OnBackendSelected"
+                             OnCancelEnginePickerPreview="@OnCancelEnginePickerPreview"
                              OnModelPinToggled="@OnModelPinToggled"
                              OnSwitchAgent="@OnSwitchAgent"
                              OnComposerRowsChanged="@OnComposerRowsChanged"
@@ -354,32 +376,95 @@
                              OnPermissionChanged="@OnPermissionChanged" />
     </div>
 
+    @if (_reviewIndex >= 0)
+    {
+        <AwImpactedFilesReviewView State="@State"
+                                   InitialIndex="@_reviewIndex"
+                                   OnOpenFile="@OnOpenImpactedFilePath"
+                                   OnOpenWorkingChanges="@OnOpenWorkingChanges"
+                                   OnClose="CloseFileReview" />
+    }
+
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
 
     @if (State.IsPlanPreviewModalOpen)
     {
+        var activePlanApproval = State.ExpandedPlanApproval;
+        var hasPendingPlanActions = activePlanApproval is { Kind: AwApprovalKind.Plan, IsResolved: false };
         <div class="aw-script-modal-scrim"
              data-slot="agent-plan-preview-modal"
              tabindex="0"
              @onclick="HandleClosePlanPreview"
              @onkeydown="HandlePlanPreviewKeyDown">
-            <div class="aw-script-modal" @onclick="@(e => e.StopPropagation())">
-                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
-                    <text style="font-weight: 600; font-size: 13px;">@(string.IsNullOrWhiteSpace(State.ExpandedPlanTitle) ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : State.ExpandedPlanTitle)</text>
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+            <div class="aw-script-modal aw-plan-preview-modal" @onclick="@(e => e.StopPropagation())">
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 7px; min-width: 0; flex: 1;">
+                        <Icon Document="@ArcIcons.ListChecks" Size="14px" />
+                        <text style="font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@(hasPendingPlanActions ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanGateTitle) : (string.IsNullOrWhiteSpace(State.ExpandedPlanTitle) ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : State.ExpandedPlanTitle))</text>
+                    </div>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
                         <CopyButton Text="@State.ExpandedPlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
-                            <Icon Document="@ArcIcons.X" Size="13px" />
-                        </ArcButton>
+                        <span title="@AppLangResources.Get(AppLangResourceKind.CloseItem)">
+                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
+                                <Icon Document="@ArcIcons.X" Size="13px" />
+                            </ArcButton>
+                        </span>
                     </div>
                 </div>
-                <div style="flex: 1; min-height: 240px; max-height: 460px; overflow-y: auto; padding: 14px 16px;">
+                <div style="flex: 1; min-height: 240px; overflow-y: auto; padding: 16px 20px;">
                     <Markdown Text="@State.ExpandedPlanMarkdown"
                               Services="@PlanMarkdownServices"
                               ImageBaseUri="@PlanImageBase"
                               OpensLinks="false"
                               OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
                 </div>
+                @if (hasPendingPlanActions && activePlanApproval is not null)
+                {
+                    <div class="aw-plan-preview-footer" data-slot="plan-preview-actions">
+                        @if (activePlanApproval.IsRevisionFeedbackOpen)
+                        {
+                            <div class="aw-approval-plan-revise-box" data-slot="plan-preview-revise-box">
+                                <div style="flex: 1; min-width: 0;">
+                                    <ArcInput Value="@activePlanApproval.RevisionFeedbackText"
+                                              ValueChanged="@(val => HandlePlanPreviewRevisionFeedbackChanged(activePlanApproval, val))"
+                                              Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiPlanRevisePlaceholder)"
+                                              Size="ControlSize.Small" />
+                                </div>
+                                <div data-slot="plan-preview-revise-send">
+                                    <ArcButton Variant="ButtonVariant.Secondary"
+                                               Size="ControlSize.Small"
+                                               OnClick="@(_ => HandlePlanPreviewRequestRevisions(activePlanApproval))">
+                                        @AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseSend)
+                                    </ArcButton>
+                                </div>
+                            </div>
+                        }
+                        <div style="display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                            <div data-slot="plan-preview-reject">
+                                <ArcButton Variant="ButtonVariant.Ghost"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewReject(activePlanApproval))">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel)
+                                </ArcButton>
+                            </div>
+                            <div data-slot="plan-preview-revise-toggle">
+                                <ArcButton Variant="ButtonVariant.Secondary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewToggleRevision(activePlanApproval))">
+                                    <Icon Document="@ArcIcons.Pencil" Size="11.5px" />
+                                    <text style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseToggle)</text>
+                                </ArcButton>
+                            </div>
+                            <div data-slot="plan-preview-approve">
+                                <ArcButton Variant="ButtonVariant.Primary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(_ => HandlePlanPreviewApprove(activePlanApproval))">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiSend)
+                                </ArcButton>
+                            </div>
+                        </div>
+                    </div>
+                }
             </div>
         </div>
     }
@@ -389,6 +474,70 @@
                          OnClose="CloseImagePreview"
                          OnOpenFilePath="@OnOpenFilePath"
                          OnRevealFilePath="@OnRevealFilePath" />
+
+    @* Prompt TOC: blocking mask and the right-side directory panel.
+       While the TOC is open the mask swallows every click over the page; navigation happens only
+       through the panel entries, the panel header arrow buttons or the shortcuts in AwPromptTocShortcuts. *@
+    @if (!IsCompactCard && State.IsPromptTocOpen)
+    {
+        <div class="aw-prompt-toc-mask"
+             data-slot="prompt-toc-mask"
+             @onclick="HandleClosePromptTocMask"></div>
+        <div class="aw-prompt-toc-panel"
+             data-slot="prompt-toc-panel"
+             tabindex="0"
+             @onkeydown="HandlePromptTocPanelKeyDown">
+            <div class="aw-prompt-toc-header">
+                <text class="aw-prompt-toc-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocTitle)</text>
+                <div class="aw-prompt-toc-header-actions">
+                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocPrevTip)">
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandlePromptTocPrev">
+                            <Icon Document="@ArcIcons.ChevronUp" Size="13px" />
+                        </ArcButton>
+                    </span>
+                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocNextTip)">
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandlePromptTocNext">
+                            <Icon Document="@ArcIcons.ChevronDown" Size="13px" />
+                        </ArcButton>
+                    </span>
+                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocCloseTip)">
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePromptToc">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </ArcButton>
+                    </span>
+                </div>
+            </div>
+            <div class="aw-prompt-toc-filter">
+                <ArcInput Ref="@_promptTocFilterRef"
+                          Value="@State.PromptTocFilter"
+                          ValueChanged="HandlePromptTocFilterChanged"
+                          Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocFilterPlaceholder)"
+                          Size="ControlSize.Small" />
+            </div>
+            @if (State.PromptTocIsEmpty)
+            {
+                <div class="aw-prompt-toc-empty" data-slot="prompt-toc-empty">
+                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocEmpty)</text>
+                </div>
+            }
+            else
+            {
+                <div class="aw-prompt-toc-list" data-slot="prompt-toc-list" @ref="_promptTocListRef">
+                    @foreach (var entry in State.FilteredPromptEntries)
+                    {
+                        <div @key="@entry.Seq"
+                             class="@(entry.IsCurrent ? "aw-prompt-toc-entry current" : "aw-prompt-toc-entry")"
+                             data-slot="prompt-toc-entry"
+                             title="@entry.LabelText"
+                             @onclick="@(_ => entry.Jump())">
+                            <span class="aw-prompt-toc-entry-seq">@entry.Seq</span>
+                            <text class="aw-prompt-toc-entry-preview">@entry.Preview</text>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
 </div>
 
 @code {
@@ -405,13 +554,27 @@
         }
     }
 
-    private string? PlanImageBase => State.LocalPathActionsEnabled ? AwMarkdownImages.AllowDirectory(State.WorkingDirectory) : null;
+    private string? PlanImageBase
+    {
+        get
+        {
+            if (!State.LocalPathActionsEnabled)
+            {
+                return null;
+            }
+
+            var projectBase = AwMarkdownImages.AllowDirectory(State.ProjectDirectory);
+            return AwMarkdownImages.AllowDirectory(State.WorkingDirectory) ?? projectBase;
+        }
+    }
 
     public AwPluginRuntimeHost? PluginHost { get; set; }
 
     public string? ItemId { get; set; }
 
     public string? ProjectId { get; set; }
+
+    public bool IsCompactCard { get; set; }
 
     public global::AwAUI.UI.Node? HeaderActions { get; set; }
 
@@ -446,6 +609,10 @@
 
     public Action? OnOpenMcpSettings { get; set; }
 
+    public Action<string, bool>? OnToggleSessionMcp { get; set; }
+
+    public Action? OnApplySessionMcpChanges { get; set; }
+
     public Action? OnOpenCollab { get; set; }
 
     public Action? OnForkSession { get; set; }
@@ -454,7 +621,7 @@
 
     public Action? OnDetachSession { get; set; }
 
-    public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
+    public Action<string>? OnOpenWorkingChanges { get; set; }
 
     public Action<string>? OnOpenImpactedFilePath { get; set; }
 
@@ -472,11 +639,15 @@
 
     public Action? OnOpenSettings { get; set; }
 
+    public Action? OnAddProviderRequested { get; set; }
+
     public Action? OnRefreshModels { get; set; }
 
     public Action<string>? OnEngineTabSelected { get; set; }
 
     public Action<string, string>? OnBackendSelected { get; set; }
+
+    public Action? OnCancelEnginePickerPreview { get; set; }
 
     public Action<string, string>? OnModelPinToggled { get; set; }
 
@@ -556,6 +727,7 @@
 
     private AwAgentGuiTabState? _subscribedState;
     private AwAttachmentChip? _previewImageChip;
+    private int _reviewIndex = -1;
     private bool _lastRenderedEmpty = true;
     private bool _dirtyWhileHidden;
 
@@ -619,18 +791,22 @@
     protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
         other is AwAgentGuiTabView next
         && ReferenceEquals(State, next.State)
+        && IsCompactCard == next.IsCompactCard
         && ReferenceEquals(MarkdownServices, next.MarkdownServices)
         && ReferenceEquals(PluginHost, next.PluginHost)
         && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
         && string.Equals(ProjectId, next.ProjectId, StringComparison.Ordinal)
         && ReferenceEquals(HeaderActions, next.HeaderActions)
         && ReferenceEquals(HeaderExtras, next.HeaderExtras)
+        && (OnOpenWorkingChanges is not null) == (next.OnOpenWorkingChanges is not null)
+        && (OnOpenImpactedFilePath is not null) == (next.OnOpenImpactedFilePath is not null)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentGuiTabView)other;
         State = next.State;
+        IsCompactCard = next.IsCompactCard;
         MarkdownServices = next.MarkdownServices;
         PluginHost = next.PluginHost;
         ItemId = next.ItemId;
@@ -651,11 +827,13 @@
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
         OnOpenMcpSettings = next.OnOpenMcpSettings;
+        OnToggleSessionMcp = next.OnToggleSessionMcp;
+        OnApplySessionMcpChanges = next.OnApplySessionMcpChanges;
         OnOpenCollab = next.OnOpenCollab;
         OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;
         OnDetachSession = next.OnDetachSession;
-        OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
+        OnOpenWorkingChanges = next.OnOpenWorkingChanges;
         OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
         OnEditTurn = next.OnEditTurn;
         OnEditTurnSubmitted = next.OnEditTurnSubmitted;
@@ -664,9 +842,11 @@
         OnForkTurn = next.OnForkTurn;
         OnQuoteMessage = next.OnQuoteMessage;
         OnOpenSettings = next.OnOpenSettings;
+        OnAddProviderRequested = next.OnAddProviderRequested;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
+        OnCancelEnginePickerPreview = next.OnCancelEnginePickerPreview;
         OnModelPinToggled = next.OnModelPinToggled;
         OnReconnect = next.OnReconnect;
         OnSwitchAgent = next.OnSwitchAgent;
@@ -719,6 +899,7 @@
         }
 
         UnsubscribeState();
+        _reviewIndex = -1;
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
@@ -783,6 +964,18 @@
         }
     }
 
+    private void HandleReviewFile(AwImpactedFileItem file)
+    {
+        _reviewIndex = State.ImpactedFiles.IndexOf(file);
+        Invalidate();
+    }
+
+    private void CloseFileReview()
+    {
+        _reviewIndex = -1;
+        Invalidate();
+    }
+
     private void HandleDockCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         InvalidateIfVisible();
@@ -815,6 +1008,12 @@
             or nameof(AwAgentGuiTabState.IsEditingTurn)
             or nameof(AwAgentGuiTabState.EditingTurnId)
             or nameof(AwAgentGuiTabState.EditingTurnPreview)
+            or nameof(AwAgentGuiTabState.IsPromptTocOpen)
+            or nameof(AwAgentGuiTabState.FilteredPromptEntries)
+            or nameof(AwAgentGuiTabState.IsPlanPreviewModalOpen)
+            or nameof(AwAgentGuiTabState.ExpandedPlanTitle)
+            or nameof(AwAgentGuiTabState.ExpandedPlanMarkdown)
+            or nameof(AwAgentGuiTabState.ExpandedPlanApproval)
             or null
             or "")
         {
@@ -865,6 +1064,7 @@
     private void HandleQuickPromptSelected(string prompt)
     {
         State.Composer.InputText = prompt;
+        FocusComposer();
         OnQuickPromptSelected?.Invoke(prompt);
         Invalidate();
     }
@@ -973,6 +1173,7 @@
 
         State.ClearEditingTurnState(restoreDraft: false);
         State.Composer.InputText = item.UserBodyText;
+        State.Composer.SetSkills(item.SentSkills);
         State.Composer.ClearAttachments();
         if (item.Attachments.Count > 0)
         {
@@ -1018,6 +1219,7 @@
         if (item.Payload is { } queuedPayload)
         {
             State.Composer.InputText = queuedPayload.RawText ?? queuedPayload.Text;
+            State.Composer.SetSkills(queuedPayload.Skills);
             State.Composer.ClearAttachments();
             foreach (var chip in queuedPayload.Attachments)
             {
@@ -1064,7 +1266,100 @@
     private void HandleExpandPlan(AwApprovalCardState approval)
     {
         var md = approval.HasPlanMarkdown ? approval.PlanMarkdown : string.Join("\n", approval.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
-        State.OpenPlanPreview(approval.Title, md);
+        State.OpenPlanPreview(approval.Title, md, approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewApprove(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        if (approval.OnApprove is not null)
+        {
+            approval.OnApprove(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.AgentGuiToolDone);
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewReject(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        if (approval.OnReject is not null)
+        {
+            approval.OnReject(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel);
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewToggleRevision(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            return;
+        }
+
+        approval.IsRevisionFeedbackOpen = !approval.IsRevisionFeedbackOpen;
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewRevisionFeedbackChanged(AwApprovalCardState approval, string? value)
+    {
+        approval.RevisionFeedbackText = value ?? string.Empty;
+    }
+
+    private void HandlePlanPreviewRequestRevisions(AwApprovalCardState approval)
+    {
+        if (approval.IsResolved)
+        {
+            State.ClosePlanPreview();
+            Invalidate();
+            return;
+        }
+
+        var feedback = approval.RevisionFeedbackText?.Trim() ?? string.Empty;
+        approval.IsRevisionFeedbackOpen = false;
+        if (approval.OnRequestRevisions is not null)
+        {
+            approval.OnRequestRevisions(approval, feedback);
+        }
+        else if (approval.OnReject is not null)
+        {
+            approval.OnReject(approval);
+        }
+        else
+        {
+            approval.IsResolved = true;
+            approval.ResolutionText = string.IsNullOrWhiteSpace(feedback)
+                ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseToggle)
+                : feedback;
+        }
+
+        State.ClosePlanPreviewForApproval(approval);
         Invalidate();
     }
 
@@ -1085,4 +1380,156 @@
             Invalidate();
         }
     }
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _promptTocFilterRef = new();
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _promptTocListRef = new();
+
+    // Receives focus back after the TOC panel unmounts, so the root @onkeydown shortcuts stay alive.
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _tocFocusSinkRef = new();
+
+    private void HandleClosePromptToc(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClosePromptToc();
+        Invalidate();
+        RestoreFocusAfterPromptTocClose();
+    }
+
+    private void HandleClosePromptTocMask(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClosePromptToc();
+        Invalidate();
+        RestoreFocusAfterPromptTocClose();
+    }
+
+    private void HandlePromptTocPrev(PointerEvent e) => MovePrompt(static state => state.PreviousPrompt());
+
+    private void HandlePromptTocNext(PointerEvent e) => MovePrompt(static state => state.NextPrompt());
+
+    private void MovePrompt(Action<AwAgentGuiTabState> move)
+    {
+        move(State);
+        Invalidate();
+        Root?.RequestAfterLayout(RevealCurrentPromptEntry);
+    }
+
+    private void RevealCurrentPromptEntry()
+    {
+        if (!State.IsPromptTocOpen || _promptTocListRef.Current is not { } list)
+        {
+            return;
+        }
+
+        foreach (var row in list.ElementChildren)
+        {
+            if (row.GetAttribute("class")?.EndsWith(" current", StringComparison.Ordinal) == true)
+            {
+                // Instant, so the panel opens in place instead of travelling through a long list.
+                var view = list.GetBoundingRect();
+                var rect = row.GetBoundingRect();
+                if (rect.Y < view.Y || rect.Y + rect.Height > view.Y + view.Height)
+                {
+                    var scroll = list.ScrollController;
+                    var centred = scroll.OffsetY + rect.Y - view.Y - ((view.Height - rect.Height) * 0.5);
+                    scroll.JumpTo(0.0, Math.Clamp(centred, 0.0, Math.Max(0.0, scroll.MaxOffset.Y)));
+                }
+
+                return;
+            }
+        }
+    }
+
+    private void HandlePromptTocFilterChanged(string value)
+    {
+        State.PromptTocFilter = value ?? string.Empty;
+        Invalidate();
+    }
+
+    private void HandlePromptTocPanelKeyDown(KeyEvent e)
+    {
+        if (IsPromptTocEscapeKey(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.ClosePromptToc();
+            Invalidate();
+            RestoreFocusAfterPromptTocClose();
+        }
+    }
+
+    private void HandleTabViewKeyDown(KeyEvent e)
+    {
+        if (IsCompactCard)
+        {
+            return;
+        }
+
+        if (State.IsPromptTocOpen && IsPromptTocEscapeKey(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.ClosePromptToc();
+            Invalidate();
+            RestoreFocusAfterPromptTocClose();
+            return;
+        }
+
+        switch (AwPromptTocShortcuts.Resolve(e.PhysicalKey, e.Key, e.Modifiers, Shortcuts.UseMacConventions))
+        {
+            case AwPromptTocCommand.Toggle:
+                HandleTogglePromptTocCore();
+                break;
+            case AwPromptTocCommand.Previous:
+                MovePrompt(static state => state.PreviousPrompt());
+                break;
+            case AwPromptTocCommand.Next:
+                MovePrompt(static state => state.NextPrompt());
+                break;
+            default:
+                return;
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void HandleTogglePromptTocCore()
+    {
+        var opening = !State.IsPromptTocOpen;
+        State.TogglePromptToc();
+        Invalidate();
+        if (opening)
+        {
+            Root?.RequestAfterLayout(FocusPromptTocFilter);
+            Root?.RequestAfterLayout(RevealCurrentPromptEntry);
+        }
+        else
+        {
+            RestoreFocusAfterPromptTocClose();
+        }
+    }
+
+    private void RestoreFocusAfterPromptTocClose()
+    {
+        // Closing the panel removes the filter input that held focus; focus would otherwise land
+        // outside this subtree and the root @onkeydown shortcuts stop working until
+        // the user clicks back in. Hand focus to the zero-size sink div instead.
+        Root?.RequestAfterLayout(() => _tocFocusSinkRef.Current?.Focus());
+    }
+
+    private void FocusPromptTocFilter()
+    {
+        if (_promptTocFilterRef.Current is not { } element)
+        {
+            return;
+        }
+
+        element.Focus();
+    }
+
+    private static bool IsPromptTocEscapeKey(KeyEvent e) =>
+        e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+        || string.Equals(e.Key, "Escape", StringComparison.Ordinal);
 }

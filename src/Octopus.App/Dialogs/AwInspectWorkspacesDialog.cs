@@ -400,7 +400,7 @@ public sealed class AwInspectWorkspacesDialogView : Component
         {
             if (!string.IsNullOrWhiteSpace(pill))
             {
-                title.Add(new Badge { Variant = BadgeVariant.Accent, Children = [new Text(pill)] });
+                title.Add(new Badge { Key = $"pill:{pill}", Variant = BadgeVariant.Accent, Children = [new Text(pill)] });
             }
         }
 
@@ -410,7 +410,7 @@ public sealed class AwInspectWorkspacesDialogView : Component
             var nodes = new NodeList();
             foreach (var badge in badges)
             {
-                nodes.Add(new Badge { Variant = badge.Variant, Children = [new Text(badge.Text)] });
+                nodes.Add(new Badge { Key = $"badge:{badge.Text}", Variant = badge.Variant, Children = [new Text(badge.Text)] });
             }
 
             main.Add(new Div { Class = "octo-wf-meta-row", Children = nodes });

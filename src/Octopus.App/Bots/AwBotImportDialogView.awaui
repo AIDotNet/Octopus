@@ -7,7 +7,9 @@
 <div class="octo-bot-dialog-card" data-slot="bot-import-dialog" data-lang="@LangVersion" data-rev="@Revision">
     <div class="octo-bot-form-header">
         <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle)</text>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
@@ -41,16 +43,12 @@
         <div class="octo-col" style="gap: 8px;" data-slot="bot-import-preview">
             <div class="octo-bot-card-surface" style="padding: 10px 12px;">
                 <div class="octo-row-inline" style="gap: 10px;">
-                    <div class="octo-bot-avatar-lg sm" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(payload.Color)};")">
-                        @if (AwBotIcons.ResolveAvatarIcon(payload.Icon) is { } iconDoc)
-                        {
-                            <Icon Document="@iconDoc" Size="18px" />
-                        }
-                        else
-                        {
-                            @AwBotUiHelpers.GetInitial(payload.Name)
-                        }
-                    </div>
+                    <AwBotAvatarView Name="@payload.Name"
+                                     Color="@payload.Color"
+                                     Icon="@payload.Icon"
+                                     Size="40"
+                                     CornerRadius="10"
+                                     Animate="true" />
                     <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
                         <text style="font-size: 13.5px; font-weight: 600;">@payload.Name</text>
                         <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">

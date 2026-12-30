@@ -40,4 +40,6 @@ public sealed class MacAppPaths : IAppPaths
     }
 
     public string CacheDirectory => Directory.CreateDirectory(_cache).FullName;
+
+    public string? LegacyDataDirectory => _legacyData;
 }

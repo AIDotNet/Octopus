@@ -733,6 +733,9 @@ function registerViewHandlers() {
   handle('view.open', async (kind, providerId, context) => {
     const provider = providers.get(`${kind}:${providerId}`);
     if (!provider) throw new OctopusError('NotFound', `No ${kind} provider "${providerId}" is registered.`);
+    if (typeof provider.open !== 'function') {
+      throw new OctopusError('Unsupported', `Provider "${kind}:${providerId}" does not implement open().`);
+    }
     const view = createView(context);
     const ctx = viewContext(view, context);
     activeView = view;

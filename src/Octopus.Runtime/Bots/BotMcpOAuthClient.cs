@@ -286,6 +286,19 @@ public sealed partial class BotMcpOAuthClient
             return new BotMcpOAuthResult(false, Error: "Server does not support Dynamic Client Registration (RFC 7591). Configure a Bearer Token instead.");
         }
 
+        return await AuthorizeAsync(meta, null, ct).ConfigureAwait(false);
+    }
+
+    internal Task<BotMcpOAuthResult> SignInGoogleAsync(string clientId, string clientSecret, CancellationToken ct)
+    {
+        var metadata = new BotMcpOAuthMetadata("https://accounts.google.com/o/oauth2/v2/auth",
+            GoogleWorkspaceOAuth.TokenEndpoint, null, null, GoogleWorkspaceOAuth.Scopes, ["client_secret_post"]);
+        return AuthorizeAsync(metadata, new RegisteredClient(clientId, clientSecret, "client_secret_post"), ct);
+    }
+
+    private async Task<BotMcpOAuthResult> AuthorizeAsync(BotMcpOAuthMetadata meta, RegisteredClient? client, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         try
         {
@@ -297,13 +310,14 @@ public sealed partial class BotMcpOAuthClient
         }
 
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var redirectUri = $"http://127.0.0.1:{port}/callback";
+        var callbackPath = client is null ? "/callback" : "/";
+        var redirectUri = $"http://127.0.0.1:{port}{callbackPath}";
 
         // Step 4: RFC 7591 Dynamic Client Registration
         RegisteredClient? registered;
         try
         {
-            registered = await RegisterClientAsync(meta, redirectUri, ct).ConfigureAwait(false);
+            registered = client ?? await RegisterClientAsync(meta, redirectUri, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -328,7 +342,7 @@ public sealed partial class BotMcpOAuthClient
         // Start waiting on loopback callback before opening the browser so immediate redirects never race.
         using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         waitCts.CancelAfter(CallbackTimeout);
-        var callbackTask = WaitForCallbackAsync(listener, state, waitCts.Token);
+        var callbackTask = WaitForCallbackAsync(listener, callbackPath, state, waitCts.Token);
 
         if (!_openUrl(authUrl))
         {
@@ -584,7 +598,8 @@ public sealed partial class BotMcpOAuthClient
         }
     }
 
-    private static async Task<CallbackOutcome> WaitForCallbackAsync(TcpListener listener, string expectedState, CancellationToken ct)
+    private static async Task<CallbackOutcome> WaitForCallbackAsync(
+        TcpListener listener, string callbackPath, string expectedState, CancellationToken ct)
     {
         while (true)
         {
@@ -600,7 +615,7 @@ public sealed partial class BotMcpOAuthClient
             var target = parts[1];
             var qIdx = target.IndexOf('?');
             var path = qIdx >= 0 ? target[..qIdx] : target;
-            if (!string.Equals(path, "/callback", StringComparison.Ordinal))
+            if (!string.Equals(path, callbackPath, StringComparison.Ordinal))
             {
                 await WriteHtmlResponseAsync(stream, 404, "Not Found", "Not Found", ct).ConfigureAwait(false);
                 continue;
@@ -784,6 +799,12 @@ public sealed partial class BotMcpOAuthClient
         if (!string.IsNullOrWhiteSpace(meta.Resource))
         {
             query.Add(("resource", meta.Resource));
+        }
+
+        if (meta.TokenEndpoint == GoogleWorkspaceOAuth.TokenEndpoint)
+        {
+            query.Add(("access_type", "offline"));
+            query.Add(("prompt", "select_account consent"));
         }
 
         var sep = meta.AuthorizationEndpoint.Contains('?') ? '&' : '?';

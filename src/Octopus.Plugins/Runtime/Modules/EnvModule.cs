@@ -70,6 +70,7 @@ public sealed class EnvModule : IPluginApiModule
         "agents.promptIntercept",
         "agents.toolMiddleware",
         "plugins.exports",
+        "fleetAssets.v1",
     ];
 
     public static string Platform =>

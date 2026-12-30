@@ -59,15 +59,91 @@ public static class GitDiffParser
     /// <summary>A longer line is cut (minified files): one line may not freeze the layout.</summary>
     public const int MaxLineLength = 1000;
 
-    public static GitFileDiff Parse(string output)
+    /// <summary>Builds a unified preview from snapshots with two lines of context around each change.</summary>
+    public static GitFileDiff FromTexts(string original, string modified)
+    {
+        const int context = 2;
+        var before = GitLineDiff.SplitLines(original);
+        var after = GitLineDiff.SplitLines(modified);
+        var hunks = GitLineDiff.ComputeHunks(before, after);
+        if (hunks.Count == 0) return GitFileDiff.Of(GitFileDiffKind.Empty);
+
+        var lines = new List<GitDiffLine>();
+        var total = 0;
+        var added = 0;
+        var removed = 0;
+        var oldIndex = 0;
+        var newIndex = 0;
+
+        foreach (var hunk in hunks)
+        {
+            // An insertion or deletion is anchored to the preceding line on the side with no changed lines.
+            var oldStart = hunk.Kind == GitLineHunkKind.Added ? hunk.OldStartLine : hunk.OldStartLine - 1;
+            var newStart = hunk.Kind == GitLineHunkKind.Deleted ? hunk.StartLine : hunk.StartLine - 1;
+            if (total > 0) AddContext(Math.Min(oldStart, oldIndex + context));
+            if (oldStart - oldIndex > context)
+            {
+                oldIndex = oldStart - context;
+                newIndex = newStart - context;
+                if (total > 0) Append(GitDiffLineKind.Hunk, null, null, "…");
+            }
+
+            AddContext(oldStart);
+            removed += hunk.OldEndLine - oldIndex;
+            added += hunk.EndLine - newIndex;
+            while (oldIndex < hunk.OldEndLine)
+            {
+                Append(GitDiffLineKind.Removed, oldIndex + 1, null, before[oldIndex]);
+                oldIndex++;
+            }
+            while (newIndex < hunk.EndLine)
+            {
+                Append(GitDiffLineKind.Added, null, newIndex + 1, after[newIndex]);
+                newIndex++;
+            }
+        }
+
+        AddContext(Math.Min(before.Length, oldIndex + context));
+        return new GitFileDiff(GitFileDiffKind.Text, lines, total, added, removed);
+
+        void AddContext(int end)
+        {
+            while (oldIndex < end)
+            {
+                Append(GitDiffLineKind.Context, oldIndex + 1, newIndex + 1, before[oldIndex]);
+                oldIndex++;
+                newIndex++;
+            }
+        }
+
+        void Append(GitDiffLineKind kind, int? oldNumber, int? newNumber, string text)
+        {
+            if (lines.Count < MaxLines) lines.Add(new GitDiffLine(kind, oldNumber, newNumber, Cut(text)));
+            total++;
+        }
+    }
+
+    public static GitFileDiff Parse(string output) => Parse(output, fragment: false);
+
+    // Some tools send the body of a hunk without the file header or line coordinates.
+    public static GitFileDiff ParsePatch(string patch)
+    {
+        var diff = Parse(patch);
+        return diff.Kind == GitFileDiffKind.Empty && !patch.StartsWith("diff --git", StringComparison.Ordinal)
+            && !patch.StartsWith("--- ", StringComparison.Ordinal)
+            ? Parse(patch, fragment: true)
+            : diff;
+    }
+
+    private static GitFileDiff Parse(string output, bool fragment)
     {
         var lines = new List<GitDiffLine>();
         var total = 0;
         var added = 0;
         var removed = 0;
-        var oldNumber = 0;
-        var newNumber = 0;
-        var inHunk = false;
+        int? oldNumber = null;
+        int? newNumber = null;
+        var inHunk = fragment;
 
         var start = 0;
         while (start < output.Length)
@@ -83,7 +159,9 @@ public static class GitDiffParser
                 inHunk = true;
                 if (lines.Count < MaxLines)
                 {
-                    ParseHunkHeader(text, out oldNumber, out newNumber);
+                    ParseHunkHeader(text, out var oldStart, out var newStart);
+                    oldNumber = oldStart;
+                    newNumber = newStart;
                     lines.Add(new GitDiffLine(GitDiffLineKind.Hunk, null, null, Cut(text)));
                 }
                 total++;
@@ -117,11 +195,14 @@ public static class GitDiffParser
                     total++;
                     break;
                 case '\\':
-                    if (lines.Count < MaxLines) lines.Add(new GitDiffLine(GitDiffLineKind.Note, null, null, text.ToString()));
+                    if (lines.Count < MaxLines) lines.Add(new GitDiffLine(GitDiffLineKind.Note, null, null, Cut(text)));
                     total++;
                     break;
                 default:
-                    if (lines.Count < MaxLines) lines.Add(new GitDiffLine(GitDiffLineKind.Context, oldNumber++, newNumber++, Cut(text.Length > 0 ? text[1..] : text)));
+                    if (lines.Count < MaxLines)
+                    {
+                        lines.Add(new GitDiffLine(GitDiffLineKind.Context, oldNumber++, newNumber++, Cut(text[0] == ' ' ? text[1..] : text)));
+                    }
                     total++;
                     break;
             }

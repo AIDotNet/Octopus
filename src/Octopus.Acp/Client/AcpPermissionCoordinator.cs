@@ -29,7 +29,7 @@ public static class AcpPermissionCoordinator
         }
         if (activePermissionMode == PermissionModes.AcceptEdits)
         {
-            var kind = request.ToolCall.Kind;
+            var kind = ResolveKind(request.ToolCall);
             if (kind is "read" or "search" or "edit" or "move" or "think")
             {
                 return FindAllowOptionId(request.Options);
@@ -63,6 +63,71 @@ public static class AcpPermissionCoordinator
     public static string? SelectAllowOptionId(IReadOnlyList<AcpPermissionOption> options) =>
         options.FirstOrDefault(o => o.Kind == "allow_once")?.OptionId
         ?? options.FirstOrDefault(o => o.Kind == "allow_always")?.OptionId;
+
+    /// <summary>True when <paramref name="optionId"/> corresponds to a reject option (<c>reject_once</c> or <c>reject_always</c>).</summary>
+    public static bool IsRejectOption(IReadOnlyList<AcpPermissionOption> options, string? optionId) =>
+        !string.IsNullOrEmpty(optionId)
+        && options.Any(o =>
+            string.Equals(o.OptionId, optionId, StringComparison.Ordinal)
+            && o.Kind is "reject_once" or "reject_always");
+
+    /// <summary>
+    /// The tool-call kind, falling back to the tool name or the prompt title when the agent omits it
+    /// (e.g. rpi's permission gate sends only <c>title: "Allow bash?"</c>). Unknown names stay unknown and
+    /// are never auto-approved under AcceptEdits.
+    /// </summary>
+    internal static string? ResolveKind(AcpToolCallUpdate toolCall)
+    {
+        if (!string.IsNullOrWhiteSpace(toolCall.Kind)) return toolCall.Kind;
+        if (!string.IsNullOrWhiteSpace(toolCall.Command)) return "execute";
+        if (!string.IsNullOrWhiteSpace(toolCall.Name))
+        {
+            return ToolNameKinds.TryGetValue(toolCall.Name.Trim(), out var byName) ? byName : null;
+        }
+        var title = toolCall.Title?.Trim();
+        const string prefix = "Allow ";
+        if (!string.IsNullOrEmpty(title)
+            && title.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && title.EndsWith('?'))
+        {
+            var name = title[prefix.Length..^1].Trim();
+            if (ToolNameKinds.TryGetValue(name, out var byTitle)) return byTitle;
+        }
+        return null;
+    }
+
+    private static readonly Dictionary<string, string> ToolNameKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["read"] = "read",
+        ["read_file"] = "read",
+        ["view_file"] = "read",
+        ["ls"] = "read",
+        ["list_files"] = "read",
+        ["list_dir"] = "read",
+        ["grep"] = "search",
+        ["grep_files"] = "search",
+        ["grep_search"] = "search",
+        ["search_files"] = "search",
+        ["find_files"] = "search",
+        ["find_by_name"] = "search",
+        ["glob"] = "search",
+        ["rg"] = "search",
+        ["fd"] = "search",
+        ["edit"] = "edit",
+        ["write"] = "edit",
+        ["multi_edit"] = "edit",
+        ["multiedit"] = "edit",
+        ["write_file"] = "edit",
+        ["edit_file"] = "edit",
+        ["str_replace"] = "edit",
+        ["apply_patch"] = "edit",
+        ["bash"] = "execute",
+        ["shell"] = "execute",
+        ["terminal"] = "execute",
+        ["run_command"] = "execute",
+        ["execute_command"] = "execute",
+        ["exec_command"] = "execute",
+    };
 
     private static string? FindAllowOptionId(IReadOnlyList<AcpPermissionOption> options) =>
         SelectAllowOptionId(options);

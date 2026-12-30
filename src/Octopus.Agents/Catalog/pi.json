@@ -3,8 +3,9 @@
   "id": "pi",
   "name": "Pi",
   "icon": "pi",
-  "homepage": "https://github.com/earendil-works/pi",
+  "homepage": "https://github.com/earendil-works/pi-mono",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["pi"],
     "versionArgs": ["--version"],
@@ -46,10 +47,17 @@
     "args": ["--mode", "rpc"],
     "dialect": "generic",
     "minVersion": "0.99.0",
+    "env": {
+      "PI_SKIP_VERSION_CHECK": "1"
+    },
     "adapter": {
       "registryId": "pi-acp",
-      "executables": ["pi-acp"],
-      "npxPackage": "pi-acp"
+      "executables": [
+        "pi-acp"
+      ],
+      "npxPackage": "pi-acp",
+      "nativeExecutableEnvVar": "PI_ACP_PI_COMMAND",
+      "resolveWindowsBatchShim": false
     }
   },
   "providerSupport": {

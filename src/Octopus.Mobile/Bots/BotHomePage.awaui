@@ -16,13 +16,17 @@
                 <div data-name="WorkspaceChatView" class="@(Vm.IsChatWorkspaceTab ? "" : "hidden") p fill">
                     @* Layer 0a: Embedded Bot ConversationPage *@
                     <div data-name="ChatHost" class="@(Vm.HasActiveSession ? "" : "hidden") p fill">
-                        @if (EmbeddedConversation is { } conversation)
+                        @foreach (var cached in CachedConversations)
                         {
-                            @conversation
+                            <div @key="cached.Key.RenderKey" class="@(ReferenceEquals(cached.Page, EmbeddedConversation) ? "p fill" : "p fill hidden")">
+                                @cached.Page
+                            </div>
                         }
                         @if (EmbeddedTerminal is { } terminal)
                         {
-                            @terminal
+                            <div @key="EmbeddedTerminalKey" class="p fill">
+                                @terminal
+                            </div>
                         }
                     </div>
                     @* Compact sub-chat return pill when viewing a non-Home sub-chat inline *@
@@ -45,8 +49,8 @@
                                 {
                                     <OctopusLaunchLoader EmblemCenterY="68" ShowChatSkeleton="false" Name="SetupHeroOrbital" />
                                 }
-                                <div class="p octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 37px 0 0;">
-                                    <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                <div class="p fill octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 37px 0 0;">
+                                    <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 48px; height: 48px; object-fit: contain;" />
                                 </div>
                             </div>
                             <div class="v" style="align-self: center; gap: 6px;">
@@ -140,8 +144,8 @@
                             {
                                 <OctopusLaunchLoader EmblemCenterY="88" ShowChatSkeleton="true" Name="LaunchLoaderCanvas" />
                             }
-                            <div class="p octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 57px 0 0;">
-                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                            <div class="p fill octoLogoTile" style="justify-self: center; align-self: start; width: 62px; height: 62px; border-radius: 19px; margin: 57px 0 0;">
+                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 48px; height: 48px; object-fit: contain;" />
                             </div>
                             <div class="v" style="justify-self: center; align-self: start; margin: 174px 24px 0; gap: 4px;">
                                 <text data-name="InitialLoadingTitle" class="t" style="align-self: center; font-size: 16px; font-weight: 700; text-align: center;">@L(MobileLangResourceKind.BotHomeLoadingTitle)</text>
@@ -152,8 +156,8 @@
                     @* Layer 0c: Clean fallback when Cloud is disabled and no paired hosts/bots exist yet *@
                     <div data-name="EmptyNoBotView" class="@(Vm.ShowEmptyNoBotCard ? "" : "hidden") p scroll-y">
                         <div class="v" style="align-self: center; max-width: 360px; margin: 96px 20px 36px; gap: 16px;">
-                            <div class="p octoLogoTile" style="align-self: center; width: 68px; height: 68px; border-radius: 20px;">
-                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                            <div class="p fill octoLogoTile" style="align-self: center; width: 68px; height: 68px; border-radius: 20px;">
+                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 54px; height: 54px; object-fit: contain;" />
                             </div>
                             <text class="t" style="align-self: center; font-size: var(--arc-type-xl); font-weight: 700; text-align: center;">@L(MobileLangResourceKind.BotHomeNoBotTitle)</text>
                             <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.BotHomeNoBotSubtitle)</text>
@@ -295,7 +299,7 @@
                         <text class="t" style="margin: 0 18px; font-size: 24px; font-weight: 700;">@L(MobileLangResourceKind.BotWorkspaceTabCapabilities)</text>
                         @* Apple Liquid Glass 2-way Segmented: 连接器 | 技能 *@
                         <div data-name="CapabilitiesSubTabSegmented" class="glass-segments appleSubSeg" style="margin: 0 16px;">
-                            <AwA.Arc.Special.GlassSegmented Items="@Vm.CapabilitiesSubTabLabels" SelectedIndex="@Vm.CapabilitiesSubTab" OnSelect="@((i, _) => Vm.CapabilitiesSubTab = i)" />
+                            <AwA.Arc.Special.GlassSegmented NoBackdrop="@MobileHost.PreferReducedGlassEffects" Items="@Vm.CapabilitiesSubTabLabels" SelectedIndex="@Vm.CapabilitiesSubTab" OnSelect="@((i, _) => Vm.CapabilitiesSubTab = i)" />
                         </div>
                         @* Sub-tab 0: Remote MCP Connectors *@
                         @if (activeBotDetail is not null && Vm.IsConnectorsSubTab)
@@ -512,7 +516,7 @@
                             <div class="v" style="margin: 92px 16px 98px; gap: 18px;">
                                 @* Apple Liquid Glass 2-way Segmented: 文件 | 影音内容 (图5 & 图6) *@
                                 <div data-name="SpaceSubTabSegmented" class="glass-segments appleSubSeg">
-                                    <AwA.Arc.Special.GlassSegmented Items="@Vm.SpaceSubTabLabels" SelectedIndex="@Vm.SpaceSubTab" OnSelect="@((i, _) => Vm.SpaceSubTab = i)" />
+                                    <AwA.Arc.Special.GlassSegmented NoBackdrop="@MobileHost.PreferReducedGlassEffects" Items="@Vm.SpaceSubTabLabels" SelectedIndex="@Vm.SpaceSubTab" OnSelect="@((i, _) => Vm.SpaceSubTab = i)" />
                                 </div>
                                 @if (Vm.IsSpaceBusy)
                                 {
@@ -637,9 +641,9 @@
                 @* LAYER 1A: Floating Standard Top Chrome (图1 ~ 图6) *@
                 @if (Vm.ShowStandardFloatingTopBar)
                 {
-                    <div data-name="FloatingTopBar" class="g" style="align-self: start; margin: 8px 14px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    <div data-name="FloatingTopBar" class="g" style="align-self: start; margin: 8px 14px 0; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 6px;">
                         @* Top-Left: Back button when pushed from 4-tab shell, or Left Drawer trigger in standalone root mode *@
-                        <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 4px 0 0;">
+                        <div class="p" style="justify-self: start; align-self: start; grid-column: 1; grid-row: 1; margin: 4px 0 0;">
                             @if (Vm.IsSecondaryWorkspace)
                             {
                                 <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center;">
@@ -682,18 +686,17 @@
                         <Tap Name="BotHeaderPill" Class="botCenterAvatarAnchor" Style="justify-self: center; align-self: start; grid-column: 2; grid-row: 1;" Label="@Vm.ActiveBotName" OnClick="@Run(Vm.OpenBotSettingsCommand)" Disabled="@Off(Vm.OpenBotSettingsCommand)">
                             <div class="v">
                                 <div class="p" style="align-self: center; width: 52px; height: 52px;">
-                                    @if (Vm.ActiveBotUsesAppLogo)
-                                    {
-                                        <div class="p botAvatarHalo octoLogoTile" style="justify-self: center; align-self: center;">
-                                            <img src="@MobileAssets.Logo" data-name="HeaderOctopusLogo" style="justify-self: center; align-self: center; object-fit: contain;" />
-                                        </div>
-                                    }
-                                    @if (!Vm.ActiveBotUsesAppLogo)
-                                    {
-                                        <div class="p botAvatarHalo" style="justify-self: center; align-self: center; @Css("background", Vm.ActiveBotAvatarBrush)">
-                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 20px; font-weight: 700;">@Vm.ActiveBotInitial</text>
-                                        </div>
-                                    }
+                                    <div class="p fill botAvatarHalo" style="justify-self: center; align-self: center;">
+                                        <BotAvatarView Bot="@Vm.ActiveBot"
+                                                       Name="@Vm.ActiveBotName"
+                                                       Color="@(Vm.ActiveBot?.Color ?? RemoteBot.DefaultOctopusColor)"
+                                                       Icon="@(Vm.ActiveBot?.Icon ?? RemoteBot.DefaultOctopusIcon)"
+                                                       Size="40"
+                                                       CornerRadius="20"
+                                                       Animate="true"
+                                                       DataName="@(Vm.ActiveBotUsesAppLogo ? "HeaderOctopusLogo" : null)"
+                                                       Style="justify-self: center; align-self: center;" />
+                                    </div>
                                     @* Live online dot / busy spinner *@
                                     @if (Vm.IsHeaderStatusOnline)
                                     {
@@ -707,12 +710,12 @@
                                     }
                                 </div>
                                 <MGlass Class="appleGlassNameCapsule" Radius="9999" Padding="3.5px 13px" Sheen="0.35" Style="align-self: center; margin: -9px 0 0;">
-                                    <text data-name="HeaderBotNameText" class="t trim" style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); max-width: 136px;">@Vm.ActiveBotName</text>
+                                    <text data-name="HeaderBotNameText" class="t trim" style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); max-width: 124px;">@Vm.ActiveBotName</text>
                                 </MGlass>
                             </div>
                         </Tap>
                         @* Top-Right Context-Aware Apple Liquid Glass Actions *@
-                        <div class="p" style="align-self: start; grid-column: 3; grid-row: 1; margin: 4px 0 0;">
+                        <div class="p" style="justify-self: end; align-self: start; grid-column: 3; grid-row: 1; margin: 4px 0 0;">
                             @* Tab 0 (Chat): Dual-action Apple glass pill [Switch Session | New Sub-Chat] *@
                             @if (Vm.ShowChatQuickActions)
                             {
@@ -770,14 +773,14 @@
                 @* LAYER 1B: System Files Top Chrome (图8) *@
                 @if (Vm.ShowSystemFilesTopBar)
                 {
-                    <div data-name="SystemFilesTopBar" class="g" style="align-self: start; margin: 12px 14px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
-                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                    <div data-name="SystemFilesTopBar" class="g" style="align-self: start; margin: 12px 14px 0; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 8px;">
+                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;">
                             <Tap Name="SystemFilesBackButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.Back)" OnClick="@Run(Vm.NavigateSystemFilesBackCommand)" Disabled="@Off(Vm.NavigateSystemFilesBackCommand)">
                                 <Glyph Icon="@ArcIcons.ChevronLeft" Size="19" Style="color: var(--arc-foreground);" />
                             </Tap>
                         </MGlass>
                         <text class="t trim" style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; font-size: 17px; font-weight: 600;">@Vm.SystemFilesTitle</text>
-                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;">
+                        <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: end; align-self: center; grid-column: 3; grid-row: 1;">
                             <Tap Name="SystemFilesManageButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.BotSpaceSystemFilesOpenFull)" OnClick="@Run(Vm.OpenFullFilesManagerCommand)" Disabled="@Off(Vm.OpenFullFilesManagerCommand)">
                                 <Glyph Icon="@ArcIcons.Ellipsis" Size="18" Style="color: var(--arc-foreground);" />
                             </Tap>
@@ -803,7 +806,7 @@
                 @if (Vm.ShowBottomWorkspaceDock)
                 {
                     <div data-name="WorkspaceBottomDock" class="glass-tabs appleBotDock @(Vm.IsSecondaryWorkspace ? "labeled" : "")" style="align-self: end; margin: 0 16px 8px;">
-                        <AwA.Arc.Special.GlassTabBar Tabs="@([.. dock.Select(tab => tab.View)])" SelectedIndex="@(dock.FindIndex(tab => tab.Tab == Vm.SelectedWorkspaceTab))" OnSelect="@((i, _) => Vm.SelectedWorkspaceTab = dock[i].Tab)" ShowLabels="@Vm.IsSecondaryWorkspace" />
+                        <AwA.Arc.Special.GlassTabBar NoBackdrop="@MobileHost.PreferReducedGlassEffects" Tabs="@([.. dock.Select(tab => tab.View)])" SelectedIndex="@(dock.FindIndex(tab => tab.Tab == Vm.SelectedWorkspaceTab))" OnSelect="@((i, _) => Vm.SelectedWorkspaceTab = dock[i].Tab)" ShowLabels="@Vm.IsSecondaryWorkspace" />
                     </div>
                 }
             </div>
@@ -829,6 +832,24 @@
             {
                 <MSheet Name="HomeNewBotSheet" Open="@bots.IsNewBotOpen" OpenChanged="@(open => bots.IsNewBotOpen = open)" Title="@L(MobileLangResourceKind.BotsNewBotTitle)">
                     <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                            <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; width: 58px; height: 58px; border-radius: 16px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                <BotAvatarView Name="@(string.IsNullOrWhiteSpace(bots.NewBotName) ? "Bot" : bots.NewBotName)"
+                                               Color="@bots.NewBotAvatarColor"
+                                               Icon="@bots.NewBotAvatarIcon"
+                                               Size="48"
+                                               CornerRadius="12"
+                                               Animate="true"
+                                               Interactive="true"
+                                               DataName="NewBotAvatarPreview"
+                                               Style="justify-self: center; align-self: center;" />
+                            </div>
+                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                <text class="t" style="font-size: 13.5px; font-weight: 600;">@L(MobileLangResourceKind.BotAvatarCustomizeTitle)</text>
+                                <text class="t trim secondary" style="font-size: 11.5px;">@bots.NewBotAvatarSummary</text>
+                            </div>
+                            <MButton Text="@L(MobileLangResourceKind.BotAvatarRandomize)" Variant="MVariant.Tinted" Name="NewBotRandomizeAvatarButton" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(bots.RandomizeNewBotAvatarCommand)" Disabled="@Off(bots.RandomizeNewBotAvatarCommand)" />
+                        </div>
                         <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotHostLabel)</text>
                         <div class="wrap chipPicker">
                             @foreach (var (item, itemIndex) in (Watch(bots.OnlineHostNames)).Select((x, i) => (x, i)))

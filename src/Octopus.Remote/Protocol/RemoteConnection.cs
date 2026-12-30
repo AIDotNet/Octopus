@@ -17,8 +17,8 @@ namespace Octopus.Remote.Protocol;
 public sealed class RemoteConnection : IAsyncDisposable
 {
     private const int HighPriorityJsonMaxBytes = 4 * 1024;
-    /// <summary>Maximum time a single frame send may block on a stalled/zombie socket before the connection is declared dead.</summary>
-    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>Default maximum time a single frame send may block without forward progress before the connection is declared dead.</summary>
+    private static readonly TimeSpan DefaultSendTimeout = TimeSpan.FromSeconds(15);
     /// <summary>Default idle interval before sending an application-layer <see cref="FrameType.Ping"/>.</summary>
     public static readonly TimeSpan DefaultHeartbeatInterval = TimeSpan.FromSeconds(15);
     /// <summary>Default maximum silence from the peer before declaring the connection dead.</summary>
@@ -65,6 +65,11 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// Only active when <see cref="HeartbeatInterval"/> is positive and <see cref="ReceiveIdleTimeout"/> &gt; <see cref="HeartbeatInterval"/>.
     /// </summary>
     public TimeSpan ReceiveIdleTimeout { get; set; } = DefaultReceiveIdleTimeout;
+
+    /// <summary>
+    /// Maximum time a single send may stall without forward progress before the watchdog tears down the connection.
+    /// </summary>
+    internal TimeSpan SendTimeout { get; set; } = DefaultSendTimeout;
 
     /// <summary>The device at the other end.</summary>
     public DevicePublicKey Peer => Volatile.Read(ref _channel).Peer;
@@ -617,7 +622,7 @@ public sealed class RemoteConnection : IAsyncDisposable
                             if (payload.Length >= 8)
                             {
                                 var echo = payload.Slice(0, 8).ToArray();
-                                _ = SendFrameAsync(new FrameHeader(FrameType.Pong, FrameFlags.Droppable | FrameFlags.HighPriority, 0), echo, _closed.Token).AsTask();
+                                _ = SendPongAsync(echo);
                             }
                             break;
                         case FrameType.Pong:
@@ -656,9 +661,22 @@ public sealed class RemoteConnection : IAsyncDisposable
         {
             linked?.Dispose();
         }
-        try { await EndReceiving().DisposeAsync().ConfigureAwait(false); }
-        catch { }
+        var channel = EndReceiving();
+        // Cancel _closed and unblock callers before awaiting transport close so concurrent sends do not race on a disposed channel.
         Finish(end);
+        try { await channel.DisposeAsync().ConfigureAwait(false); }
+        catch { }
+    }
+
+    private async Task SendPongAsync(byte[] echo)
+    {
+        try
+        {
+            await SendFrameAsync(new FrameHeader(FrameType.Pong, FrameFlags.Droppable | FrameFlags.HighPriority, 0), echo, _closed.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or RemoteException)
+        {
+        }
     }
 
     private async Task HeartbeatLoopAsync()
@@ -676,11 +694,16 @@ public sealed class RemoteConnection : IAsyncDisposable
             {
                 var now = Environment.TickCount64;
                 var sendStarted = Volatile.Read(ref _sendStartedTick);
-                if (sendStarted != 0 && now - sendStarted >= (long)SendTimeout.TotalMilliseconds)
+                if (sendStarted != 0)
                 {
-                    CancelActiveSend();
-                    await DisposeAsync().ConfigureAwait(false);
-                    return;
+                    var progressTick = Volatile.Read(ref _channel).LastSendProgressTick;
+                    var lastSendActivity = progressTick > sendStarted ? progressTick : sendStarted;
+                    if (now - lastSendActivity >= (long)SendTimeout.TotalMilliseconds)
+                    {
+                        CancelActiveSend();
+                        await DisposeAsync().ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 var silentMs = now - Volatile.Read(ref _lastReceivedTick);

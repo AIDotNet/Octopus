@@ -5,6 +5,7 @@
   "icon": "codebuddy",
   "homepage": "https://cnb.cool/codebuddy/codebuddy-code",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat"] },
   "detect": {
     "executables": ["codebuddy", "cbc"],
     "versionArgs": ["--version"],

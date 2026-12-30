@@ -1,6 +1,7 @@
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 
@@ -22,11 +23,23 @@ public sealed class AwWorkspaceGroupView : Component
 
     public bool? IsLocalProject { get; set; }
 
+    /// <summary>
+    /// The project the group belongs to, where it may not be the current one. The commands of a worktree work on the
+    /// current project, so its project is opened first.
+    /// </summary>
+    public string? ProjectId { get; set; }
+
     public bool IsExpanded { get; set; } = true;
 
     public string? DraggingSessionId { get; set; }
 
     public Func<bool>? ShouldSuppressClick { get; set; }
+
+    /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
 
     protected override void OnMount()
     {
@@ -165,6 +178,7 @@ public sealed class AwWorkspaceGroupView : Component
                 }
 
                 e.StopPropagation();
+                OpenOwnProject();
                 State?.RequestNewSession(workspace.Id);
             },
             Children = [new Svg(ArcIcons.Plus) { Style = "width:13px;height:13px;" }],
@@ -201,7 +215,7 @@ public sealed class AwWorkspaceGroupView : Component
                 || string.Equals(currentProj.DeviceId, "local", StringComparison.OrdinalIgnoreCase));
         var menuItems = State is null
             ? Array.Empty<ArcMenuItem>()
-            : BuildWorkspaceContextMenuItems(State, workspace, isLocalProject);
+            : ForOwnProject(BuildWorkspaceContextMenuItems(State, workspace, isLocalProject));
         Node headerNode = menuItems.Count == 0
             ? headerBar
             : new ContextMenu
@@ -211,71 +225,110 @@ public sealed class AwWorkspaceGroupView : Component
                 Children = [headerBar],
             };
 
-        var groupChildren = new NodeList { headerNode };
-
-        if (isExpanded)
+        var groupChildren = new NodeList
         {
-            var itemsList = new NodeList();
-            if (Sessions.Count == 0)
+            headerNode,
+            new AwSmoothCollapse
             {
-                itemsList.Add(new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceEmpty))
-                {
-                    Style = "font-size:11px;color:var(--arc-text-muted);padding:4px 8px;",
-                });
-            }
-            else
-            {
-                var tierCounts = new Dictionary<(string WorkspaceId, bool IsPinned), int>();
-                for (var i = 0; i < Sessions.Count; i++)
-                {
-                    if (!Sessions[i].CanReorder)
-                    {
-                        continue;
-                    }
-
-                    var tierKey = (Sessions[i].WorkspaceId ?? string.Empty, Sessions[i].IsPinned);
-                    tierCounts[tierKey] = tierCounts.TryGetValue(tierKey, out var count) ? count + 1 : 1;
-                }
-
-                foreach (var session in Sessions)
-                {
-                    var canReorder = session.CanReorder
-                        && tierCounts.TryGetValue((session.WorkspaceId ?? string.Empty, session.IsPinned), out var tierCount)
-                        && tierCount >= 2;
-                    itemsList.Add(new AwItemRowView
-                    {
-                        Key = $"session-{session.Id}",
-                        Item = session,
-                        State = State,
-                        IsLocalProject = isLocalProject,
-                        IsActive = string.Equals(State?.ActiveSessionId, session.Id, StringComparison.Ordinal),
-                        IsSubagentsExpanded = State?.AreSubagentsExpanded(session.Id) == true,
-                        IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(session.Id) == true,
-                        IsTopLevel = true,
-                        IsInsideWorktreeGroup = !workspace.IsDefault,
-                        GroupShowsOrigin = !string.IsNullOrWhiteSpace(workspace.OriginBadge),
-                        CanReorder = canReorder,
-                        IsDragging = string.Equals(DraggingSessionId, session.Id, StringComparison.Ordinal),
-                        ShouldSuppressClick = ShouldSuppressClick,
-                    });
-                }
-            }
-
-            groupChildren.Add(new Div
-            {
-                Style = "display:flex;flex-direction:column;gap:1px;margin-left:10px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
-                Children = itemsList,
-            });
-        }
+                Key = $"ws-collapse-{workspace.Id}",
+                IsExpanded = isExpanded,
+                LazyMount = true,
+                SlideOffset = 4.0,
+                DataSlot = "workspace-group-collapse",
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                LazyContent = () => BuildItemsList(workspace, isLocalProject),
+            },
+        };
 
         var root = new Div
         {
-            Style = "display:flex;flex-direction:column;gap:1px;margin:2px 0 4px 0;",
+            Style = "display:flex;flex-direction:column;margin:2px 0 4px 0;",
             Children = groupChildren,
         };
         root.Attributes["data-workspace-group"] = workspace.Id;
         return root;
     }
+
+    private Div BuildItemsList(AwWorkspaceGroupItem workspace, bool isLocalProject)
+    {
+        var itemsList = new NodeList();
+        if (Sessions.Count == 0)
+        {
+            itemsList.Add(new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceEmpty))
+            {
+                Style = "font-size:11px;color:var(--arc-text-muted);padding:4px 8px;",
+            });
+        }
+        else
+        {
+            var tierCounts = new Dictionary<(string WorkspaceId, bool IsPinned), int>();
+            for (var i = 0; i < Sessions.Count; i++)
+            {
+                if (!Sessions[i].CanReorder)
+                {
+                    continue;
+                }
+
+                var tierKey = (Sessions[i].WorkspaceId ?? string.Empty, Sessions[i].IsPinned);
+                tierCounts[tierKey] = tierCounts.TryGetValue(tierKey, out var count) ? count + 1 : 1;
+            }
+
+            foreach (var session in Sessions)
+            {
+                var canReorder = session.CanReorder
+                    && tierCounts.TryGetValue((session.WorkspaceId ?? string.Empty, session.IsPinned), out var tierCount)
+                    && tierCount >= 2;
+                itemsList.Add(new AwItemRowView
+                {
+                    Key = $"session-{session.Id}",
+                    Item = session,
+                    State = State,
+                    IsLocalProject = isLocalProject,
+                    IsActive = string.Equals(State?.ActiveSessionId, session.Id, StringComparison.Ordinal),
+                    IsSubagentsExpanded = State?.AreSubagentsExpanded(session.Id) == true,
+                    IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(session.Id) == true,
+                    IsTopLevel = true,
+                    IsInsideWorktreeGroup = !workspace.IsDefault,
+                    GroupShowsOrigin = !string.IsNullOrWhiteSpace(workspace.OriginBadge),
+                    CanReorder = canReorder,
+                    IsDragging = string.Equals(DraggingSessionId, session.Id, StringComparison.Ordinal),
+                    ShouldSuppressClick = ShouldSuppressClick,
+                });
+            }
+        }
+
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:1px;margin-top:1px;margin-left:10px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
+            Children = itemsList,
+        };
+    }
+
+    private void OpenOwnProject()
+    {
+        if (ProjectId is { } id
+            && State is { } state
+            && (state.IsFleetActive
+                || state.IsPluginMarketplaceActive
+                || !string.Equals(state.CurrentProject?.Id, id, StringComparison.Ordinal)))
+        {
+            state.SelectProject(id);
+        }
+    }
+
+    private IReadOnlyList<ArcMenuItem> ForOwnProject(IReadOnlyList<ArcMenuItem> items) => ProjectId is null
+        ? items
+        : [.. items.Select(item => item.OnClick is not { } run
+            ? item
+            : item with
+            {
+                OnClick = () =>
+                {
+                    OpenOwnProject();
+                    run();
+                },
+            })];
 
     internal static IReadOnlyList<ArcMenuItem> BuildWorkspaceContextMenuItems(
         AwSidebarState state,
@@ -333,9 +386,12 @@ public sealed class AwWorkspaceGroupView : Component
         && ReferenceEquals(o.Sessions, Sessions)
         && ReferenceEquals(o.State, State)
         && o.IsLocalProject == IsLocalProject
+        && string.Equals(o.ProjectId, ProjectId, StringComparison.Ordinal)
         && o.IsExpanded == IsExpanded
         && string.Equals(o.DraggingSessionId, DraggingSessionId, StringComparison.Ordinal)
-        && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick);
+        && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick)
+        && ReferenceEquals(o.ClockOverride, ClockOverride)
+        && ReferenceEquals(o.MotionLevelOverride, MotionLevelOverride);
 
     protected override void AdoptProps(Component other)
     {
@@ -344,8 +400,11 @@ public sealed class AwWorkspaceGroupView : Component
         Sessions = o.Sessions;
         State = o.State;
         IsLocalProject = o.IsLocalProject;
+        ProjectId = o.ProjectId;
         IsExpanded = o.IsExpanded;
         DraggingSessionId = o.DraggingSessionId;
         ShouldSuppressClick = o.ShouldSuppressClick;
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
     }
 }

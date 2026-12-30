@@ -10,6 +10,17 @@
     position: relative;
 }
 
+/* Zero-size focus sink: receives focus back when the prompt TOC panel unmounts so the tab root's
+   keyboard shortcuts stay alive. Must not affect layout or hit-testing. */
+.aw-prompt-toc-focus-sink {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+    outline: none;
+}
+
 /* ==================== Slim IDE Conversation Header (01 & 02 PNGs) ==================== */
 .aw-agent-header {
     display: flex;
@@ -149,6 +160,101 @@
 .aw-header-icon-btn.open {
     background-color: var(--arc-surface-muted);
     color: var(--arc-foreground);
+}
+
+/* ==================== Header of the inset layout: title over details, frequent actions, overflow menu ==================== */
+.aw-agent-header.inset {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px 6px 16px;
+    gap: 12px;
+}
+
+.aw-inset-header-title {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+}
+
+.aw-inset-header-name {
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-inset-header-details {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-inset-header-detail {
+    font-size: 11.5px;
+    line-height: 15px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.aw-inset-header-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-more {
+    display: flex;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-inset-header-btn:hover,
+.aw-inset-header-btn.open {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-inset-header-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+.aw-inset-header-warning {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-warning);
 }
 
 /* ==================== Header Capsule Popovers (Impacted Files / Usage / History / MCP) ==================== */
@@ -699,17 +805,41 @@
     animation-delay: 360ms;
 }
 
-/* ==================== Empty State (01-shell-project-files.dark.png) ==================== */
+/* ==================== Empty conversation ==================== */
 .aw-agent-empty {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
     flex: 1;
+    min-width: 0;
     min-height: 0;
-    padding: 44px 20px 20px 20px;
-    gap: 8px;
+    padding: 8px 16px;
     overflow-y: auto;
+}
+
+.aw-agent-empty-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 440px;
+    margin: auto 0;
+    gap: 8px;
+}
+
+.aw-agent-empty-title {
+    font-size: var(--arc-type-lg);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    text-align: center;
+}
+
+.aw-agent-empty-hint {
+    font-size: var(--arc-type-sm);
+    color: var(--arc-text-muted);
+    text-align: center;
+    line-height: 1.45;
 }
 
 .aw-agent-empty-caps {
@@ -732,40 +862,68 @@
     font-weight: 500;
 }
 
-.aw-agent-empty-chips {
+.aw-agent-empty-prompts {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 26em;
+    font-size: var(--arc-type-base);
+    margin-top: 10px;
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.aw-prompt-row {
     display: flex;
     flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-    max-width: 680px;
-    margin-top: 6px;
-}
-
-.aw-prompt-chip {
-    display: inline-flex;
-    flex-direction: row;
     align-items: center;
-    justify-content: center;
-    padding: 5px 12px;
-    border-radius: 6px;
-    background-color: var(--arc-surface-muted);
-    border: 1px solid var(--arc-border-subtle);
+    gap: 12px;
+    min-height: 42px;
+    padding: 10px 14px;
     color: var(--arc-text-secondary);
-    font-size: var(--arc-type-xs, 12px);
-    font-weight: 500;
+    background-color: transparent;
     cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
 }
 
-.aw-prompt-chip:hover {
-    background-color: var(--arc-surface);
-    border-color: var(--arc-border);
+.aw-prompt-row + .aw-prompt-row {
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-prompt-label {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-base);
+    color: var(--arc-foreground);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.aw-prompt-insert {
+    color: var(--arc-text-muted);
+}
+
+.aw-prompt-row:hover,
+.aw-prompt-row:focus-visible {
+    background-color: var(--arc-surface-muted);
     color: var(--arc-foreground);
 }
 
-.aw-prompt-chip:active {
-    transform: scale(0.97);
+.aw-prompt-row:hover .aw-prompt-insert,
+.aw-prompt-row:focus-visible .aw-prompt-insert {
+    color: var(--arc-foreground);
+}
+
+.aw-prompt-row:focus-visible {
+    outline: none;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 2px var(--arc-focus-ring);
+}
+
+.aw-prompt-row:active {
+    background-color: var(--arc-border-subtle);
 }
 
 /* ==================== Timeline & Scheme-C Work Cluster (02, 02b, 02c PNGs) ==================== */
@@ -855,36 +1013,47 @@
     color: var(--arc-foreground);
 }
 
-/* A turn another session injected: left-aligned and quieter than the user's own bubble. */
+/* A turn another session injected: as wide as the reply below it and quieter than the user's own bubble. */
 .aw-collab-card {
     display: flex;
     flex-direction: column;
-    align-self: flex-start;
-    gap: 3px;
-    max-width: 668px;
+    gap: 6px;
+    width: 100%;
     min-width: 0;
-    padding: 5px 10px 7px 10px;
-    border-radius: 8px;
+    box-sizing: border-box;
+    padding: 8px 12px 10px 12px;
+    border-radius: 9px;
     border: 1px solid var(--arc-border-subtle);
-    background-color: transparent;
+    background-color: color-mix(in srgb, var(--arc-surface-muted) 45%, transparent);
 }
 
 .aw-collab-card-header {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     height: 22px;
     min-width: 0;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--arc-text-muted);
     user-select: none;
 }
 
 .aw-collab-card-icon {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    color: var(--arc-text-muted);
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+}
+
+.aw-collab-card-icon.task {
+    background-color: color-mix(in srgb, var(--arc-accent-strong) 14%, transparent);
+    color: var(--arc-accent-strong);
 }
 
 .aw-collab-card-kind,
@@ -900,7 +1069,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 500;
-    color: var(--arc-text-secondary);
+    color: var(--arc-foreground);
     transition: color 120ms ease;
 }
 
@@ -937,16 +1106,56 @@
 }
 
 .aw-collab-card-body {
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 12.5px;
+    line-height: 20px;
     white-space: pre-wrap;
     word-break: break-word;
     color: var(--arc-text-secondary);
     user-select: text;
 }
 
+/* Keep the line count in step with AwCollabMessageCard.CollapsedLines. */
+.aw-collab-card-body.collapsed {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
+
+/* The floors hold the row open for the frame before the Markdown view has laid out its blocks. */
+.aw-collab-card-markdown {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 20px;
+    user-select: text;
+}
+
+.aw-collab-card-markdown.long {
+    min-height: 60px;
+}
+
 .aw-collab-card-toggle {
-    align-self: flex-start;
+    display: inline-flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    padding: 0 4px 0 6px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-collab-card-toggle:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
 }
 
 /* ContextMenu wraps children in a .select-none trigger div; re-enable text selection on user message bodies (#469). */
@@ -962,12 +1171,32 @@
 }
 
 .aw-user-body-text {
-    font-size: var(--arc-type-sm, 13px);
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
     line-height: 1.48;
     white-space: pre-wrap;
     word-break: break-word;
     color: var(--arc-foreground);
     user-select: text;
+}
+
+.aw-user-turn-footer {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-height: 22px;
+}
+
+.aw-msg-timestamp {
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--arc-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: none;
+    margin-left: 4px;
 }
 
 .aw-user-turn-actions {
@@ -1542,7 +1771,9 @@
 
 /* Dark Markdown code block polish (02-agent-conversation.dark.png) */
 [data-slot="timeline-markdown-body"] pre,
-[data-slot="timeline-markdown-body"] .sm-code-block {
+[data-slot="timeline-markdown-body"] .sm-code-block,
+.aw-collab-card-markdown pre,
+.aw-collab-card-markdown .sm-code-block {
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border-subtle);
     border-radius: 8px;
@@ -1754,6 +1985,106 @@
     background-color: var(--arc-surface-muted);
     border: 1px solid var(--arc-border-subtle);
     font-size: 11px;
+    color: var(--arc-text-secondary);
+}
+
+.aw-system-trigger-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.aw-system-trigger-pill {
+    max-width: 100%;
+    min-width: 0;
+    user-select: none;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-system-trigger-pill.expandable {
+    cursor: pointer;
+}
+
+.aw-system-trigger-pill.expandable:hover {
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-system-trigger-pill.warning {
+    border-color: color-mix(in srgb, var(--arc-warning) 35%, var(--arc-border-subtle));
+}
+
+.aw-system-trigger-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-system-trigger-icon.warning {
+    color: var(--arc-warning);
+}
+
+.aw-system-trigger-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+}
+
+.aw-system-trigger-escalation-badge {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-warning);
+}
+
+.aw-system-trigger-time {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+}
+
+.aw-system-trigger-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: color-mix(in srgb, var(--arc-surface-muted) 45%, transparent);
+    user-select: text;
+}
+
+.aw-system-trigger-meta {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+}
+
+.aw-system-trigger-meta-label {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+.aw-system-trigger-meta-value {
+    min-width: 0;
+    word-break: break-word;
+    color: var(--arc-text-secondary);
+}
+
+.aw-system-trigger-prompt {
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
     color: var(--arc-text-secondary);
 }
 
@@ -1989,6 +2320,257 @@
 
 .aw-activity-dot.danger {
     background-color: var(--arc-danger);
+}
+
+/* Completed-turn Impacted Files summary tray (#558) */
+.aw-impacted-tray {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    border-radius: 9px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-impacted-tray-lead {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    align-self: stretch;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.aw-impacted-tray-icon {
+    display: inline-flex;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-impacted-tray-title {
+    min-width: 0;
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-impacted-tray-totals {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.aw-impacted-tray-actions {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.aw-impacted-tray-actions .arc-btn {
+    min-height: 22px;
+    height: 22px;
+    padding: 0 7px;
+}
+
+.aw-impacted-tray-body {
+    display: flex;
+    flex-direction: column;
+    padding: 3px 4px;
+    gap: 1px;
+    border-top: 1px solid var(--arc-border-subtle);
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.aw-impacted-tray-body.previewing {
+    max-height: 278px;
+}
+
+.aw-impacted-tray-entry {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.aw-impacted-tray-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.aw-impacted-tray-row .aw-step-chevron {
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-impacted-tray-row.selected,
+.aw-impacted-tray-row:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impacted-tray-row-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-impacted-path {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+    overflow: hidden;
+}
+
+.aw-impacted-directory {
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+}
+
+.aw-impacted-tray-path {
+    flex-shrink: 0;
+    max-width: 100%;
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.aw-impacted-tray-row.selected .aw-impacted-tray-path,
+.aw-impacted-tray-row:hover .aw-impacted-tray-path {
+    color: var(--arc-foreground);
+}
+
+.aw-impacted-tray-row-right {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.aw-impacted-tray-stat {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.aw-impacted-tray-stat.add {
+    color: var(--arc-success);
+}
+
+.aw-impacted-tray-stat.del {
+    color: var(--arc-danger);
+}
+
+.aw-impacted-preview {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 5px;
+    margin: 1px 5px 4px 5px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-impacted-preview.full {
+    flex: 1;
+    min-height: 0;
+    border: none;
+    margin: 0;
+    border-radius: 0;
+}
+
+.aw-impacted-preview .aw-diff-line {
+    min-height: 19px;
+    width: 100%;
+}
+
+.aw-impacted-preview .aw-diff-text {
+    color: var(--arc-foreground);
+}
+
+.aw-impacted-line-number {
+    width: 34px;
+    padding-right: 8px;
+    text-align: right;
+    user-select: none;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-family: var(--arc-font-mono);
+    color: var(--arc-text-muted);
+}
+
+.aw-impacted-preview .hunk {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impacted-preview .hunk .aw-diff-text,
+.aw-impacted-preview-note {
+    color: var(--arc-text-muted);
+}
+
+.aw-impacted-preview-note {
+    padding: 6px 10px;
+    font-size: var(--arc-type-xs);
+}
+
+.aw-impacted-tray-more {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-impacted-tray-more:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-impacted-tray-more-text {
+    font-size: 11.5px;
+    font-weight: 500;
 }
 
 .aw-activity-tray-body {
@@ -2296,6 +2878,49 @@
     color: var(--arc-foreground);
 }
 
+/* Built-in skills attached to the next message */
+.aw-composer-skills {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.aw-skill-tag {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 4px 0 7px;
+    border-radius: 5px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.aw-skill-tag-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background-color: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.aw-skill-tag-remove:hover {
+    background-color: var(--arc-surface-muted);
+}
+
 /* Staged cross-message quote chips above the composer (matching Avalonia composerQuoteCard) */
 .aw-composer-quotes-tray {
     display: flex;
@@ -2443,6 +3068,8 @@
     width: 100%;
     padding: 0 2px;
     overflow: visible;
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
 }
 
 .aw-composer-input-grow {
@@ -2472,7 +3099,8 @@
     outline: none;
     box-shadow: none;
     padding: 2px 4px;
-    font-size: var(--arc-type-sm, 13px);
+    font-family: var(--octopus-agent-chat-font-family, var(--arc-font-body));
+    font-size: var(--octopus-agent-chat-font-size, var(--arc-type-sm, 13px));
     line-height: 1.45;
     min-height: var(--octopus-agent-gui-composer-min-height, 42px);
 }
@@ -3696,6 +4324,7 @@
     width: 100%;
     height: 28px;
     outline: none;
+    touch-action: none;
 }
 
 .aw-stepped-slider-labels {
@@ -4305,6 +4934,64 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     border: 1px solid var(--arc-border);
     border-radius: 12px;
     overflow: hidden;
+}
+
+.aw-impacted-review-scrim {
+    padding: 12px;
+}
+
+/* Keep the navigation controls in place as the patch height changes. */
+.aw-impacted-review-frame {
+    display: flex;
+    flex-direction: column;
+    width: 880px;
+    max-width: 100%;
+    height: 82%;
+    max-height: 700px;
+}
+
+.aw-impacted-review {
+    width: 100%;
+    max-height: 100%;
+}
+
+.aw-impacted-review-header,
+.aw-impacted-review-file {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.aw-impacted-review-count {
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs);
+}
+
+.aw-impacted-review-file {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impacted-review-file .aw-impacted-tray-path {
+    color: var(--arc-foreground);
+}
+
+.aw-plan-preview-modal {
+    width: 820px;
+    max-width: 100%;
+    max-height: 82%;
+}
+
+.aw-plan-preview-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 14px;
+    background-color: var(--arc-surface-muted);
+    border-top: 1px solid var(--arc-border-subtle);
 }
 
 /* Phase 6A: Session History Scope/Sort Controls & Pagination */
@@ -5062,4 +5749,171 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
+}
+
+/* ---- Prompt TOC: blocking mask and the right-side directory panel ---- */
+
+/* The mask stops at the panel column (340px, keep in sync with .aw-prompt-toc-panel width) so
+   the area behind the panel stays undimmed and readable through it. */
+.aw-prompt-toc-mask {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 340px;
+    bottom: 0;
+    background-color: var(--arc-scrim);
+    z-index: 90;
+}
+
+/* Flat translucent surface, deliberately no backdrop blur: Arc's frosted-glass recipe works for
+   small dialog scrims but turns dense text under a full-height side panel into an illegible smear
+   and clashes with the app's flat surfaces. Z-index must stay above the conversation header (25)
+   and its actions (65), otherwise the header covers the panel title. */
+.aw-prompt-toc-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    background-color: color-mix(in srgb, var(--arc-surface) 85%, transparent);
+    border-left: 1px solid var(--arc-border-subtle);
+    padding: 10px 12px 12px 12px;
+    z-index: 91;
+    outline: none;
+}
+
+.aw-prompt-toc-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 2px 8px 2px;
+}
+
+.aw-prompt-toc-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--arc-foreground);
+}
+
+.aw-prompt-toc-header-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+}
+
+.aw-prompt-toc-filter {
+    margin: 0 2px 8px 2px;
+}
+
+.aw-prompt-toc-empty {
+    padding: 16px 0;
+    text-align: center;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-muted);
+}
+
+.aw-prompt-toc-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.aw-prompt-toc-entry {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.aw-prompt-toc-entry:hover {
+    background-color: color-mix(in srgb, var(--arc-surface-muted) 80%, transparent);
+}
+
+.aw-prompt-toc-entry.current {
+    background-color: var(--arc-accent-subtle);
+}
+
+.aw-prompt-toc-entry-seq {
+    flex-shrink: 0;
+    min-width: 22px;
+    padding: 1px 4px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+    font-size: var(--arc-type-xs, 11px);
+    text-align: center;
+    margin-top: 1px;
+}
+
+.aw-prompt-toc-entry.current .aw-prompt-toc-entry-seq {
+    background-color: var(--arc-background);
+}
+
+.aw-prompt-toc-entry-preview {
+    flex: 1;
+    min-width: 0;
+    /* Same token and fallback as .aw-user-body-text so TOC entries read at the conversation size. */
+    font-size: var(--arc-type-sm, 13px);
+    color: var(--arc-foreground);
+    white-space: normal;
+    word-break: break-word;
+    max-height: 32px;
+    overflow: hidden;
+}
+
+/* ==================== Compact Card Mode (embedded in Fleet task panel) ==================== */
+.aw-agent-tab.compact-card {
+    flex: 1;
+    min-height: 0;
+    background-color: transparent;
+}
+
+.aw-agent-tab.compact-card .aw-agent-banners {
+    padding: 6px 10px 0 10px;
+}
+
+.aw-agent-tab.compact-card .aw-agent-dock {
+    padding: 4px 10px 10px 10px;
+    background-color: transparent;
+}
+
+.aw-composer-wrap.compact {
+    max-width: none;
+    margin: 0;
+}
+
+.aw-composer-card.compact {
+    gap: 4px;
+    padding: 7px 9px 6px 9px;
+    border-radius: 8px;
+}
+
+.aw-composer-card.compact .aw-composer-toolbar {
+    gap: 6px;
+}
+
+.aw-composer-card.compact .aw-composer-toolbar-left {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-composer-card.compact .aw-split-model-capsule {
+    max-width: 100%;
+    min-width: 0;
+}
+
+.aw-composer-card.compact .aw-composer-inline-hint {
+    font-size: 10.5px;
 }

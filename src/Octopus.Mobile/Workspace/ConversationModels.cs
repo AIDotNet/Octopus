@@ -27,9 +27,11 @@ public enum ConversationState
 public enum ConversationOptionKind
 {
     Model,
-    /// <summary>The permission mode.</summary>
+    /// <summary>The collaboration mode (or permission mode on older hosts without separate permissions).</summary>
     Mode,
     Effort,
+    /// <summary>The explicit permission mode (<c>AcpOptionKinds.Permission</c>).</summary>
+    Permission,
 }
 
 /// <summary>A choice the host offers: a model, a mode, an effort, an answer to a question.</summary>
@@ -50,12 +52,13 @@ public closed partial class ConversationEntry(string id) : ObservableObject
 public sealed partial class ConversationUserEntry(string id) : ConversationEntry(id)
 {
     private Octopus.Remote.Protocol.CollabEnvelope? _collab;
+    private Octopus.Core.Bots.BotSystemTriggerEnvelope? _systemTrigger;
     private IReadOnlyList<string> _quotes = [];
     private IReadOnlyList<string> _quoteExcerpts = [];
     private string _bodyText = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCollabMessage), nameof(IsPersonMessage), nameof(CollabHeader), nameof(CollabFromDevice), nameof(HasCollabFromDevice), nameof(CollabFromDeviceText), nameof(CollabKind), nameof(CollabSender), nameof(CollabSessionId), nameof(CollabText), nameof(CanExpandCollab), nameof(DisplayText), nameof(Quotes), nameof(QuoteExcerpts), nameof(HasQuotes), nameof(BodyText), nameof(HasBodyText))]
+    [NotifyPropertyChangedFor(nameof(IsCollabMessage), nameof(SystemTrigger), nameof(IsSystemTrigger), nameof(CanExpandSystemTrigger), nameof(IsPersonMessage), nameof(CollabHeader), nameof(CollabFromDevice), nameof(HasCollabFromDevice), nameof(CollabFromDeviceText), nameof(CollabKind), nameof(CollabSender), nameof(CollabSessionId), nameof(CollabText), nameof(CanExpandCollab), nameof(DisplayText), nameof(Quotes), nameof(QuoteExcerpts), nameof(HasQuotes), nameof(BodyText), nameof(HasBodyText))]
     public partial string Text { get; set; } = "";
 
     partial void OnTextChanged(string value)
@@ -63,9 +66,19 @@ public sealed partial class ConversationUserEntry(string id) : ConversationEntry
         _collab = Octopus.Remote.Protocol.CollabEnvelope.TryParse(value);
         if (_collab is not null)
         {
+            _systemTrigger = null;
             _quotes = [];
             _quoteExcerpts = [];
             _bodyText = _collab.Body.Length > 0 ? _collab.Body : _collab.Header;
+            return;
+        }
+
+        _systemTrigger = Octopus.Core.Bots.BotSystemTriggerEnvelope.TryParse(value);
+        if (_systemTrigger is not null)
+        {
+            _quotes = [];
+            _quoteExcerpts = [];
+            _bodyText = _systemTrigger.Prompt;
             return;
         }
 
@@ -86,7 +99,18 @@ public sealed partial class ConversationUserEntry(string id) : ConversationEntry
 
     /// <summary>Injected by the multi-agent collaboration bus (a delegated task, a peer's reply), not typed by the person.</summary>
     public bool IsCollabMessage => _collab is not null;
-    public bool IsPersonMessage => _collab is null && !string.IsNullOrEmpty(Text);
+    /// <summary>Injected by a bot system automation (scheduled run, look-around, memory maintenance, auto-compact).</summary>
+    public Octopus.Core.Bots.BotSystemTriggerEnvelope? SystemTrigger => _systemTrigger;
+    public bool IsSystemTrigger => _systemTrigger is not null;
+    public bool CanExpandSystemTrigger => _systemTrigger is { CanExpand: true };
+    [ObservableProperty]
+    public partial bool IsSystemTriggerExpanded { get; private set; }
+    [RelayCommand]
+    private void ToggleSystemTrigger()
+    {
+        if (CanExpandSystemTrigger) IsSystemTriggerExpanded = !IsSystemTriggerExpanded;
+    }
+    public bool IsPersonMessage => _collab is null && _systemTrigger is null && !string.IsNullOrEmpty(Text);
     /// <summary>Leading quoted excerpts stripped of <c>&gt; </c> prefixes for structured bubble rendering.</summary>
     public IReadOnlyList<string> Quotes => _quotes;
     /// <summary>Line-preserving excerpts bound to compact quote strips inside the user bubble.</summary>
@@ -126,7 +150,11 @@ public sealed partial class ConversationUserEntry(string id) : ConversationEntry
     private void ToggleCollab() => IsCollabExpanded = !IsCollabExpanded;
 
     /// <summary>What to show: the message without the bus's envelope and instructions to the agent.</summary>
-    public string DisplayText => _collab is { } envelope ? (envelope.Body.Length > 0 ? envelope.Body : envelope.Header) : Text;
+    public string DisplayText => _collab is { } envelope
+        ? (envelope.Body.Length > 0 ? envelope.Body : envelope.Header)
+        : _systemTrigger is { } trigger
+            ? trigger.Prompt
+            : Text;
     /// <summary>The names of the attached files and images.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentsText))]
@@ -2010,6 +2038,32 @@ public sealed record ConversationSlashCommand(string Name, string Description, s
     public string DisplayName => InsertToken;
 }
 
+/// <summary>One ACP-capable agent offered by the host for mid-session switching inside a conversation.</summary>
+public sealed record ConversationSwitchableAgent(
+    string Id,
+    string Name,
+    string? Subtitle,
+    bool IsCurrent,
+    IReadOnlyList<ConversationOption> Models,
+    IReadOnlyList<ConversationOption> Efforts)
+{
+    public bool Equals(ConversationSwitchableAgent? other) =>
+        other is not null
+        && string.Equals(Id, other.Id, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Name, other.Name, StringComparison.Ordinal)
+        && string.Equals(Subtitle, other.Subtitle, StringComparison.Ordinal)
+        && IsCurrent == other.IsCurrent
+        && Models.SequenceEqual(other.Models)
+        && Efforts.SequenceEqual(other.Efforts);
+
+    public override int GetHashCode() => HashCode.Combine(
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Id),
+        Name,
+        IsCurrent,
+        Models.Count,
+        Efforts.Count);
+}
+
 /// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
 public sealed partial class ConversationComposer : ObservableObject
 {
@@ -2026,6 +2080,12 @@ public sealed partial class ConversationComposer : ObservableObject
     [NotifyPropertyChangedFor(nameof(ModeLabel))]
     public partial string? Mode { get; set; }
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPermissions), nameof(PermissionLabel), nameof(HasChoices))]
+    public partial IReadOnlyList<ConversationOption> Permissions { get; set; } = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PermissionLabel))]
+    public partial string? Permission { get; set; }
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasEfforts), nameof(EffortLabel), nameof(HasChoices))]
     public partial IReadOnlyList<ConversationOption> Efforts { get; set; } = [];
     [ObservableProperty]
@@ -2037,15 +2097,21 @@ public sealed partial class ConversationComposer : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPromptSuggestion))]
     public partial string? PromptSuggestion { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSwitchableAgents), nameof(HasChoices))]
+    public partial IReadOnlyList<ConversationSwitchableAgent> SwitchableAgents { get; set; } = [];
 
     public bool HasModels => Models.Count > 0;
     public bool HasModes => Modes.Count > 0;
+    public bool HasPermissions => Permissions.Count > 0;
     public bool HasEfforts => Efforts.Count > 0;
     public bool HasCommands => Commands.Count > 0;
     public bool HasPromptSuggestion => !string.IsNullOrEmpty(PromptSuggestion);
-    public bool HasChoices => HasModels || HasModes || HasEfforts;
+    public bool HasSwitchableAgents => SwitchableAgents.Count > 1;
+    public bool HasChoices => HasModels || HasModes || HasPermissions || HasEfforts || HasSwitchableAgents;
     public string ModelLabel => LabelOf(Models, Model);
     public string ModeLabel => LabelOf(Modes, Mode);
+    public string PermissionLabel => LabelOf(Permissions, Permission);
     public string EffortLabel => LabelOf(Efforts, Effort);
 
     /// <summary>The choices of one kind and the chosen one.</summary>
@@ -2053,6 +2119,7 @@ public sealed partial class ConversationComposer : ObservableObject
     {
         ConversationOptionKind.Model => (Models, Model),
         ConversationOptionKind.Mode => (Modes, Mode),
+        ConversationOptionKind.Permission => (Permissions, Permission),
         _ => (Efforts, Effort),
     };
 

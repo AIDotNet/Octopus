@@ -4,12 +4,18 @@ using System.Text;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
+using Octopus.App.Runtime;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Remote;
 using Octopus.App.Sidebar;
 using Octopus.Platform;
+using Octopus.Plugins.Security;
 using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
@@ -582,6 +588,375 @@ public sealed class RemoteDeviceStatusTests
         {
             AppLangResources.TrySetLanguage(previousLang);
         }
+    }
+
+    [Fact]
+    public void DeviceSwitcher_shows_account_plan_wallet_and_single_compact_footer_row()
+    {
+        var previousLang = AppLangResources.CurrentLanguage;
+        try
+        {
+            AppLangResources.TrySetLanguage("zh-CN");
+            using var session = AwTestApp.Fresh();
+            var sidebarState = new AwSidebarState
+            {
+                IsDeviceSwitcherOpen = true,
+            };
+            sidebarState.SetDevices(
+            [
+                new AwDeviceEntry(
+                    Id: "local",
+                    Name: "Token的Mac",
+                    Subtitle: AppLangResources.Get(AppLangResourceKind.DeviceStatusLocal),
+                    Kind: AwDeviceKind.Local,
+                    Status: AwDeviceConnectionStatus.Online,
+                    ProjectCount: 30),
+            ]);
+
+            var walletStub = new StubWalletService(
+                isSignedIn: true,
+                billing: new BillingSummaryInfo(
+                    OwnerType: "user",
+                    OwnerId: "u1",
+                    EffectivePlanId: "pro",
+                    EffectivePlanName: "Pro",
+                    IsPaidPlan: true,
+                    CreditsPerUsd: 1000,
+                    RemainingCredits: 1200m,
+                    TotalCredits: 2000m,
+                    ReservedCredits: 0m,
+                    PeriodStart: null,
+                    PeriodEnd: null,
+                    PeriodPlanUsageCredits: 800m,
+                    PeriodOverageUsageCredits: 0m,
+                    EffectiveAllowOverage: true,
+                    AllowOverageOverride: null,
+                    EffectiveDiscountRate: 1m,
+                    DiscountExpiresAt: null,
+                    Wallet: new BillingWalletSummaryInfo("USD", 12.50m, 10m, 2.50m, 0m, 5m, Bound: true)),
+                status: new CoWorkIntegrationStatus(
+                    Enabled: true,
+                    Bound: true,
+                    Status: "active",
+                    CoWorkUserId: "cw1",
+                    CoWorkEmail: "token@octoterm.si",
+                    CoWorkDisplayName: "token",
+                    SelectedTeamId: "t1",
+                    SelectedTeamName: "Acme",
+                    TeamRole: "owner",
+                    Wallet: null,
+                    GatewayBaseUrl: "https://octoterm.si",
+                    BindUrl: null,
+                    BoundAt: null,
+                    Error: null));
+
+            var walletOpened = false;
+            var view = new AwDeviceSwitcherView
+            {
+                State = sidebarState,
+                WalletService = walletStub,
+                IsAccountSignedIn = true,
+                AccountDisplayName = "token",
+                AccountEmail = "239573049@qq.com",
+                // Reject before network I/O so the fallback is deterministic.
+                AccountAvatarUrl = "https://example.test/" + new string('a', RelayAccountInfo.MaxAvatarUrlLength),
+                AccountRelayState = "online",
+                OnOpenWallet = () => walletOpened = true,
+            };
+
+            using var handle = session.MountNode(view, new Size(360, 480));
+            var root = handle.Root.RootElement;
+
+            var avatar = FindByAttr(root, "data-slot", "account-avatar-view");
+            Assert.NotNull(avatar);
+            Assert.Equal("T", CollectText(avatar).Trim());
+
+            var planPill = FindByAttr(root, "data-slot", "device-popover-plan-pill");
+            Assert.NotNull(planPill);
+            Assert.Equal("Pro", CollectText(planPill!).Trim());
+
+            var accountRow = FindByAttr(root, "data-slot", "device-popover-account");
+            Assert.NotNull(accountRow);
+            Assert.Contains("239573049@qq.com · Acme", CollectText(accountRow!));
+
+            var walletRow = FindByAttr(root, "data-slot", "device-popover-wallet");
+            Assert.NotNull(walletRow);
+            var walletValue = FindByAttr(walletRow!, "data-slot", "device-popover-wallet-value");
+            Assert.NotNull(walletValue);
+            Assert.Equal("1,200 Credits · $12.50", CollectText(walletValue!).Trim());
+
+            var footer = FindByAttr(root, "data-slot", "device-popover-footer");
+            Assert.NotNull(footer);
+            Assert.NotNull(FindByAttr(footer!, "data-slot", "device-manage-remote-btn"));
+            Assert.NotNull(FindByAttr(footer!, "data-slot", "device-manage-ssh-btn"));
+            Assert.NotNull(FindByAttr(footer!, "data-slot", "device-popover-signout"));
+            Assert.Null(FindByAttr(root, "data-slot", "device-popover-account-devices"));
+
+            var walletRect = walletRow!.GetBoundingClientRect();
+            var clickPoint = new Point(walletRect.X + (walletRect.Width / 2), walletRect.Y + (walletRect.Height / 2));
+            handle.Root.Input.DispatchPointer(
+                new RawPointerEvent(
+                    RawPointerEventType.Down,
+                    PointerType.Mouse,
+                    0,
+                    clickPoint,
+                    PointerButtons.Left,
+                    PointerButtons.Left,
+                    KeyModifiers.None,
+                    TimeSpan.Zero),
+                walletRow);
+            handle.Root.Input.DispatchPointer(
+                new RawPointerEvent(
+                    RawPointerEventType.Up,
+                    PointerType.Mouse,
+                    0,
+                    clickPoint,
+                    PointerButtons.Left,
+                    PointerButtons.None,
+                    KeyModifiers.None,
+                    TimeSpan.FromMilliseconds(10)),
+                walletRow);
+            session.PumpFrames(1);
+
+            Assert.True(walletOpened);
+            Assert.False(sidebarState.IsDeviceSwitcherOpen);
+        }
+        finally
+        {
+            AppLangResources.TrySetLanguage(previousLang);
+        }
+    }
+
+    [Fact]
+    public void DeviceSwitcher_formats_wallet_summary_and_hides_wallet_when_signed_out()
+    {
+        var creditsOnly = new BillingSummaryInfo(
+            OwnerType: "user",
+            OwnerId: "u1",
+            EffectivePlanId: "free",
+            EffectivePlanName: "Free",
+            IsPaidPlan: false,
+            CreditsPerUsd: 1000,
+            RemainingCredits: 500m,
+            TotalCredits: 500m,
+            ReservedCredits: 0m,
+            PeriodStart: null,
+            PeriodEnd: null,
+            PeriodPlanUsageCredits: 0m,
+            PeriodOverageUsageCredits: 0m,
+            EffectiveAllowOverage: false,
+            AllowOverageOverride: null,
+            EffectiveDiscountRate: 1m,
+            DiscountExpiresAt: null,
+            Wallet: null);
+
+        var coworkOnly = new CoWorkIntegrationStatus(
+            Enabled: true,
+            Bound: true,
+            Status: "active",
+            CoWorkUserId: "cw1",
+            CoWorkEmail: null,
+            CoWorkDisplayName: null,
+            SelectedTeamId: null,
+            SelectedTeamName: null,
+            TeamRole: null,
+            Wallet: new CoWorkWalletInfo("CNY", 88.50m, 88.50m, 0m, 0m, 0m),
+            GatewayBaseUrl: "https://octoterm.si",
+            BindUrl: null,
+            BoundAt: null,
+            Error: null);
+
+        Assert.Equal("500 Credits", AwDeviceSwitcherView.FormatWalletSummary(creditsOnly, null));
+        Assert.Equal("¥88.50", AwDeviceSwitcherView.FormatWalletSummary(null, coworkOnly));
+        Assert.Equal("500 Credits · ¥88.50", AwDeviceSwitcherView.FormatWalletSummary(creditsOnly, coworkOnly));
+        Assert.Null(AwDeviceSwitcherView.FormatWalletSummary(null, null));
+
+        using var session = AwTestApp.Fresh();
+        var sidebarState = new AwSidebarState();
+        sidebarState.SetDevices(
+        [
+            new AwDeviceEntry("local", "Mac", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+        ]);
+        var view = new AwDeviceSwitcherView
+        {
+            State = sidebarState,
+            IsAccountSignedIn = false,
+        };
+        using var handle = session.MountNode(view, new Size(360, 320));
+        var root = handle.Root.RootElement;
+        Assert.NotNull(FindByAttr(root, "data-slot", "device-popover-signin"));
+        Assert.Null(FindByAttr(root, "data-slot", "device-popover-wallet"));
+        Assert.Null(FindByAttr(root, "data-slot", "device-popover-signout"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "device-manage-remote-btn"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "device-manage-ssh-btn"));
+    }
+
+    [Fact]
+    public void DeviceOrdering_OnlineFirst_orders_reachable_hosts_stably()
+    {
+        AwDeviceEntry Device(string id, AwDeviceKind kind, AwDeviceConnectionStatus status) =>
+            new(id, id, string.Empty, kind, status);
+
+        var ordered = AwDeviceOrdering.OnlineFirst(
+            [
+                Device("off-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+                Device("conn-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                Device("on-1", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                Device("ssh-1", AwDeviceKind.Ssh, AwDeviceConnectionStatus.SshReady),
+                Device("off-2", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Offline),
+                Device("on-2", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Online),
+                Device("conn-2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+            ]).Select(static d => d.Id).ToList();
+
+        Assert.Equal(["on-1", "ssh-1", "on-2", "conn-1", "conn-2", "off-1", "off-2"], ordered);
+    }
+
+    [Fact]
+    public void DeviceSwitcher_lists_online_remote_hosts_before_connecting_and_offline()
+    {
+        using var session = AwTestApp.Fresh();
+        var sidebarState = new AwSidebarState();
+        sidebarState.SetDevices(
+            [
+                new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("surface", "Surface", "ws://192.168.1.2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("macbook", "MacBook", "ws://192.168.1.3", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("mac-mini", "MacMini", "ws://192.168.1.4", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("old-pc", "Old PC", "ws://192.168.1.5", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+            ],
+            activeDeviceId: "mac-mini");
+
+        using var handle = session.MountNode(new AwDeviceSwitcherView { State = sidebarState }, new Size(380, 520));
+        session.PumpFrames(2);
+
+        Assert.Equal(
+            ["local", "mac-mini", "surface", "macbook", "old-pc"],
+            CollectAttrValues(handle.Root.RootElement, "data-device-row"));
+
+        // When another host finishes connecting, it moves up into the online group without disturbing peers.
+        sidebarState.SetDevices(
+            [
+                new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("surface", "Surface", "ws://192.168.1.2", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("macbook", "MacBook", "ws://192.168.1.3", AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                new AwDeviceEntry("mac-mini", "MacMini", "ws://192.168.1.4", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                new AwDeviceEntry("old-pc", "Old PC", "ws://192.168.1.5", AwDeviceKind.Remote, AwDeviceConnectionStatus.Offline),
+            ],
+            activeDeviceId: "mac-mini");
+        session.PumpFrames(2);
+
+        Assert.Equal(
+            ["local", "surface", "mac-mini", "macbook", "old-pc"],
+            CollectAttrValues(handle.Root.RootElement, "data-device-row"));
+    }
+
+    [Fact]
+    public void NewProjectLocations_list_online_remote_hosts_right_after_local()
+    {
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        try
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+                services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+            };
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            runtime.SidebarState.SetDevices(
+                [
+                    new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+                    new AwDeviceEntry("surface", "Surface", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                    new AwDeviceEntry("macbook", "MacBook", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Connecting),
+                    new AwDeviceEntry("mac-mini", "MacMini", string.Empty, AwDeviceKind.Remote, AwDeviceConnectionStatus.Online),
+                    new AwDeviceEntry("off-cloud", "Cloud", string.Empty, AwDeviceKind.Cloud, AwDeviceConnectionStatus.Offline),
+                ],
+                activeDeviceId: "mac-mini");
+
+            var locations = runtime.BuildNewProjectLocations();
+            Assert.Equal("local", locations[0].Value);
+            Assert.Equal(
+                ["local", "octopus:mac-mini", "octopus:surface", "octopus:macbook", "octopus:off-cloud"],
+                locations.Select(static l => l.Value).ToList());
+
+            var dialog = new AwNewProjectDialogView
+            {
+                Locations = locations,
+                InitialLocation = "octopus:mac-mini",
+            };
+            using var handle = session.MountNode(dialog, new Size(640, 560));
+            session.PumpFrames(2);
+
+            Assert.Equal(
+                locations.Select(static l => l.Value).ToList(),
+                CollectAttrValues(handle.Root.RootElement, "data-dialog-location"));
+            Assert.Equal("octopus:mac-mini", dialog.CurrentLocation);
+            var selectedChip = FindByAttr(handle.Root.RootElement, "data-dialog-location", "octopus:mac-mini");
+            Assert.NotNull(selectedChip);
+            Assert.Equal("true", selectedChip!.GetAttribute("data-selected"));
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+        }
+    }
+
+    private static List<string> CollectAttrValues(Element root, string name)
+    {
+        var values = new List<string>();
+        CollectAttrValuesCore(root, name, values);
+        return values;
+    }
+
+    private static void CollectAttrValuesCore(Element element, string name, List<string> values)
+    {
+        if (element.GetAttribute(name) is { Length: > 0 } value)
+        {
+            values.Add(value);
+        }
+
+        foreach (var child in element.ElementChildren)
+        {
+            CollectAttrValuesCore(child, name, values);
+        }
+    }
+
+    private sealed class StubWalletService(
+        bool isSignedIn,
+        BillingSummaryInfo? billing,
+        CoWorkIntegrationStatus? status) : ICoWorkWalletService
+    {
+        public event EventHandler? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public CoWorkIntegrationStatus? Status => status;
+        public BillingSummaryInfo? BillingSummary => billing;
+        public bool IsSignedIn => isSignedIn;
+        public string? AccountId => isSignedIn ? "u1" : null;
+        public bool IsBound => status is { Bound: true };
+        public IReadOnlyList<CoWorkTeamInfo> Teams => [];
+        public CoWorkRechargeOptionsInfo? CachedRechargeOptions => null;
+        public string? GetBindPageUrl() => null;
+        public Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default) =>
+            Task.FromResult(status);
+        public Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default) =>
+            Task.FromResult((false, (string?)"not_supported"));
+        public Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "not_supported"));
+        public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "not_supported"));
+        public Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_supported"));
     }
 
     private static Element? FindByAttr(Element root, string name, string value)

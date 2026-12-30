@@ -32,21 +32,34 @@ exe="$project/bin/$config/net11.0/Octopus.App.Tests"
 # while-read instead of mapfile: macOS ships bash 3.2.
 classes=()
 while IFS= read -r line; do classes+=("$line"); done < <("$exe" -list classes | grep -E '^Octopus\.App\.Tests\.' | tr -d '\r' | sort)
-echo "${#classes[@]} test classes in $chunks processes"
+echo "${#classes[@]} test classes in $chunks chunks plus an isolated stress run"
 
 failed=0
-for ((chunk = 0; chunk < chunks; chunk++)); do
-    args=()
-    for ((i = chunk; i < ${#classes[@]}; i += chunks)); do
-        args+=(-class "${classes[$i]}")
-    done
-    [[ ${#args[@]} -eq 0 ]] && continue
-    echo "::group::App tests chunk $((chunk + 1))/$chunks ($(( ${#args[@]} / 2 )) classes)"
-    if ! "$exe" -noColor -longRunning 120 "${args[@]}"; then
-        echo "chunk $((chunk + 1)) FAILED"
+run_test_group() {
+    local label="$1"
+    shift
+    echo "::group::$label"
+    if ! "$exe" -noColor -longRunning 120 "$@"; then
+        echo "$label FAILED"
         failed=1
     fi
     echo "::endgroup::"
+}
+
+# The 20-agent workload needs a fresh UI dispatcher and a clean process for its latency and memory measurements.
+# Keep the other classes in their original chunks, including when the stress run fails.
+stress_class=Octopus.App.Tests.MultiProjectAgentStressTests
+for ((chunk = 0; chunk < chunks; chunk++)); do
+    args=()
+    for ((i = chunk; i < ${#classes[@]}; i += chunks)); do
+        if [[ "${classes[$i]}" == "$stress_class" ]]; then
+            run_test_group "App tests: multi-project stress" -class "$stress_class"
+        else
+            args+=(-class "${classes[$i]}")
+        fi
+    done
+    [[ ${#args[@]} -eq 0 ]] && continue
+    run_test_group "App tests chunk $((chunk + 1))/$chunks ($(( ${#args[@]} / 2 )) classes)" "${args[@]}"
 done
 
 exit $failed

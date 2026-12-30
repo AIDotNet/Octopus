@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class CrashLoggingTests
+public sealed partial class CrashLoggingTests
 {
     [Fact]
     public void AttachRoot_writes_recovered_crash_log_for_component_build_exception_and_is_idempotent()
@@ -152,7 +152,7 @@ public sealed class CrashLoggingTests
         }
     }
 
-    private sealed class ThrowingBuildComponent : Component
+    private sealed partial class ThrowingBuildComponent : Component
     {
         protected override Node Build() => throw new InvalidOperationException("Simulated build failure");
     }

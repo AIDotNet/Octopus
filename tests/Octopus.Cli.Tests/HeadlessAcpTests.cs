@@ -10,6 +10,8 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Sessions;
+using Octopus.App.Activity;
 using Octopus.App.Collab;
 using Octopus.Cli.Runtime;
 using Octopus.Core.Agents;
@@ -38,10 +40,147 @@ public sealed class HeadlessAcpTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task Saved_session_reaches_the_host_acp_start_request()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var item = await fixture.Workspace.ResumeProjectSessionAsync(new ResumeProjectSessionRequest
+        {
+            ProjectId = fixture.Project.Id,
+            AgentId = "fake-acp",
+            SessionId = "saved-id",
+        }, ct);
+        using var signal = new SemaphoreSlim(0);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession?.SessionId is not null, signal);
+        Assert.Equal("saved-id", fixture.SessionFactory.LastSession?.RequestedSessionId);
+    }
+
+    [Fact]
+    public async Task Changed_backing_model_applies_to_the_next_turn_without_restarting_the_session()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        using var signal = new SemaphoreSlim(0);
+        var item = new ProjectItem { Id = "bot-home", AgentId = "fake-acp", Launch = new AgentLaunchOptions { Model = "model-a" } };
+        var installation = new AgentInstallation { AgentId = "fake-acp", Path = "/usr/local/bin/fake-acp" };
+        var conversation = fixture.Conversations.GetOrCreate(fixture.Project, item, installation, _ => false);
+        using var view = conversation.Attach(_ => signal.Release());
+        await conversation.EnqueuePromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "first" });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: 1 }, signal);
+        var session = fixture.SessionFactory.LastSession;
+        Assert.NotNull(session);
+        Assert.Equal("model-a", session.SelectedModelId);
+        item.Launch.Model = "model-b";
+        await conversation.EnqueuePromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "second" });
+        await WaitUntilAsync(() => session.CompletedPromptCount == 2, signal);
+        Assert.Equal("model-b", session.SelectedModelId);
+        fixture.Settings.Update(s => s.Agents.DefaultModel = "model-a");
+        item.Launch.Model = null;
+        await conversation.EnqueuePromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "third" });
+        await WaitUntilAsync(() => session.CompletedPromptCount == 3, signal);
+        Assert.Equal("model-a", session.SelectedModelId);
+        Assert.Same(session, fixture.SessionFactory.LastSession);
+    }
+
+    [Fact]
+    public async Task Gui_title_uses_first_user_prompt_until_agent_or_user_supplies_a_name()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        using var signal = new SemaphoreSlim(0);
+        var item = await CreateGuiItemAsync(fixture, "/status");
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: 1 }, signal);
+        var session = fixture.SessionFactory.LastSession;
+        var conversation = fixture.Conversations.Find(item.Id);
+        Assert.NotNull(session);
+        Assert.NotNull(conversation);
+        Assert.Equal(item.Title, conversation.DisplayTitle);
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "Fix login" });
+        await WaitUntilAsync(() => session.CompletedPromptCount == 2, signal);
+        Assert.Equal("Fix login", conversation.DisplayTitle);
+        session.Emit(new AcpTitleUpdatedEvent("Fake ACP"));
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "More details" });
+        await WaitUntilAsync(() => session.CompletedPromptCount == 3, signal);
+        Assert.Equal("Fix login", conversation.DisplayTitle);
+        session.Emit(new AcpTitleUpdatedEvent("Login issue"));
+        Assert.Equal("Login issue", conversation.DisplayTitle);
+        await fixture.Workspace.RenameItemAsync(item.Id, "Pinned");
+        session.Emit(new AcpTitleUpdatedEvent("Revised title"));
+        Assert.Equal("Pinned", conversation.DisplayTitle);
+        Assert.Equal("Pinned", Assert.Single(await fixture.Workspace.ListItemsAsync(fixture.Project.Id)).Title);
+        await fixture.Workspace.RenameItemAsync(item.Id, null);
+        Assert.Equal("Revised title", conversation.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task Scheduled_prompts_reuse_the_attached_cloud_conversation()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        using var signal = new SemaphoreSlim(0);
+        var item = await CreateGuiItemAsync(fixture, "initial chat");
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: 1 }, signal);
+        var writer = fixture.SessionFactory.LastSession;
+        var conversation = fixture.Conversations.Find(item.Id);
+        Assert.NotNull(conversation);
+        foreach (var opId in new[] { "sched_custom", "sched_look_around" })
+        {
+            Assert.True(await conversation.DeliverPromptAsync("Check CI", null, opId, null, TestContext.Current.CancellationToken));
+        }
+        await WaitUntilAsync(() => writer is { CompletedPromptCount: 3 }, signal);
+        Assert.Same(writer, fixture.SessionFactory.LastSession);
+    }
+
+    [Fact]
+    public async Task Group_inspection_keeps_the_tools_of_each_operation_separate_in_a_reused_chat()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await TestFixture.CreateAsync();
+        using var signal = new SemaphoreSlim(0);
+        var item = await CreateGuiItemAsync(fixture, prompt: null);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { IsConnected: true }, signal);
+        var session = fixture.SessionFactory.LastSession;
+        Assert.NotNull(session);
+        var conversation = fixture.Conversations.Find(item.Id);
+        Assert.NotNull(conversation);
+        for (var n = 1; n <= 2; n++)
+        {
+            var number = n;
+            session.NextPromptHandler = (_, _, _) =>
+            {
+                session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = $"tool-{number}",
+                    Title = $"Read {number}",
+                    Status = "completed",
+                }));
+                session.Emit(new AcpTextDeltaEvent("assistant", $"Answer {number}", null));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+            Assert.True(await conversation.DeliverCollabPromptAsync("same request", "bot-group:team:main", $"run-{number}", ct));
+            await WaitUntilAsync(() => session.CompletedPromptCount == number, signal);
+        }
+
+        Assert.Null(conversation.GetTurnTrace("another-operation"));
+        var first = conversation.GetTurnTrace("run-1");
+        Assert.NotNull(first);
+        Assert.Equal("Answer 1", first.Reply);
+        Assert.Equal("Read 1", Assert.Single(first.Steps).Title);
+        var second = conversation.GetTurnTrace("run-2");
+        Assert.NotNull(second);
+        Assert.Equal("Answer 2", second.Reply);
+        Assert.Equal("Read 2", Assert.Single(second.Steps).Title);
+        Assert.Equal(2, session.Prompts.Count);
+    }
+
+    [Fact]
     public void BuildHello_advertises_acp_gui_v2_history_inbox_and_upload_capabilities()
     {
         var hello = HeadlessHostRuntime.BuildHello();
         Assert.Contains(RemoteMethods.CapabilityWorkspace, hello.Capabilities);
+        Assert.Contains(RemoteMethods.CapabilityWorkspaces, hello.Capabilities);
+        Assert.Contains(RemoteMethods.CapabilityWorkspacesV2, hello.Capabilities);
         Assert.Contains(RemoteMethods.CapabilityAcpGui, hello.Capabilities);
         Assert.Contains(RemoteMethods.CapabilityAcpV2, hello.Capabilities);
         Assert.Contains(RemoteMethods.CapabilityAcpHistory, hello.Capabilities);
@@ -543,6 +682,49 @@ public sealed class HeadlessAcpTests
     }
 
     [Fact]
+    public async Task Snapshot_reaches_back_to_the_reply_being_written_when_many_cards_follow_it()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var item = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            Prompt = "hello",
+        });
+        var signal = new SemaphoreSlim(0);
+        using var attachment = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: >= 1 }, signal);
+
+        var session = fixture.SessionFactory.LastSession!;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.NextPromptHandler = async (_, _, ct) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", "Working on it. ", null));
+            var cards = Enumerable.Range(0, AcpLimits.SnapshotEntries + 5).Select(i => session.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+            {
+                RequestId = "perm" + i,
+                ToolCall = new AcpToolCallUpdate { ToolCallId = "tc" + i, Title = "Run " + i },
+                Options = [new AcpPermissionOption { OptionId = "allow_once", Name = "Allow once", Kind = "allow_once" }],
+            }, ct)).ToList();
+            asked.SetResult();
+            await finish.Task.WaitAsync(ct);
+            return new AcpPromptResult { StopReason = "end_turn" };
+        };
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "go" });
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        using var late = await fixture.Workspace.AttachConversationAsync(item.Id, _ => { });
+        Assert.Equal(AcpEntryKinds.Assistant, late.Snapshot.Entries[0].Kind);
+        Assert.True(late.Snapshot.Entries[0].IsStreaming);
+        Assert.Equal(AcpLimits.SnapshotEntries + 6, late.Snapshot.Entries.Count);
+        Assert.True(late.Snapshot.HasEarlier);
+        finish.SetResult();
+    }
+
+    [Fact]
     public async Task Remote_client_connects_to_cli_host_and_runs_gui_session_end_to_end()
     {
         await using var fixture = await TestFixture.CreateAsync();
@@ -575,6 +757,7 @@ public sealed class HeadlessAcpTests
                 RemoteMethods.CapabilityWorkspace,
                 RemoteMethods.CapabilityAcpGui,
                 RemoteMethods.CapabilityAcpV2,
+                RemoteMethods.CapabilityProjectSessions,
                 RemoteMethods.CapabilityAcpHistory,
                 RemoteMethods.CapabilityAcpInbox,
                 RemoteMethods.CapabilityUpload,
@@ -595,6 +778,21 @@ public sealed class HeadlessAcpTests
 
         var agents = await client.ListAgentsAsync();
         var acpAgent = Assert.Single(agents, a => a.Id == "fake-acp");
+        Assert.True(client.SupportsProjectSessions);
+        var ct = TestContext.Current.CancellationToken;
+        var saved = Assert.Single((await client.ListProjectSessionsAsync(fixture.Project.Id, ct)).Sessions);
+        Assert.Equal("Earlier conversation", saved.Title);
+        var resume = new ResumeProjectSessionRequest
+        {
+            AgentId = saved.AgentId,
+            ProjectId = fixture.Project.Id,
+            SessionId = saved.SessionId,
+        };
+        var restored = await client.ResumeProjectSessionAsync(resume, ct);
+        Assert.Equal(ItemSurfaces.Gui, restored.Surface);
+        Assert.Equal(restored.Id, (await client.ResumeProjectSessionAsync(resume, ct)).Id);
+        resume.SessionId = "unrelated";
+        await Assert.ThrowsAsync<RemoteException>(() => client.ResumeProjectSessionAsync(resume, ct));
         Assert.True(acpAgent.SupportsAcp);
 
         var created = await client.CreateItemAsync(new CreateItemMessage
@@ -835,6 +1033,122 @@ public sealed class HeadlessAcpTests
         Assert.Equal(prompt, userTurn.Text);
     }
 
+    [Fact]
+    public async Task Turn_lifecycle_broadcasts_telemetry_live_on_completion_and_on_reattach()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var signal = new SemaphoreSlim(0);
+        var updates = new ConcurrentQueue<AcpUpdateMessage>();
+        var item = await CreateGuiItemAsync(fixture, prompt: null);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, u =>
+        {
+            updates.Enqueue(u);
+            signal.Release();
+        });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { IsConnected: true }, signal);
+        var session = fixture.SessionFactory.LastSession!;
+
+        session.NextPromptHandler = async (_, _, ct) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", new string('a', 120), null));
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tool-1", Title = "Read", Status = "in_progress" }));
+            await Task.Delay(30, ct);
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tool-1", Status = "completed" }) { IsToolCallUpdate = true });
+            session.Emit(new AcpUsageEvent(new AcpContextUsage { Used = 50_000, Size = 200_000, CostAmount = 0.25, CostCurrency = "USD" }));
+            return new AcpPromptResult
+            {
+                StopReason = "end_turn",
+                Usage = new AcpUsage
+                {
+                    InputTokens = 1_000,
+                    CachedReadTokens = 3_000,
+                    OutputTokens = 250,
+                    ThoughtTokens = 50,
+                    TotalTokens = 4_300,
+                },
+            };
+        };
+
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "measure telemetry" });
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { IsStreaming: false, TurnCount: 1, TotalTokens: 4_300 }),
+            signal);
+
+        Assert.Contains(updates, static u => u.Telemetry is { IsStreaming: true });
+        var completed = updates.Last(static u => u.Telemetry is { IsStreaming: false, TurnCount: 1 }).Telemetry!;
+        Assert.Equal(1, completed.TurnCount);
+        Assert.True(completed.CurrentTps is > 0);
+        Assert.False(completed.IsTpsEstimated);
+        Assert.Equal(1_000, completed.InputTokens);
+        Assert.Equal(250, completed.OutputTokens);
+        Assert.Equal(3_000, completed.CachedTokens);
+        Assert.Equal(50, completed.ThoughtTokens);
+        Assert.Equal(4_300, completed.TotalTokens);
+        Assert.NotNull(completed.CacheHitRate);
+        Assert.InRange(completed.CacheHitRate!.Value, 0.74, 0.76);
+        Assert.Equal(50_000, completed.ContextUsed);
+        Assert.Equal(200_000, completed.ContextSize);
+        Assert.Equal(0.25m, completed.CostAmount);
+        Assert.Equal("USD", completed.CostCurrency);
+
+        // Re-attaching receives the full accumulated telemetry snapshot immediately.
+        using var reattached = await fixture.Workspace.AttachConversationAsync(item.Id, _ => { });
+        var snap = reattached.Snapshot.Telemetry;
+        Assert.NotNull(snap);
+        Assert.False(snap.IsStreaming);
+        Assert.Equal(1, snap.TurnCount);
+        Assert.Equal(4_300, snap.TotalTokens);
+        Assert.Equal(50_000, snap.ContextUsed);
+        Assert.Equal(200_000, snap.ContextSize);
+        Assert.Equal(0.25m, snap.CostAmount);
+
+        // Reset clears host telemetry and broadcasts a clean snapshot.
+        await fixture.Conversations.Find(item.Id)!.ResetConversationAsync();
+        await WaitUntilAsync(
+            () => updates.LastOrDefault(static u => u.Telemetry is not null)?.Telemetry is { TurnCount: 0, TotalTokens: 0, IsStreaming: false },
+            signal);
+    }
+
+    [Fact]
+    public async Task Cumulative_usage_and_compaction_broadcast_telemetry_and_replays_do_not_start_streaming()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var signal = new SemaphoreSlim(0);
+        var updates = new ConcurrentQueue<AcpUpdateMessage>();
+        var item = await CreateGuiItemAsync(fixture, prompt: null);
+        using var view = await fixture.Workspace.AttachConversationAsync(item.Id, u =>
+        {
+            updates.Enqueue(u);
+            signal.Release();
+        });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { IsConnected: true }, signal);
+        var session = fixture.SessionFactory.LastSession!;
+
+        // Replayed text outside an active turn must not mark the session as streaming.
+        session.Emit(new AcpTextDeltaEvent("assistant", "replayed text", null) { IsReplay = true });
+        Assert.False(fixture.Telemetry.Get(item.Id)?.IsStreaming);
+
+        // Cumulative usage event (e.g. Cognition/Devin turn_stats) updates and broadcasts totals.
+        session.Emit(new AcpCumulativeUsageEvent(new AcpUsage
+        {
+            InputTokens = 2_000,
+            CachedReadTokens = 8_000,
+            OutputTokens = 400,
+            ThoughtTokens = 100,
+            TotalTokens = 10_500,
+        }));
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { TotalTokens: 10_500, InputTokens: 2_000, CachedTokens: 8_000 }),
+            signal);
+
+        // Context usage followed by compaction broadcasts the post-compaction token count.
+        session.Emit(new AcpUsageEvent(new AcpContextUsage { Used = 150_000, Size = 200_000, CostAmount = 0.4, CostCurrency = "USD" }));
+        session.Emit(new AcpCompactionEvent(new AcpCompactionUpdate { Status = "completed", PostTokens = 24_000 }));
+        await WaitUntilAsync(
+            () => updates.Any(static u => u.Telemetry is { ContextUsed: 24_000, ContextSize: 200_000 }),
+            signal);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, SemaphoreSlim signal)
     {
         using var cts = new CancellationTokenSource(TestTimeout);
@@ -853,6 +1167,22 @@ public sealed class HeadlessAcpTests
         }
     }
 
+    private sealed class SavedSource(string root) : ISessionSource
+    {
+        public string AgentId => "fake-acp";
+        public string DefaultDirectory(string home) => root;
+
+        public Task<IReadOnlyList<AgentSessionInfo>> ListAsync(
+            string accountDirectory, string projectPath, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AgentSessionInfo>>(projectPath == root
+                ? [new AgentSessionInfo(AgentId, root, "saved-id", "Earlier conversation", DateTimeOffset.UnixEpoch,
+                    DateTimeOffset.UnixEpoch, 1, null, null, Path.Combine(root, "private.jsonl"))]
+                : []);
+
+        public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
     private sealed class TestFixture : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
@@ -860,6 +1190,8 @@ public sealed class HeadlessAcpTests
         public Project Project { get; }
         public FakeAcpSessionFactory SessionFactory { get; }
         public HeadlessHostWorkspace Workspace { get; }
+        public HeadlessAcpManager Conversations => _services.GetRequiredService<HeadlessAcpManager>();
+        public ISessionTelemetryService Telemetry => _services.GetRequiredService<ISessionTelemetryService>();
         public ISettingsStore Settings => _services.GetRequiredService<ISettingsStore>();
 
         private TestFixture(ServiceProvider services, string tempDir, Project project, FakeAcpSessionFactory sessionFactory, HeadlessHostWorkspace workspace)
@@ -927,6 +1259,7 @@ public sealed class HeadlessAcpTests
             services.AddSingleton<IFileTreeService, FileTreeService>();
             services.AddSingleton<IGitService, GitService>();
             services.AddOctopusAgents();
+            services.AddSingleton<ISessionSource>(new SavedSource(projectDir));
             services.AddOctopusAcp();
             services.AddOctopusTerminal();
             services.AddMiniPtyTerminal();
@@ -939,6 +1272,7 @@ public sealed class HeadlessAcpTests
             ])));
             services.Replace(ServiceDescriptor.Singleton<IAcpSessionFactory>(sessionFactory));
             services.Replace(ServiceDescriptor.Singleton<IAgentBackendResolver>(new FakeBackendResolver()));
+            services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
             services.AddSingleton<HeadlessAcpManager>();
             services.AddSingleton<HeadlessHostWorkspace>();
 
@@ -1016,6 +1350,8 @@ public sealed class HeadlessAcpTests
 
         public void Emit(AcpRuntimeEvent evt) => EventReceived?.Invoke(evt);
 
+        public string? RequestedSessionId { get; private set; }
+
         public Task<AcpSessionStartResult> StartAsync(string workingDirectory, IReadOnlyList<string>? additionalDirectories = null, string? resumeSessionId = null, CancellationToken cancellationToken = default)
         {
             if (StartException is not null)
@@ -1024,6 +1360,7 @@ public sealed class HeadlessAcpTests
             }
 
             IsConnected = true;
+            RequestedSessionId = resumeSessionId;
             SessionId = "sess-1";
             Initialized = new AcpInitializeResult();
             return Task.FromResult(new AcpSessionStartResult

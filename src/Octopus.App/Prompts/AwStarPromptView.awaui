@@ -41,7 +41,8 @@
                     <Icon Document="@ArcIcons.Star" Size="12px" />
                     <span>@AppLangResources.Get(AppLangResourceKind.StarPromptStar)</span>
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsCloseMenuOpen = !IsCloseMenuOpen)">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.StarPromptClose) })" OnClick="@(_ => IsCloseMenuOpen = !IsCloseMenuOpen)">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -56,7 +57,8 @@
                     <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksTitle)</text>
                     <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksDetail)</text>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissThanks">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.StarPromptClose) })" OnClick="OnDismissThanks">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>

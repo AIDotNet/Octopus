@@ -1,6 +1,7 @@
 using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Dock;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -33,6 +34,18 @@ public sealed class AwDockLayoutView : Component
 
     private const float TabFadeMaskWidthPx = 22f;
 
+    private const double GhostLiftScale = 1.03;
+
+    private const double StripVerticalDamping = 0.22;
+
+    private const double StripVerticalMaxPull = 7.0;
+
+    private const double CrossGroupPartOffsetPx = 5.0;
+
+    private const double MaxFlipDistanceX = 280.0;
+
+    private const double MaxFlipDistanceY = 10.0;
+
     private static readonly ScrollAnimation TabRevealAnimation = new()
     {
         Duration = TimeSpan.FromMilliseconds(160),
@@ -41,11 +54,16 @@ public sealed class AwDockLayoutView : Component
 
     private readonly Ref<Element> _layoutRootRef = new();
     private readonly Ref<Element> _tabListSearchRef = new();
+    private readonly Ref<Element> _dragGhostRef = new();
+    private readonly Ref<Element> _dropLineRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupStripRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _groupBodyRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _tabRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, GroupTabStripState> _groupStripStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _warmPaneOrderByGroup = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TabSlideMotion> _crossGroupTabMotions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FlipStartSnapshot> _pendingFlipStarts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TabSettleMotion> _activeSettleMotions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _liveGroupsScratch = new(StringComparer.Ordinal);
     private readonly HashSet<string> _livePanesScratch = new(StringComparer.Ordinal);
     private readonly HashSet<string> _groupPaneIdsScratch = new(StringComparer.Ordinal);
@@ -75,6 +93,25 @@ public sealed class AwDockLayoutView : Component
     private double _dragStartY;
     private double _dragPointerX;
     private double _dragPointerY;
+    private double _dragGrabOffsetX;
+    private double _dragGrabOffsetY;
+    private double _dragTabWidth;
+    private double _dragTabHeight;
+    private double _ghostVisualLeft;
+    private double _ghostVisualTop;
+    private double _ghostRawLeft;
+    private double _ghostRawTop;
+    private double _ghostYCorrection;
+    private double _ghostYCorrectionTarget;
+    private double _ghostScale = 1.0;
+    private MotionValue? _ghostScaleMotion;
+    private MotionValue? _ghostYCorrectionMotion;
+    private double _dropLineVisualX;
+    private bool _hasDropLineVisualX;
+    private MotionValue? _dropLineXMotion;
+    private TabStripDragSession? _stripDragSession;
+    private string? _crossGroupPartGroupId;
+    private int _crossGroupPartInsertIndex = -1;
     private bool _isDraggingTab;
     private bool _suppressNextTabClick;
     private string? _dropStripGroupId;
@@ -82,6 +119,12 @@ public sealed class AwDockLayoutView : Component
     private double _dropStripLineX;
     private string? _dropBodyGroupId;
     private DockDropZone? _dropBodyZone;
+
+    /// <summary>Optional clock override for deterministic headless spring animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion-level override for deterministic headless spring animation tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
 
     public DockWorkspace? Workspace { get; set; }
 
@@ -154,9 +197,30 @@ public sealed class AwDockLayoutView : Component
 
     public bool IsDraggingTab => _isDraggingTab;
 
+    public bool IsSettlingTabDrop => _activeSettleMotions.Count > 0;
+
+    public double DragGhostScale => _ghostScale;
+
     public DockPane? DraggingPane => _isDraggingTab ? _pendingDragPane : null;
 
     public DockDropZone? ActiveDropZone => _dropBodyZone;
+
+    /// <summary>Returns the current horizontal drag displacement (px) applied to <paramref name="paneId"/> during tab dragging.</summary>
+    public double GetTabDragOffsetX(string paneId)
+    {
+        if (_stripDragSession is { } session)
+        {
+            for (var i = 0; i < session.Entries.Count; i++)
+            {
+                if (string.Equals(session.Entries[i].PaneId, paneId, StringComparison.Ordinal))
+                {
+                    return session.Entries[i].CurrentOffsetX;
+                }
+            }
+        }
+
+        return _crossGroupTabMotions.TryGetValue(paneId, out var crossMotion) ? crossMotion.CurrentOffsetX : 0.0;
+    }
 
     /// <summary>
     /// Computes the horizontal scroll offset required to keep a tab fully visible inside its strip viewport
@@ -405,6 +469,7 @@ public sealed class AwDockLayoutView : Component
         }
 
         ResetTabDragState(clearSuppressClick: true);
+        CancelAllSettleAnimations();
         _draggingSplit = null;
         _suppressWorkspaceBumpDepth = 0;
         _workspaceBumpPending = false;
@@ -453,43 +518,62 @@ public sealed class AwDockLayoutView : Component
 
         if (!string.IsNullOrEmpty(_openMenuGroupId) || !string.IsNullOrEmpty(_openTabListGroupId))
         {
-            container.Children.Add(new Div
+            container.Children.Add(new Portal
             {
-                Style = "position: absolute; inset: 0; z-index: 38; background-color: transparent;",
-                OnPointerDown = _ =>
-                {
-                    CloseAllPopovers();
-                    Bump();
-                },
+                Key = "dock-popover-scrim-portal",
+                ZOrder = 40,
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "position: absolute; inset: 0; z-index: 40; background-color: transparent;",
+                        Attributes = { ["data-slot"] = "dock-popover-scrim" },
+                        OnPointerDown = _ =>
+                        {
+                            CloseAllPopovers();
+                            Bump();
+                        },
+                    },
+                ],
             });
         }
 
         if (_isDraggingTab && _pendingDragPane is { } draggedPane)
         {
-            var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
-            var ghostLeft = Math.Max(4.0, _dragPointerX - rootRect.X + 10.0);
-            var ghostTop = Math.Max(4.0, _dragPointerY - rootRect.Y - 12.0);
             var title = string.IsNullOrWhiteSpace(draggedPane.Title) ? draggedPane.Id : draggedPane.Title;
-
             var ghostChildren = new NodeList();
-            if (draggedPane.Icon is { } ghostIcon)
+            AppendPaneLeadingGlyph(ghostChildren, draggedPane);
+            ghostChildren.Add(new Text(title) { Class = "octopus-dock-tab-title" });
+            if (draggedPane.IsDirty)
             {
-                ghostChildren.Add(new Icon { Document = ghostIcon, Size = "13px" });
+                ghostChildren.Add(new Div
+                {
+                    Class = "octopus-dock-tab-dirty",
+                    Style = "width:6px;height:6px;border-radius:50%;flex-shrink:0;background-color:var(--arc-accent,var(--arc-foreground));",
+                });
             }
 
-            ghostChildren.Add(new Text(title) { Class = "octopus-dock-tab-title" });
+            var ghostClass = _dropBodyZone.HasValue
+                ? "octopus-dock-drag-ghost split-mode"
+                : "octopus-dock-drag-ghost";
+            var ghostWidthStyle = _dragTabWidth > 1.0
+                ? string.Create(CultureInfo.InvariantCulture, $"width: {_dragTabWidth:0.##}px; ")
+                : string.Empty;
+            var ghostTransform = FormatGhostTransform(_ghostVisualLeft, _ghostVisualTop, _ghostScale);
 
             container.Children.Add(new Div
             {
                 Key = "dock-drag-ghost",
-                Class = "octopus-dock-drag-ghost",
+                Ref = _dragGhostRef,
+                Class = ghostClass,
                 Style = string.Create(
                     CultureInfo.InvariantCulture,
-                    $"position: absolute; left: {ghostLeft:0.##}px; top: {ghostTop:0.##}px; z-index: 60; pointer-events: none;"),
+                    $"position: absolute; left: 0px; top: 0px; {ghostWidthStyle}transform: {ghostTransform}; z-index: 60; pointer-events: none; will-change: transform;"),
                 Attributes =
                 {
                     ["data-slot"] = "dock-drag-ghost",
                     ["data-pane-id"] = draggedPane.Id,
+                    ["data-drag-mode"] = _dropBodyZone.HasValue ? "split" : "reorder",
                 },
                 Children = ghostChildren,
             });
@@ -501,6 +585,8 @@ public sealed class AwDockLayoutView : Component
     protected override bool PropsEqual(Component other) =>
         other is AwDockLayoutView o
         && ReferenceEquals(Workspace, o.Workspace)
+        && ReferenceEquals(ClockOverride, o.ClockOverride)
+        && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
         && DockVersion == o.DockVersion
         && RevealVersion == o.RevealVersion
         && (OnOpenPaneExternal is not null) == (o.OnOpenPaneExternal is not null)
@@ -523,6 +609,7 @@ public sealed class AwDockLayoutView : Component
             }
 
             ResetTabDragState(clearSuppressClick: true);
+            CancelAllSettleAnimations();
             _draggingSplit = null;
             _lastActiveChangedPaneId = null;
             CloseAllPopovers();
@@ -546,6 +633,8 @@ public sealed class AwDockLayoutView : Component
             && RevealVersion != o.RevealVersion
             && !string.IsNullOrWhiteSpace(o.RevealPaneId);
 
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
         TopBarChromeKey = o.TopBarChromeKey;
@@ -833,7 +922,7 @@ public sealed class AwDockLayoutView : Component
                         e.StopPropagation();
                         ClosePane(capturedPane);
                     },
-                    Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                    Children = [new Icon { Key = $"tab-close-icon:{pane.Id}", Document = ArcIcons.X, Size = "11px" }],
                 };
                 tabContent.Add(closeBtn);
             }
@@ -1141,11 +1230,13 @@ public sealed class AwDockLayoutView : Component
 
         if (_isDraggingTab && string.Equals(_dropStripGroupId, group.Id, StringComparison.Ordinal))
         {
+            var lineX = _hasDropLineVisualX ? _dropLineVisualX : _dropStripLineX;
             stripChildren.Add(new Div
             {
                 Key = $"tab-drop-line-{group.Id}",
+                Ref = _dropLineRef,
                 Class = "octopus-dock-tab-drop-line",
-                Style = string.Create(CultureInfo.InvariantCulture, $"left: {_dropStripLineX:0.##}px;"),
+                Style = string.Create(CultureInfo.InvariantCulture, $"left: {lineX:0.##}px;"),
                 Attributes = { ["data-slot"] = "dock-tab-drop-line" },
             });
         }
@@ -1326,8 +1417,9 @@ public sealed class AwDockLayoutView : Component
     private bool CanCreateAdditionalSplitGroup() =>
         Workspace is not null && SplitScreenPolicy.CanCreateSplitGroup(Workspace.AllGroups().Count());
 
-    private string ResolvePopoverRightOffset(DockGroup group, Ref<Element> triggerRef, double popoverWidth, bool isTopRight)
+    private string ResolvePopoverViewportStyle(DockGroup group, Ref<Element> triggerRef, double popoverWidth, bool isTopRight)
     {
+        var viewportWidth = Root?.ViewportSize.Width ?? 0.0;
         if (_groupStripRefs.TryGetValue(group.Id, out var stripRef)
             && stripRef.Current is { } stripEl
             && triggerRef.Current is { } triggerEl)
@@ -1336,13 +1428,34 @@ public sealed class AwDockLayoutView : Component
             var triggerRect = triggerEl.GetBoundingRect();
             if (stripRect.Width > 0.0 && triggerRect.Width > 0.0)
             {
-                var maxRight = Math.Max(6.0, stripRect.Width - popoverWidth - 6.0);
-                var rightPx = Math.Clamp(stripRect.Right - triggerRect.Right, 6.0, maxRight);
-                return FormattableString.Invariant($"{rightPx:0.##}px");
+                var top = stripRect.Bottom + 2.0;
+                var desiredLeft = triggerRect.Right - popoverWidth;
+                double minLeft;
+                double maxLeft;
+                if (stripRect.Width >= popoverWidth + 12.0)
+                {
+                    minLeft = Math.Max(6.0, stripRect.Left + 6.0);
+                    maxLeft = viewportWidth > 0.0
+                        ? Math.Max(minLeft, Math.Min(stripRect.Right - popoverWidth - 6.0, viewportWidth - popoverWidth - 6.0))
+                        : Math.Max(minLeft, stripRect.Right - popoverWidth - 6.0);
+                }
+                else
+                {
+                    minLeft = 6.0;
+                    maxLeft = viewportWidth > 0.0
+                        ? Math.Max(6.0, viewportWidth - popoverWidth - 6.0)
+                        : Math.Max(6.0, stripRect.Right - popoverWidth - 6.0);
+                }
+
+                var left = Math.Clamp(desiredLeft, minLeft, maxLeft);
+                return FormattableString.Invariant(
+                    $"position: absolute; top: {top:0.##}px; left: {left:0.##}px; width: {popoverWidth:0}px; z-index: 42;");
             }
         }
 
-        return isTopRight ? "42px" : "8px";
+        var rightOffset = isTopRight ? "42px" : "8px";
+        return FormattableString.Invariant(
+            $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;");
     }
 
     private Node BuildGroupTabsPopover(DockGroup group, GroupTabStripState stripState, bool isTopRight, bool isOpen)
@@ -1353,6 +1466,8 @@ public sealed class AwDockLayoutView : Component
             {
                 Key = $"dock-tabs-popover-{group.Id}",
                 Present = false,
+                UsePortal = true,
+                PortalZOrder = 42,
                 Class = "octopus-floating-menu octopus-dock-tabs-popover",
                 Side = "bottom",
                 Origin = "top right",
@@ -1362,7 +1477,7 @@ public sealed class AwDockLayoutView : Component
         }
 
         const double popoverWidth = 276.0;
-        var rightOffset = ResolvePopoverRightOffset(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
+        var popoverStyle = ResolvePopoverViewportStyle(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
         var activePane = group.ActivePane;
         var query = _tabListFilter.Trim();
 
@@ -1467,6 +1582,7 @@ public sealed class AwDockLayoutView : Component
                 Attributes =
                 {
                     ["data-action"] = "dock-tabs-search-clear",
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryClearSearch),
                     ["data-window-region"] = "client",
                 },
                 OnPointerDown = e => e.StopPropagation(),
@@ -1533,7 +1649,7 @@ public sealed class AwDockLayoutView : Component
                     rowChildren.Add(new Div
                     {
                         Class = "octopus-dock-tabs-popover-check",
-                        Children = [new Icon { Document = ArcIcons.Check, Size = "12px" }],
+                        Children = [new Icon { Key = $"tab-pop-check:{candidate.Id}", Document = ArcIcons.Check, Size = "12px" }],
                     });
                 }
 
@@ -1555,7 +1671,7 @@ public sealed class AwDockLayoutView : Component
                             e.StopPropagation();
                             ClosePane(candidate);
                         },
-                        Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                        Children = [new Icon { Key = $"tab-pop-close:{candidate.Id}", Document = ArcIcons.X, Size = "11px" }],
                     });
                 }
 
@@ -1586,11 +1702,12 @@ public sealed class AwDockLayoutView : Component
         {
             Key = $"dock-tabs-popover-{group.Id}",
             Present = true,
+            UsePortal = true,
+            PortalZOrder = 42,
             Class = "octopus-floating-menu octopus-dock-tabs-popover",
             Side = "bottom",
             Origin = "top right",
-            Style = FormattableString.Invariant(
-                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;"),
+            Style = popoverStyle,
             Slot = "dock-group-tabs-popover",
             StopPointerDown = true,
             Attributes = new AttributeDictionary
@@ -1631,6 +1748,8 @@ public sealed class AwDockLayoutView : Component
             {
                 Key = $"dock-overflow-menu-{group.Id}",
                 Present = false,
+                UsePortal = true,
+                PortalZOrder = 42,
                 Class = "octopus-floating-menu",
                 Side = "bottom",
                 Origin = "top right",
@@ -1639,7 +1758,7 @@ public sealed class AwDockLayoutView : Component
             };
         }
 
-        var rightOffset = ResolvePopoverRightOffset(group, stripState.MenuTriggerRef, 176.0, isTopRight);
+        var popoverStyle = ResolvePopoverViewportStyle(group, stripState.MenuTriggerRef, 176.0, isTopRight);
         var hasMultiple = group.Panes.Count > 1;
         var hasAny = group.Panes.Count > 0;
         var canSplitMore = hasAny && CanCreateAdditionalSplitGroup();
@@ -1677,10 +1796,12 @@ public sealed class AwDockLayoutView : Component
         {
             Key = $"dock-overflow-menu-{group.Id}",
             Present = true,
+            UsePortal = true,
+            PortalZOrder = 42,
             Class = "octopus-floating-menu",
             Side = "bottom",
             Origin = "top right",
-            Style = $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: 176px; z-index: 42;",
+            Style = popoverStyle,
             Slot = "dock-group-overflow-menu",
             StopPointerDown = true,
             Children = items,
@@ -2227,6 +2348,7 @@ public sealed class AwDockLayoutView : Component
 
     private void BeginTabPress(DockPane pane, DockGroup group, PointerEvent e)
     {
+        CancelAllSettleAnimations();
         _pendingDragPane = pane;
         _pendingDragGroup = group;
         _dragPointerId = e.PointerId;
@@ -2235,6 +2357,33 @@ public sealed class AwDockLayoutView : Component
         _dragPointerX = e.Position.X;
         _dragPointerY = e.Position.Y;
         _isDraggingTab = false;
+
+        if (_tabRefs.TryGetValue(pane.Id, out var tabRef) && tabRef.Current is { IsAttached: true } tabEl)
+        {
+            var tabRect = tabEl.GetBoundingRect();
+            if (tabRect.Width > 0.0 && tabRect.Height > 0.0)
+            {
+                _dragGrabOffsetX = Math.Clamp(e.Position.X - tabRect.X, 0.0, tabRect.Width);
+                _dragGrabOffsetY = Math.Clamp(e.Position.Y - tabRect.Y, 0.0, tabRect.Height);
+                _dragTabWidth = tabRect.Width;
+                _dragTabHeight = tabRect.Height;
+            }
+            else
+            {
+                _dragGrabOffsetX = 48.0;
+                _dragGrabOffsetY = 13.0;
+                _dragTabWidth = 0.0;
+                _dragTabHeight = 26.0;
+            }
+        }
+        else
+        {
+            _dragGrabOffsetX = 48.0;
+            _dragGrabOffsetY = 13.0;
+            _dragTabWidth = 0.0;
+            _dragTabHeight = 26.0;
+        }
+
         ClearDropTargets();
     }
 
@@ -2264,6 +2413,7 @@ public sealed class AwDockLayoutView : Component
             return;
         }
 
+        var justEnteredDrag = false;
         if (!_isDraggingTab)
         {
             if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
@@ -2279,17 +2429,67 @@ public sealed class AwDockLayoutView : Component
                 return;
             }
 
+            justEnteredDrag = true;
             _isDraggingTab = true;
             _suppressNextTabClick = true;
-            _openMenuGroupId = null;
+            CloseAllPopovers();
             _layoutRootRef.Current?.SetPointerCapture(e.PointerId);
             _layoutRootRef.Current?.Focus();
+
+            if (_pendingDragGroup is not null)
+            {
+                _stripDragSession = CaptureOriginStripDragSession(_pendingDragGroup, _pendingDragPane);
+            }
         }
+
+        var prevStripGroupId = _dropStripGroupId;
+        var prevBodyGroupId = _dropBodyGroupId;
+        var prevBodyZone = _dropBodyZone;
 
         _dragPointerX = e.Position.X;
         _dragPointerY = e.Position.Y;
         UpdateTabDropTarget(e.Position.X, e.Position.Y);
-        Bump();
+        UpdateGhostPosition(e.Position.X, e.Position.Y, animateYCorrection: !justEnteredDrag);
+
+        if (justEnteredDrag)
+        {
+            StartGhostLiftScale();
+            _dropLineVisualX = _dropStripLineX;
+            _hasDropLineVisualX = _dropStripGroupId is not null;
+        }
+        else if (_dropStripGroupId is not null)
+        {
+            if (string.Equals(prevStripGroupId, _dropStripGroupId, StringComparison.Ordinal) && _hasDropLineVisualX)
+            {
+                AnimateDropLineTo(_dropStripLineX);
+            }
+            else
+            {
+                _dropLineXMotion?.Stop();
+                _dropLineVisualX = _dropStripLineX;
+                _hasDropLineVisualX = true;
+                ApplyDropLineVisualX();
+            }
+        }
+        else
+        {
+            _dropLineXMotion?.Stop();
+            _hasDropLineVisualX = false;
+        }
+
+        ApplyGhostTransform();
+
+        var structuralChange = justEnteredDrag
+            || _dragGhostRef.Current is null
+            || !string.Equals(prevStripGroupId, _dropStripGroupId, StringComparison.Ordinal)
+            || !string.Equals(prevBodyGroupId, _dropBodyGroupId, StringComparison.Ordinal)
+            || prevBodyZone != _dropBodyZone;
+
+        if (structuralChange)
+        {
+            Bump();
+        }
+
         e.StopPropagation();
     }
 
@@ -2315,6 +2515,7 @@ public sealed class AwDockLayoutView : Component
 
         _layoutRootRef.Current?.ReleasePointerCapture(e.PointerId);
         UpdateTabDropTarget(e.Position.X, e.Position.Y);
+        UpdateGhostPosition(e.Position.X, e.Position.Y, animateYCorrection: false);
 
         var draggedPane = _pendingDragPane;
         var stripGroupId = _dropStripGroupId;
@@ -2322,6 +2523,7 @@ public sealed class AwDockLayoutView : Component
         var bodyGroupId = _dropBodyGroupId;
         var bodyZone = _dropBodyZone;
 
+        CapturePendingFlipStarts(draggedPane);
         ResetTabDragState(clearSuppressClick: false);
 
         if (stripGroupId is not null && Workspace?.FindGroup(stripGroupId) is { } targetStripGroup)
@@ -2361,6 +2563,11 @@ public sealed class AwDockLayoutView : Component
         if (_pendingDragPane is not null || _isDraggingTab)
         {
             _layoutRootRef.Current?.ReleasePointerCapture(e.PointerId);
+            if (_isDraggingTab && _pendingDragPane is { } cancelledPane)
+            {
+                CapturePendingFlipStarts(cancelledPane);
+            }
+
             ResetTabDragState(clearSuppressClick: true);
             changed = true;
         }
@@ -2378,6 +2585,11 @@ public sealed class AwDockLayoutView : Component
             if (_isDraggingTab)
             {
                 _layoutRootRef.Current?.ReleasePointerCapture(_dragPointerId);
+                if (_pendingDragPane is { } cancelledPane)
+                {
+                    CapturePendingFlipStarts(cancelledPane);
+                }
+
                 ResetTabDragState(clearSuppressClick: true);
                 Bump();
                 e.StopPropagation();
@@ -2398,6 +2610,8 @@ public sealed class AwDockLayoutView : Component
         ClearDropTargets();
         if (Workspace is null || _pendingDragPane is null)
         {
+            ResetOriginStripDisplacements();
+            ResetCrossGroupParting();
             return;
         }
 
@@ -2419,13 +2633,59 @@ public sealed class AwDockLayoutView : Component
                 continue;
             }
 
-            var insertIndex = group.Panes.Count;
-            var viewportRect = _groupStripStates.TryGetValue(group.Id, out var stripState)
-                && stripState.ViewportRef.Current is { } viewportEl
+            var hasStripState = _groupStripStates.TryGetValue(group.Id, out var stripState);
+            var viewportRect = hasStripState && stripState?.ViewportRef.Current is { } viewportEl
                 ? viewportEl.GetBoundingRect()
                 : stripRect;
             var hasViewportBounds = viewportRect.Width > 0.0;
-            var lineViewportX = (hasViewportBounds ? viewportRect.X : stripRect.X) + 4.0;
+            var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
+
+            // Same-group drag: hit-test against untransformed rest slots and smoothly slide siblings out of the way.
+            if (_stripDragSession is { } session
+                && string.Equals(session.GroupId, group.Id, StringComparison.Ordinal)
+                && session.Entries.Count > 0)
+            {
+                ResetCrossGroupParting();
+
+                var pointerContentX = pointerX - (hasViewportBounds ? viewportRect.X : stripRect.X) + scrollX;
+                var insertIndex = session.Entries.Count;
+                for (var i = 0; i < session.Entries.Count; i++)
+                {
+                    var entry = session.Entries[i];
+                    var midX = entry.RestContentLeft + (entry.Width * 0.5);
+                    if (pointerContentX < midX)
+                    {
+                        insertIndex = i;
+                        break;
+                    }
+                }
+
+                var targetSlot = insertIndex > session.OriginIndex ? insertIndex - 1 : insertIndex;
+                targetSlot = Math.Clamp(targetSlot, 0, session.Entries.Count - 1);
+                session.TargetIndex = targetSlot;
+
+                ApplyOriginStripDisplacements(session);
+
+                var slotContentLeft = ComputeOriginSlotContentLeft(session, targetSlot);
+                var lineContentX = slotContentLeft - 1.0;
+
+                var lineViewportX = (hasViewportBounds ? viewportRect.X : stripRect.X) + lineContentX - scrollX;
+                if (hasViewportBounds)
+                {
+                    lineViewportX = Math.Clamp(lineViewportX, viewportRect.X, viewportRect.Right);
+                }
+
+                _dropStripGroupId = group.Id;
+                _dropStripInsertIndex = insertIndex;
+                _dropStripLineX = Math.Clamp(lineViewportX - stripRect.X, 2.0, Math.Max(2.0, stripRect.Width - 4.0));
+                return;
+            }
+
+            // Cross-group strip hover: relax origin strip back to rest and gently part tabs in the target strip.
+            ResetOriginStripDisplacements();
+
+            var crossInsertIndex = group.Panes.Count;
+            var crossLineViewportX = (hasViewportBounds ? viewportRect.X : stripRect.X) + 4.0;
             double? lastTabRight = null;
             var foundSlot = false;
 
@@ -2443,38 +2703,50 @@ public sealed class AwDockLayoutView : Component
                     continue;
                 }
 
-                if (hasViewportBounds && (tabRect.Right < viewportRect.X || tabRect.X > viewportRect.Right))
+                var appliedOffset = _crossGroupTabMotions.TryGetValue(pane.Id, out var activeMotion)
+                    ? activeMotion.CurrentOffsetX
+                    : 0.0;
+                var restLeft = tabRect.X - appliedOffset;
+                var restRight = restLeft + tabRect.Width;
+
+                if (hasViewportBounds && (restRight < viewportRect.X || restLeft > viewportRect.Right))
                 {
                     continue;
                 }
 
-                var midX = tabRect.X + (tabRect.Width * 0.5);
+                var midX = restLeft + (tabRect.Width * 0.5);
                 if (pointerX < midX)
                 {
-                    insertIndex = i;
-                    lineViewportX = tabRect.X - 1.0;
+                    crossInsertIndex = i;
+                    crossLineViewportX = restLeft - 1.0;
                     foundSlot = true;
                     break;
                 }
 
-                lastTabRight = tabRect.Right;
+                lastTabRight = restRight;
             }
 
             if (!foundSlot && lastTabRight.HasValue)
             {
-                lineViewportX = lastTabRight.Value + 1.0;
+                crossLineViewportX = lastTabRight.Value + 1.0;
             }
 
             if (hasViewportBounds)
             {
-                lineViewportX = Math.Clamp(lineViewportX, viewportRect.X, viewportRect.Right);
+                crossLineViewportX = Math.Clamp(crossLineViewportX, viewportRect.X, viewportRect.Right);
             }
 
+            ApplyCrossGroupParting(group, crossInsertIndex);
+
             _dropStripGroupId = group.Id;
-            _dropStripInsertIndex = insertIndex;
-            _dropStripLineX = Math.Clamp(lineViewportX - stripRect.X, 2.0, Math.Max(2.0, stripRect.Width - 4.0));
+            _dropStripInsertIndex = crossInsertIndex;
+            _dropStripLineX = Math.Clamp(crossLineViewportX - stripRect.X, 2.0, Math.Max(2.0, stripRect.Width - 4.0));
             return;
         }
+
+        // Pointer left all tab strips: spring any parted tabs back to rest.
+        ResetOriginStripDisplacements();
+        ResetCrossGroupParting();
 
         // 2. Group body hit-test (Left / Right / Top / Bottom split or Center cross-group merge)
         for (var g = 0; g < groups.Count; g++)
@@ -2526,6 +2798,496 @@ public sealed class AwDockLayoutView : Component
         }
     }
 
+    private (bool UseSpring, UIClock? Clock) ResolveDragMotion()
+    {
+        var clock = ClockOverride ?? Root?.Clock;
+        var level = AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride);
+        return (level == ArcMotionLevel.Full && clock is not null, clock);
+    }
+
+    private TabStripDragSession? CaptureOriginStripDragSession(DockGroup group, DockPane draggedPane)
+    {
+        var originIndex = group.IndexOf(draggedPane);
+        if (originIndex < 0)
+        {
+            return null;
+        }
+
+        var hasStripState = _groupStripStates.TryGetValue(group.Id, out var stripState);
+        var hasStripRef = _groupStripRefs.TryGetValue(group.Id, out var stripRef);
+        var viewportEl = hasStripState ? stripState?.ViewportRef.Current : null;
+        var stripEl = hasStripRef ? stripRef?.Current : null;
+        var anchorRect = viewportEl is { IsAttached: true }
+            ? viewportEl.GetBoundingRect()
+            : (stripEl is { IsAttached: true } ? stripEl.GetBoundingRect() : default);
+        var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
+
+        var entries = new List<TabSlideMotion>(group.Panes.Count);
+        var matchedOriginIndex = -1;
+        for (var i = 0; i < group.Panes.Count; i++)
+        {
+            var pane = group.Panes[i];
+            if (!_tabRefs.TryGetValue(pane.Id, out var tabRef) || tabRef.Current is not { IsAttached: true } tabEl)
+            {
+                continue;
+            }
+
+            var tabRect = tabEl.GetBoundingRect();
+            if (tabRect.Width <= 0.0)
+            {
+                continue;
+            }
+
+            if (ReferenceEquals(pane, draggedPane))
+            {
+                matchedOriginIndex = entries.Count;
+            }
+
+            var restContentLeft = tabRect.X - anchorRect.X + scrollX;
+            entries.Add(new TabSlideMotion(pane.Id, tabEl, restContentLeft, tabRect.Width));
+        }
+
+        if (matchedOriginIndex < 0 || entries.Count == 0)
+        {
+            return null;
+        }
+
+        var gap = 2.0;
+        if (entries.Count >= 2)
+        {
+            var measuredGap = entries[1].RestContentLeft - (entries[0].RestContentLeft + entries[0].Width);
+            if (measuredGap >= 0.0 && measuredGap <= 16.0)
+            {
+                gap = measuredGap;
+            }
+        }
+
+        return new TabStripDragSession(group.Id, matchedOriginIndex, gap, entries);
+    }
+
+    private void ApplyOriginStripDisplacements(TabStripDragSession session)
+    {
+        var (useSpring, clock) = ResolveDragMotion();
+        var cursorLeft = session.Entries[0].RestContentLeft;
+
+        for (var slot = 0; slot < session.Entries.Count; slot++)
+        {
+            var origIdx = GetOriginalIndexAtSlot(session.OriginIndex, session.TargetIndex, slot);
+            var entry = session.Entries[origIdx];
+            var targetOffset = cursorLeft - entry.RestContentLeft;
+            if (Math.Abs(entry.TargetOffsetX - targetOffset) > 0.1)
+            {
+                entry.AnimateOffset(targetOffset, clock, useSpring);
+            }
+
+            cursorLeft += entry.Width + session.Gap;
+        }
+    }
+
+    private void ResetOriginStripDisplacements()
+    {
+        if (_stripDragSession is not { } session)
+        {
+            return;
+        }
+
+        session.TargetIndex = session.OriginIndex;
+        var (useSpring, clock) = ResolveDragMotion();
+        for (var i = 0; i < session.Entries.Count; i++)
+        {
+            var entry = session.Entries[i];
+            if (Math.Abs(entry.TargetOffsetX) > 0.1 || Math.Abs(entry.CurrentOffsetX) > 0.1)
+            {
+                entry.AnimateOffset(0.0, clock, useSpring);
+            }
+        }
+    }
+
+    private static double ComputeOriginSlotContentLeft(TabStripDragSession session, int targetSlot)
+    {
+        var left = session.Entries[0].RestContentLeft;
+        for (var slot = 0; slot < targetSlot; slot++)
+        {
+            var origIdx = GetOriginalIndexAtSlot(session.OriginIndex, session.TargetIndex, slot);
+            left += session.Entries[origIdx].Width + session.Gap;
+        }
+
+        return left;
+    }
+
+    private static int GetOriginalIndexAtSlot(int originIndex, int targetIndex, int slot)
+    {
+        if (slot == targetIndex)
+        {
+            return originIndex;
+        }
+
+        if (targetIndex > originIndex)
+        {
+            return slot >= originIndex && slot < targetIndex ? slot + 1 : slot;
+        }
+
+        if (targetIndex < originIndex)
+        {
+            return slot > targetIndex && slot <= originIndex ? slot - 1 : slot;
+        }
+
+        return slot;
+    }
+
+    private void ApplyCrossGroupParting(DockGroup group, int insertIndex)
+    {
+        if (string.Equals(_crossGroupPartGroupId, group.Id, StringComparison.Ordinal)
+            && _crossGroupPartInsertIndex == insertIndex)
+        {
+            return;
+        }
+
+        if (!string.Equals(_crossGroupPartGroupId, group.Id, StringComparison.Ordinal))
+        {
+            ResetCrossGroupParting();
+        }
+
+        _crossGroupPartGroupId = group.Id;
+        _crossGroupPartInsertIndex = insertIndex;
+
+        var (useSpring, clock) = ResolveDragMotion();
+        for (var i = 0; i < group.Panes.Count; i++)
+        {
+            var pane = group.Panes[i];
+            if (!_tabRefs.TryGetValue(pane.Id, out var tabRef) || tabRef.Current is not { IsAttached: true } tabEl)
+            {
+                continue;
+            }
+
+            var targetOffset = 0.0;
+            if (i == insertIndex - 1)
+            {
+                targetOffset = -CrossGroupPartOffsetPx * 0.5;
+            }
+            else if (i >= insertIndex)
+            {
+                targetOffset = CrossGroupPartOffsetPx;
+            }
+
+            if (!_crossGroupTabMotions.TryGetValue(pane.Id, out var motion))
+            {
+                if (Math.Abs(targetOffset) < 0.1)
+                {
+                    continue;
+                }
+
+                motion = new TabSlideMotion(pane.Id, tabEl, 0.0, tabEl.GetBoundingRect().Width);
+                _crossGroupTabMotions[pane.Id] = motion;
+            }
+
+            motion.AnimateOffset(targetOffset, clock, useSpring);
+        }
+    }
+
+    private void ResetCrossGroupParting()
+    {
+        if (_crossGroupTabMotions.Count == 0)
+        {
+            _crossGroupPartGroupId = null;
+            _crossGroupPartInsertIndex = -1;
+            return;
+        }
+
+        var (useSpring, clock) = ResolveDragMotion();
+        foreach (var motion in _crossGroupTabMotions.Values)
+        {
+            motion.AnimateOffset(0.0, clock, useSpring);
+        }
+
+        _crossGroupPartGroupId = null;
+        _crossGroupPartInsertIndex = -1;
+    }
+
+    private void UpdateGhostPosition(double pointerX, double pointerY, bool animateYCorrection)
+    {
+        var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
+        var rawLeft = pointerX - rootRect.X - _dragGrabOffsetX;
+        var rawTop = pointerY - rootRect.Y - _dragGrabOffsetY;
+
+        var ghostWidth = _dragTabWidth > 1.0 ? _dragTabWidth : 120.0;
+        var clampedLeft = rootRect.Width > ghostWidth + 4.0
+            ? Math.Clamp(rawLeft, 2.0, rootRect.Width - ghostWidth - 2.0)
+            : Math.Max(2.0, rawLeft);
+
+        double desiredYCorrection;
+        if (_dropStripGroupId is { } stripId
+            && _groupStripRefs.TryGetValue(stripId, out var stripRef)
+            && stripRef.Current is { IsAttached: true } stripEl)
+        {
+            var stripRect = stripEl.GetBoundingRect();
+            var tabHeight = _dragTabHeight > 1.0 ? _dragTabHeight : 26.0;
+            var stripTabTop = (stripRect.Y - rootRect.Y) + ((stripRect.Height - tabHeight) * 0.5);
+            var verticalDelta = rawTop - stripTabTop;
+            var anchoredTop = stripTabTop + Math.Clamp(verticalDelta * StripVerticalDamping, -StripVerticalMaxPull, StripVerticalMaxPull);
+            desiredYCorrection = anchoredTop - rawTop;
+        }
+        else
+        {
+            desiredYCorrection = Math.Max(2.0, rawTop) - rawTop;
+        }
+
+        _ghostRawLeft = clampedLeft;
+        _ghostRawTop = rawTop;
+
+        var (useSpring, clock) = ResolveDragMotion();
+        if (!animateYCorrection || !useSpring || clock is null)
+        {
+            _ghostYCorrectionMotion?.Stop();
+            _ghostYCorrection = desiredYCorrection;
+            _ghostYCorrectionTarget = desiredYCorrection;
+        }
+        else if (Math.Abs(_ghostYCorrectionTarget - desiredYCorrection) > 0.35)
+        {
+            _ghostYCorrectionTarget = desiredYCorrection;
+            _ghostYCorrectionMotion ??= new MotionValue(_ghostYCorrection)
+            {
+                OnUpdate = value =>
+                {
+                    if (!_isDraggingTab)
+                    {
+                        return;
+                    }
+
+                    _ghostYCorrection = value;
+                    _ghostVisualLeft = _ghostRawLeft;
+                    _ghostVisualTop = Math.Max(2.0, _ghostRawTop + _ghostYCorrection);
+                    ApplyGhostTransform();
+                },
+            };
+
+            _ghostYCorrectionMotion.AnimateTo(clock, desiredYCorrection, ArcSpring.Snappy, initialVelocity: null, onSettled: null);
+        }
+
+        _ghostVisualLeft = _ghostRawLeft;
+        _ghostVisualTop = Math.Max(2.0, _ghostRawTop + _ghostYCorrection);
+    }
+
+    private void StartGhostLiftScale()
+    {
+        var (useSpring, clock) = ResolveDragMotion();
+        if (!useSpring || clock is null)
+        {
+            _ghostScaleMotion?.Stop();
+            _ghostScale = GhostLiftScale;
+            return;
+        }
+
+        _ghostScale = 1.0;
+        _ghostScaleMotion?.Dispose();
+        _ghostScaleMotion = new MotionValue(1.0)
+        {
+            OnUpdate = value =>
+            {
+                if (!_isDraggingTab)
+                {
+                    return;
+                }
+
+                _ghostScale = value;
+                ApplyGhostTransform();
+            },
+        };
+        _ghostScaleMotion.AnimateTo(clock, GhostLiftScale, ArcSpring.Snappy, initialVelocity: null, onSettled: null);
+    }
+
+    private void AnimateDropLineTo(double targetX)
+    {
+        var (useSpring, clock) = ResolveDragMotion();
+        if (!useSpring || clock is null || Math.Abs(_dropLineVisualX - targetX) < 0.25)
+        {
+            _dropLineXMotion?.Stop();
+            _dropLineVisualX = targetX;
+            ApplyDropLineVisualX();
+            return;
+        }
+
+        _dropLineXMotion ??= new MotionValue(_dropLineVisualX)
+        {
+            OnUpdate = value =>
+            {
+                if (!_isDraggingTab)
+                {
+                    return;
+                }
+
+                _dropLineVisualX = value;
+                ApplyDropLineVisualX();
+            },
+        };
+        _dropLineXMotion.AnimateTo(clock, targetX, ArcSpring.Snappy, initialVelocity: null, onSettled: null);
+    }
+
+    private void ApplyGhostTransform()
+    {
+        if (_dragGhostRef.Current is { IsAttached: true } ghostEl)
+        {
+            ghostEl.SetStyleOverride("transform", FormatGhostTransform(_ghostVisualLeft, _ghostVisualTop, _ghostScale));
+        }
+    }
+
+    private void ApplyDropLineVisualX()
+    {
+        if (_dropLineRef.Current is { IsAttached: true } lineEl)
+        {
+            lineEl.SetStyleOverride("left", FormattableString.Invariant($"{_dropLineVisualX:0.##}px"));
+        }
+    }
+
+    private static string FormatGhostTransform(double left, double top, double scale) =>
+        Math.Abs(scale - 1.0) > 0.0005
+            ? FormattableString.Invariant($"translate({left:0.##}px, {top:0.##}px) scale({scale:0.####})")
+            : FormattableString.Invariant($"translate({left:0.##}px, {top:0.##}px)");
+
+    private void CapturePendingFlipStarts(DockPane draggedPane)
+    {
+        _pendingFlipStarts.Clear();
+        var (useSpring, _) = ResolveDragMotion();
+        if (!useSpring)
+        {
+            return;
+        }
+
+        var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
+        var ghostViewportX = rootRect.X + _ghostVisualLeft;
+        var ghostViewportY = rootRect.Y + _ghostVisualTop;
+        _pendingFlipStarts[draggedPane.Id] = new FlipStartSnapshot(ghostViewportX, ghostViewportY, _ghostScale, IsPrimary: true);
+
+        if (_stripDragSession is { } session)
+        {
+            var hasStripState = _groupStripStates.TryGetValue(session.GroupId, out var stripState);
+            var hasStripRef = _groupStripRefs.TryGetValue(session.GroupId, out var stripRef);
+            var viewportEl = hasStripState ? stripState?.ViewportRef.Current : null;
+            var stripEl = hasStripRef ? stripRef?.Current : null;
+            var anchorRect = viewportEl is { IsAttached: true }
+                ? viewportEl.GetBoundingRect()
+                : (stripEl is { IsAttached: true } ? stripEl.GetBoundingRect() : default);
+            var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
+
+            for (var i = 0; i < session.Entries.Count; i++)
+            {
+                var entry = session.Entries[i];
+                if (string.Equals(entry.PaneId, draggedPane.Id, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (Math.Abs(entry.CurrentOffsetX) > 0.5)
+                {
+                    var visualViewportX = anchorRect.X + entry.RestContentLeft - scrollX + entry.CurrentOffsetX;
+                    _pendingFlipStarts[entry.PaneId] = new FlipStartSnapshot(visualViewportX, anchorRect.Y, 1.0, IsPrimary: false);
+                }
+            }
+        }
+    }
+
+    private void PlayPendingFlipSettles()
+    {
+        if (_pendingFlipStarts.Count == 0)
+        {
+            return;
+        }
+
+        var (useSpring, clock) = ResolveDragMotion();
+        if (!useSpring || clock is null)
+        {
+            _pendingFlipStarts.Clear();
+            return;
+        }
+
+        CancelActiveSettleMotions();
+
+        foreach (var (paneId, start) in _pendingFlipStarts)
+        {
+            if (!_tabRefs.TryGetValue(paneId, out var tabRef) || tabRef.Current is not { IsAttached: true } tabEl)
+            {
+                continue;
+            }
+
+            var newRect = tabEl.GetBoundingRect();
+            if (newRect.Width <= 0.0)
+            {
+                continue;
+            }
+
+            var dx = Math.Clamp(start.ViewportX - newRect.X, -MaxFlipDistanceX, MaxFlipDistanceX);
+            var dy = start.IsPrimary
+                ? Math.Clamp(start.ViewportY - newRect.Y, -MaxFlipDistanceY, MaxFlipDistanceY)
+                : 0.0;
+            var startScale = start.IsPrimary ? start.Scale : 1.0;
+
+            if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5 && Math.Abs(startScale - 1.0) < 0.005)
+            {
+                continue;
+            }
+
+            var capturedId = paneId;
+            var settle = new TabSettleMotion(tabEl, dx, dy, startScale, start.IsPrimary);
+            _activeSettleMotions[capturedId] = settle;
+            settle.Start(clock, onSettled: () =>
+            {
+                if (_activeSettleMotions.TryGetValue(capturedId, out var active) && ReferenceEquals(active, settle))
+                {
+                    _activeSettleMotions.Remove(capturedId);
+                }
+            });
+        }
+
+        _pendingFlipStarts.Clear();
+    }
+
+    private void CancelAllSettleAnimations()
+    {
+        _pendingFlipStarts.Clear();
+        CancelActiveSettleMotions();
+    }
+
+    private void CancelActiveSettleMotions()
+    {
+        if (_activeSettleMotions.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var settle in _activeSettleMotions.Values)
+        {
+            settle.ResetAndDispose();
+        }
+
+        _activeSettleMotions.Clear();
+    }
+
+    private void DisposeActiveDragMotions()
+    {
+        _ghostScaleMotion?.Dispose();
+        _ghostScaleMotion = null;
+        _ghostYCorrectionMotion?.Dispose();
+        _ghostYCorrectionMotion = null;
+        _dropLineXMotion?.Dispose();
+        _dropLineXMotion = null;
+        _ghostScale = 1.0;
+        _ghostYCorrection = 0.0;
+        _ghostYCorrectionTarget = 0.0;
+        _hasDropLineVisualX = false;
+
+        _stripDragSession?.Dispose();
+        _stripDragSession = null;
+
+        foreach (var motion in _crossGroupTabMotions.Values)
+        {
+            motion.ResetAndDispose();
+        }
+
+        _crossGroupTabMotions.Clear();
+        _crossGroupPartGroupId = null;
+        _crossGroupPartInsertIndex = -1;
+    }
+
     private static bool ContainsPoint(Rect rect, double x, double y) =>
         x >= rect.X && x <= rect.Right && y >= rect.Y && y <= rect.Bottom;
 
@@ -2540,6 +3302,7 @@ public sealed class AwDockLayoutView : Component
 
     private void ResetTabDragState(bool clearSuppressClick)
     {
+        DisposeActiveDragMotions();
         _pendingDragPane = null;
         _pendingDragGroup = null;
         _isDraggingTab = false;
@@ -2741,6 +3504,7 @@ public sealed class AwDockLayoutView : Component
             searchEl.Focus();
         }
 
+        PlayPendingFlipSettles();
         SyncAllGroupTabStrips();
     }
 
@@ -3073,6 +3837,224 @@ public sealed class AwDockLayoutView : Component
                 ScrollController.Scrolled -= ScrolledHandler;
                 ScrolledHandler = null;
             }
+        }
+    }
+
+    private sealed record FlipStartSnapshot(double ViewportX, double ViewportY, double Scale, bool IsPrimary);
+
+    private sealed class TabStripDragSession(string groupId, int originIndex, double gap, List<TabSlideMotion> entries) : IDisposable
+    {
+        public string GroupId { get; } = groupId;
+
+        public int OriginIndex { get; } = originIndex;
+
+        public int TargetIndex { get; set; } = originIndex;
+
+        public double Gap { get; } = gap;
+
+        public List<TabSlideMotion> Entries { get; } = entries;
+
+        public void Dispose()
+        {
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                Entries[i].ResetAndDispose();
+            }
+        }
+    }
+
+    private sealed class TabSlideMotion(string paneId, Element element, double restContentLeft, double width)
+    {
+        private MotionValue? _offsetMotion;
+        private int _generation;
+        private bool _disposed;
+
+        public string PaneId { get; } = paneId;
+
+        public Element Element { get; } = element;
+
+        public double RestContentLeft { get; } = restContentLeft;
+
+        public double Width { get; } = width;
+
+        public double CurrentOffsetX { get; private set; }
+
+        public double TargetOffsetX { get; private set; }
+
+        public void AnimateOffset(double targetX, UIClock? clock, bool useSpring)
+        {
+            var generation = ++_generation;
+            TargetOffsetX = targetX;
+
+            if (!useSpring || clock is null || Math.Abs(CurrentOffsetX - targetX) < 0.25)
+            {
+                _offsetMotion?.Stop();
+                _offsetMotion?.Jump(targetX);
+                CurrentOffsetX = targetX;
+                ApplyTransform();
+                return;
+            }
+
+            Element.SetStyleOverride("will-change", "transform");
+            _offsetMotion ??= new MotionValue(CurrentOffsetX)
+            {
+                OnUpdate = value =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    CurrentOffsetX = value;
+                    ApplyTransform();
+                },
+            };
+
+            _offsetMotion.AnimateTo(
+                clock,
+                targetX,
+                ArcSpring.Snappy,
+                initialVelocity: null,
+                onSettled: () =>
+                {
+                    if (_disposed || generation != _generation)
+                    {
+                        return;
+                    }
+
+                    CurrentOffsetX = targetX;
+                    ApplyTransform();
+                });
+        }
+
+        public void ResetAndDispose()
+        {
+            _disposed = true;
+            _generation++;
+            _offsetMotion?.Dispose();
+            _offsetMotion = null;
+            CurrentOffsetX = 0.0;
+            TargetOffsetX = 0.0;
+            Element.SetStyleOverride("transform", null);
+            Element.SetStyleOverride("will-change", null);
+        }
+
+        private void ApplyTransform()
+        {
+            if (Math.Abs(CurrentOffsetX) <= 0.01)
+            {
+                Element.SetStyleOverride("transform", null);
+                return;
+            }
+
+            Element.SetStyleOverride("transform", FormattableString.Invariant($"translateX({CurrentOffsetX:0.##}px)"));
+        }
+    }
+
+    private sealed class TabSettleMotion
+    {
+        private readonly Element _element;
+        private readonly double _startX;
+        private readonly double _startY;
+        private readonly double _startScale;
+        private readonly bool _elevate;
+        private MotionValue? _progressMotion;
+        private double _currentX;
+        private double _currentY;
+        private double _currentScale;
+        private bool _disposed;
+
+        public TabSettleMotion(Element element, double startX, double startY, double startScale, bool elevate)
+        {
+            _element = element;
+            _startX = startX;
+            _startY = startY;
+            _startScale = startScale;
+            _elevate = elevate;
+            _currentX = startX;
+            _currentY = startY;
+            _currentScale = startScale;
+        }
+
+        public void Start(UIClock clock, Action onSettled)
+        {
+            _element.SetStyleOverride("will-change", "transform");
+            if (_elevate)
+            {
+                _element.SetStyleOverride("z-index", "20");
+            }
+
+            ApplyTransform();
+
+            _progressMotion = new MotionValue(0.0)
+            {
+                OnUpdate = progress =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    var remaining = 1.0 - progress;
+                    _currentX = _startX * remaining;
+                    _currentY = _startY * remaining;
+                    _currentScale = 1.0 + ((_startScale - 1.0) * remaining);
+                    ApplyTransform();
+                },
+            };
+
+            _progressMotion.AnimateTo(
+                clock,
+                1.0,
+                ArcSpring.Snappy,
+                initialVelocity: null,
+                onSettled: () =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    ResetAndDispose();
+                    onSettled();
+                });
+        }
+
+        public void ResetAndDispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _progressMotion?.Dispose();
+            _progressMotion = null;
+            _currentX = 0.0;
+            _currentY = 0.0;
+            _currentScale = 1.0;
+            _element.SetStyleOverride("transform", null);
+            _element.SetStyleOverride("will-change", null);
+            if (_elevate)
+            {
+                _element.SetStyleOverride("z-index", null);
+            }
+        }
+
+        private void ApplyTransform()
+        {
+            var hasOffset = Math.Abs(_currentX) > 0.05 || Math.Abs(_currentY) > 0.05;
+            var hasScale = Math.Abs(_currentScale - 1.0) > 0.0005;
+            if (!hasOffset && !hasScale)
+            {
+                _element.SetStyleOverride("transform", null);
+                return;
+            }
+
+            var transform = hasScale
+                ? FormattableString.Invariant($"translate({_currentX:0.##}px, {_currentY:0.##}px) scale({_currentScale:0.####})")
+                : FormattableString.Invariant($"translate({_currentX:0.##}px, {_currentY:0.##}px)");
+            _element.SetStyleOverride("transform", transform);
         }
     }
 }

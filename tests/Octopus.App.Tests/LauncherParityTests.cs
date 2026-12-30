@@ -1,16 +1,19 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using AwAUI.WebView;
 using Octopus.Agents;
 using Octopus.App.AgentLauncher;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
-using Octopus.Core.Projects;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 using Xunit;
 
@@ -306,6 +309,89 @@ public sealed class LauncherParityTests
         Assert.Equal([true, false], events);
     }
 
+    [Theory]
+    [InlineData(300, 13)]
+    [InlineData(300, 18)]
+    [InlineData(470, 24)]
+    public void EmptyProjectView_keeps_all_actions_inside_a_narrow_pane(int width, int fontSize)
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetFontSize(fontSize);
+        var terminalOpened = false;
+        var fileOpened = false;
+        var view = new AwEmptyProjectView
+        {
+            OnNewTerminal = () => terminalOpened = true,
+            OnOpenFile = () => fileOpened = true,
+            OnStarOnGitHub = static () => { },
+        };
+
+        using var handle = session.MountNode(view, new Size(width, 480));
+        var root = handle.Root.RootElement;
+        var previousBottom = 0f;
+        foreach (var action in new[] { "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
+        {
+            var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
+            var bounds = button.GetBoundingRect();
+            Assert.InRange(bounds.Left, 0, width);
+            Assert.InRange(bounds.Right, bounds.Left + 1, width);
+            Assert.InRange(bounds.Top, previousBottom, 480);
+            Assert.InRange(bounds.Bottom, bounds.Top + 1, 480);
+            previousBottom = bounds.Bottom;
+            ClickElement(handle, button);
+        }
+
+        Assert.True(terminalOpened);
+        Assert.True(fileOpened);
+    }
+
+    [Theory]
+    [InlineData(ArcMotionLevel.Full, false, true)]
+    [InlineData(ArcMotionLevel.Full, true, false)]
+    [InlineData(ArcMotionLevel.Reduced, false, false)]
+    [InlineData(ArcMotionLevel.Off, false, false)]
+    public void EmptyProjectView_hover_plays_once_per_entry_when_motion_is_allowed(ArcMotionLevel motion, bool systemReduced, bool animate)
+    {
+        using var session = AwTestApp.Fresh();
+        session.Platform.ReducedMotionPreference.PrefersReducedMotion = systemReduced;
+        var clock = new ManualUIClock();
+        var opened = false;
+        var starts = new List<string>();
+        var ends = new List<string>();
+        var view = new Div
+        {
+            Style = "width:100%;height:100%;",
+            OnAnimationStart = e => starts.Add(e.AnimationName),
+            OnAnimationEnd = e => ends.Add(e.AnimationName),
+            Children = [new AwEmptyProjectView { OnOpenFile = static () => { }, OnStarOnGitHub = () => opened = true }],
+        };
+        using var handle = session.MountNode(view, new Size(640, 420), host =>
+        {
+            host.Root.Clock = clock;
+            ArcThemeManager.ApplyToRoot(host.Root, ArcThemeManager.Current with { MotionLevel = motion });
+        });
+
+        var root = handle.Root.RootElement;
+        var entries = 0;
+        foreach (var action in new[] { "empty-star-github", "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
+        {
+            var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
+            var bounds = button.GetBoundingRect();
+            entries++;
+            MovePointer(handle, bounds.Center, entries * 1000);
+            Assert.Equal(animate ? entries : 0, starts.Count(name => name == "octopus-empty-glint"));
+            Assert.Equal(animate ? entries - 1 : 0, ends.Count(name => name == "octopus-empty-glint"));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            session.PumpFrames();
+            Assert.Equal(animate ? entries : 0, ends.Count(name => name == "octopus-empty-glint"));
+            Assert.Equal(bounds, button.GetBoundingRect());
+        }
+
+        Assert.False(opened);
+        ClickElement(handle, Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", "empty-star-github")));
+        Assert.True(opened);
+    }
+
     [Fact]
     public void EmptyProjectView_new_agent_tile_invokes_anchored_launcher_callback()
     {
@@ -578,6 +664,84 @@ public sealed class LauncherParityTests
     }
 
     [Fact]
+    public void LauncherMenuView_portaled_empty_space_above_compact_first_card_passes_clicks_to_portal_scrim_506()
+    {
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+        var scrimClicks = 0;
+
+        var menu = new AwLauncherMenuView
+        {
+            Agents =
+            [
+                new AwLauncherAgentItem("claude", "Claude Code", SupportsAcp: true, IsDefault: true),
+                new AwLauncherAgentItem("codex", "Codex CLI", SupportsAcp: true),
+            ],
+            AgentCatalog = catalog,
+            SettingsStore = session.Settings,
+            OpensUpward = true,
+            SubPanelMaxHeight = 520,
+        };
+
+        var host = new Div
+        {
+            Style = "position: relative; width: 100%; height: 100%;",
+            Children =
+            [
+                new Portal
+                {
+                    ZOrder = 47,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Style = "position: absolute; inset: 0; z-index: 47;",
+                            OnPointerDown = _ => scrimClicks++,
+                        },
+                    ],
+                },
+                new AwArcPopupSurface
+                {
+                    Present = true,
+                    UsePortal = true,
+                    PortalZOrder = 48,
+                    Side = "top",
+                    Origin = "bottom left",
+                    Style = "position: absolute; bottom: 220px; left: 120px; z-index: 48; pointer-events: none;",
+                    Slot = "octopus-launcher-popover",
+                    Children = [menu],
+                },
+            ],
+        };
+
+        using var handle = session.MountNode(host, new Size(1000, 820));
+        var popover = FindByAttr(handle.Root.RootElement, "data-slot", "octopus-launcher-popover");
+        Assert.NotNull(popover);
+        Assert.NotNull(handle.Root.Overlay.LayerOf(popover));
+
+        var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row").FirstOrDefault();
+        Assert.NotNull(claudeRow);
+        var rowRect = claudeRow!.GetBoundingRect();
+        MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
+
+        var firstCard = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        var subPanel = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel");
+        Assert.NotNull(firstCard);
+        Assert.NotNull(subPanel);
+
+        var firstRect = firstCard!.GetBoundingRect();
+        var subRect = subPanel!.GetBoundingRect();
+        ClickPoint(handle, new Point((float)(subRect.X + 20.0), (float)(subRect.Y + 20.0)), timestampMs: 20);
+        Assert.Equal(0, scrimClicks);
+
+        var emptyAboveFirst = new Point(
+            (float)(firstRect.X + (firstRect.Width * 0.5)),
+            (float)(subRect.Top + ((firstRect.Top - subRect.Top) * 0.5)));
+        ClickPoint(handle, emptyAboveFirst, timestampMs: 40);
+        Assert.Equal(1, scrimClicks);
+    }
+
+    [Fact]
     public void LauncherMenuView_opens_downward_keeps_first_level_card_compact_with_detached_sub_panel()
     {
         using var session = AwTestApp.Fresh();
@@ -672,6 +836,87 @@ public sealed class LauncherParityTests
         Assert.NotNull(menuEl);
         Assert.Equal("true", menuEl!.GetAttribute("data-opens-upward"));
         Assert.Contains("opens-upward", menuEl.GetAttribute("class") ?? string.Empty, StringComparison.Ordinal);
+        Assert.NotNull(handle.Root.Overlay.LayerOf(popoverSurface));
+    }
+
+    [Fact]
+    public void Shell_launcher_popover_and_dock_popups_mount_in_OverlayRoot_and_freeze_WebView_506()
+    {
+        using var session = AwTestApp.Fresh();
+        var webBackend = new HeadlessWebViewBackend();
+        using var previewState = new AwWebPreviewTabState(
+            initialUrl: "https://octoterm.si/docs",
+            backend: webBackend);
+        var previewView = new AwWebPreviewTabView { State = previewState };
+
+        var project = new Project { Id = "proj-web", Name = "Demo", Path = "/tmp/demo" };
+        var item = new ProjectItem { Id = "web-1", Kind = ProjectItemKind.WebPreview, Title = "Web Preview", PreviewUrl = "https://octoterm.si/docs" };
+        project.Items.Add(item);
+
+        var registry = new AwTabContentRegistry((_, i) => new AwTabContentHandle(i.Id, i.Kind, previewView));
+        using var dock = new AwProjectDockController(project, registry);
+        dock.OpenItem(item, activate: true);
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetDevices(
+        [
+            new AwDeviceEntry("local", "Local", "This machine", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+        ], activeDeviceId: "local");
+        sidebar.SetProjects(
+        [
+            new AwProjectChipItem("proj-web", "Demo", "/tmp/demo", "local", "#4F46E5"),
+        ]);
+
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+            SidebarState = sidebar,
+            ProjectDock = dock,
+        };
+
+        using var handle = session.MountNode(shell, new Size(1280, 800));
+        session.PumpFrames(4);
+
+        Assert.False(previewState.Controller.IsAutoFrozenByOverlay);
+        Assert.Empty(handle.Root.Overlay.Layers);
+
+        // 1. Clicking '+' in the session tab bar mounts launcher scrim + popover in OverlayRoot and auto-freezes WebView.
+        var addTabBtn = FindByAttr(handle.Root.RootElement, "data-action", "topbar-new-tab");
+        Assert.NotNull(addTabBtn);
+        ClickElement(handle, addTabBtn!);
+        session.PumpFrames(3);
+
+        var launcherPopover = FindByAttr(handle.Root.RootElement, "data-slot", "octopus-launcher-popover");
+        Assert.NotNull(launcherPopover);
+        Assert.NotNull(handle.Root.Overlay.LayerOf(launcherPopover));
+        Assert.True(handle.Root.Overlay.Layers.Count >= 2, "Expected both launcher scrim and launcher popover layers in OverlayRoot.");
+        Assert.True(previewState.Controller.IsAutoFrozenByOverlay);
+
+        // Clicking outside on the portaled scrim over the WebView area dismisses the launcher and unfreezes WebView.
+        ClickPoint(handle, new Point(1180f, 700f), timestampMs: 80);
+        session.PumpFrames(4);
+        Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "octopus-launcher-popover"));
+        Assert.False(previewState.Controller.IsAutoFrozenByOverlay);
+
+        // 2. Opening dock strip overflow menu mounts it + its scrim in OverlayRoot and auto-freezes WebView.
+        var groupMenuBtn = FindByAttr(handle.Root.RootElement, "data-action", "dock-group-menu");
+        Assert.NotNull(groupMenuBtn);
+        ClickElement(handle, groupMenuBtn!);
+        session.PumpFrames(3);
+
+        var overflowMenu = FindByAttr(handle.Root.RootElement, "data-slot", "dock-group-overflow-menu");
+        var dockScrim = FindByAttr(handle.Root.RootElement, "data-slot", "dock-popover-scrim");
+        Assert.NotNull(overflowMenu);
+        Assert.NotNull(dockScrim);
+        Assert.NotNull(handle.Root.Overlay.LayerOf(overflowMenu));
+        Assert.NotNull(handle.Root.Overlay.LayerOf(dockScrim));
+        Assert.True(previewState.Controller.IsAutoFrozenByOverlay);
+
+        // Clicking outside dismisses the dock overflow menu and unfreezes WebView.
+        ClickPoint(handle, new Point(600f, 600f), timestampMs: 140);
+        session.PumpFrames(4);
+        Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "dock-group-overflow-menu"));
+        Assert.False(previewState.Controller.IsAutoFrozenByOverlay);
     }
 
     [Fact]

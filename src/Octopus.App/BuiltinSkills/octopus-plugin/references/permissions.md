@@ -6,7 +6,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 
 | Manifest Declaration | Internal Key | Risk | Description |
 |---|---|---|---|
-| Pure declarative (`themes`, `prompts`, `skills`, `layoutPresets`, `agents`) | *(none)* | **Low** | No JS runtime started; fastest approval path. |
+| Pure declarative (`themes`, `prompts`, `skills`, `layoutPresets`, `agents`, `fleetAssets`) | *(none)* | **Low** | No JS runtime started; fastest approval path. |
 | `"projects": "read"` | `projects` | **Low** | Read projects, groups and tabs; drive project selection/hide/activation. |
 | `"projectAdmin": "write"` | `projectAdmin` | **Medium** | Organize projects (rename, group, move) and create/register projects inside pre-authorized writable directories in the background. |
 | `"bots": "read"` / `"write"` | `bots` | **Low** (`read`) / **Medium** (`write`) | Read/switch Bots (`read`), or create approved-template Bots and bind dedicated Bots/channels to projects (`write`, paired with `projectAdmin`). |

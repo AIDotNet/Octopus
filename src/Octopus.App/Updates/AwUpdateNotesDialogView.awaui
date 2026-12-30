@@ -11,11 +11,12 @@
                 <Icon Document="@ArcIcons.Sparkles" Size="15px" />
             </div>
             <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground);">
-                @AppLangResources.Format(AppLangResourceKind.UpdateNotesTitle, Version)
+                @AppLangResources.Get(AppLangResourceKind.UpdateNotesHeading)
             </text>
             <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"v{Version}")</AwA.Arc.Badge>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                Rest="@(new AttributeDictionary { ["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose) })" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>

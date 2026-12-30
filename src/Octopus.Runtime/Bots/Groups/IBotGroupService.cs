@@ -29,7 +29,8 @@ public sealed record CreateBotGroupRequest(
     int MaxHops = BotGroupDefinition.DefaultMaxHops,
     string? WorkingDirectory = null,
     IReadOnlyList<BotGroupMemberReference>? Members = null,
-    BotGroupCollabMode? CollabMode = null);
+    BotGroupCollabMode? CollabMode = null,
+    bool? AutoHandoffOnMention = null);
 
 public sealed record UpdateBotGroupRequest(
     string GroupId,
@@ -43,7 +44,8 @@ public sealed record UpdateBotGroupRequest(
     string? PermissionMode = null,
     bool UpdatePermissionMode = false,
     IReadOnlyList<BotGroupMemberReference>? Members = null,
-    BotGroupCollabMode? CollabMode = null);
+    BotGroupCollabMode? CollabMode = null,
+    bool? AutoHandoffOnMention = null);
 
 public sealed record BotGroupImpactedFile(
     string Path,
@@ -65,15 +67,7 @@ public sealed record BotGroupMemberLiveActivity(
     int ToolCallCount,
     bool HasPendingApproval);
 
-/// <summary>One thinking/tool/plan step captured from a member bot's live ACP session for inline inspection.</summary>
-public sealed record BotGroupTraceStep(
-    string Id,
-    bool IsThought,
-    string Title,
-    string StatusLabel,
-    string Body,
-    bool IsRunning,
-    bool IsFailed);
+public sealed record BotGroupSessionEntry(BotGroupMessage Message, BotGroupTurn Turn);
 
 public sealed record BotGroupRoomPage(
     BotGroupDefinition Group,
@@ -157,6 +151,8 @@ public interface IBotGroupService
 
     Task StopAsync(string groupId, string? threadId = null, string? botId = null, CancellationToken cancellationToken = default);
 
+    Task StopTurnAsync(string groupId, string? threadId, string operationId, CancellationToken cancellationToken = default);
+
     /// <summary>Stops all active and queued turns across the main room and every thread of <paramref name="groupId"/>.</summary>
     Task StopAllRoomsAsync(string groupId, CancellationToken cancellationToken = default);
 
@@ -181,15 +177,14 @@ public interface IBotGroupService
     int TotalPendingApprovalCount();
     bool HasWorkingGroups();
     bool IsGroupWorking(string groupId);
+    bool IsTopicWorking(string groupId, string? threadId);
 
-    /// <summary>Opens the backing member chat tab so the user can inspect the bot's detailed tool/thinking transcript.</summary>
-    void OpenMemberSessionInspector(string botId, string chatId);
+    Task<BotGroupTurnTrace?> ReadTurnTraceAsync(string groupId, string? threadId, string operationId, CancellationToken cancellationToken);
 
     /// <summary>Returns the live tool/approval status of a member bot in the specified room or thread.</summary>
     BotGroupMemberLiveActivity? GetMemberLiveActivity(string groupId, string? threadId, string botId);
 
-    /// <summary>Extracts recent ACP thinking/tool steps from a member bot's live room session for inline inspection.</summary>
-    IReadOnlyList<BotGroupTraceStep> GetMemberTraceSteps(string groupId, string? threadId, string botId);
+    IReadOnlyList<BotGroupSessionEntry> ReadMemberSession(string groupId, string? threadId, string botId, string chatId);
 
     /// <summary>Resolves the requester bot's reply content for a mention handoff (including legacy messages persisted without <see cref="BotGroupMessage.HandoffContent"/>).</summary>
     string? ResolveHandoffContent(string groupId, BotGroupMessage message);

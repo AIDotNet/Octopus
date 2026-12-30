@@ -17,6 +17,13 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat"],
+    "strategy": "env",
+    "baseUrlEnv": "OPENAI_BASE_URL",
+    "apiKeyEnv": "OPENAI_API_KEY",
+    "modelEnv": "SIGIT_MODEL"
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

@@ -1,0 +1,311 @@
+@using global::Octopus.Agents.Providers.Subscription
+@using Octopus.App.Common
+
+@{
+    var trigger = Local ? "sub-import-local" : "sub-batch-import";
+    var submit = Local ? "sub-confirm-local-import" : "sub-confirm-batch-import";
+    var submitLabel = Local ? AppLangResourceKind.ProvidersImportConfirmSelection : AppLangResourceKind.ProvidersImportSubmit;
+    var busy = _pending is not null;
+    var canSubmit = !busy && HasInput;
+    var emptyPreview = _preview && _result is { ImportedCount: 0 };
+}
+
+<AwA.Arc.Dialog Open="@_open" OpenChanged="SetOpen">
+    <AwA.Arc.DialogTrigger AsChild="true">
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(Disabled || Subscriptions is null)"
+                        Rest="@(new AttributeDictionary { ["data-action"] = trigger })">
+            <Icon Document="@(Local ? ArcIcons.Download : ArcIcons.Plus)" Size="13px" />
+            <span>@AwSettingsText.Get(Local ? AppLangResourceKind.ProvidersImportLocal : AppLangResourceKind.ProvidersImportBatch)</span>
+        </AwA.Arc.Button>
+    </AwA.Arc.DialogTrigger>
+    <AwA.Arc.DialogContent Class="octo-sub-import" CloseLabel="@AwSettingsText.Get(AppLangResourceKind.CloseItem)" ZOrder="50">
+        <AwA.Arc.DialogHeader Class="octo-sub-import-header">
+            <div class="octo-row-inline">
+                <div class="octo-sub-import-icon">
+                    <Icon Document="@ArcIcons.Download" Size="16px" />
+                </div>
+                <AwA.Arc.DialogTitle Class="octo-sub-import-title">
+                    @AwSettingsText.Get(Local ? AppLangResourceKind.ProvidersImportLocalTitle : AppLangResourceKind.ProvidersImportBatchTitle)
+                </AwA.Arc.DialogTitle>
+            </div>
+            <AwA.Arc.DialogDescription Class="octo-sub-import-hint">
+                @AwSettingsText.Get(Local ? AppLangResourceKind.ProvidersImportLocalHint : AppLangResourceKind.ProvidersImportBatchHint)
+            </AwA.Arc.DialogDescription>
+        </AwA.Arc.DialogHeader>
+        <div class="octo-sub-import-body" data-slot="@(Local ? "sub-local-import-dialog" : "sub-batch-import-dialog")">
+            @if (Local)
+            {
+                <div class="octo-row-between">
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Format(AppLangResourceKind.ProvidersImportSelected, _selected.Count, _candidates.Count)
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@busy" OnClick="@(_ => Rescan())">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersImportScan)</span>
+                    </AwA.Arc.Button>
+                </div>
+                @if (_candidates.Count == 0)
+                {
+                    <text class="octo-settings-row-desc">@AwSettingsText.Get(AppLangResourceKind.ProvidersImportEmpty)</text>
+                }
+                @foreach (var candidate in _candidates)
+                {
+                    var path = candidate.AuthFilePath;
+                    var name = candidate.Email ?? candidate.SourceLabel;
+                    var selected = _selected.Contains(path);
+                    <div @key="@path" class="octo-sub-local-row">
+                        <AwA.Arc.Checkbox Checked="@selected" Disabled="@busy" CheckedChanged="@(v => SetSelected(path, v))"
+                                          Rest="@(new AttributeDictionary { ["aria-label"] = name })" />
+                        <div class="octo-col octo-sub-identity" @onclick="@(() => SetSelected(path, !selected))">
+                            <div class="octo-row-inline octo-sub-meta">
+                                <text class="octo-sub-name" title="@name">@name</text>
+                                @if (!string.IsNullOrWhiteSpace(candidate.Plan))
+                                {
+                                    <span class="octo-prov-proto-chip">@candidate.Plan</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(candidate.AlreadyImportedAs))
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Default">
+                                        @AwSettingsText.Format(AppLangResourceKind.ProvidersImportExists, candidate.AlreadyImportedAs)
+                                    </AwA.Arc.Badge>
+                                }
+                                @if (candidate.IsExpired)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Warning">
+                                        @AwSettingsText.Get(AppLangResourceKind.ProvidersImportExpired)
+                                    </AwA.Arc.Badge>
+                                }
+                            </div>
+                            <text class="octo-settings-mono octo-settings-row-desc octo-sub-email">
+                                @($"{candidate.SourceLabel} · {candidate.Directory}")
+                            </text>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                var credentialsLabel = AwSettingsText.Get(AppLangResourceKind.ProvidersImportCredentials);
+                var proxyLabel = AwSettingsText.Get(AppLangResourceKind.ProvidersImportProxy);
+                <div class="octo-col">
+                    <text class="octo-sub-import-label">@credentialsLabel</text>
+                    <AwA.Arc.Textarea Value="@_credentials" ValueChanged="@(v => { _credentials = v; ResetResult(); })"
+                                      Rows="4" Disabled="@busy" Class="octo-sub-import-text"
+                                      Rest="@(new AttributeDictionary { ["aria-label"] = credentialsLabel })"
+                                      Placeholder="@AwSettingsText.Get(AppLangResourceKind.ProvidersImportPlaceholder)" />
+                </div>
+                <div class="octo-col">
+                    <text class="octo-sub-import-label">@proxyLabel</text>
+                    <AwA.Arc.Input Value="@_proxy" ValueChanged="@(v => { _proxy = v; ResetResult(); })"
+                                   Disabled="@busy" Placeholder="@AwSettingsText.Get(AppLangResourceKind.ProvidersImportProxyHint)"
+                                   Rest="@(new AttributeDictionary { ["aria-label"] = proxyLabel })" />
+                </div>
+            }
+        </div>
+        @if (_error is { } error)
+        {
+            <text class="octo-sub-import-error" data-slot="sub-import-error" role="alert">@error</text>
+        }
+        @if (_result is { } result)
+        {
+            <div class="octo-col octo-sub-import-result" data-slot="sub-import-result">
+                <text class="octo-sub-import-label" role="status">@Summary(result, _preview)</text>
+                <div class="octo-col octo-sub-import-items">
+                    @foreach (var item in result.Items)
+                    {
+                        <div @key="@item.Index" class="octo-row-between">
+                            <text class="octo-settings-mono">@($"#{item.Index} {item.MaskedToken}")</text>
+                            <text class="octo-settings-row-desc">@ItemStatus(item)</text>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+        <AwA.Arc.DialogFooter Class="octo-sub-import-footer">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" OnClick="@(_ => SetOpen(false))"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "sub-cancel-import" })">
+                <span>@AwSettingsText.Get(AppLangResourceKind.Cancel)</span>
+            </AwA.Arc.Button>
+            @if (!Local)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Disabled="@(!canSubmit)" IsLoading="@(busy && _preview)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "sub-preview-import" })"
+                                OnClick="@(_ => StartImport(preview: true))">
+                    <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersImportCheck)</span>
+                </AwA.Arc.Button>
+            }
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Disabled="@(!canSubmit || emptyPreview)" IsLoading="@(busy && !_preview)"
+                            Rest="@(new AttributeDictionary { ["data-action"] = submit })"
+                            OnClick="@(_ => StartImport(preview: false))">
+                <span>@AwSettingsText.Get(submitLabel)</span>
+            </AwA.Arc.Button>
+        </AwA.Arc.DialogFooter>
+    </AwA.Arc.DialogContent>
+</AwA.Arc.Dialog>
+
+@code {
+    public string ProviderId { get; set; } = "";
+    public bool Local { get; set; }
+    public bool Disabled { get; set; }
+    public IProviderSubscriptionService? Subscriptions { get; set; }
+    public Action<string>? OnToast { get; set; }
+    public Action? OnAccountsChanged { get; set; }
+
+    private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
+    private IReadOnlyList<LocalCodexAccountCandidate> _candidates = [];
+    private bool _open;
+    private bool _preview;
+    private string _credentials = "";
+    private string _proxy = "";
+    private SubscriptionBatchImportResult? _result;
+    private string? _error;
+    private CancellationTokenSource? _pending;
+    private bool HasInput => Local ? _selected.Count > 0 : !string.IsNullOrWhiteSpace(_credentials);
+
+    protected override void OnUnmount() => CancelPending();
+
+    private void CancelPending()
+    {
+        var pending = _pending;
+        _pending = null;
+        pending?.Cancel();
+        pending?.Dispose();
+    }
+
+    private void SetOpen(bool open)
+    {
+        _open = open;
+        if (open && Local)
+        {
+            Rescan();
+            return;
+        }
+
+        if (!open)
+        {
+            var interrupted = _pending is not null && !_preview;
+            CancelPending();
+            _credentials = "";
+            _proxy = "";
+            _candidates = [];
+            _selected.Clear();
+            // A cancelled batch may already have saved earlier accounts.
+            if (interrupted) OnAccountsChanged?.Invoke();
+        }
+
+        ResetResult();
+    }
+
+    private void Rescan()
+    {
+        _candidates = Subscriptions?.DiscoverLocalCodexAccounts(ProviderId) ?? [];
+        _selected.Clear();
+        foreach (var candidate in _candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate.AlreadyImportedAs)) _selected.Add(candidate.AuthFilePath);
+        }
+
+        if (_selected.Count == 0 && _candidates.Count > 0) _selected.Add(_candidates[0].AuthFilePath);
+        ResetResult();
+    }
+
+    private void SetSelected(string path, bool selected)
+    {
+        if (_pending is not null) return;
+        if (selected) _selected.Add(path);
+        else _selected.Remove(path);
+        ResetResult();
+    }
+
+    private void ResetResult()
+    {
+        _error = null;
+        _result = null;
+        Invalidate();
+    }
+
+    private void StartImport(bool preview)
+    {
+        if (!_open || !HasInput || _pending is not null || Subscriptions is not { } service) return;
+        _preview = preview;
+        _pending = new CancellationTokenSource();
+        ResetResult();
+        _ = ImportAsync(service, _pending.Token);
+    }
+
+    private async Task ImportAsync(IProviderSubscriptionService service, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = Local
+                ? await service.ImportLocalCodexAccountsAsync(ProviderId, _selected.ToArray(), cancellationToken).ConfigureAwait(false)
+                : await service.ImportCredentialsAsync(ProviderId, _credentials, string.IsNullOrWhiteSpace(_proxy) ? null : _proxy.Trim(),
+                    _preview, cancellationToken).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                Finish(result);
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException
+            or HttpRequestException or OperationCanceledException or SubscriptionAuthException or OAuthProtocolException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                _pending?.Dispose();
+                _pending = null;
+                _error = ex.Message;
+                Invalidate();
+            });
+        }
+    }
+
+    private void Finish(SubscriptionBatchImportResult result)
+    {
+        _pending?.Dispose();
+        _pending = null;
+        if (result.Items.Count == 0)
+        {
+            _error = AwSettingsText.Get(AppLangResourceKind.ProvidersImportNoEntries);
+        }
+        else
+        {
+            _result = result;
+            if (!_preview && result.ImportedCount > 0)
+            {
+                _credentials = "";
+                OnAccountsChanged?.Invoke();
+                if (result.FailedCount == 0)
+                {
+                    SetOpen(false);
+                    OnToast?.Invoke(Summary(result, false));
+                    return;
+                }
+            }
+        }
+
+        Invalidate();
+    }
+
+    private static string Summary(SubscriptionBatchImportResult result, bool preview) => AwSettingsText.Format(
+        preview ? AppLangResourceKind.ProvidersImportPreviewResult : AppLangResourceKind.ProvidersImportResult,
+        result.ImportedCount, result.DuplicateCount, result.FailedCount);
+
+    private static string ItemStatus(SubscriptionImportItemResult item)
+    {
+        var label = AwSettingsText.Get(item.Status switch
+        {
+            SubscriptionImportItemStatus.Ready => AppLangResourceKind.ProvidersImportReady,
+            SubscriptionImportItemStatus.Imported => AppLangResourceKind.ProvidersImportImported,
+            SubscriptionImportItemStatus.Updated => AppLangResourceKind.ProvidersImportUpdated,
+            SubscriptionImportItemStatus.Duplicate => AppLangResourceKind.ProvidersImportDuplicate,
+            SubscriptionImportItemStatus.InvalidFormat => AppLangResourceKind.ProvidersImportInvalid,
+            _ => AppLangResourceKind.ProvidersImportFailed,
+        });
+        return string.IsNullOrWhiteSpace(item.Message) ? label : $"{label} · {item.Message}";
+    }
+}

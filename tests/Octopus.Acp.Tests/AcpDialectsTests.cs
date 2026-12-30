@@ -271,6 +271,48 @@ public class AcpDialectsTests
         Assert.True(bgBash.IsBackground);
         Assert.Equal("b7a9c1", bgBash.BackgroundTaskId);
         Assert.Equal("Start dev server", bgBash.Description);
+
+        // 6. Follow-up tool_call_update inheriting IsBackground extracts task ID, Windows output_file, and PID
+        using var bgUpdateDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "toolu_bg_2",
+              "status": "completed",
+              "rawOutput": {
+                "stdout": "Command running in background with ID: qoder_bg_1. Output is being written to: C:\\Users\\dev\\AppData\\Local\\Temp\\tasks\\qoder_bg_1.output.",
+                "pid": 4210
+              }
+            }
+            """);
+        var bgUpdate = AcpProtocolParser.ParseToolCallUpdate(bgUpdateDoc.RootElement, GenericAcpDialect.Instance, inheritedKind: "execute", inheritedName: "Bash", inheritedIsBackground: true);
+        Assert.True(bgUpdate.IsBackground);
+        Assert.Equal("qoder_bg_1", bgUpdate.BackgroundTaskId);
+        Assert.Equal(@"C:\Users\dev\AppData\Local\Temp\tasks\qoder_bg_1.output", bgUpdate.OutputFilePath);
+        Assert.Equal(4210, bgUpdate.BackgroundPid);
+
+        // 7. TaskStop / KillShell / stop_shell classify as background_stop with target task id
+        using var stopDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "toolu_stop_1",
+              "name": "TaskStop",
+              "status": "completed",
+              "rawInput": { "task_id": "qoder_bg_1" }
+            }
+            """);
+        var stopCall = AcpProtocolParser.ParseToolCallUpdate(stopDoc.RootElement, GenericAcpDialect.Instance);
+        Assert.Equal("background_stop", stopCall.WorkflowAction);
+        Assert.Equal("qoder_bg_1", stopCall.BackgroundTaskId);
+
+        using var killDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "toolu_kill_1",
+              "title": "KillShell: qoder_bg_1",
+              "status": "completed",
+              "rawInput": { "shell_id": "qoder_bg_1" }
+            }
+            """);
+        var killCall = AcpProtocolParser.ParseToolCallUpdate(killDoc.RootElement, GenericAcpDialect.Instance);
+        Assert.Equal("background_stop", killCall.WorkflowAction);
+        Assert.Equal("qoder_bg_1", killCall.BackgroundTaskId);
     }
 
     [Fact]

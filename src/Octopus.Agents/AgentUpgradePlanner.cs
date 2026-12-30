@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Octopus.Core.Agents;
 
@@ -56,7 +57,7 @@ public static partial class AgentUpgradePlanner
         var upgraded = RewriteUpgradeCommand(command);
         return string.Equals(upgraded, hint.Command, StringComparison.Ordinal)
             ? hint
-            : new AgentInstallHint { Kind = hint.Kind, Command = upgraded };
+            : new AgentInstallHint { Kind = hint.Kind, Command = upgraded, Node = hint.Node };
     }
 
     /// <summary>Extracts the npm package name from an <c>npm i -g &lt;pkg&gt;</c> hint, or null if none is present.</summary>
@@ -97,25 +98,55 @@ public static partial class AgentUpgradePlanner
         return null;
     }
 
-    /// <summary>Returns true when <paramref name="latestVersion"/> parses as a strictly newer version than <paramref name="installedVersion"/>.</summary>
-    public static bool IsNewerVersion(string? installedVersion, string? latestVersion)
-    {
-        if (!TryParseSemver(installedVersion, out var installed) || !TryParseSemver(latestVersion, out var latest))
-        {
-            return false;
-        }
+    /// <summary>
+    /// Returns true when <paramref name="latestVersion"/> parses as a strictly newer version than <paramref name="installedVersion"/>.
+    /// Prereleases count (<c>1.0.0-rc.1</c> is older than <c>1.0.0</c>); whether to offer one is up to the caller.
+    /// </summary>
+    public static bool IsNewerVersion(string? installedVersion, string? latestVersion) =>
+        CompareVersions(latestVersion, installedVersion) > 0;
 
-        return latest > installed;
+    /// <summary>The order of two versions by semantic versioning, prerelease part included; null when either does not parse.</summary>
+    public static int? CompareVersions(string? first, string? second)
+    {
+        if (!TryParseVersion(first, out var a, out var aPrerelease) || !TryParseVersion(second, out var b, out var bPrerelease)) return null;
+        var core = a.CompareTo(b);
+        return core != 0 ? core : ComparePrerelease(aPrerelease, bPrerelease);
+    }
+
+    /// <summary>True for a version such as <c>1.2.0-rc.4</c>.</summary>
+    internal static bool IsPrerelease(string? version) => TryParseVersion(version, out _, out var prerelease) && prerelease.Length > 0;
+
+    private static bool TryParseVersion(string? raw, out Version version, out string prerelease)
+    {
+        var match = VersionPattern().Match(raw ?? "");
+        prerelease = match.Groups["pre"].Value;
+        return TryParseSemver(match.Groups["core"].Value, out version);
+    }
+
+    private static int ComparePrerelease(string first, string second)
+    {
+        // The release itself comes after all of its prereleases.
+        if (first.Length == 0 || second.Length == 0) return (first.Length == 0).CompareTo(second.Length == 0);
+        var a = first.Split('.');
+        var b = second.Split('.');
+        for (var i = 0; i < Math.Min(a.Length, b.Length); i++)
+        {
+            var aIsNumber = ulong.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out var aNumber);
+            var bIsNumber = ulong.TryParse(b[i], NumberStyles.None, CultureInfo.InvariantCulture, out var bNumber);
+            var order = aIsNumber && bIsNumber ? aNumber.CompareTo(bNumber)
+                : aIsNumber != bIsNumber ? bIsNumber.CompareTo(aIsNumber)
+                : string.CompareOrdinal(a[i], b[i]);
+            if (order != 0) return order;
+        }
+        return a.Length.CompareTo(b.Length);
     }
 
     public static AgentUpgradeVerification GetVerificationFailure(string? previousVersion, string? version, string? targetVersion)
     {
-        if (!TryParseSemver(previousVersion, out var previous) || !TryParseSemver(version, out var installed))
-        {
-            return AgentUpgradeVerification.VersionUnavailable;
-        }
-        if (installed <= previous) return AgentUpgradeVerification.NoIncrease;
-        return targetVersion is not null && (!TryParseSemver(targetVersion, out var target) || installed < target)
+        if (CompareVersions(version, previousVersion) is not { } change) return AgentUpgradeVerification.VersionUnavailable;
+        // Without a known newer version this was a reinstall, which is expected to end at the same one.
+        if (change < 0 || (change == 0 && targetVersion is not null)) return AgentUpgradeVerification.NoIncrease;
+        return targetVersion is not null && CompareVersions(version, targetVersion) is not >= 0
             ? AgentUpgradeVerification.BelowTarget : AgentUpgradeVerification.Verified;
     }
 
@@ -325,4 +356,8 @@ public static partial class AgentUpgradePlanner
 
     [GeneratedRegex(@"\A\s*v?(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?(?:\s+[^\r\n]*)?\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SemverPattern();
+
+    [GeneratedRegex(@"\A\s*v?(?<core>\d+\.\d+\.\d+)(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?(?:\s+[^\r\n]*)?\s*\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex VersionPattern();
 }

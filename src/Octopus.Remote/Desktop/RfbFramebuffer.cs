@@ -15,6 +15,7 @@ public sealed class RfbFramebuffer
     private int _height;
     private long _version;
     private long _sizeVersion;
+    private long _consumedVersion;
 
     // Accumulated dirty rectangle since the last consumer pull (empty when _dirtyX0 >= _dirtyX1).
     private int _dirtyX0;
@@ -22,19 +23,15 @@ public sealed class RfbFramebuffer
     private int _dirtyX1;
     private int _dirtyY1;
 
-    public int Width
-    {
-        get { lock (_gate) return _width; }
-    }
+    // Pointer mapping and local cursor-only repaints must not wait for a hardware decode holding the pixel lock.
+    public int Width => Volatile.Read(ref _width);
+    public int Height => Volatile.Read(ref _height);
+    public long Version => Volatile.Read(ref _version);
 
-    public int Height
+    // Multiple commits can be coalesced into one paint. Count unconsumed frames, not transport chunks or UI dispatches.
+    internal ushort PendingFrames
     {
-        get { lock (_gate) return _height; }
-    }
-
-    public long Version
-    {
-        get { lock (_gate) return _version; }
+        get { lock (_gate) return (ushort)Math.Min(ushort.MaxValue, _version - _consumedVersion); }
     }
 
     public void Resize(int width, int height)
@@ -47,14 +44,15 @@ public sealed class RfbFramebuffer
                 return;
             }
 
-            _width = width;
-            _height = height;
+            Volatile.Write(ref _width, width);
+            Volatile.Write(ref _height, height);
             _pixels = new byte[width * height * 4];
             // Fill opaque dark background using vectorized Span<uint>.Fill.
             MemoryMarshal.Cast<byte, uint>(_pixels.AsSpan()).Fill(0xFF161210u);
             MarkDirtyFullLocked();
             _sizeVersion++;
-            _version++;
+            Volatile.Write(ref _version, _version + 1);
+            _consumedVersion = _version;
         }
     }
 
@@ -175,7 +173,7 @@ public sealed class RfbFramebuffer
     {
         lock (_gate)
         {
-            _version++;
+            Volatile.Write(ref _version, _version + 1);
         }
     }
 
@@ -228,6 +226,7 @@ public sealed class RfbFramebuffer
                 }
             }
 
+            _consumedVersion = _version;
             consumerVersion = _version;
             consumerSizeVersion = _sizeVersion;
             _dirtyX0 = _width;
@@ -279,6 +278,7 @@ public sealed class RfbFramebuffer
                 copyRow(y, pixels.Slice(y * stride, stride));
             }
 
+            _consumedVersion = _version;
             consumerVersion = _version;
             consumerSizeVersion = _sizeVersion;
             _dirtyX0 = _width;
@@ -311,6 +311,7 @@ public sealed class RfbFramebuffer
             }
 
             Buffer.BlockCopy(_pixels, 0, destination, 0, _pixels.Length);
+            _consumedVersion = _version;
             return true;
         }
     }

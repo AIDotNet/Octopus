@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
 using Octopus.Agents.Jobs;
+using Octopus.Agents.Providers;
 using Octopus.App.Dialogs;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
@@ -40,6 +41,8 @@ public sealed partial class AgentCliUpdates : IDisposable
     private readonly AwUiDispatcher _ui;
     private readonly TimeProvider _clock;
     private readonly AcpAdapterInstaller? _adapter;
+    private readonly AgentKeySetupService? _keySetup;
+    private readonly IFileOpener? _opener;
     private readonly IAgentJobQueue _jobs;
     private readonly bool _ownsQueue;
     private readonly IAppPaths? _paths;
@@ -50,6 +53,8 @@ public sealed partial class AgentCliUpdates : IDisposable
     private readonly HashSet<OfferKey> _dismissed = [];
     private readonly HashSet<int> _adapterClearedJobs = [];
     private readonly HashSet<int> _seenJobIds = [];
+    private readonly HashSet<int> _keySetupOfferedJobs = [];
+    private readonly HashSet<string> _pendingKeySetupAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _autoAttemptedTarget = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _automatic;
@@ -73,7 +78,9 @@ public sealed partial class AgentCliUpdates : IDisposable
         IAgentJobQueue? jobs = null,
         IAppPaths? paths = null,
         Func<string, int>? activeSessions = null,
-        Func<Action, IDisposable>? subscribeSessions = null)
+        Func<Action, IDisposable>? subscribeSessions = null,
+        AgentKeySetupService? keySetup = null,
+        IFileOpener? opener = null)
     {
         _catalog = catalog;
         _scanner = scanner;
@@ -83,6 +90,8 @@ public sealed partial class AgentCliUpdates : IDisposable
         _ui = ui;
         _clock = clock;
         _adapter = adapter;
+        _keySetup = keySetup;
+        _opener = opener;
         _paths = paths;
         _activeSessions = activeSessions;
 
@@ -215,6 +224,8 @@ public sealed partial class AgentCliUpdates : IDisposable
     public bool IsPinned(string agentId) => _settings.Current.Agents.UpdatePolicyOf(agentId) == AgentUpdatePolicy.Pin;
 
     public bool HasDueUpdate(string agentId) => _plans.TryGetValue(agentId, out var c) && IsDueUpdate(c);
+
+    public bool NeedsKeySetup(string agentId) => _pendingKeySetupAgents.Contains(agentId);
 
     public string? AvailableVersion(string agentId) => _plans.TryGetValue(agentId, out var c) ? c.Target : null;
 
@@ -383,6 +394,80 @@ public sealed partial class AgentCliUpdates : IDisposable
         return _jobs.Enqueue(new AgentJobRequest(definition, AgentJobKind.Install, plan));
     }
 
+    /// <summary>
+    /// Prompts the user to bind an existing same-vendor provider or enter a new API key for <paramref name="agentId"/>
+    /// when the agent has a key-setup recipe and no model access yet.
+    /// </summary>
+    public async Task<bool> OpenKeySetupAsync(string agentId, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _keySetup is null || _catalog.Find(agentId) is not { } definition) return false;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        var ct = linked.Token;
+
+        var profile = await _ui.InvokeAsync(() => Task.FromResult(_settings.Current.Agents.ProfileOf(agentId)), ct)
+            .ConfigureAwait(false);
+        var request = await _keySetup.CheckAsync(definition, profile, ct).ConfigureAwait(false);
+        if (request is null)
+        {
+            await _ui.InvokeAsync(() =>
+            {
+                if (_pendingKeySetupAgents.Remove(agentId)) Notify();
+            }, ct).ConfigureAwait(false);
+            return false;
+        }
+
+        var providerName = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? request.Preset.NameZh
+            : request.Preset.Name;
+        var vendorHost = Uri.TryCreate(request.Preset.BaseUrl, UriKind.Absolute, out var baseUri)
+            ? baseUri.Host
+            : request.Preset.BaseUrl;
+        var dialogRequest = new AwAgentKeySetupDialogRequest(
+            AgentName: definition.Name,
+            ProviderName: providerName,
+            VendorHost: vendorHost,
+            KeyPlaceholder: request.Preset.KeyPlaceholder,
+            DocsUrl: request.Preset.DocsUrl,
+            ExistingProviderName: request.Existing?.Name,
+            ExistingBackendRef: request.Existing is { } existing ? AgentBackendRefs.Provider(existing.Id) : null,
+            SubmitKeyAsync: (key, token) => _keySetup.SaveAsync(definition, key, providerName, token));
+
+        Task<AwAgentKeySetupDialogResult?>? dialogTask = null;
+        await _ui.InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            var added = _pendingKeySetupAgents.Add(agentId);
+            if (_dialogs.IsOpen)
+            {
+                if (added) Notify();
+                return;
+            }
+            if (added) Notify();
+            dialogTask = _dialogs.ShowAgentKeySetupAsync(dialogRequest, ct);
+        }, ct).ConfigureAwait(false);
+
+        if (dialogTask is null) return false;
+        var result = await dialogTask.ConfigureAwait(false);
+        if (result is not { BackendRef.Length: > 0 }) return false;
+
+        await _ui.InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _settings.Update(s =>
+            {
+                if (!s.Agents.Profiles.TryGetValue(agentId, out var target))
+                {
+                    target = new AgentProfile();
+                    s.Agents.Profiles[agentId] = target;
+                }
+                target.DefaultBackend = result.BackendRef;
+            });
+            _pendingKeySetupAgents.Remove(agentId);
+            Notify();
+        }, ct).ConfigureAwait(false);
+        return true;
+    }
+
     public async Task<int?> UpdateAllAsync()
     {
         if (_disposed || !CanUpdateAll) return null;
@@ -473,7 +558,15 @@ public sealed partial class AgentCliUpdates : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         var ct = linked.Token;
         var plan = await _installer.PlanRemoveAsync(definition, target, ct).ConfigureAwait(false);
-        if (plan is null) return null;
+        if (plan is null)
+        {
+            var source = AgentSources.Detect(definition, target);
+            if (await ConfirmManualRemoveAsync(definition, target, source, ct).ConfigureAwait(false))
+            {
+                await _ui.InvokeAsync(() => _opener?.Reveal(target.Path), ct).ConfigureAwait(false);
+            }
+            return null;
+        }
 
         var isDuplicate = specificCopy is not null && active is not null && !string.Equals(specificCopy.Path, active.Path, StringComparison.Ordinal);
         if (!await ConfirmRemoveAsync(definition, target, active, plan, isDuplicate, ct).ConfigureAwait(false)) return null;
@@ -728,6 +821,22 @@ public sealed partial class AgentCliUpdates : IDisposable
         return _dialogs.ShowLongTextAsync(removeTitle, removeBody, AppLangResources.Get(AppLangResourceKind.AgentConfirmRemoveAction), ct);
     }
 
+    private Task<bool> ConfirmManualRemoveAsync(
+        AgentDefinition definition, AgentInstallation target, AgentSource source, CancellationToken ct)
+    {
+        if (_dialogs.IsOpen) return Task.FromResult(false);
+        var pathDisplay = !string.IsNullOrWhiteSpace(target.RealPath)
+            && !string.Equals(target.RealPath, target.Path, StringComparison.Ordinal)
+            ? $"{target.Path}\n→ {target.RealPath}"
+            : target.Path;
+        var title = AppLangResources.Format(AppLangResourceKind.AgentManualUninstallTitle, [definition.Name]);
+        var bodyKind = source.Kind == AgentSourceKind.Script
+            ? AppLangResourceKind.AgentManualUninstallScriptBody
+            : AppLangResourceKind.AgentManualUninstallUnknownBody;
+        var body = AppLangResources.Format(bodyKind, [definition.Name, pathDisplay]);
+        return _dialogs.ShowLongTextAsync(title, body, AppLangResources.Get(AppLangResourceKind.RevealInFileManager), ct);
+    }
+
     public string FormatJobMessage(AgentJobState job) => job.Status switch
     {
         AgentJobStatus.NeedsAdmin => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateNeedsAdmin),
@@ -774,18 +883,22 @@ public sealed partial class AgentCliUpdates : IDisposable
     {
         AgentSourceKind.Script => AppLangResources.Get(AppLangResourceKind.AgentSourceScript),
         AgentSourceKind.Npm => AppLangResources.Get(AppLangResourceKind.AgentSourceNpm),
+        AgentSourceKind.Pnpm => AppLangResources.Get(AppLangResourceKind.AgentSourcePnpm),
+        AgentSourceKind.Yarn => AppLangResources.Get(AppLangResourceKind.AgentSourceYarn),
         AgentSourceKind.Bun => AppLangResources.Get(AppLangResourceKind.AgentSourceBun),
         AgentSourceKind.Homebrew => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrew),
         AgentSourceKind.HomebrewCask => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrewCask),
         AgentSourceKind.Uv => AppLangResources.Get(AppLangResourceKind.AgentSourceUv),
         AgentSourceKind.Pipx => AppLangResources.Get(AppLangResourceKind.AgentSourcePipx),
         AgentSourceKind.Cargo => AppLangResources.Get(AppLangResourceKind.AgentSourceCargo),
+        AgentSourceKind.Scoop => AppLangResources.Get(AppLangResourceKind.AgentSourceScoop),
+        AgentSourceKind.Winget => AppLangResources.Get(AppLangResourceKind.AgentSourceWinget),
         _ => AppLangResources.Get(AppLangResourceKind.AgentSourceUnknown),
     };
 
     public static string FormatReleaseFeed(AgentDefinition definition, AgentSource source) => source.Kind switch
     {
-        AgentSourceKind.Npm or AgentSourceKind.Bun => "npm registry",
+        AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun => "npm registry",
         AgentSourceKind.Homebrew or AgentSourceKind.HomebrewCask => "brew outdated",
         AgentSourceKind.Uv or AgentSourceKind.Pipx => "PyPI",
         AgentSourceKind.Cargo => "crates.io",
@@ -864,24 +977,54 @@ public sealed partial class AgentCliUpdates : IDisposable
             {
                 _plans[job.AgentId] = plan with { Identity = current };
             }
-            if (job.Status == AgentJobStatus.Succeeded) _plans.Remove(job.AgentId);
+            if (job.Status == AgentJobStatus.Succeeded)
+            {
+                _plans.Remove(job.AgentId);
+                if (job.Kind == AgentJobKind.Install && _keySetup is not null && _keySetupOfferedJobs.Add(job.Id))
+                {
+                    _ = OfferKeySetupAfterInstallAsync(job.AgentId);
+                }
+            }
         }
         InvalidateStale();
         Notify();
     });
 
+    private async Task OfferKeySetupAfterInstallAsync(string agentId)
+    {
+        try
+        {
+            await OpenKeySetupAsync(agentId, _lifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // Workbench is closing.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Post-install key setup failed for {0} ({1}).", agentId, ex.GetType().Name);
+        }
+    }
+
     private void OnInputsChanged(object? sender, EventArgs e) => _ui.Post(() =>
     {
         if (_disposed) return;
         var beforePlans = _plans.Count;
+        var beforePending = _pendingKeySetupAgents.Count;
         InvalidateStale();
         if (ReferenceEquals(sender, _settings))
         {
             if (CheckInterval() is null) _due = null;
             else if (_visible && _due is null) _due = _clock.GetUtcNow() + CheckInterval()!.Value;
+            if (_pendingKeySetupAgents.Count > 0)
+            {
+                _pendingKeySetupAgents.RemoveWhere(id =>
+                    AgentBackendRefs.TryParseProvider(_settings.Current.Agents.ProfileOf(id).DefaultBackend, out _));
+            }
             EvaluateAutoUpdates();
         }
-        if (!ReferenceEquals(sender, _settings) || beforePlans != _plans.Count || _settings.Current.Agents.UpdateCheckHours <= 0)
+        if (!ReferenceEquals(sender, _settings) || beforePlans != _plans.Count
+            || beforePending != _pendingKeySetupAgents.Count || _settings.Current.Agents.UpdateCheckHours <= 0)
         {
             Notify();
         }

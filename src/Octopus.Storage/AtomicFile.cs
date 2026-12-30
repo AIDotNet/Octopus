@@ -6,7 +6,7 @@ using Octopus.Platform.Unix;
 namespace Octopus.Storage;
 
 /// <summary>Crash-safe file helpers: write to a temp file, then replace.</summary>
-internal static class AtomicFile
+public static class AtomicFile
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
@@ -21,11 +21,11 @@ internal static class AtomicFile
     }
 
     /// <summary>Writes raw bytes to a crash-safe temp file and atomically replaces <paramref name="path"/>.</summary>
-    public static void WriteAllBytes(string path, ReadOnlySpan<byte> bytes, bool privateMode = true)
+    public static void WriteAllBytes(string path, ReadOnlySpan<byte> bytes, bool privateMode = true, bool preserveDirectoryMode = false)
     {
         var fullPath = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(fullPath)!;
-        if (privateMode)
+        if (privateMode && (!preserveDirectoryMode || !Directory.Exists(directory)))
         {
             UnixFile.EnsurePrivateDirectory(directory);
         }

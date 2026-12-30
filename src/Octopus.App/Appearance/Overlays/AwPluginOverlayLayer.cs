@@ -414,6 +414,9 @@ public sealed class AwPluginOverlayLayer : Component
         }
     }
 
+    internal static float ComputeGradientBorderAngleRadians(double elapsed, bool animated, float speed) =>
+        animated ? (float)double.DegreesToRadians((elapsed * 75.0 * speed) % 360.0) : 0f;
+
     private static void RenderGradientBorder(
         DrawingContext dc,
         Rect hostRect,
@@ -436,7 +439,7 @@ public sealed class AwPluginOverlayLayer : Component
         }
 
         stops[^1] = new GradientStop(1f, palette[0].WithAlpha(opacity));
-        var angle = spec.Animated ? (float)((elapsed * 75.0 * spec.Speed) % 360.0) : 0f;
+        var angle = ComputeGradientBorderAngleRadians(elapsed, spec.Animated, spec.Speed);
         var brush = new ConicGradientBrush(hostRect.Center, angle, stops, null);
 
         if (spec.Glow > 0.05f)

@@ -36,7 +36,8 @@
                         <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ScopeLabel</AwA.Arc.Badge>
                         <text class="octo-settings-row-desc">@captured.StatusText</text>
                         <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleLocation(CustomizationKind.Skill, captured.Path, v))" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.Skill, captured.Path))">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveLocation) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.Skill, captured.Path))">
                             <Icon Document="@ArcIcons.X" Size="13px" />
                         </AwA.Arc.Button>
                     </div>
@@ -83,7 +84,8 @@
                         <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ScopeLabel</AwA.Arc.Badge>
                         <text class="octo-settings-row-desc">@captured.StatusText</text>
                         <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleLocation(CustomizationKind.AgentFile, captured.Path, v))" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.AgentFile, captured.Path))">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipRemoveLocation) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.AgentFile, captured.Path))">
                             <Icon Document="@ArcIcons.X" Size="13px" />
                         </AwA.Arc.Button>
                     </div>

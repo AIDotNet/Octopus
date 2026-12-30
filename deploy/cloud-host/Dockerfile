@@ -10,6 +10,17 @@ ARG TARGETARCH
 ARG APP_VERSION=1.0.0
 WORKDIR /src
 
+# Install the same Microsoft MsQuic build on amd64 and arm64. The package targets Ubuntu 24.04+.
+RUN arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+        amd64) sha=f4f035c674bc36deb43714fdfc26619b7e3c9bad886d36793ecac215d474bcf9 ;; \
+        arm64) sha=12e6b588f3e61432cce4c35a18478624756e31bc9b99242efa5f506890573515 ;; \
+        *) echo "Unsupported MsQuic architecture: $arch" >&2; exit 2 ;; \
+    esac \
+    && curl -fsSL --retry 3 -o /tmp/msquic.deb \
+        "https://packages.microsoft.com/ubuntu/24.04/prod/pool/main/libm/libmsquic/libmsquic_2.6.0_${arch}.deb" \
+    && echo "$sha  /tmp/msquic.deb" | sha256sum -c -
+
 # NativeAOT prerequisites for Octopus.SignalForwarder (clang linker, strip/objcopy, zlib).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         clang \
@@ -49,7 +60,9 @@ ARG BASE_IMAGE_VERSION=2026.12.23
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
 # Base developer toolchain + .NET runtime libraries (libicu, libssl, zlib; octopus-host has zero Avalonia/Skia/fontconfig deps).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=bind,from=build,source=/tmp/msquic.deb,target=/tmp/msquic.deb \
+    apt-get update && apt-get install -y --no-install-recommends \
+        /tmp/msquic.deb \
         ca-certificates \
         curl \
         git \
@@ -133,11 +146,11 @@ RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" "${P
 
 # Install coding agent CLIs and ACP adapters in a dedicated layer with pinned versions
 # so version bumps deterministically invalidate BuildKit cache without reinstalling Node/Python.
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG CODEX_VERSION=0.180.0
-ARG CLAUDE_AGENT_ACP_VERSION=0.119.2
-ARG CODEX_ACP_VERSION=2.17.0
-ARG DEEPSEEK_HARNESS_VERSION=0.3.0-rc.4
+ARG CLAUDE_AGENT_ACP_VERSION=0.120.1
+ARG CODEX_ACP_VERSION=2.18.0
+ARG DEEPSEEK_HARNESS_VERSION=0.4.0-rc.1
 RUN npm install -g \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \

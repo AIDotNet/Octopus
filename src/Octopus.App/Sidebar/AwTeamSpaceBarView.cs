@@ -134,7 +134,7 @@ public sealed class AwTeamSpaceBarView : Component
                         [
                             new Div { Class = dotClass },
                             new Text(machine.Name) { Style = "font-size:11.5px;flex:1;" },
-                            new Badge { Variant = BadgeVariant.Secondary, Children = [new Text(machine.AccessLevelBadge)] },
+                            new Badge { Key = $"team-access:{machine.Id}", Variant = BadgeVariant.Secondary, Children = [new Text(machine.AccessLevelBadge)] },
                         ],
                     };
                     machineRow.Attributes["data-team-machine"] = machine.Id;

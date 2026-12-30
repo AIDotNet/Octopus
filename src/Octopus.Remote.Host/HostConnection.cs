@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading.Channels;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -41,6 +42,7 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly Action<string, string?>? _onPolicyHashObserved;
     private readonly TeamSessionCoordinator? _teamSessions;
     private readonly HostAuditCollector? _auditCollector;
+    private readonly Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? _onReverseAccess;
     private readonly ConcurrentDictionary<string, IDisposable> _sessionPresenceSubs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, LspSession> _lspBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, LspSession> _lspByChannel = new();
@@ -57,6 +59,8 @@ internal sealed class HostConnection : IAsyncDisposable
     private volatile bool _released;
     private volatile HelloMessage? _theirs;
     private volatile bool _supportsAcpV2;
+    private volatile bool _supportsGateway;
+    private ILlmGatewayPublisher? _gatewayPublisher;
     private volatile bool _showsAcpSubagents;
     private volatile TeamConnectionPrincipal? _principal;
 
@@ -71,7 +75,8 @@ internal sealed class HostConnection : IAsyncDisposable
         TeamGatewayLoopbackProxy? teamProxy = null,
         Action<string, string?>? onPolicyHashObserved = null,
         TeamSessionCoordinator? teamSessions = null,
-        HostAuditCollector? auditCollector = null)
+        HostAuditCollector? auditCollector = null,
+        Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? onReverseAccess = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -84,6 +89,7 @@ internal sealed class HostConnection : IAsyncDisposable
         _onPolicyHashObserved = onPolicyHashObserved;
         _teamSessions = teamSessions;
         _auditCollector = auditCollector;
+        _onReverseAccess = onReverseAccess;
     }
 
     public RemoteConnection Connection => _connection;
@@ -191,8 +197,16 @@ internal sealed class HostConnection : IAsyncDisposable
             var shared = RemoteHello.Shared(_hello, theirs);
             _supportsAcpV2 = shared.Contains(RemoteMethods.CapabilityAcpV2);
             _showsAcpSubagents = shared.Contains(RemoteMethods.CapabilityAcpStopSubagent);
+            if (_teamAuthenticator is null && shared.Contains(RemoteMethods.CapabilityLlmGateway)
+                && shared.Contains(RemoteMethods.CapabilityLlmTunnel))
+            {
+                _gatewayPublisher = _workspace.LlmGateway;
+                _supportsGateway = true;
+            }
         });
         _connection.Handle(RemoteMethods.HostInfo, json.Nothing, json.HostInfoMessage, (_, _) => Task.FromResult(_workspace.Info));
+        _connection.Handle(RemoteMethods.WorkspaceSync, json.WorkspaceSyncRequestMessage, json.WorkspaceSyncMessage,
+            (request, ct) => HandleWorkspaceSyncAsync(request, ct));
         _connection.Handle(RemoteMethods.ProjectList, json.Nothing, json.ProjectListMessage, async (_, _) =>
         {
             var projects = await _workspace.ListProjectsAsync().ConfigureAwait(false);
@@ -207,6 +221,8 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.ProjectCreate, json.CreateProjectMessage, json.ProjectMessage, (request, _) => _workspace.CreateProjectAsync(request));
         _connection.Handle(RemoteMethods.ProjectIcon, json.ProjectRefMessage, json.ProjectIconMessage,
             async (request, _) => await _workspace.GetProjectIconAsync(request.ProjectId).ConfigureAwait(false) ?? new ProjectIconMessage());
+        _connection.Handle(RemoteMethods.ProjectAppearance, json.UpdateProjectAppearanceMessage, json.ProjectMessage,
+            (request, _) => _workspace.UpdateProjectAppearanceAsync(request));
         _connection.Handle(RemoteMethods.ProjectSetGroup, json.SetProjectGroupMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.SetProjectGroupAsync(request.ProjectId, request.GroupId).ConfigureAwait(false);
@@ -249,7 +265,11 @@ internal sealed class HostConnection : IAsyncDisposable
             }
             else
             {
-                PrepareTunnelProvider(request.TunnelProvider);
+                if (_supportsGateway && request.Kind == ItemKinds.Agent)
+                {
+                    request.GatewayDeviceId = Peer.DeviceId;
+                }
+                PrepareTunnelProvider(request.TunnelProvider, request.AgentId);
             }
 
             try
@@ -275,6 +295,29 @@ internal sealed class HostConnection : IAsyncDisposable
                 throw;
             }
         });
+        _connection.On(RemoteMethods.LlmGatewayChanged, json.Nothing, _ =>
+        {
+            // The controller announces its catalog only after the reverse RPC handlers are ready.
+            if (_supportsGateway && _llmProxy is not null)
+            {
+                _gatewayPublisher?.RegisterInbound(_connection, _llmProxy.BindGateway);
+            }
+        });
+        _connection.Handle(RemoteMethods.LlmGatewayList, json.Nothing, json.LlmGatewayListMessage,
+            (_, _) => Task.FromResult(RequireGateway().ListGateways(Peer.DeviceId)));
+        _connection.Handle(RemoteMethods.LlmGatewayOpen, json.LlmGatewayOpenMessage, json.LlmTunnelProviderMessage,
+            (request, _) => Task.FromResult(RequireGateway().OpenGateway(Peer.DeviceId, request.AgentId)
+                ?? throw new RemoteException(RemoteMethods.NotAllowed, "The agent gateway is unavailable.")));
+        _connection.Handle(RemoteMethods.LlmProxyOpen, json.LlmProxyOpenMessage, json.LlmProxyOpenResultMessage, (request, ct) =>
+        {
+            if ((request.Channel & RemoteLlmLoopbackProxy.ClientGatewayBit) == 0)
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Expected a client gateway channel.");
+            }
+            return RequireGateway().ForwardAsync(_connection, request, ct);
+        });
+        _connection.On(RemoteMethods.LlmProxyCancel, json.LlmProxyCancelMessage, request =>
+            _gatewayPublisher?.Cancel(_connection, request.Channel));
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
         {
             _llmProxy?.RebindGrants(_connection.Peer.DeviceId, _connection, request.GrantTokens);
@@ -326,6 +369,14 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => StartBundleReadAsync(request));
         _connection.Handle(RemoteMethods.WorkspaceCreate, json.CreateWorkspaceMessage, json.WorkspaceMessage,
             (request, _) => _workspace.CreateWorkspaceAsync(request));
+        // Saved CLI histories belong to the paired host owner, outside team session sharing.
+        if (_teamAuthenticator is null)
+        {
+            _connection.Handle(RemoteMethods.ProjectSessions, json.ProjectSessionsRequest, json.ProjectSessionsMessage,
+                (request, ct) => _workspace.ListProjectSessionsAsync(request.ProjectId, ct));
+            _connection.Handle(RemoteMethods.ResumeProjectSession, json.ResumeProjectSessionRequest, json.ItemMessage,
+                (request, ct) => _workspace.ResumeProjectSessionAsync(request, ct));
+        }
         _connection.Handle(RemoteMethods.AgentCatalog, json.AgentCatalogRequestMessage, json.AgentListMessage,
             async (request, ct) => new AgentListMessage { Agents = [.. await _workspace.ListAgentsAsync(request.Rescan, ct).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.SessionAttach, json.AttachMessage, json.AttachedMessage, (request, _) => AttachAsync(request));
@@ -395,6 +446,8 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.GetSystemMetricsAsync(request, ct));
         _connection.Handle(RemoteMethods.SystemSignalProcess, json.SignalProcessMessage, json.SignalProcessResultMessage,
             async (request, ct) => new SignalProcessResultMessage { Ok = await _workspace.SignalProcessAsync(request, ct).ConfigureAwait(false) });
+        _connection.Handle(RemoteMethods.PeerReverseAccess, json.ReverseAccessOfferMessage, json.ReverseAccessResultMessage,
+            (request, _) => Task.FromResult(new ReverseAccessResultMessage { Accepted = AcceptReverseAccess(request) }));
         _connection.Handle(RemoteMethods.ProcessRun, json.RemoteProcessRunMessage, json.RemoteProcessRunResultMessage,
             async (request, ct) =>
             {
@@ -489,6 +542,7 @@ internal sealed class HostConnection : IAsyncDisposable
             _workspaceNotifyTimer = null;
         }
         _llmProxy?.OnConnectionClosed(_connection);
+        _gatewayPublisher?.Disconnect(_connection);
         _workspace.Changed -= OnWorkspaceChanged;
         _workspace.AgentCatalogChanged -= OnAgentCatalogChanged;
         _workspace.ItemChanged -= OnItemChanged;
@@ -725,10 +779,10 @@ internal sealed class HostConnection : IAsyncDisposable
                 }
                 _teamSessions.JoinSpectator(request.ItemId, _uploadScope, specPrincipal);
             }
-            return AttachConversationAsync(request.ItemId, effectiveTunnel, request.Reconnect);
+            return AttachConversationAsync(request, effectiveTunnel);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
-            (request, _) => _workspace.ReadConversationHistoryAsync(request));
+            (request, _) => ReadConversationHistoryAsync(request));
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
         {
             StopConversation(request.ItemId);
@@ -856,7 +910,19 @@ internal sealed class HostConnection : IAsyncDisposable
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.BotChatCreate, json.CreateBotChatMessage, json.BotChatMessage,
-            (request, _) => _workspace.CreateBotChatAsync(request));
+            (request, _) =>
+            {
+                if (_supportsGateway)
+                {
+                    request.GatewayDeviceId = Peer.DeviceId;
+                    PrepareTunnelProvider(request.TunnelProvider, request.AgentId);
+                }
+                else
+                {
+                    request.TunnelProvider = null;
+                }
+                return _workspace.CreateBotChatAsync(request);
+            });
         _connection.Handle(RemoteMethods.BotChatOpen, json.BotChatRefMessage, json.BotChatMessage,
             (request, _) => _workspace.OpenBotChatAsync(request.BotId, request.ChatId));
         _connection.Handle(RemoteMethods.BotChatClose, json.BotChatRefMessage, json.Nothing, async (request, _) =>
@@ -926,6 +992,21 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.DecideBotChannelPairingAsync(request, ct));
         _connection.Handle(RemoteMethods.BotChannelDetailGet, json.BotChannelRefMessage, json.BotChannelDetailMessage,
             (request, ct) => _workspace.GetBotChannelDetailAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationState, json.BotDelegationStateRequestMessage, json.BotDelegationStateMessage,
+            (request, ct) => _workspace.GetBotDelegationStateAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationDiscover, json.BotRefMessage, json.BotDelegationDiscoveryListMessage,
+            (request, ct) => _workspace.DiscoverBotDelegationTargetsAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationGrant, json.GrantBotDelegationMessage, json.BotDelegationGrantMessage,
+            (request, ct) => _workspace.GrantBotDelegationAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationUpdate, json.UpdateBotDelegationGrantMessage, json.BotDelegationGrantMessage,
+            (request, ct) => _workspace.UpdateBotDelegationGrantAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotDelegationRevoke, json.RevokeBotDelegationGrantMessage, json.Nothing, async (request, ct) =>
+        {
+            await _workspace.RevokeBotDelegationGrantAsync(request, ct).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.BotDelegationTaskCancel, json.CancelBotDelegationTaskMessage, json.CancelBotDelegationTaskResultMessage,
+            (request, ct) => _workspace.CancelBotDelegationTaskAsync(request, ct));
     }
 
     private void RegisterBotGroups(RemoteJsonContext json)
@@ -944,7 +1025,7 @@ internal sealed class HostConnection : IAsyncDisposable
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.BotGroupRead, json.BotGroupRoomReadRequestMessage, json.BotGroupRoomSnapshotMessage,
-            (request, _) => _workspace.ReadBotGroupRoomAsync(request));
+            (request, _) => ReadBotGroupRoomDeltaAsync(request));
         _connection.Handle(RemoteMethods.BotGroupSend, json.BotGroupSendMessage, json.BotGroupEntryDto,
             (request, _) => _workspace.SendBotGroupMessageAsync(request));
         _connection.Handle(RemoteMethods.BotGroupStop, json.BotGroupStopMessage, json.Nothing, async (request, _) =>
@@ -965,6 +1046,23 @@ internal sealed class HostConnection : IAsyncDisposable
             return new Nothing();
         });
     }
+
+    /// <summary>
+    /// Remembers the connected device as a computer this one can dial back. Only a desktop that came in as a paired
+    /// device is taken (team connections are ephemeral and never remembered), and only the few well-formed addresses.
+    /// </summary>
+    private bool AcceptReverseAccess(ReverseAccessOfferMessage offer)
+    {
+        if (_onReverseAccess is null || _teamAuthenticator is not null) return false;
+        if (PeerDescription.Kind != DeviceKind.Desktop) return false;
+        var addresses = offer.Addresses
+            .Take(MaxReverseAddresses)
+            .Where(static text => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "ws" or "wss" && !uri.IsLoopback && uri.Host.Length > 0)
+            .ToList();
+        return _onReverseAccess(Peer, PeerDescription, addresses);
+    }
+
+    private const int MaxReverseAddresses = 8;
 
     private void RegisterPlatform(RemoteJsonContext json)
     {
@@ -992,7 +1090,15 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.HostSettingsGet, json.Nothing, json.HostSettingsSnapshotMessage,
             (_, ct) => _workspace.GetHostSettingsAsync(ct));
         _connection.Handle(RemoteMethods.HostSettingsUpdate, json.UpdateHostSettingsMessage, json.HostSettingsSnapshotMessage,
-            (request, ct) => _workspace.UpdateHostSettingsAsync(request, ct));
+            (request, ct) =>
+            {
+                if (request.GatewayPreference is { } preference
+                    && (!_supportsGateway || (preference != "auto" && preference != Peer.DeviceId)))
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, "A peer can only offer its own gateway or restore automatic selection.");
+                }
+                return _workspace.UpdateHostSettingsAsync(request, ct);
+            });
         _connection.Handle(RemoteMethods.HostCleanupRun, json.Nothing, json.CleanupRunResultMessage,
             (_, ct) => _workspace.RunWorkspaceCleanupAsync(ct));
         _connection.Handle(RemoteMethods.HostConfigUploadStream, json.ConfigUploadStreamMessage, json.Nothing,
@@ -1005,16 +1111,201 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => ApplyConfigImportAsync(request, ct));
     }
 
-    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel)
+    private ILlmGatewayPublisher RequireGateway() => _supportsGateway && _gatewayPublisher is { } publisher
+        ? publisher
+        : throw new RemoteException(RemoteMethods.NotAllowed, "Gateway access is unavailable.");
+
+    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel, string? agentId = null)
     {
-        if (tunnel is not null && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        if (tunnel is null) return;
+        if (tunnel.GatewayAgentId is { } gatewayAgent)
         {
-            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
+            if (!_supportsGateway || string.IsNullOrWhiteSpace(gatewayAgent) || (agentId is not null && gatewayAgent != agentId)
+                || string.IsNullOrWhiteSpace(tunnel.GrantToken) || _llmProxy is null)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "Invalid gateway for this agent.");
+            }
+            _llmProxy.BindGateway(tunnel, _connection);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        {
+            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, Peer.DeviceId, _connection);
         }
     }
 
-    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider = null, bool reconnect = false)
+    private async Task<WorkspaceSyncMessage> HandleWorkspaceSyncAsync(WorkspaceSyncRequestMessage request, CancellationToken cancellationToken)
     {
+        var advertisesGroups = _hello.Capabilities.Contains(RemoteMethods.CapabilityProjectGroups);
+        var advertisesBots = _hello.Capabilities.Contains(RemoteMethods.CapabilityBots);
+        var advertisesBotGroups = _hello.Capabilities.Contains(RemoteMethods.CapabilityBotGroups);
+
+        var agentsTask = request.IncludeAgents
+            ? _workspace.ListAgentsAsync(rescan: false, cancellationToken)
+            : Task.FromResult<IReadOnlyList<AgentMessage>>([]);
+        var projectsTask = _workspace.ListProjectsAsync();
+        var groupsTask = _workspace.ListProjectGroupsAsync();
+        var botsTask = request.IncludeBots && advertisesBots
+            ? _workspace.ListBotsAsync()
+            : Task.FromResult<IReadOnlyList<BotMessage>>([]);
+        var botGroupsTask = request.IncludeBotGroups && advertisesBotGroups
+            ? _workspace.ListBotGroupsAsync()
+            : Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([]);
+
+        await Task.WhenAll(agentsTask, projectsTask, groupsTask, botsTask, botGroupsTask).ConfigureAwait(false);
+
+        var agents = await agentsTask.ConfigureAwait(false);
+        var projects = await projectsTask.ConfigureAwait(false);
+        var groups = await groupsTask.ConfigureAwait(false);
+        var bots = await botsTask.ConfigureAwait(false);
+        var botGroups = await botGroupsTask.ConfigureAwait(false);
+
+        var itemPairs = await Task.WhenAll(projects.Select(async project =>
+            (project.Id, Items: await _workspace.ListItemsAsync(project.Id).ConfigureAwait(false)))).ConfigureAwait(false);
+
+        var response = new WorkspaceSyncMessage();
+        var anyChange = false;
+
+        if (request.IncludeAgents)
+        {
+            var agentsHash = SyncDigest.ComputeAgents(agents);
+            response.AgentsHash = agentsHash;
+            if (!string.Equals(request.AgentsHash, agentsHash, StringComparison.Ordinal))
+            {
+                response.Agents = [.. agents];
+                anyChange = true;
+            }
+        }
+
+        var effectiveGroups = advertisesGroups || groups.Count > 0 ? groups : null;
+        var projectsHash = SyncDigest.ComputeProjects(projects, effectiveGroups);
+        response.ProjectsHash = projectsHash;
+        if (!string.Equals(request.ProjectsHash, projectsHash, StringComparison.Ordinal))
+        {
+            response.Projects = [.. projects];
+            response.ProjectGroups = effectiveGroups is not null ? [.. effectiveGroups] : null;
+            anyChange = true;
+        }
+
+        var currentItemHashes = new Dictionary<string, string>(itemPairs.Length, StringComparer.Ordinal);
+        Dictionary<string, List<ItemMessage>>? changedItems = null;
+        var clientItemHashes = request.ItemHashes;
+        foreach (var (projectId, projectItems) in itemPairs)
+        {
+            var itemHash = SyncDigest.ComputeItems(projectItems);
+            currentItemHashes[projectId] = itemHash;
+            if (clientItemHashes is null
+                || !clientItemHashes.TryGetValue(projectId, out var knownHash)
+                || !string.Equals(knownHash, itemHash, StringComparison.Ordinal))
+            {
+                (changedItems ??= new Dictionary<string, List<ItemMessage>>(StringComparer.Ordinal))[projectId] = [.. projectItems];
+                anyChange = true;
+            }
+        }
+
+        if (clientItemHashes is { Count: > 0 })
+        {
+            List<string>? removed = null;
+            foreach (var oldProjectId in clientItemHashes.Keys)
+            {
+                if (!currentItemHashes.ContainsKey(oldProjectId))
+                {
+                    (removed ??= []).Add(oldProjectId);
+                    anyChange = true;
+                }
+            }
+            response.RemovedProjectIds = removed;
+        }
+
+        if (request.IncludeBots && advertisesBots)
+        {
+            var botsHash = SyncDigest.ComputeBots(bots);
+            response.BotsHash = botsHash;
+            if (!string.Equals(request.BotsHash, botsHash, StringComparison.Ordinal))
+            {
+                response.Bots = [.. bots];
+                anyChange = true;
+            }
+        }
+
+        if (request.IncludeBotGroups && advertisesBotGroups)
+        {
+            var botGroupsHash = SyncDigest.ComputeBotGroups(botGroups);
+            response.BotGroupsHash = botGroupsHash;
+            if (!string.Equals(request.BotGroupsHash, botGroupsHash, StringComparison.Ordinal))
+            {
+                response.BotGroups = [.. botGroups];
+                anyChange = true;
+            }
+        }
+
+        if (!anyChange)
+        {
+            return new WorkspaceSyncMessage { Unchanged = true };
+        }
+
+        response.ItemHashes = currentItemHashes;
+        response.Items = changedItems;
+        return response;
+    }
+
+    private async Task<BotGroupRoomSnapshotMessage> ReadBotGroupRoomDeltaAsync(BotGroupRoomReadRequestMessage request)
+    {
+        var snapshot = await _workspace.ReadBotGroupRoomAsync(request).ConfigureAwait(false);
+        var approvalsHash = SyncDigest.ComputeBotGroupApprovals(snapshot.Approvals);
+        snapshot.ApprovalsHash = approvalsHash;
+
+        if (request.BeforeSequence is not null)
+        {
+            return snapshot;
+        }
+
+        var wantsDelta = request.AfterSequence.HasValue
+            || request.KnownEntryDigests is { Count: > 0 }
+            || !string.IsNullOrEmpty(request.KnownApprovalsHash);
+        if (!wantsDelta)
+        {
+            return snapshot;
+        }
+
+        if (!string.IsNullOrEmpty(request.KnownApprovalsHash)
+            && string.Equals(request.KnownApprovalsHash, approvalsHash, StringComparison.Ordinal))
+        {
+            snapshot.ApprovalsUnchanged = true;
+            snapshot.Approvals = [];
+        }
+
+        var knownDigests = request.KnownEntryDigests;
+        var afterSeq = request.AfterSequence;
+        if (knownDigests is { Count: > 0 } || afterSeq.HasValue)
+        {
+            List<BotGroupEntryDto> filtered = [];
+            foreach (var entry in snapshot.Messages)
+            {
+                if (knownDigests is { Count: > 0 }
+                    && knownDigests.TryGetValue(entry.Id, out var knownDigest))
+                {
+                    if (!string.Equals(knownDigest, SyncDigest.ComputeBotGroupEntry(entry), StringComparison.Ordinal))
+                    {
+                        filtered.Add(entry);
+                    }
+                    continue;
+                }
+                if (afterSeq is null || entry.Sequence > afterSeq.Value)
+                {
+                    filtered.Add(entry);
+                }
+            }
+            snapshot.Messages = filtered;
+            snapshot.IsDelta = true;
+        }
+
+        return snapshot;
+    }
+
+    private async Task<AcpSnapshotMessage> AttachConversationAsync(AcpAttachMessage request, LlmTunnelProviderMessage? tunnelProvider = null)
+    {
+        var itemId = request.ItemId;
         if (string.IsNullOrEmpty(itemId)) throw new RemoteException(RemoteProtocol.InvalidParams, "An item is needed.");
         // Attaching again replaces the earlier view (a device that saw a gap wants a fresh snapshot): the old one stops
         // first so that no update numbered past the new snapshot follows it.
@@ -1023,7 +1314,7 @@ internal sealed class HostConnection : IAsyncDisposable
         IAcpAttachment attachment;
         try
         {
-            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider, reconnect).ConfigureAwait(false);
+            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider, request.Reconnect).ConfigureAwait(false);
         }
         catch
         {
@@ -1042,10 +1333,36 @@ internal sealed class HostConnection : IAsyncDisposable
             floor = _conversationSequences.GetValueOrDefault(itemId);
             _conversations[itemId] = subscriber;
         }
-        var snapshot = subscriber.Begin(attachment, floor);
+        var snapshot = subscriber.Begin(attachment, floor, request);
         // The connection ended while the workspace was busy: nothing will let go of the view later.
         if (_connection.Completion.IsCompleted) StopConversation(itemId);
         return snapshot;
+    }
+
+    // A conversation too large for one frame could not be opened at all: it shows fewer entries instead.
+    private static void FitSnapshot(RemoteConnection connection, AcpSnapshotMessage snapshot)
+    {
+        var all = snapshot.Entries;
+        snapshot.Entries = AcpEntryFitter.Fit(all, entries =>
+        {
+            snapshot.Entries = entries;
+            return AcpEntryFitter.FitsInFrame(connection, snapshot, RemoteJsonContext.Default.AcpSnapshotMessage);
+        });
+        if (snapshot.Entries.Count < all.Count) snapshot.HasEarlier = true;
+    }
+
+    private async Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request)
+    {
+        var page = await _workspace.ReadConversationHistoryAsync(request).ConfigureAwait(false);
+        var all = page.Entries;
+        page.Entries = AcpEntryFitter.Fit(all, entries =>
+        {
+            page.Entries = entries;
+            return AcpEntryFitter.FitsInFrame(_connection, page, RemoteJsonContext.Default.AcpHistoryMessage);
+        });
+        // What was left out is the older part, so the next page starts there.
+        if (page.Entries.Count < all.Count) page.HasEarlier = true;
+        return page;
     }
 
     private void StopConversation(string itemId)
@@ -1081,25 +1398,148 @@ internal sealed class HostConnection : IAsyncDisposable
         private readonly object _gate = new();
         private IAcpAttachment? _attachment;
         private long _sequence;
+        private bool _usesConversationSequence;
         private bool _disposed;
 
         public void Updated(AcpUpdateMessage update) => _queue.Writer.TryWrite(update);
 
         /// <summary>The attachment exists: what was queued since goes out after the snapshot, numbered from it on.</summary>
-        public AcpSnapshotMessage Begin(IAcpAttachment attachment, long sequenceFloor)
+        public AcpSnapshotMessage Begin(IAcpAttachment attachment, long sequenceFloor, AcpAttachMessage request)
         {
             var raw = attachment.Snapshot;
             var supportsV2 = owner.SupportsAcpV2;
+            var showsSubagents = owner.ShowsAcpSubagents;
+            var hasConversationEpoch = !string.IsNullOrEmpty(raw.Epoch);
             long seq;
             bool disposed;
             lock (_gate)
             {
                 _attachment = attachment;
-                seq = Math.Max(raw.Sequence, sequenceFloor);
+                _usesConversationSequence = hasConversationEpoch;
+                seq = hasConversationEpoch ? raw.Sequence : Math.Max(raw.Sequence, sequenceFloor);
                 _sequence = seq;
                 disposed = _disposed;
             }
-            var snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2, owner.ShowsAcpSubagents);
+
+            var composerHash = SyncDigest.ComputeComposer(raw.Composer);
+            var switchableHash = SyncDigest.ComputeSwitchableAgents(raw.SwitchableAgents);
+            var composerUnchanged = !string.IsNullOrEmpty(request.KnownComposerHash)
+                && string.Equals(request.KnownComposerHash, composerHash, StringComparison.Ordinal);
+            var switchableUnchanged = !string.IsNullOrEmpty(request.KnownSwitchableAgentsHash)
+                && string.Equals(request.KnownSwitchableAgentsHash, switchableHash, StringComparison.Ordinal);
+
+            AcpSnapshotMessage? snapshot = null;
+
+            // Tier 1: Hot ring-buffer resume (same epoch + sequence still retained in conversation journal).
+            if (hasConversationEpoch
+                && !string.IsNullOrEmpty(request.ResumeEpoch)
+                && request.ResumeSequence is { } resumeSeq
+                && attachment.TryGetMissedUpdates(request.ResumeEpoch, resumeSeq, out var rawMissed))
+            {
+                List<AcpUpdateMessage> adaptedMissed = [with(capacity: rawMissed.Count)];
+                foreach (var u in rawMissed)
+                {
+                    adaptedMissed.Add(AdaptUpdateForPeer(u, itemId, u.Sequence, supportsV2, showsSubagents));
+                }
+
+                var candidate = new AcpSnapshotMessage
+                {
+                    ItemId = itemId,
+                    ProtocolVersion = supportsV2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1,
+                    Epoch = raw.Epoch,
+                    Sequence = seq,
+                    Resumed = true,
+                    MissedUpdates = adaptedMissed,
+                    State = raw.State,
+                    StatusDetail = raw.StatusDetail,
+                    ErrorText = raw.ErrorText,
+                    AgentId = raw.AgentId,
+                    AgentName = raw.AgentName,
+                    SwitchableAgents = switchableUnchanged ? null : raw.SwitchableAgents,
+                    SwitchableAgentsUnchanged = switchableUnchanged,
+                    SwitchableAgentsHash = switchableHash,
+                    PendingHandoffBanner = raw.PendingHandoffBanner,
+                    Entries = [],
+                    HasEarlier = raw.HasEarlier,
+                    QueuedCount = raw.QueuedCount,
+                    QueuedPrompts = raw.QueuedPrompts,
+                    Composer = composerUnchanged ? new AcpComposerMessage() : raw.Composer,
+                    ComposerUnchanged = composerUnchanged,
+                    ComposerHash = composerHash,
+                    Tasks = raw.Tasks,
+                    Subagents = showsSubagents ? raw.Subagents : null,
+                    Telemetry = raw.Telemetry,
+                    CanFork = raw.CanFork,
+                    CanListSessions = raw.CanListSessions,
+                };
+
+                if (AcpEntryFitter.FitsInFrame(owner._connection, candidate, RemoteJsonContext.Default.AcpSnapshotMessage))
+                {
+                    snapshot = candidate;
+                }
+            }
+
+            // Tier 2: Warm/Cold snapshot with per-entry digest deduplication and unchanged composer/switchable omission.
+            if (snapshot is null)
+            {
+                snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2, showsSubagents);
+                snapshot.Epoch = raw.Epoch;
+                snapshot.ComposerHash = composerHash;
+                snapshot.SwitchableAgentsHash = switchableHash;
+                if (composerUnchanged)
+                {
+                    snapshot.ComposerUnchanged = true;
+                    snapshot.Composer = new AcpComposerMessage();
+                }
+                if (switchableUnchanged)
+                {
+                    snapshot.SwitchableAgentsUnchanged = true;
+                    snapshot.SwitchableAgents = null;
+                }
+
+                var fullAdaptedEntries = snapshot.Entries;
+                if (request.KnownEntryHashes is { Count: > 0 } knownEntries && fullAdaptedEntries.Count > 0)
+                {
+                    List<string> order = [with(capacity: fullAdaptedEntries.Count)];
+                    List<AcpEntryMessage> diffEntries = [];
+                    var skippedAny = false;
+                    foreach (var entry in fullAdaptedEntries)
+                    {
+                        order.Add(entry.Id);
+                        if (knownEntries.TryGetValue(entry.Id, out var knownHash)
+                            && string.Equals(knownHash, SyncDigest.ComputeEntry(entry), StringComparison.Ordinal))
+                        {
+                            skippedAny = true;
+                        }
+                        else
+                        {
+                            diffEntries.Add(entry);
+                        }
+                    }
+
+                    if (skippedAny)
+                    {
+                        snapshot.EntryOrder = order;
+                        snapshot.Entries = diffEntries;
+                        if (!AcpEntryFitter.FitsInFrame(owner._connection, snapshot, RemoteJsonContext.Default.AcpSnapshotMessage))
+                        {
+                            // Fall back to full fitting so EntryOrder never references dropped entries.
+                            snapshot.EntryOrder = null;
+                            snapshot.Entries = fullAdaptedEntries;
+                            FitSnapshot(owner._connection, snapshot);
+                        }
+                    }
+                    else
+                    {
+                        FitSnapshot(owner._connection, snapshot);
+                    }
+                }
+                else
+                {
+                    FitSnapshot(owner._connection, snapshot);
+                }
+            }
+
             if (disposed) attachment.Dispose();
             else _ = Task.Run(SendLoopAsync);
             return snapshot;
@@ -1135,22 +1575,47 @@ internal sealed class HostConnection : IAsyncDisposable
                     lock (_gate)
                     {
                         if (_disposed) break;
-                        sequence = ++_sequence;
+                        if (_usesConversationSequence && update.Sequence > 0)
+                        {
+                            // Drop updates already covered by the initial snapshot or MissedUpdates.
+                            if (update.Sequence <= _sequence) continue;
+                            _sequence = update.Resync
+                                ? Math.Max(_sequence + 2, update.Sequence)
+                                : update.Sequence;
+                        }
+                        else
+                        {
+                            // A skipped number is a gap, and a gap makes the device attach again.
+                            _sequence += update.Resync ? 2 : 1;
+                        }
+                        sequence = _sequence;
                     }
                     var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2, showsSubagents);
-                    try
-                    {
-                        await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
-                    }
-                    catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge)
-                    {
-                        // One update too large for the link is dropped; the ones after it still go.
-                    }
+                    await SendAsync(numbered).ConfigureAwait(false);
                 }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
             {
                 // The connection ended; its completion releases everything.
+            }
+        }
+
+        private async Task SendAsync(AcpUpdateMessage update)
+        {
+            var entries = update.Upserts;
+            for (var level = 0; ; level++)
+            {
+                try
+                {
+                    await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, update, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
+                    return;
+                }
+                catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge)
+                {
+                    // Too large even at its shortest: this one is dropped; the ones after it still go.
+                    if (entries.Count == 0 || level == AcpEntryFitter.TrimLevels) return;
+                    update.Upserts = AcpEntryFitter.Trim(entries, level);
+                }
             }
         }
 
@@ -1332,7 +1797,14 @@ internal sealed class HostConnection : IAsyncDisposable
         if (_teamAuthenticator is not null && _principal is null) return;
         if ((header.Channel & RemoteLlmLoopbackProxy.HostChannelBit) != 0)
         {
-            _llmProxy?.OnFrame(header, payload);
+            if (_supportsGateway && (header.Channel & RemoteLlmLoopbackProxy.ClientGatewayBit) != 0)
+            {
+                _gatewayPublisher?.Receive(_connection, header, payload);
+            }
+            else
+            {
+                _llmProxy?.OnFrame(_connection, header, payload);
+            }
             return;
         }
         switch (header.Type)
@@ -1370,6 +1842,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 _onUserInput?.Invoke();
                 if (!desktop.EnqueueInput(payload.Span))
                 {
+                    Trace.TraceWarning($"[remote-host] Desktop input queue overflow on channel {header.Channel} (session {desktop.SessionId}); closing desktop stream.");
                     if (_desktopByChannel.TryRemove(header.Channel, out var overflowed))
                     {
                         _desktopBySession.TryRemove(overflowed.SessionId, out _);
@@ -2708,8 +3181,9 @@ internal sealed class HostConnection : IAsyncDisposable
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Trace.TraceWarning($"[remote-host] Desktop input drain failed on channel {channel} (session {sessionId}): {ex.GetType().Name}: {ex.Message}");
                 owner._desktopBySession.TryRemove(sessionId, out _);
                 owner._desktopByChannel.TryRemove(channel, out _);
                 await DisposeAsync().ConfigureAwait(false);

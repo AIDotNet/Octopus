@@ -630,7 +630,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             ["group"] = created.Group,
             ["message"] = $"Created and loaded bot '{created.Name}' (id={created.Id}, agent={created.AgentId}, workspace={workspace}, depth={created.CreationDepth}). No restart required.",
         };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private static bool IsValidAgentIdSyntax(string agentId)
@@ -790,7 +790,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             result["timed_out"] = timedOut;
             result["reply_summary"] = replySummary;
         }
-        return Text(result.ToJsonString());
+        return JsonText(result);
     }
 
     private JsonObject ReadBotChat(BotDefinition callerBot, JsonObject? args)
@@ -858,7 +858,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
             ["summary"] = summary,
             ["requested_by_bot_id"] = callerBot.Id,
         };
-        return Text(payload.ToJsonString());
+        return JsonText(payload);
     }
 
     private BotDefinition? FindBotByIdOrName(string targetRef) =>
@@ -1580,8 +1580,14 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
     private static string? Str(JsonObject? args, string name)
     {
         if (args?[name] is not JsonValue v) return null;
-        return v.TryGetValue<string>(out var s) ? s : v.ToJsonString();
+        return v.TryGetValue<string>(out var s) ? s : v.ToJsonString(CollabMcpServer.WireJsonOptions);
     }
+
+    private static JsonObject JsonText(JsonNode payload) =>
+        Text(payload.ToJsonString(CollabMcpServer.WireJsonOptions));
+
+    private static JsonObject JsonError(JsonNode payload) =>
+        Error(payload.ToJsonString(CollabMcpServer.WireJsonOptions));
 
     private static JsonObject Text(string text) => new()
     {
@@ -1916,12 +1922,48 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         return tools;
     }
 
-    private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
+    private static readonly HashSet<string> ReadOnlyToolNames = new(StringComparer.Ordinal)
     {
-        ["name"] = name,
-        ["description"] = description,
-        ["inputSchema"] = inputSchema,
+        "schedule_list",
+        "calendar_list",
+        "work_item_list",
+        "work_item_metrics",
+        "channel_list_conversations",
+        "bot_list",
+        "bot_read_chat",
+        "bot_discover_remote",
+        "bot_delegation_status",
     };
+
+    private static readonly HashSet<string> DestructiveToolNames = new(StringComparer.Ordinal)
+    {
+        "schedule_delete",
+        "work_item_delete",
+    };
+
+    private static JsonObject Tool(string name, string description, JsonObject inputSchema)
+    {
+        var isReadOnly = ReadOnlyToolNames.Contains(name);
+        var isDestructive = !isReadOnly && DestructiveToolNames.Contains(name);
+        var annotations = new JsonObject
+        {
+            ["readOnlyHint"] = isReadOnly,
+            ["destructiveHint"] = isDestructive,
+            ["openWorldHint"] = false,
+        };
+        if (isReadOnly)
+        {
+            annotations["idempotentHint"] = true;
+        }
+
+        return new JsonObject
+        {
+            ["name"] = name,
+            ["description"] = description,
+            ["inputSchema"] = inputSchema,
+            ["annotations"] = annotations,
+        };
+    }
 
     public void Dispose()
     {

@@ -181,8 +181,20 @@ public sealed partial class BotDetailViewModel
     [RelayCommand]
     private void CloseShareCard() => IsShareCardOpen = false;
 
+    public void StepShareCardTheme(int delta)
+    {
+        var count = ShareCardThemes.Length;
+        ShareCardThemeIndex = (((ShareCardThemeIndex + delta) % count) + count) % count;
+    }
+
     [RelayCommand]
-    private void CycleShareCardTheme() => ShareCardThemeIndex = (ShareCardThemeIndex + 1) % ShareCardThemes.Length;
+    private void CycleShareCardTheme() => StepShareCardTheme(1);
+
+    [RelayCommand]
+    private void PreviousShareCardTheme() => StepShareCardTheme(-1);
+
+    [RelayCommand]
+    private void NextShareCardTheme() => StepShareCardTheme(1);
 
     [RelayCommand]
     private void SelectShareCardTheme0() => ShareCardThemeIndex = 0;

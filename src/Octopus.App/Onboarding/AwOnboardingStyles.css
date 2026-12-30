@@ -591,6 +591,10 @@
     max-width: 900px;
 }
 
+.octo-onb-step-wrap.layouts {
+    max-width: 1080px;
+}
+
 .octo-onb-step-heading {
     display: flex;
     flex-direction: column;
@@ -752,12 +756,25 @@
     width: 114px;
 }
 
+.octo-onb-wf-sidebar.inset {
+    width: 92px;
+    background-color: transparent;
+    border-right: 0 solid transparent;
+}
+
 .octo-onb-wf-main {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     flex: 1;
     padding: 9px 10px;
+}
+
+.octo-onb-wf-main.inset {
+    margin: 6px 6px 6px 0;
+    border-radius: 8px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
 }
 
 .octo-onb-wf-bar {

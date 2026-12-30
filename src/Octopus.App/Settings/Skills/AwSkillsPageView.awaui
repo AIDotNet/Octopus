@@ -146,7 +146,8 @@
                                                       Options="@ImportModeOptions"
                                                       Size="ControlSize.Small" />
                         </div>
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsImportOpen = false)">
+                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsImportOpen = false)">
                             <Icon Document="@ArcIcons.X" Size="13px" />
                         </AwA.Arc.Button>
                     </div>
@@ -322,13 +323,15 @@
                                     }
                                     else
                                     {
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealSkillFolder(captured.SourcePath))">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealSkillFolder(captured.SourcePath))">
                                             <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                                         </AwA.Arc.Button>
                                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditExistingSkill(captured))">
                                             @AwSettingsText.Bi("编辑", "Edit")
                                         </AwA.Arc.Button>
-                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => PendingDeletePath = captured.SourcePath)">
+                                        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.TipDeleteSkill) })"
+                                                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => PendingDeletePath = captured.SourcePath)">
                                             <Icon Document="@ArcIcons.Trash2" Size="13px" />
                                         </AwA.Arc.Button>
                                     }

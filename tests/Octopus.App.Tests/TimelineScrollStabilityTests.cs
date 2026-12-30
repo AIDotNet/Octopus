@@ -1,3 +1,4 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -379,7 +380,130 @@ public sealed class TimelineScrollStabilityTests
         Assert.True(timeline.MaxScrollOffsetY > maxBefore + 500.0, "Expected unmeasured rows to be measured on the way up");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Timeline_JumpToLatest_GlidesToBottomFrameByFrame(bool streaming)
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var state = CreateLongConversation(session.Paths.Root, 30);
+        state.Messages[^1].IsStreaming = streaming;
+        var timeline = CreateGlidingTimeline(state, clock, ArcMotionLevel.Full);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        timeline.ScrollToOffset(0.0);
+        session.PumpFrames(6);
+
+        ClickJumpToLatest(mounted);
+        session.PumpFrames(1);
+        Assert.True(timeline.IsGlidingToBottom);
+        Assert.True(timeline.MaxScrollOffsetY - timeline.ScrollOffsetY > 300.0, "Expected the glide to start above the end");
+
+        var moves = 0;
+        var tops = RowTops(mounted.Root.RootElement);
+        for (var frame = 0; frame < 60 && timeline.IsGlidingToBottom; frame++)
+        {
+            if (streaming && frame % 5 == 0)
+            {
+                state.Messages[^1].MarkdownText += $"\n\nstreamed paragraph {frame}";
+            }
+
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            session.PumpFrames(1);
+            var next = RowTops(mounted.Root.RootElement);
+            foreach (var (id, rect) in next)
+            {
+                if (tops.TryGetValue(id, out var old) && old.Top < 500f && old.Bottom > 0f)
+                {
+                    Assert.True(rect.Top <= old.Top + 1f, $"Frame {frame}: {id} moved back by {rect.Top - old.Top:0.#}px");
+                    Assert.True(rect.Top >= old.Top - 250f, $"Frame {frame}: {id} leapt by {old.Top - rect.Top:0.#}px");
+                    moves += rect.Top < old.Top - 0.5f ? 1 : 0;
+                }
+            }
+
+            tops = next;
+        }
+
+        Assert.True(moves >= 10, $"Expected a gradual movement, saw {moves} moves");
+        session.PumpFrames(8);
+        Assert.False(timeline.IsGlidingToBottom);
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.Equal(timeline.MaxScrollOffsetY, timeline.ScrollOffsetY, 1.0);
+        Assert.Null(FindFirstByClass(mounted.Root.RootElement, "aw-jump-bottom-btn"));
+    }
+
+    [Fact]
+    public void Timeline_WheelUpDuringJumpToLatest_HandsScrollingBackToUser()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var timeline = CreateGlidingTimeline(CreateLongConversation(session.Paths.Root, 30), clock, ArcMotionLevel.Full);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        timeline.ScrollToOffset(0.0);
+        session.PumpFrames(6);
+        ClickJumpToLatest(mounted);
+        for (var i = 0; i < 4; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            session.PumpFrames(1);
+        }
+
+        Assert.True(timeline.IsGlidingToBottom);
+        SendTrackpad(mounted, 40f, ScrollPhase.Began);
+        session.PumpFrames(1);
+        SendTrackpad(mounted, 0f, ScrollPhase.Ended);
+        session.PumpFrames(4);
+        var released = timeline.ScrollOffsetY;
+        for (var i = 0; i < 40; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            session.PumpFrames(1);
+        }
+
+        Assert.False(timeline.IsGlidingToBottom);
+        Assert.False(timeline.IsPinnedToBottom);
+        Assert.Equal(released, timeline.ScrollOffsetY, 1.0);
+        Assert.NotNull(FindFirstByClass(mounted.Root.RootElement, "aw-jump-bottom-btn"));
+    }
+
+    [Fact]
+    public void Timeline_JumpToLatest_WithReducedMotion_SnapsAtOnce()
+    {
+        using var session = AwTestApp.Fresh();
+        var timeline = CreateGlidingTimeline(CreateLongConversation(session.Paths.Root, 30), new ManualUIClock(), ArcMotionLevel.Reduced);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        timeline.ScrollToOffset(0.0);
+        session.PumpFrames(6);
+
+        ClickJumpToLatest(mounted);
+        Assert.False(timeline.IsGlidingToBottom);
+        session.PumpFrames(12);
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.Equal(timeline.MaxScrollOffsetY, timeline.ScrollOffsetY, 1.0);
+    }
+
     private double _clock = 100.0;
+
+    private static AwAgentTimelineView CreateGlidingTimeline(AwAgentGuiTabState state, ManualUIClock clock, ArcMotionLevel level) => new()
+    {
+        State = state,
+        MarkdownServices = AwMarkdownServicesFactory.Shared,
+        ClockOverride = clock,
+        MotionLevelOverride = () => level,
+    };
+
+    private void ClickJumpToLatest(AwMountedNodeHandle mounted)
+    {
+        var button = FindFirstByClass(mounted.Root.RootElement, "aw-jump-bottom-btn");
+        Assert.NotNull(button);
+        var rect = button.GetBoundingRect();
+        var (x, y) = (rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        SendMouse(mounted, RawPointerEventType.Down, x, y, held: true);
+        SendMouse(mounted, RawPointerEventType.Up, x, y, held: false);
+    }
 
     private static AwAgentTimelineView CreateTimeline(AwAgentGuiTabState state) => new()
     {

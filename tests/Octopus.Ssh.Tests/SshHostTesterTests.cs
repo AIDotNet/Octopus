@@ -166,6 +166,55 @@ public class SshHostTesterTests
         Assert.Equal(SshHostProblem.TestCommand, issue.Problem);
     }
 
+    [Fact]
+    public void Saved_ssh_host_test_draft_targets_config_alias_while_telnet_keeps_host_and_port_537()
+    {
+        var sshHost = new SshHost("prod-box", "10.0.0.10", "ubuntu", 2222, "~/.ssh/id_ed25519", "bastion", SshHostProtocol.Ssh, Editable: true, TestCommand: "preflight");
+        var sshArgs = SshHostTester.Arguments(sshHost.ToTestDraft());
+
+        Assert.Equal(["--", "prod-box", "preflight"], sshArgs.TakeLast(3));
+        Assert.DoesNotContain("-p", sshArgs);
+        Assert.DoesNotContain("-i", sshArgs);
+
+        var telnetHost = new SshHost("router", "192.168.1.1", null, 2323, null, null, SshHostProtocol.Telnet);
+        var telnetDraft = telnetHost.ToTestDraft();
+        Assert.Equal("192.168.1.1", telnetDraft.HostName);
+        Assert.Equal("2323", telnetDraft.Port);
+    }
+
+    [Fact]
+    public void Non_ascii_saved_ssh_host_test_arguments_use_prepared_ascii_alias_537()
+    {
+        var tempHome = Directory.CreateTempSubdirectory("octopus-ssh-alias-test-");
+        try
+        {
+            var sshDir = Path.Combine(tempHome.FullName, ".ssh");
+            Directory.CreateDirectory(sshDir);
+            File.WriteAllText(
+                Path.Combine(sshDir, "config"),
+                """
+                Host arm开发机
+                    HostName 192.168.100.26
+                    User abjy
+                    IdentityFile G:/mm.key
+                """);
+
+            var saved = new SshHost("arm开发机", "192.168.100.26", "abjy", null, "G:/mm.key", null);
+            var args = SshHostTester.Arguments(saved.ToTestDraft(), allowPasswordAuth: false, tempHome.FullName);
+
+            Assert.Equal("-F", args[0]);
+            Assert.True(File.Exists(args[1]));
+            Assert.Equal(["--", SshAlias.WireName("arm开发机"), "exit 0"], args.TakeLast(3));
+            var generatedConfig = File.ReadAllText(args[1]);
+            Assert.Contains("HostName 192.168.100.26", generatedConfig);
+            Assert.Contains("IdentityFile G:/mm.key", generatedConfig);
+        }
+        finally
+        {
+            tempHome.Delete(recursive: true);
+        }
+    }
+
     private sealed class ThrowingRunner : IProcessRunner
     {
         public Task<ProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, IReadOnlyDictionary<string, string>? environment = null, string? workingDirectory = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>

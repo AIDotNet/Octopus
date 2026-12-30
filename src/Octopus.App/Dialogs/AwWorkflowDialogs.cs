@@ -179,6 +179,7 @@ public sealed class AwFanOutDispatchDialogView : Component
                 {
                     metaNodes.Add(new Badge
                     {
+                        Key = $"model:{capturedId}",
                         Variant = BadgeVariant.Secondary,
                         Children = [new Text(agent.ModelPreview)],
                     });
@@ -216,6 +217,7 @@ public sealed class AwFanOutDispatchDialogView : Component
                         },
                         new AgentIcon
                         {
+                            Key = $"icon:{capturedId}",
                             AgentId = agent.AgentId,
                             AgentName = agent.DisplayName,
                             Size = 18,
@@ -557,13 +559,14 @@ public sealed class AwWorktreeConvergenceDialogView : Component
                 var badges = new NodeList();
                 if (!string.IsNullOrWhiteSpace(item.AgentName))
                 {
-                    badges.Add(new Badge { Variant = BadgeVariant.Secondary, Children = [new Text(item.AgentName)] });
+                    badges.Add(new Badge { Key = $"agent:{capturedId}", Variant = BadgeVariant.Secondary, Children = [new Text(item.AgentName)] });
                 }
 
                 if (item.AheadCount > 0)
                 {
                     badges.Add(new Badge
                     {
+                        Key = $"ahead:{capturedId}",
                         Variant = BadgeVariant.Success,
                         Children = [new Text(string.Create(CultureInfo.InvariantCulture, $"+{item.AheadCount} ahead"))],
                     });
@@ -573,6 +576,7 @@ public sealed class AwWorktreeConvergenceDialogView : Component
                 {
                     badges.Add(new Badge
                     {
+                        Key = $"behind:{capturedId}",
                         Variant = BadgeVariant.Accent,
                         Children = [new Text(string.Create(CultureInfo.InvariantCulture, $"-{item.BehindCount} behind"))],
                     });
@@ -582,6 +586,7 @@ public sealed class AwWorktreeConvergenceDialogView : Component
                 {
                     badges.Add(new Badge
                     {
+                        Key = $"dirty:{capturedId}",
                         Variant = BadgeVariant.Warning,
                         Children = [new Text(AwWorkflowText.Bi($"{item.DirtyFileCount} 未提交", $"{item.DirtyFileCount} dirty"))],
                     });
@@ -591,6 +596,7 @@ public sealed class AwWorktreeConvergenceDialogView : Component
                 {
                     badges.Add(new Badge
                     {
+                        Key = $"clean:{capturedId}",
                         Variant = BadgeVariant.Outline,
                         Children = [new Text(AwWorkflowText.Bi("干净", "Clean"))],
                     });

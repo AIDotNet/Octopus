@@ -14,6 +14,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Customizations;
 using Octopus.Storage;
@@ -23,6 +24,34 @@ namespace Octopus.App.Tests;
 
 public sealed class LiveAcpSessionTests
 {
+    [Fact]
+    public async Task Bot_connectors_are_resolved_at_session_start_and_replace_unauthenticated_entries()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var fake = new InMemoryFakeAgentTransport();
+        var factory = new DelegateTransportFactory(_ => fake);
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var endpoint = new AcpMcpServerConfig { Name = "google-gmail", Transport = "http", Url = "https://gmailmcp.googleapis.com/mcp/v1" };
+        var authenticated = new AcpMcpServerConfig
+        {
+            Name = endpoint.Name,
+            Transport = endpoint.Transport,
+            Url = endpoint.Url,
+            Headers = new() { ["Authorization"] = "Bearer test-access" },
+        };
+        await using var controller = new AwAcpSessionController(state, factory, new AgentCatalog(session.Paths))
+        {
+            AppDataDirectory = session.Paths.Root,
+            McpServerResolver = (_, _) => [endpoint],
+            BotConnectorsProvider = _ => Task.FromResult<IReadOnlyList<AcpMcpServerConfig>>([authenticated]),
+        };
+        await controller.StartAsync(cancellationToken: ct);
+        var server = Assert.Single(fake.LastStartRequest?.McpServers ?? [], s => s.Name == endpoint.Name);
+        Assert.Equal("Bearer test-access", server.Headers["Authorization"]);
+        Assert.Empty(endpoint.Headers);
+    }
+
     [Fact]
     public async Task Task_memory_survives_compaction_repeated_switches_and_timeline_restore()
     {
@@ -1060,6 +1089,34 @@ public sealed class LiveAcpSessionTests
     }
 
     [Fact]
+    public async Task Session_notices_keep_their_position_between_streamed_segments()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex", WorkingDirectory = session.Paths.Root };
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice { Severity = "warning", Title = "Connecting" }));
+            transport.Emit(new AcpTextDeltaEvent("message", "Before", "m"));
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice { Severity = "warning", Title = "Transport fallback" }));
+            transport.Emit(new AcpTextDeltaEvent("message", "After", "m"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.Collection(state.Messages[1].Segments,
+            s => Assert.Equal("Connecting", Assert.IsType<AwNoticeSegment>(s).Text),
+            s => Assert.Equal("Before", Assert.IsType<AwMarkdownSegment>(s).Text),
+            s => Assert.Equal("Transport fallback", Assert.IsType<AwNoticeSegment>(s).Text),
+            s => Assert.Equal("After", Assert.IsType<AwMarkdownSegment>(s).Text));
+    }
+
+    [Fact]
     public async Task Retrying_error_notice_updates_status_without_permanent_error_banner()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1094,6 +1151,107 @@ public sealed class LiveAcpSessionTests
         Assert.False(state.HasErrorBanner);
         Assert.DoesNotContain(state.Messages, m => m.Kind == AwTimelineItemKind.Error);
         Assert.Equal("Recovered reply.", state.Messages[1].MarkdownText);
+        Assert.False(state.Messages[1].HasLiveNotice);
+        Assert.Equal(string.Empty, state.Messages[1].LiveNoticeText);
+    }
+
+    [Fact]
+    public async Task Retrying_live_notice_clears_as_soon_as_turn_recovers_while_streaming()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        var promptGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            return promptGate.Task;
+        };
+
+        var sendTask = controller.SendPromptAsync("inspect files", cancellationToken: ct);
+        var assistant = state.Messages[1];
+        Assert.True(assistant.IsStreaming);
+
+        var thinkingStatus = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+
+        // 1. Retrying error appears live and clears when a thought delta arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 1/5",
+            Description = "stream disconnected before completion: idle timeout waiting for SSE",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+        Assert.Contains("Reconnecting... 1/5", assistant.LiveNoticeText, StringComparison.Ordinal);
+        Assert.Contains("Reconnecting... 1/5", state.StatusText, StringComparison.Ordinal);
+
+        transport.Emit(new AcpTextDeltaEvent("reasoning", "Checking fallback behavior", "r-1"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(string.Empty, assistant.LiveNoticeText);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 2. Retrying error clears when a tool call update arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 2/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = "tc-recover",
+            Title = "Run command",
+            Status = "in_progress",
+        }));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 3. Retrying error clears when an explicit AcpSessionNoticeClearedEvent arrives.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 3/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpSessionNoticeClearedEvent("codex.error"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        // 4. Retrying error clears when assistant prose resumes.
+        transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = "Reconnecting... 4/5",
+            WillRetry = true,
+        }));
+        Assert.True(assistant.HasLiveNotice);
+
+        transport.Emit(new AcpTextDeltaEvent("message", "All good now.", "m-recover"));
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal(thinkingStatus, state.StatusText);
+
+        promptGate.SetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await sendTask;
+
+        Assert.False(assistant.IsStreaming);
+        Assert.False(assistant.HasLiveNotice);
+        Assert.Equal("All good now.", assistant.MarkdownText);
     }
 
     [Fact]
@@ -1239,6 +1397,63 @@ public sealed class LiveAcpSessionTests
 
         transport.Emit(new AcpPromptSuggestionsUpdatedEvent(["   ", "Run unit tests"]) { IsReplay = false });
         Assert.Equal("Run unit tests", state.Composer.PromptSuggestion);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bot_model_changes_apply_before_the_next_prompt_unless_overridden(bool explicitChoice)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var chat = new BotChat { Model = explicitChoice ? "claude-sonnet-4-5" : null };
+        var bot = new BotDefinition { AgentId = "claude", Model = "claude-sonnet-4-5", Chats = [chat] };
+        var item = new ProjectItem { Id = chat.Id, Launch = new AgentLaunchOptions { Model = bot.Model } };
+        await using var controller = new AwAcpSessionController(state, transport, new AgentCatalog(session.Paths), itemId: item.Id);
+        controller.FollowBotDefaults(item, () => bot);
+        await controller.StartAsync(cancellationToken: ct);
+        var expected = explicitChoice ? "claude-sonnet-4-5" : "claude-opus-4-5";
+        bot.Model = "claude-opus-4-5";
+        string? modelAtSend = null;
+        transport.OnPrompt = (_, _, written, _) =>
+        {
+            modelAtSend = transport.LastSetModelId ?? transport.Models?.CurrentModelId;
+            written?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        await controller.SendPromptAsync("continue", cancellationToken: ct);
+        Assert.Equal(expected, modelAtSend);
+        Assert.Equal(expected, item.Launch.Model);
+        Assert.Equal(1, transport.StartCalledCount);
+    }
+
+    [Fact]
+    public async Task Bot_backend_change_reopens_the_same_session_and_preserves_its_model_override()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transports = new List<InMemoryFakeAgentTransport>();
+        var factory = new DelegateTransportFactory(_ =>
+        {
+            var transport = new InMemoryFakeAgentTransport();
+            transports.Add(transport);
+            return transport;
+        });
+        var state = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = session.Paths.Root };
+        var chat = new BotChat { Model = "claude-opus-4-5" };
+        var bot = new BotDefinition { AgentId = "claude", Model = "claude-sonnet-4-5", Chats = [chat] };
+        var item = new ProjectItem { Id = chat.Id, Launch = new AgentLaunchOptions { Model = chat.Model } };
+        await using var controller = new AwAcpSessionController(state, factory, new AgentCatalog(session.Paths), itemId: item.Id);
+        controller.FollowBotDefaults(item, () => bot);
+        var started = await controller.StartAsync(cancellationToken: ct);
+        bot.BackendRef = "provider:new";
+        await controller.SendPromptAsync("continue", cancellationToken: ct);
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(started.SessionId, transports[1].LastStartRequest?.ResumeSessionId);
+        Assert.Equal(chat.Model, transports[1].LastStartRequest?.InitialModelId);
+        Assert.Equal(bot.BackendRef, controller.ConfiguredBackendRef);
     }
 
     private sealed class DelegateTransportFactory(Func<string, IAwAgentTransport> create) : IAwAgentTransportFactory
@@ -1977,11 +2192,54 @@ public sealed class LiveAcpSessionTests
 
     internal sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
+        private readonly object _idleGate = new();
+        private bool _isAwaitingIdle;
+        private TaskCompletionSource? _idleWaiter;
+
         public event Action<AcpRuntimeEvent>? EventReceived;
 
         public bool IsConnected { get; private set; }
 
-        public bool IsAwaitingIdle { get; set; }
+        public bool IsAwaitingIdle
+        {
+            get
+            {
+                lock (_idleGate)
+                {
+                    return _isAwaitingIdle;
+                }
+            }
+            set
+            {
+                TaskCompletionSource? toRelease = null;
+                lock (_idleGate)
+                {
+                    _isAwaitingIdle = value;
+                    if (value)
+                    {
+                        _idleWaiter ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+                    else
+                    {
+                        toRelease = _idleWaiter;
+                        _idleWaiter = null;
+                    }
+                }
+
+                toRelease?.TrySetResult();
+            }
+        }
+
+        public Task WaitForIdleAsync(CancellationToken cancellationToken = default)
+        {
+            Task? waitTask;
+            lock (_idleGate)
+            {
+                waitTask = _isAwaitingIdle ? _idleWaiter?.Task : null;
+            }
+
+            return waitTask is { IsCompleted: false } ? waitTask.WaitAsync(cancellationToken) : Task.CompletedTask;
+        }
 
         public bool IsDisposed { get; private set; }
 

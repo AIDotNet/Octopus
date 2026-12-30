@@ -205,6 +205,10 @@
     <unit id="ConversationWaiting"><segment><source>Waiting for you</source></segment></unit>
     <unit id="ConversationFailed"><segment><source>Failed</source></segment></unit>
     <unit id="ConversationEarlier"><segment><source>Earlier messages are on the computer.</source></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source></segment></unit>
+    <unit id="ConversationBusyOnComputer"><segment><source>In use on the computer. Opens when it is done.</source></segment></unit>
+    <unit id="ConversationContinuedOnComputer"><segment><source>Continued on the computer</source></segment></unit>
+    <unit id="ConversationHistoryOnComputer"><segment><source>The conversation continued on the computer. Reload it to read earlier messages.</source></segment></unit>
     <unit id="ConversationEmpty"><segment><source>No messages yet. Send one to start.</source></segment></unit>
     <unit id="ConversationThought"><segment><source>Thought</source></segment></unit>
     <unit id="ConversationPlan"><segment><source>Plan {0}/{1}</source></segment></unit>
@@ -1206,6 +1210,15 @@
     <unit id="BotsSettingsTidyMemoryHint"><segment><source>Consolidate and archive daily context into long-term memory</source></segment></unit>
     <unit id="BotsSettingsRenameTitle"><segment><source>Rename Bot</source></segment></unit>
     <unit id="BotsSettingsRenamePlaceholder"><segment><source>Bot name</source></segment></unit>
+    <unit id="BotAvatarCustomizeTitle"><segment><source>Customize Avatar</source></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source></segment></unit>
+    <unit id="BotAvatarResetCustomImage"><segment><source>Use Bloub avatar</source></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Tap to react · Drag to comb plush</source></segment></unit>
     <unit id="BotsSettingsStatChats"><segment><source>Active chats</source></segment></unit>
     <unit id="BotsSettingsStatConnectors"><segment><source>Connectors</source></segment></unit>
     <unit id="BotsSettingsStatItems"><segment><source>Open items</source></segment></unit>
@@ -1693,5 +1706,16 @@
     <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source></segment></unit>
     <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source></segment></unit>
     <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source></segment></unit>
+    <unit id="ConversationAgent"><segment><source>Agent</source></segment></unit>
+    <unit id="ConversationSwitchAgentAction"><segment><source>Switch to {0}</source></segment></unit>
+    <unit id="ConversationSwitchingAgent"><segment><source>Switching to {0}…</source></segment></unit>
+    <unit id="ConversationAgentRunningBadge"><segment><source>Current</source></segment></unit>
+    <unit id="ConversationSystemTriggerLookAround"><segment><source>Look-around</source></segment></unit>
+    <unit id="ConversationSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source></segment></unit>
+    <unit id="ConversationSystemTriggerScheduled"><segment><source>Scheduled run</source></segment></unit>
+    <unit id="ConversationSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source></segment></unit>
+    <unit id="ConversationSystemTriggerAutoCompact"><segment><source>Auto-compact context</source></segment></unit>
+    <unit id="ConversationSystemTriggerEscalationBadge"><segment><source>Needs attention</source></segment></unit>
+    <unit id="ConversationSystemTriggerWorkItemLabel"><segment><source>Work item</source></segment></unit>
   </file>
 </xliff>

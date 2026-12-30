@@ -1,0 +1,84 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@using Octopus.Core.Fleet
+<AwFleetPanelHead State="@State" Title="@FleetText.T(K.FleetZonesTitle)" Subtitle="@FleetText.T(K.FleetZonesSubtitle)" Revision="@Revision"
+                  Leading="@(new Icon { Document = ArcIcons.Layers, Size = "16px" })" />
+<div class="fl-panel-body" data-slot="fleet-zone-list">
+    <text class="fl-heading">@FleetText.T(K.FleetZoneNewHeading)</text>
+    <div class="fl-row fl-wrap">
+        @foreach (var preset in FleetZonePreset.All)
+        {
+            <div @key="@preset" role="button" tabindex="0" class="fl-pill-btn" data-action="@($"fleet-zone-create-{preset}")" @onclick="@(() => _ = State!.CreateZone(preset))">
+                <Icon Document="@ArcIcons.Plus" Size="11px" />
+                <text>@FleetText.PresetName(preset)</text>
+            </div>
+        }
+    </div>
+    <text class="fl-note">@FleetText.T(K.FleetZoneMarqueeHint)</text>
+
+    <text class="fl-heading">@FleetText.T(K.FleetZonesAll)</text>
+    @if (State!.Zones.Count == 0)
+    {
+        <text class="fl-note">@FleetText.T(K.FleetZonesEmpty)</text>
+    }
+    <div class="fl-list">
+        @for (var i = 0; i < State.Zones.Count; i++)
+        {
+            var zone = State.Zones[i];
+            var index = i;
+            var count = State.DevicesInZone(zone.Id).Count;
+            <div @key="@zone.Id" class="@Cx("fl-zone-item", ("hidden-zone", zone.IsHidden))" data-slot="fleet-zone-item" data-zone="@zone.Id">
+                <div role="button" tabindex="0" class="fl-zone-item-main" @onclick="@(() => State.OpenZone(zone.Id))">
+                    <div class="fl-zone-swatch" style="@SwatchStyle(zone)"></div>
+                    <Icon Document="@FleetText.ZoneIcon(zone)" Size="13px" />
+                    <div class="fl-card-names">
+                        <div class="fl-row">
+                            <text class="fl-strong fl-ellipsis">@FleetText.ZoneName(zone)</text>
+                            <text class="fl-tag">@count</text>
+                            @if (zone.IsLocked)
+                            {
+                                <Icon Document="@ArcIcons.Lock" Size="11px" />
+                            }
+                            @if (zone.DispatchPaused)
+                            {
+                                <Icon Document="@ArcIcons.Pause" Size="11px" />
+                            }
+                        </div>
+                        <text class="fl-dim fl-ellipsis">@FleetText.ZoneShortRule(zone)</text>
+                    </div>
+                </div>
+                <div class="fl-row">
+                    @if (index > 0)
+                    {
+                        <div role="button" tabindex="0" class="fl-icon-btn" title="@FleetText.T(K.FleetZoneMoveUp)" data-action="fleet-zone-up" @onclick="@(() => State.ReorderZone(zone.Id, -1))"><Icon Document="@ArcIcons.ChevronUp" Size="12px" /></div>
+                    }
+                    @if (index < State.Zones.Count - 1)
+                    {
+                        <div role="button" tabindex="0" class="fl-icon-btn" title="@FleetText.T(K.FleetZoneMoveDown)" data-action="fleet-zone-down" @onclick="@(() => State.ReorderZone(zone.Id, 1))"><Icon Document="@ArcIcons.ChevronDown" Size="12px" /></div>
+                    }
+                    <div role="button" tabindex="0" class="fl-icon-btn" title="@FleetText.T(zone.IsHidden ? K.FleetZoneShow : K.FleetZoneHide)" data-action="fleet-zone-toggle-hide" @onclick="@(() => State.ToggleZoneHidden(zone.Id))"><Icon Document="@(zone.IsHidden ? ArcIcons.EyeOff : ArcIcons.Eye)" Size="12px" /></div>
+                    <div role="button" tabindex="0" class="fl-icon-btn" title="@FleetText.T(K.FleetZoneDelete)" data-action="fleet-zone-remove" @onclick="@(() => State.DeleteZone(zone.Id))"><Icon Document="@ArcIcons.Trash2" Size="12px" /></div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="fl-row fl-actions">
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-zones-reset" OnClick="@(_ => State.ResetDefaultZones())">
+            <Icon Document="@ArcIcons.RotateCcw" Size="12px" />
+            <text>@FleetText.T(K.FleetZoneResetDefaults)</text>
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public FleetWorkbenchState? State { get; set; }
+
+    public int Revision { get; set; }
+
+    private static string SwatchStyle(FleetZoneConfig zone) => zone.Color is { } color
+        ? $"background-color: {color};"
+        : zone.Border == FleetZoneBorder.Hazard ? "background-color: #d9a01b;" : "background-color: var(--arc-border-strong);";
+}

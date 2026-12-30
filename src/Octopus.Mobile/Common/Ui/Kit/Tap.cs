@@ -21,7 +21,12 @@ public sealed partial class Tap : Component
             Disabled = Disabled,
             AriaLabel = Label,
             Children = Children ?? [],
-            OnClick = OnClick,
+            OnPointerDown = KitParts.PreserveFocusOnPointerDown,
+            OnClick = OnClick is null ? null : e =>
+            {
+                KitParts.CommitActiveComposition(e);
+                OnClick(e);
+            },
         }.With("tap", Class, Name, Style);
         if (Ref is not null) button.Ref = Ref;
         return button;

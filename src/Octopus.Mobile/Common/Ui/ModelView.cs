@@ -20,6 +20,7 @@ public abstract class ModelView<TModel> : Component where TModel : class
     private HashSet<string>? _opened;
     private TModel? _model;
     private int _invalidatePending;
+    private bool _deferredRefresh;
 
     /// <summary>The view model shown.</summary>
     public TModel Vm
@@ -42,6 +43,7 @@ public abstract class ModelView<TModel> : Component where TModel : class
 
     protected override void OnUnmount()
     {
+        _deferredRefresh = false;
         MobileLanguage.Changed -= Refresh;
         MobilePreferences.Current.Changed -= Refresh;
         foreach (var item in _subscribed) Unsubscribe(item);
@@ -113,9 +115,17 @@ public abstract class ModelView<TModel> : Component where TModel : class
         return _opened?.Contains(name) == true;
     }
 
+    /// <summary>When true, <see cref="Refresh"/> coalesces into a single rebuild once the view is visible again.</summary>
+    protected virtual bool ShouldDeferRefresh => false;
+
     /// <summary>Asks for a rebuild from any thread; many changes in a row cost one.</summary>
     protected void Refresh()
     {
+        if (ShouldDeferRefresh)
+        {
+            _deferredRefresh = true;
+            return;
+        }
         if (UiDispatcher.CheckAccess())
         {
             if (IsMounted) Invalidate();
@@ -125,8 +135,20 @@ public abstract class ModelView<TModel> : Component where TModel : class
         UiDispatcher.Post(() =>
         {
             Interlocked.Exchange(ref _invalidatePending, 0);
+            if (ShouldDeferRefresh)
+            {
+                _deferredRefresh = true;
+                return;
+            }
             if (IsMounted) Invalidate();
         });
+    }
+
+    protected void FlushDeferredRefresh()
+    {
+        if (!_deferredRefresh || ShouldDeferRefresh) return;
+        _deferredRefresh = false;
+        Refresh();
     }
 
     /// <summary>For what a page does besides drawing when its view model changes (scrolling, focus).</summary>

@@ -435,3 +435,6 @@
 .appleBotDock.labeled [data-slot="arc-glass-tab-bar-tab"] { height: 54px !important; }
 .appleControlSeg > [data-slot="arc-glass-tab-bar"] { padding: 4px !important; }
 .appleControlSeg [data-slot="arc-glass-tab-bar-tab"] { height: 44px !important; }
+
+.m-icon-tooltip { position: absolute; z-index: 2000; padding: 6px 10px; border-radius: 8px; background: var(--arc-foreground); color: var(--arc-background); font-family: var(--arc-font-body); font-size: var(--arc-type-xs); white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
+.m-icon-tooltip > text { pointer-events: none; }

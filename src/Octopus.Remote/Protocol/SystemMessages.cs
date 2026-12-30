@@ -129,3 +129,16 @@ public sealed class RemoteProcessRunResultMessage
     public string StandardError { get; set; } = "";
     public bool TimedOut { get; set; }
 }
+
+/// <summary>Request of <see cref="RemoteMethods.PeerReverseAccess"/>: where the sender listens (<c>ws://host:port</c>).</summary>
+public sealed class ReverseAccessOfferMessage
+{
+    public List<string> Addresses { get; set; } = [];
+}
+
+/// <summary>Answer to <see cref="RemoteMethods.PeerReverseAccess"/>.</summary>
+public sealed class ReverseAccessResultMessage
+{
+    /// <summary>The receiver remembered the sender as a computer it can connect to.</summary>
+    public bool Accepted { get; set; }
+}

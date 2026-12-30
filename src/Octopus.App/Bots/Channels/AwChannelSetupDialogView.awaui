@@ -27,7 +27,9 @@
                 <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</AwA.Arc.Badge>
             }
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
@@ -451,8 +453,14 @@
     private string? EffectiveBotId =>
         !string.IsNullOrWhiteSpace(BotId) ? BotId : EffectiveBridge?.SelectedBotId;
 
+    private IReadOnlyList<AwChannelProviderOption>? _remoteProviders;
+
     private IReadOnlyList<AwChannelProviderOption> EffectiveProviders =>
-        Providers is { Count: > 0 } list ? list : AwBotUiHelpers.BuildChannelProviders();
+        IsRemoteHost && _remoteProviders is { Count: > 0 } remoteList
+            ? remoteList
+            : Providers is { Count: > 0 } list
+                ? list
+                : AwBotUiHelpers.BuildChannelProviders();
 
     private AwChannelProviderOption? SelectedProvider =>
         EffectiveProviders.FirstOrDefault(p => string.Equals(p.Id, SelectedPlatform, StringComparison.OrdinalIgnoreCase))
@@ -494,6 +502,40 @@
         {
             _subscribedRuntime = runtime;
             _subscribedRuntime.PairingSucceeded += OnRuntimePairingSucceeded;
+        }
+
+        if (IsRemoteHost && EffectiveBridge is { } bridge)
+        {
+            _ = LoadRemoteProvidersAsync(bridge, EffectiveBotId, _lifetimeCts.Token);
+        }
+    }
+
+    private async Task LoadRemoteProvidersAsync(AwBotRuntimeBridge bridge, string? botId, CancellationToken ct)
+    {
+        try
+        {
+            var loaded = await bridge.ListChannelProvidersAsync(botId, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested || loaded.Count == 0)
+            {
+                return;
+            }
+
+            PostToUi(() =>
+            {
+                _remoteProviders = loaded;
+                if (!loaded.Any(p => string.Equals(p.Id, SelectedPlatform, StringComparison.OrdinalIgnoreCase)))
+                {
+                    SelectedPlatform = loaded[0].Id;
+                }
+
+                Revision++;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
         }
     }
 
@@ -617,7 +659,8 @@
     private void StartQrLoginIfAvailable(string providerId)
     {
         var runtime = EffectiveRuntime;
-        if (runtime is null || runtime.FindProvider(providerId) is null)
+        var canUseRemoteBridge = IsRemoteHost && EffectiveBridge is not null;
+        if (!canUseRemoteBridge && (runtime is null || runtime.FindProvider(providerId) is null))
         {
             QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting);
             return;
@@ -629,7 +672,7 @@
         _ = RunQrFlowAsync(providerId, runtime, ct);
     }
 
-    private async Task RunQrFlowAsync(string providerId, BotChannelRuntime runtime, CancellationToken ct)
+    private async Task RunQrFlowAsync(string providerId, BotChannelRuntime? runtime, CancellationToken ct)
     {
         PostToUi(() =>
         {
@@ -645,7 +688,7 @@
             {
                 start = await bridge.StartChannelQrLoginAsync(providerId, EffectiveBotId, ct).ConfigureAwait(false);
             }
-            else
+            else if (runtime is not null)
             {
                 var raw = await runtime.StartQrLoginAsync(providerId, ct).ConfigureAwait(false);
                 start = new AwChannelQrSession(
@@ -653,6 +696,10 @@
                     raw["qrUrl"]?.GetValue<string>() ?? raw["qrText"]?.GetValue<string>() ?? string.Empty,
                     raw["expiresInSec"]?.GetValue<int>() ?? 180,
                     raw["error"]?.GetValue<string>());
+            }
+            else
+            {
+                return;
             }
 
             if (ct.IsCancellationRequested)
@@ -691,7 +738,7 @@
                 {
                     poll = await pollBridge.PollChannelQrLoginAsync(providerId, start.SessionId, EffectiveBotId, ct).ConfigureAwait(false);
                 }
-                else
+                else if (runtime is not null)
                 {
                     var rawPoll = await runtime.PollQrLoginAsync(providerId, start.SessionId, ct).ConfigureAwait(false);
                     var st = (rawPoll["state"]?.GetValue<string>() ?? "waiting").ToLowerInvariant();
@@ -718,6 +765,10 @@
                         rawPoll["displayName"]?.GetValue<string>(),
                         rawPoll["message"]?.GetValue<string>(),
                         creds);
+                }
+                else
+                {
+                    return;
                 }
 
                 if (ct.IsCancellationRequested)
@@ -853,7 +904,8 @@
 
         var runtime = EffectiveRuntime;
         var platformId = provider?.Id ?? SelectedPlatform;
-        if (runtime is null || runtime.FindProvider(platformId) is null)
+        var canUseRemoteBridge = IsRemoteHost && EffectiveBridge is not null;
+        if (!canUseRemoteBridge && (runtime is null || runtime.FindProvider(platformId) is null))
         {
             IsVerified = true;
             VerifyStatus = AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline);
@@ -867,7 +919,7 @@
 
     private async Task VerifyCredentialsWithRuntimeAsync(
         string platformId,
-        BotChannelRuntime runtime,
+        BotChannelRuntime? runtime,
         Dictionary<string, string> credentials)
     {
         try
@@ -877,7 +929,7 @@
             {
                 res = await bridge.VerifyChannelCredentialsAsync(platformId, credentials, EffectiveBotId, _lifetimeCts.Token).ConfigureAwait(false);
             }
-            else
+            else if (runtime is not null)
             {
                 var payload = new JsonObject();
                 foreach (var (k, v) in credentials)
@@ -893,6 +945,10 @@
                     acc?["handle"]?.GetValue<string>() ?? acc?["id"]?.GetValue<string>() ?? raw["accountId"]?.GetValue<string>(),
                     acc?["name"]?.GetValue<string>() ?? raw["displayName"]?.GetValue<string>(),
                     raw["error"]?.GetValue<string>());
+            }
+            else
+            {
+                return;
             }
 
             PostToUi(() =>
@@ -1007,7 +1063,8 @@
             PermissionMode,
             IsConnected: true,
             IsRemoteHost: IsRemoteHost,
-            AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline));
+            AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline),
+            BotId: EffectiveBotId);
         OnChannelCreated?.Invoke(entry);
         Step = 4;
     }

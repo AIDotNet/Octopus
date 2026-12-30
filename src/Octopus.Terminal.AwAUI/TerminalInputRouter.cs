@@ -154,17 +154,43 @@ public sealed class TerminalInputRouter(
         };
     }
 
+    private const int BulkTextBracketThreshold = 16;
+
     /// <summary>Printable text, including what an input method committed.</summary>
     public void HandleText(string text)
     {
         if (text.Length == 0) return;
-        session.Use(c =>
+
+        // Avoid contending for the VT core lock on every IME/voice commit while PTY output is streaming (#545).
+        if (!session.IsViewportAtBottomCached || session.HasSelectionCached)
         {
-            c.ScrollViewport(ViewportScroll.Bottom);
-            if (c.HasSelection) c.ClearSelection();
-        });
+            session.Use(c =>
+            {
+                c.ScrollViewport(ViewportScroll.Bottom);
+                if (c.HasSelection) c.ClearSelection();
+            });
+        }
+
+        // Long or multiline voice/IME batch commits are wrapped in Bracketed Paste when the CLI enabled DEC 2004
+        // so the TUI processes the batch as a single edit instead of interleaving hundreds of redraws with streaming (#545).
+        if (IsBulkTextCommit(text))
+        {
+            var writer = new ArrayBufferWriter<byte>(text.Length * 3 + 16);
+            var encoded = session.Read(c =>
+                c.ReadInputModes().BracketedPaste
+                && c.EncodePaste(text, allowUnsafe: true, writer) == PasteOutcome.Written);
+            if (encoded && writer.WrittenCount > 0)
+            {
+                session.Send(writer.WrittenSpan);
+                return;
+            }
+        }
+
         session.Send(text);
     }
+
+    internal static bool IsBulkTextCommit(string text) =>
+        text.Length >= BulkTextBracketThreshold || text.IndexOfAny(['\r', '\n']) >= 0;
 
     /// <summary>Focus in/out, reported to programs that asked for it (mode 1004).</summary>
     public void HandleFocus(bool focused)

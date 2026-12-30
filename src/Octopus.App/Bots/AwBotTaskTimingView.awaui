@@ -1,0 +1,37 @@
+<div class="octo-bot-form-field" data-slot="bot-task-timing">
+    <div class="octo-row-inline" style="gap: 8px; width: 100%;">
+        @if (TitleChanged is not null)
+        {
+            <div style="flex: 1; min-width: 0;" data-field="starter-task-title">
+                <AwA.Arc.Input Value="@TaskTitle" ValueChanged="@TitleChanged"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotStarterTaskTitle)" Size="ControlSize.Small" />
+            </div>
+        }
+        <div style="@(TitleChanged is null ? "flex: 1; min-width: 0;" : "width: 144px;")" data-field="starter-frequency">
+            <AwA.Arc.Select Value="@Timing.Frequency" ValueChanged="OnFrequencyChanged"
+                            Options="@AwBotTaskTiming.Options()" Size="ControlSize.Small" />
+        </div>
+        @if (Timing.Frequency is not (AwBotTaskTiming.Custom or AwBotTaskTiming.Hourly))
+        {
+            <div style="width: 78px;" data-field="starter-time" title="@AwBotUiHelpers.L(AppLangResourceKind.SchedulesFieldTime)">
+                <AwA.Arc.Input Value="@Timing.LocalTime" ValueChanged="OnLocalTimeChanged" Size="ControlSize.Small" />
+            </div>
+        }
+    </div>
+    @if (Timing.Frequency == AwBotTaskTiming.Custom)
+    {
+        <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotStarterCron)</text>
+        <AwA.Arc.Input Value="@Timing.CustomCron" ValueChanged="OnCronChanged" Size="ControlSize.Small" />
+    }
+</div>
+
+@code {
+    public AwBotTaskTiming Timing { get; set; } = AwBotTaskTiming.FromCron("0 9 * * *");
+    public Action<AwBotTaskTiming>? TimingChanged { get; set; }
+    public string TaskTitle { get; set; } = "";
+    public Action<string>? TitleChanged { get; set; }
+
+    private void OnFrequencyChanged(string value) => TimingChanged?.Invoke(Timing.SelectFrequency(value));
+    private void OnLocalTimeChanged(string value) => TimingChanged?.Invoke(Timing with { LocalTime = value });
+    private void OnCronChanged(string value) => TimingChanged?.Invoke(Timing with { CustomCron = value });
+}

@@ -2,8 +2,13 @@ using System.Security.Cryptography;
 using AwAUI.Platform;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Remote;
+using Octopus.Mobile.Workspace;
+using Octopus.Remote.Client;
+using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Tests;
+using Octopus.Remote.Transport;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -18,6 +23,77 @@ public class AccessPasswordTests
 {
     /// <summary>Long enough for both sides' key derivation (600 000 rounds of PBKDF2 each) on a slow machine.</summary>
     private const int Derivation = 20_000;
+
+    private sealed class AccessClock : TimeProvider
+    {
+        private Action? _expire;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _expire = () => callback(state);
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        public void Expire() => _expire?.Invoke();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Silent_password_tunnel_releases_the_attempt_on_timeout_or_cancellation(bool userCancelled)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory("octopus-access-");
+        try
+        {
+            await using var relay = new FakeRelay();
+            using var identity = DeviceIdentity.Create();
+            Task<DeviceIdentity> GetIdentity() => Task.FromResult(identity);
+            var session = new RelaySession(() => relay.Url, new MobileVault(new FileMobileStore(folder.FullName)), GetIdentity, kind: "phone");
+            const string email = "ada@example.com";
+            await session.StartEmailSignInAsync(email, ct);
+            await session.VerifyEmailSignInAsync(email, Assert.IsType<string>(relay.LastEmailCode), "Phone", ct);
+
+            var (phone, desktop) = InMemoryTransport.CreatePair();
+            await using var otherEnd = desktop;
+            using var connections = new RemoteHostConnections(GetIdentity, () => new PairedPeerStore(null),
+                () => new DeviceDescription("Phone", DeviceKind.Phone), MobileRemote.Hello, session)
+            {
+                Dial = (_, _) => Task.FromResult<IMessageTransport>(phone),
+            };
+            var clock = new AccessClock();
+            using var workspace = new RemoteWorkspace(session, connections, new MobileSettings(folder.FullName, relay.Url), timeProvider: clock);
+            var host = new RemoteHost(NewDeviceId(), "Studio", HostLink.Relay, isPaired: false);
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var access = workspace.AccessWithPasswordAsync(host, "K7M2-Q9XP", caller.Token);
+            Assert.NotNull(await otherEnd.ReceiveAsync(4096, ct));
+            Assert.False(access.IsCompleted);
+
+            if (userCancelled) await caller.CancelAsync();
+            else clock.Expire();
+            var result = await access.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(userCancelled ? AccessOutcome.Cancelled : AccessOutcome.Unreachable, result);
+            Assert.Null(await otherEnd.ReceiveAsync(4096, ct));
+            Assert.Empty(connections.Hosts.Peers);
+            Assert.False(host.IsPaired);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Access_failure_diagnostics_exclude_exception_messages_and_connection_details()
+    {
+        const string detail = "private device and connection details";
+        var locked = new HandshakeException(HandshakeFailure.Rejected, detail, HandshakeStatus.PasswordLocked);
+        var unconfirmed = new HandshakeException(HandshakeFailure.WrongPeer, detail);
+
+        Assert.Equal("Rejected/PasswordLocked", RemoteWorkspace.AccessFailureCategory(locked));
+        Assert.Equal("WrongPeer", RemoteWorkspace.AccessFailureCategory(unconfirmed));
+        Assert.Equal("IOException", RemoteWorkspace.AccessFailureCategory(new IOException(detail, locked)));
+    }
 
     [Fact]
     public void A_wrong_password_says_so_and_the_right_one_opens_the_computer()

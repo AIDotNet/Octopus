@@ -20,7 +20,12 @@
     "model": {
       "args": ["-m", "{value}"],
       "allowCustom": true,
-      "options": []
+      "options": [
+        { "id": "MiniMax-M4", "label": "MiniMax M4" },
+        { "id": "MiniMax-M3", "label": "MiniMax M3" },
+        { "id": "MiniMax-M3.1-Flash", "label": "MiniMax M3.1 Flash" },
+        { "id": "MiniMax-M2.5", "label": "MiniMax M2.5" }
+      ]
     },
     "permission": {
       "default": "default",

@@ -115,7 +115,9 @@ public sealed class ConnectorIconView : Component
         }
 
         var radius = (float)Math.Clamp(CornerRadius, 0, Math.Min(box.Width, box.Height) / 2.0);
-        var bg = TileBackground ?? (_isDark ? DefaultDarkTile : DefaultLightTile);
+        // Keep the navy antlers visible on dark themes.
+        var lightTile = !_isDark || string.Equals(AppId, "luckin", StringComparison.OrdinalIgnoreCase);
+        var bg = TileBackground ?? (lightTile ? DefaultLightTile : DefaultDarkTile);
         var border = TileBorderColor ?? (_isDark ? DefaultDarkBorder : DefaultLightBorder);
 
         var tileRect = new Rect(box.X + 0.5f, box.Y + 0.5f, Math.Max(0f, box.Width - 1f), Math.Max(0f, box.Height - 1f));

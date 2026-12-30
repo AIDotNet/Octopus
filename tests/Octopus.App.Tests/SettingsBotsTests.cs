@@ -6,14 +6,15 @@ using Octopus.App.AgentLauncher;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Calendar;
 using Octopus.App.Import;
+using Octopus.App.Localization;
 using Octopus.App.Onboarding;
 using Octopus.App.Prompts;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.General;
+using Octopus.App.Settings.Remote;
 using Octopus.App.Settings.Skills;
 using Octopus.App.Updates;
-using Octopus.App.Localization;
 using Octopus.Core.Settings;
 using Octopus.Plugins.Customizations;
 using Xunit;
@@ -22,6 +23,16 @@ namespace Octopus.App.Tests;
 
 public sealed class SettingsBotsTests
 {
+    [Theory]
+    [InlineData(true, false, false, null)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, true)]
+    public void Device_presence_distinguishes_client_only_phones_from_offline_hosts(bool phone, bool relay, bool connected, bool? expected)
+    {
+        Assert.Equal(expected, AwAccountDevicesPageView.DevicePresence(phone, relay, connected));
+    }
+
     [Fact]
     public void Settings_view_mounts_and_switches_across_all_sections_and_devices()
     {
@@ -36,6 +47,11 @@ public sealed class SettingsBotsTests
         };
 
         using var handle = session.MountNode(settingsView, new Size(1200, 800));
+
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-nav-key", "wallet"));
+        settingsView.SelectSection("wallet");
+        session.PumpFrames(2);
+        Assert.Equal("account-devices", settingsView.ActiveSectionKey);
 
         string[] sections =
         [
@@ -57,7 +73,6 @@ public sealed class SettingsBotsTests
             "account-devices",
             "remote-hosts",
             "shortcuts",
-            "wallet",
             "experiments",
             "about",
         ];
@@ -295,16 +310,18 @@ public sealed class SettingsBotsTests
         }
     }
 
-    private static Element? FindBySlot(Element root, string slot)
+    private static Element? FindBySlot(Element root, string slot) => FindByAttribute(root, "data-slot", slot);
+
+    private static Element? FindByAttribute(Element root, string attribute, string slot)
     {
-        if (string.Equals(root.GetAttribute("data-slot"), slot, StringComparison.Ordinal))
+        if (string.Equals(root.GetAttribute(attribute), slot, StringComparison.Ordinal))
         {
             return root;
         }
 
         foreach (var child in root.Children)
         {
-            if (FindBySlot(child, slot) is { } match)
+            if (FindByAttribute(child, attribute, slot) is { } match)
             {
                 return match;
             }

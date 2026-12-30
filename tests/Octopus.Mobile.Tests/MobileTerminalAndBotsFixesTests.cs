@@ -700,4 +700,41 @@ public sealed class MobileTerminalAndBotsFixesTests
 
         page.OnClosed();
     }
+
+    [Fact]
+    public void BotGroup_ScrollToBottomButton_GlidesToTheEnd()
+    {
+        using var phone = new Phone();
+        var group = phone.Workspace.Hosts.SelectMany(h => h.BotGroups).Single(g => g.Id == "bgroup-release");
+        IReadOnlyList<RemoteBotGroupEntry> entries = [.. Enumerable.Range(1, 16).Select(i => new RemoteBotGroupEntry
+        {
+            Id = $"entry-{i}",
+            Sequence = i,
+            IsOwner = false,
+            Turns = [new RemoteBotGroupTurn { OperationId = $"op-{i}", BotId = "b1", BotName = "BotA", Status = "completed", Reply = $"Reply {i}\n\nSecond paragraph\n\nThird paragraph" }],
+        })];
+        var workspace = new StubGroupWorkspace
+        {
+            Read = (_, _, _, _) => Task.FromResult(new RemoteBotGroupRoomSnapshot(group, null, [.. entries], [], false)),
+        };
+        using var vm = new BotGroupDetailViewModel(group, workspace, phone.Shell);
+        var page = new BotGroupDetailPage { Vm = vm };
+        using var screen = new Screen(page);
+        try
+        {
+            Assert.True(Phone.Until(() => vm.Entries.Count == entries.Count));
+            var scroller = screen.Get("TranscriptScroll").Scroller();
+            Assert.True(Phone.Until(() => scroller.MaxOffset.Y > 400 && scroller.LeftToScroll() <= 1), $"max={scroller.MaxOffset.Y}");
+            screen.DragToStart("TranscriptScroll");
+
+            screen.TapWhenReady("ScrollToBottomButton");
+            Assert.True(page.IsFollowingLatest);
+            Assert.True(scroller.LeftToScroll() > 100, "Expected the glide to be on its way");
+            Assert.True(Phone.Until(() => scroller.LeftToScroll() <= 1));
+        }
+        finally
+        {
+            page.OnClosed();
+        }
+    }
 }

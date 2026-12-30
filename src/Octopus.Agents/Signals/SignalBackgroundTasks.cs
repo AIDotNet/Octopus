@@ -13,9 +13,10 @@ public readonly record struct SignalBackgroundTaskSummary(
     bool HasActiveWorkflow,
     bool HasActiveSubagent,
     bool HasActiveDelegatedWork,
+    bool HasActiveTask,
     IReadOnlyList<SignalBackgroundTask> ActiveSubagents)
 {
-    public static SignalBackgroundTaskSummary Empty { get; } = new(false, false, false, []);
+    public static SignalBackgroundTaskSummary Empty { get; } = new(false, false, false, false, []);
 
     /// <summary>
     /// True when local delegated work (a dynamic workflow or background subagent) is running or pending: Claude Code
@@ -27,7 +28,8 @@ public readonly record struct SignalBackgroundTaskSummary(
 /// <summary>
 /// Parses Claude Code's <c>background_tasks</c> field from <c>Stop</c> hook payloads. Only delegated agentic work
 /// (workflows, background subagents, and — when the session title stays active — cloud sessions / teammates) counts as
-/// keeping the session busy; background shells, monitors and scheduled crons leave the session idle.
+/// keeping the session busy; background shells and monitors leave the session idle but still set
+/// <see cref="SignalBackgroundTaskSummary.HasActiveTask"/>, and scheduled crons do neither.
 /// </summary>
 public static class SignalBackgroundTasks
 {
@@ -50,6 +52,7 @@ public static class SignalBackgroundTasks
             var hasWorkflow = false;
             var hasSubagent = false;
             var hasDelegated = false;
+            var hasTask = false;
             List<SignalBackgroundTask>? subagents = null;
 
             foreach (var item in tasks.EnumerateArray())
@@ -68,6 +71,7 @@ public static class SignalBackgroundTasks
                 {
                     continue;
                 }
+                hasTask = true;
                 if (IsWorkflowType(type))
                 {
                     hasWorkflow = true;
@@ -91,8 +95,8 @@ public static class SignalBackgroundTasks
                 }
             }
 
-            return hasDelegated
-                ? new SignalBackgroundTaskSummary(hasWorkflow, hasSubagent, true, subagents ?? (IReadOnlyList<SignalBackgroundTask>)[])
+            return hasTask
+                ? new SignalBackgroundTaskSummary(hasWorkflow, hasSubagent, hasDelegated, true, subagents ?? (IReadOnlyList<SignalBackgroundTask>)[])
                 : SignalBackgroundTaskSummary.Empty;
         }
         catch (JsonException)

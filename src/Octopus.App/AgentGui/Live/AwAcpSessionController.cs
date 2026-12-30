@@ -8,17 +8,21 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.Agents.Providers;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Common.Icons;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
+using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Plugins.Customizations;
@@ -58,12 +62,100 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private readonly Dictionary<string, DiscoveredCustomization> _discoveredCustomAgents = new(StringComparer.OrdinalIgnoreCase);
 
     private IAwAgentTransport? _transport;
+    private ProviderSessionLease? _providerLease;
+    private string? _launchedCodexCuaPipe;
+    private int _codexCuaPipeFailureObserved;
+
+    internal Func<IReadOnlyList<string>>? CodexWindowsPipeEnumerator { get; set; }
+
+    // Keep the user's choice separate from the effective provider. Reconnects and forks must not
+    // accidentally turn a following session into an explicit selection of the last active route.
+    internal bool FollowsTakeover { get; set; }
+
+    internal bool RefreshFollowedBackend(AgentTakeover? binding)
+    {
+        if (!FollowsTakeover || !IsConnected || LaunchedBackendRef is null) return false;
+        var providerId = _providerLease is { } lease ? lease.CurrentProviderId : binding?.ProviderId;
+        var backend = providerId is null ? null : AgentBackendRefs.Provider(providerId);
+        if (backend == LaunchedBackendRef) return false;
+        ConfiguredBackendRef = backend;
+        LaunchedBackendRef = backend;
+        if (backend is null) State.ErrorBanner = AppLangResources.Get(AppLangResourceKind.TakeoverReconnect);
+        return true;
+    }
+
+    internal void SetProviderLease(ProviderSessionLease? lease) => Interlocked.Exchange(ref _providerLease, lease)?.Dispose();
+
+    internal bool IsModelConfirmedOnTransport(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return false;
+        }
+
+        string? confirmedModel;
+        bool hasPendingModel;
+        lock (_modelSyncGate)
+        {
+            confirmedModel = _confirmedTransportModelId;
+            hasPendingModel = !string.IsNullOrWhiteSpace(_pendingModelId)
+                || (_inFlightModelSwitchTask is { IsCompleted: false });
+        }
+
+        if (hasPendingModel || string.IsNullOrWhiteSpace(confirmedModel))
+        {
+            return false;
+        }
+
+        var expectedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix);
+        return string.Equals(expectedTransportModel, confirmedModel, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal bool TrySwitchProvider(
+        ProviderSessionLease? next,
+        IReadOnlyDictionary<string, string>? environment,
+        string? backend,
+        string? model,
+        string? nextModelPrefix = null)
+    {
+        if (IsBusy || !IsConnected || next is null || _providerLease is null || AccountEnvironment is null || environment is null
+            || string.IsNullOrWhiteSpace(model))
+        {
+            return false;
+        }
+
+        if (!string.Equals(ModelPrefix ?? string.Empty, nextModelPrefix ?? string.Empty, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!IsModelConfirmedOnTransport(model))
+        {
+            return false;
+        }
+
+        if (!_providerLease.TrySwitchTo(next, AccountEnvironment, environment))
+        {
+            return false;
+        }
+
+        next.Dispose();
+        LaunchedBackendRef = backend;
+        ConfiguredInitialModelId = null;
+        return true;
+    }
     private Action<AcpRuntimeEvent>? _transportEventHandler;
     private Task<AcpSessionStartResult>? _connectTask;
     private AcpSessionStartResult? _lastStartResult;
     private ActiveTurn? _activeTurn;
+    private Func<AcpToolCallUpdate, bool>? _controllerAutoApproveToolCall;
     private int _collabDeliveryInFlight;
+    private int _promptSendInFlight;
     private long _lastActivityUtcTicks;
+    private int _pluginSessionStartedNotified;
+    private int _pluginSessionEndedNotified;
+    private string? _lastPluginState;
+    private bool _lastPluginWaitingApproval;
     private bool _isIdleSuspended;
     private bool _holdsProcessBoundWork;
     private bool _keepAlivePinned;
@@ -85,6 +177,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private int _retryInFlight;
     private int _historyLoadDepth;
     private volatile bool _sessionStartedWithPromptSuggestions;
+    private bool _hasStartedOnce;
     private bool _disposed;
 
     public AwAcpSessionController(
@@ -155,9 +248,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
         Bridge.IsModelPinned = (engineId, modelId) =>
             _settings?.Current.Agents.IsModelPinned(engineId, modelId) == true;
+        Bridge.HasPendingModelSelection = () =>
+            HasPendingModelSwitch
+            || !string.IsNullOrWhiteSpace(ConfiguredInitialModelId)
+            || _reconnectingForCustomModel;
+        Bridge.IsManagedProviderBackend = () =>
+            AwAgentTurnBridge.IsManagedProviderBackendRef(
+                LaunchedBackendRef ?? ConfiguredBackendRef ?? State.Composer.RunningBackendRef);
         Bridge.EvaluateToolMiddlewareBeforeAsync = (toolCall, ct) =>
-            PluginHost is { ToolMiddleware.HasMiddlewares: true } host
-                ? host.ToolMiddleware.EvaluateBeforeAsync(
+            PluginHost is { Agents.HasApprovalHooks: true } host
+                ? host.Agents.EvaluateApprovalHooksAsync(
                     ItemId,
                     State.AgentId,
                     State.WorkingDirectory,
@@ -181,12 +281,20 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     outputSummary);
             }
         };
+        Bridge.OnTurnStarted = modelId =>
+            PluginHost?.Agents.NotifyTurnStarted(ItemId, State.AgentId, modelId);
+        Bridge.OnTurnFinished = (stopReason, cancelled, durationSeconds, totalTokens, error) =>
+            PluginHost?.Agents.NotifyTurnFinished(ItemId, State.AgentId, stopReason, cancelled, durationSeconds, totalTokens, error);
+        Bridge.OnToolCalled = (toolName, toolKind, status) =>
+            PluginHost?.Agents.NotifyToolCalled(ItemId, State.AgentId, toolName, toolKind, status);
         Bridge.TitleUpdated += HandleBridgeTitleUpdated;
+        Bridge.CustomConfigOptionChanged += HandleBridgeCustomConfigOptionChanged;
         Bridge.OnPlanRevisionFeedback = HandlePlanRevisionFeedback;
         Bridge.OnActivityChanged = activity =>
         {
             RecordActivity();
             _activityService?.ReportStatus(ItemId, activity);
+            NotifyPluginSessionState(activity);
         };
         if (_activityService is not null)
         {
@@ -196,6 +304,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 _activityService.ReportCancelled(ItemId);
             };
             Bridge.OnSessionClosedActivity = () => _activityService.ResetToIdle(ItemId);
+            Bridge.OnBackgroundWorkLost = () => _activityService.ClearBackgroundWork(ItemId);
+            State.ActivityTray.PropertyChanged += HandleActivityTrayPropertyChanged;
         }
 
         SyncSettingsToComposer();
@@ -243,9 +353,23 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     public string WorkingDirectory => State.WorkingDirectory;
 
-    public bool IsBusy => State.IsBusy || Bridge.IsTurnActive;
+    public bool IsBusy => State.IsBusy || Bridge.IsTurnActive || Volatile.Read(ref _promptSendInFlight) != 0;
+
+    bool ICollabSessionBridge.IsBusy => IsBusy || Volatile.Read(ref _collabDeliveryInFlight) != 0;
 
     public bool IsConnected => _transport?.IsConnected ?? false;
+
+    /// <summary>True while an ACP session start or reconnect is currently running.</summary>
+    public bool IsConnectInFlight
+    {
+        get
+        {
+            lock (_connectGate)
+            {
+                return _connectTask is { IsCompleted: false };
+            }
+        }
+    }
 
     public bool IsAwaitingIdle => _transport?.IsAwaitingIdle ?? false;
 
@@ -257,6 +381,50 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     public long? CurrentSessionGeneration => Bridge.SessionGeneration;
 
+    public CollabLaunchEvidence? LaunchedEvidence
+    {
+        get
+        {
+            if (!IsConnected) return null;
+            var effectiveBackendRef = LaunchedBackendRef ?? ConfiguredBackendRef;
+            var isManagedOrTunnel = AgentBackendRefs.TryParseProvider(effectiveBackendRef, out _)
+                || AgentBackendRefs.TryParseTunnel(effectiveBackendRef, out _)
+                || (!string.IsNullOrWhiteSpace(effectiveBackendRef)
+                    && !effectiveBackendRef.StartsWith("account:", StringComparison.OrdinalIgnoreCase));
+            var def = _catalog?.Find(State.AgentId);
+            var vendor = !isManagedOrTunnel && !string.IsNullOrWhiteSpace(def?.ModelVendor)
+                ? def.ModelVendor.Trim().ToLowerInvariant()
+                : null;
+            var source = vendor is not null ? "agent_catalog" : "unknown";
+            return new CollabLaunchEvidence(
+                AccountDirectory: null,
+                WorkingDirectory: State.WorkingDirectory,
+                AccountId: null,
+                BackendRef: effectiveBackendRef,
+                ModelVendor: vendor,
+                ModelVendorSource: source,
+                Generation: Bridge.SessionGeneration,
+                RuntimeSessionId: SessionId);
+        }
+    }
+
+    /// <summary>Collaboration isolation mode assigned to this session item (e.g. <c>read_only</c>).</summary>
+    public string? CollabIsolation { get; init; }
+
+    /// <summary>Optional callback invoked when a collaboration prompt write reaches the live ACP transport.</summary>
+    public Action<string, string?, string?, string?, long?>? OnCollabPromptWritten { get; set; }
+
+    /// <summary>Optional callback invoked whenever a collaboration turn finishes, regardless of queued prompts.</summary>
+    public Action<string, CollabTurnRef, bool, string?, string?>? OnCollabTurnEnded { get; set; }
+
+    /// <summary>Optional callback invoked once the session is truly idle (including after collab delivery release and ACP v2 settling).</summary>
+    public Action<string>? OnCollabSessionIdle { get; set; }
+
+    /// <summary>Optional callback invoked when this session controller is disposed/closed.</summary>
+    public Action<string>? OnCollabSessionDisposed { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CollabTurnRef> _queuedCollabTurnRefs = new(StringComparer.Ordinal);
+
     public bool TracksActiveTurn => true;
 
     public bool HasActiveTurn => Bridge.IsTurnActive;
@@ -267,11 +435,53 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>True after the background ACP transport was automatically disconnected due to inactivity while preserving session history (#431).</summary>
     public bool IsIdleSuspended => Volatile.Read(ref _isIdleSuspended);
 
+    internal bool IsDisposed => _disposed;
+
+    /// <summary>
+    /// Raised when this controller releases its live transport (idle suspension, handoff, or disposal) so any
+    /// attached remote mirror can instruct remote peers to re-attach via headless recovery.
+    /// </summary>
+    internal event EventHandler? RemoteMirrorDetached;
+
     /// <summary>When true, prevents automatic idle suspension for this session (#431).</summary>
     public bool KeepAlivePinned
     {
         get => Volatile.Read(ref _keepAlivePinned);
         set => Volatile.Write(ref _keepAlivePinned, value);
+    }
+
+    private void NotifyPluginSessionState(ItemActivity activity)
+    {
+        var host = PluginHost;
+        if (host is null)
+        {
+            return;
+        }
+
+        var nextState = activity switch
+        {
+            ItemActivity.Working => "working",
+            ItemActivity.Waiting => "waiting",
+            ItemActivity.Error => "error",
+            _ => "ready",
+        };
+        var isWaitingApproval = activity == ItemActivity.Waiting || Bridge.HasPendingApprovals;
+        if (string.Equals(_lastPluginState, nextState, StringComparison.Ordinal)
+            && _lastPluginWaitingApproval == isWaitingApproval)
+        {
+            return;
+        }
+
+        _lastPluginState = nextState;
+        _lastPluginWaitingApproval = isWaitingApproval;
+        host.Agents.NotifySessionStateChanged(
+            ItemId,
+            State.AgentId,
+            nextState,
+            phase: nextState,
+            statusDetail: State.StatusText,
+            activeTool: null,
+            isWaitingApproval: isWaitingApproval);
     }
 
     /// <summary>Records wall-clock activity to reset the idle disconnect countdown (#431).</summary>
@@ -280,6 +490,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     /// <summary>The idle countdown starts when the user leaves the tab, not at the last turn they were still reading.</summary>
     private void HandleHostVisibilityChanged(object? sender, bool visible) => RecordActivity();
+
+    private void HandleActivityTrayPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AwActivityTrayState.HasBackgroundWork))
+        {
+            _activityService?.ReportBackgroundWork(ItemId, State.ActivityTray.HasBackgroundWork);
+        }
+    }
 
     /// <summary>
     /// Remembers work that lives inside the agent process and outlasts its turn. The agent reports these tool calls as
@@ -302,6 +520,129 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private static bool IsSchedulingTool(string? name) =>
         name is "ScheduleWakeup" or "CronCreate" or "Monitor" or "Workflow";
+
+    private string? CaptureLaunchedCodexCuaPipe(
+        IReadOnlyDictionary<string, string>? launchEnv,
+        IReadOnlyList<AcpMcpServerConfig> mcpServers)
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var codexHome = ResolveEnvValue(launchEnv, "CODEX_HOME") ?? Path.Combine(ResolveUserHome(), ".codex");
+        var fromConfig = CodexNativeConfigSync.TryReadSkyCuaPipe(Path.Combine(codexHome, "config.toml"));
+        if (!string.IsNullOrWhiteSpace(fromConfig))
+        {
+            return fromConfig;
+        }
+
+        foreach (var server in mcpServers)
+        {
+            if (server.Env is null) continue;
+            foreach (var (k, v) in server.Env)
+            {
+                if (string.Equals(k, CodexNativeConfigSync.SkyCuaNativePipeDirectoryEnv, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(v))
+                {
+                    return v.Trim();
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private string? ResolveEffectiveCodexCuaPipe() =>
+        CodexNativeConfigSync.ResolveEffectiveSkyCuaPipe(
+            CodexNativeConfigSync.NativeConfigPath(ResolveUserHome()),
+            CodexWindowsPipeEnumerator);
+
+    private bool ShouldReconnectForCodexCuaPipeChange()
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase)
+            || !IsConnected
+            || State.IsBusy
+            || Bridge.IsTurnActive
+            || Volatile.Read(ref _promptSendInFlight) > 1
+            || IsIdleSuspended
+            || !CanReopenSession()
+            || Volatile.Read(ref _holdsProcessBoundWork))
+        {
+            return false;
+        }
+
+        var currentPipe = ResolveEffectiveCodexCuaPipe();
+        if (string.IsNullOrWhiteSpace(currentPipe))
+        {
+            return false;
+        }
+
+        var launchedPipe = _launchedCodexCuaPipe;
+        if (!string.IsNullOrWhiteSpace(launchedPipe))
+        {
+            return !string.Equals(launchedPipe, currentPipe, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return Volatile.Read(ref _codexCuaPipeFailureObserved) != 0;
+    }
+
+    private void ObserveCodexComputerUseFailure(AcpRuntimeEvent evt)
+    {
+        if (!string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase)
+            || evt is not AcpToolCallEvent { IsReplay: false, Update: { } update }
+            || !HasComputerUsePipeError(update))
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _codexCuaPipeFailureObserved, 1) != 0)
+        {
+            return;
+        }
+
+        CodexNativeConfigSync.TryRefreshManagedCodexHome(
+            _transport?.LaunchEnvironment ?? AccountEnvironment,
+            ResolveUserHome(),
+            CodexWindowsPipeEnumerator);
+
+        var banner = AppLangResources.Get(AppLangResourceKind.AgentGuiCodexCuaPipeChanged);
+        RunOnUi(() =>
+        {
+            if (!_disposed && string.IsNullOrWhiteSpace(State.ErrorBanner))
+            {
+                State.ErrorBanner = banner;
+            }
+        });
+    }
+
+    private static bool HasComputerUsePipeError(AcpToolCallUpdate update)
+    {
+        if (CodexNativeConfigSync.IsComputerUsePipeError(update.Stderr)
+            || CodexNativeConfigSync.IsComputerUsePipeError(update.Stdout))
+        {
+            return true;
+        }
+
+        foreach (var text in update.TextOutputs)
+        {
+            if (CodexNativeConfigSync.IsComputerUsePipeError(text))
+            {
+                return true;
+            }
+        }
+
+        if (update.RawOutput is { } raw)
+        {
+            var text = raw.ValueKind == JsonValueKind.String ? raw.GetString() : raw.GetRawText();
+            if (CodexNativeConfigSync.IsComputerUsePipeError(text))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Timeouts below a day only apply to sessions nobody is looking at and whose process holds nothing that would be
@@ -370,7 +711,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return false;
             }
 
-            return tray.HasRunning;
+            // Exclude CollabSessions (which mirrors other live sessions, not this controller's own work).
+            return tray.HasBackgroundWork
+                || tray.WorkflowTasks.Any(static t => t.IsInProgress);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException or NullReferenceException)
         {
@@ -431,6 +774,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (suspended)
         {
+            RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
             PostOnUi(() =>
             {
                 if (_disposed)
@@ -568,6 +912,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _idleGate.Release();
         }
 
+        RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
         PostOnUi(() =>
         {
             if (_disposed)
@@ -694,6 +1039,65 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     /// <summary>Optional explicit initial model id from launch options or agent profile to enforce after <c>session/new</c>.</summary>
     public string? ConfiguredInitialModelId { get; set; }
+    internal bool SkipInitialModelFallback { get; set; }
+    private Func<CancellationToken, Task>? _refreshBotDefaultsAsync;
+
+    internal void FollowBotDefaults(ProjectItem item, Func<BotDefinition?> getBot)
+    {
+        // The dock owns a copy of the launch. Compare defaults at turn boundaries, never during a running turn.
+        var previousModel = item.Launch?.Model;
+        var previousBackend = item.Launch?.BackendRef;
+        _refreshBotDefaultsAsync = async ct =>
+        {
+            var bot = getBot();
+            if (bot is null || !string.Equals(bot.AgentId, AgentId, StringComparison.OrdinalIgnoreCase)
+                || bot.Chats.Find(c => c.Id == item.Id) is not { } chat)
+            {
+                return;
+            }
+
+            var model = bot.Model;
+            var backend = bot.BackendRef;
+            var changeModel = string.IsNullOrWhiteSpace(chat.Model) && previousModel != model;
+            var changeBackend = chat.BackendRef is null && string.IsNullOrWhiteSpace(chat.AccountId) && previousBackend != backend;
+            if (!changeModel && !changeBackend) return;
+
+            var launch = item.Launch ??= new AgentLaunchOptions();
+            if (changeModel) launch.Model = model;
+            if (changeBackend) launch.BackendRef = backend;
+            if (!changeBackend && !string.IsNullOrWhiteSpace(model))
+            {
+                await SelectModelAsync(model, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // Backend environment and clearing an inherited model require a fresh process.
+                if (!CanReopenSession())
+                {
+                    throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TakeoverReconnect));
+                }
+
+                if (changeBackend)
+                {
+                    FollowsTakeover = false;
+                    ConfiguredBackendRef = backend;
+                }
+
+                var nextModel = !string.IsNullOrWhiteSpace(chat.Model) ? chat.Model : model;
+                ConfiguredInitialModelId = nextModel ?? _settings?.Current.Agents.ProfileOf(AgentId).Model;
+                if (string.IsNullOrWhiteSpace(ConfiguredInitialModelId))
+                {
+                    lock (_modelSyncGate) _pendingModelId = null;
+                    SyncSelectedModelOnUi(string.Empty);
+                }
+
+                await StartWithTimelinePreservationAsync(SessionId ?? ConfiguredResumeSessionId, ct).ConfigureAwait(false);
+            }
+
+            previousModel = model;
+            previousBackend = backend;
+        };
+    }
 
     /// <summary>Optional explicit initial effort id from launch options or agent profile to enforce after <c>session/new</c>.</summary>
     public string? ConfiguredInitialEffortId { get; set; }
@@ -728,11 +1132,29 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Optional custom MCP server resolver invoked when starting an ACP session.</summary>
     public Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? McpServerResolver { get; set; }
 
+    /// <summary>
+    /// Optional provider of all candidate user/team/legacy MCP servers eligible for this session before per-session
+    /// allowlist filtering (#529).
+    /// </summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? CandidateMcpServersProvider
+    {
+        get => Bridge.CandidateMcpServersProvider;
+        set => Bridge.CandidateMcpServersProvider = value;
+    }
+
     /// <summary>Optional provider of extra session-scoped MCP servers (e.g. bot schedule/team/collab servers).</summary>
     public Func<IReadOnlyList<AcpMcpServerConfig>>? ExtraMcpServersProvider { get; set; }
 
+    internal Func<CancellationToken, Task<IReadOnlyList<AcpMcpServerConfig>>>? BotConnectorsProvider { get; set; }
+
     /// <summary>Optional <see cref="BotScheduleMcpServer"/> injected automatically for open Bot chats.</summary>
     public BotScheduleMcpServer? BotScheduleMcp { get; set; }
+
+    /// <summary>Optional built-in <see cref="CollabMcpServer"/> backing first-party <c>octopus-collab</c> auto-approval.</summary>
+    public CollabMcpServer? CollabMcp { get; set; }
+
+    /// <summary>Optional deferred resolver for the built-in <see cref="CollabMcpServer"/> when it may start after controller creation.</summary>
+    public Func<CollabMcpServer?>? CollabMcpProvider { get; set; }
 
     /// <summary>
     /// Staged handoff context (<c>&lt;session_handoff&gt;</c>) injected automatically on the next prompt
@@ -866,6 +1288,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Raised when the user selects a permission mode in the composer so the host can persist it across restarts (#443).</summary>
     public event EventHandler<string>? PermissionChanged;
 
+    /// <summary>Raised when the user selects a model in the composer so the host can persist it on the session item (#543).</summary>
+    public event EventHandler<string>? ModelChanged;
+
     /// <summary>
     /// Ensures the underlying ACP transport is connected, coalescing concurrent startup and send callers onto a
     /// single in-flight connect task so a tab never tears down and double-starts while initial connect is running.
@@ -953,7 +1378,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         try
         {
-            start.TrySetResult(await StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline).ConfigureAwait(false));
+            var started = await StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline).ConfigureAwait(false);
+            start.TrySetResult(started);
+            if (!_disposed && IsConnected && !IsBusy)
+            {
+                ScheduleQueueDrainIfReady();
+            }
         }
         catch (OperationCanceledException e)
         {
@@ -968,6 +1398,128 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Reconnects the current ACP session (preserving the session id) to refresh live models and config options.</summary>
     public Task<AcpSessionStartResult> RefreshModelsAsync(CancellationToken cancellationToken = default) =>
         StartAsync(resumeSessionId: SessionId ?? ConfiguredResumeSessionId, cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// Enables or disables a single MCP server for this session only without mutating global MCP configuration (#529).
+    /// Returns the updated session MCP allowlist to persist on the session item / Bot chat.
+    /// </summary>
+    public IReadOnlyList<string> SetSessionMcpServerEnabled(
+        string serverName,
+        bool enabled,
+        IReadOnlyList<AcpMcpServerConfig>? candidateServers = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(serverName);
+
+        var normalizedTarget = serverName.Trim();
+        var candidates = candidateServers ?? CandidateMcpServersProvider?.Invoke() ?? [];
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var disabledReason = isZh ? "已在当前会话禁用" : "Disabled in this session";
+        var reconnectReason = isZh ? "重连后生效" : "Applies on reconnect";
+        var connected = IsConnected;
+
+        var nextAllowed = new List<string>();
+        RunOnUi(() =>
+        {
+            var existingByName = new Dictionary<string, AwSessionMcpItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in State.SessionMcpServers)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Name))
+                {
+                    existingByName[item.Name] = item;
+                }
+            }
+
+            var updatedItems = new List<AwSessionMcpItem>(Math.Max(State.SessionMcpServers.Count, candidates.Count));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Preserve existing order while applying the toggle.
+            foreach (var item in State.SessionMcpServers)
+            {
+                if (string.IsNullOrWhiteSpace(item.Name) || !seen.Add(item.Name))
+                {
+                    continue;
+                }
+
+                if (!item.IsToggleable || AwAgentTurnBridge.IsBuiltInSessionMcp(item.Name))
+                {
+                    updatedItems.Add(item);
+                    continue;
+                }
+
+                var isTarget = string.Equals(item.Name, normalizedTarget, StringComparison.OrdinalIgnoreCase);
+                var nextEnabled = isTarget ? enabled : item.IsEnabled;
+                if (nextEnabled)
+                {
+                    nextAllowed.Add(item.Name);
+                }
+
+                updatedItems.Add(isTarget
+                    ? item with
+                    {
+                        IsEnabled = nextEnabled,
+                        State = nextEnabled ? (connected ? "skipped" : "loaded") : "disabled",
+                        Reason = nextEnabled ? (connected ? reconnectReason : null) : disabledReason,
+                    }
+                    : item);
+            }
+
+            // Include any candidate server not yet present in State.SessionMcpServers.
+            foreach (var candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate.Name)
+                    || AwAgentTurnBridge.IsBuiltInSessionMcp(candidate.Name)
+                    || !seen.Add(candidate.Name))
+                {
+                    continue;
+                }
+
+                var isTarget = string.Equals(candidate.Name, normalizedTarget, StringComparison.OrdinalIgnoreCase);
+                var nextEnabled = isTarget
+                    ? enabled
+                    : (SessionMcpServerNames is null
+                        || SessionMcpServerNames.Contains(candidate.Name, StringComparer.OrdinalIgnoreCase));
+                if (nextEnabled)
+                {
+                    nextAllowed.Add(candidate.Name);
+                }
+
+                updatedItems.Add(new AwSessionMcpItem(
+                    Name: candidate.Name,
+                    Transport: string.IsNullOrWhiteSpace(candidate.Transport) ? "stdio" : candidate.Transport,
+                    State: nextEnabled ? (connected ? "skipped" : "loaded") : "disabled",
+                    Reason: nextEnabled ? (connected ? reconnectReason : null) : disabledReason,
+                    IsEnabled: nextEnabled,
+                    IsToggleable: true,
+                    IsBuiltIn: false));
+            }
+
+            SessionMcpServerNames = nextAllowed;
+
+            State.SessionMcpServers.Clear();
+            foreach (var item in updatedItems)
+            {
+                State.SessionMcpServers.Add(item);
+            }
+
+            State.McpServerCount = updatedItems.Count(static m => m.IsEnabled && !m.IsFailed);
+            State.HasMcpIssues = updatedItems.Any(static m => m.IsFailed);
+            State.HasPendingSessionMcpChanges = connected;
+        });
+
+        return nextAllowed;
+    }
+
+    /// <summary>Reconnects the active ACP session so updated per-session MCP toggles take effect (#529).</summary>
+    public async Task ApplySessionMcpChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        RunOnUi(() => State.HasPendingSessionMcpChanges = false);
+        if (IsConnected)
+        {
+            _ = await RefreshModelsAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Lists past sessions for this agent and working directory, combining live ACP <c>session/list</c> entries
@@ -1036,6 +1588,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         BeginHistoryLoading();
         try
         {
+            EnsureLocalMarkdownImageRoots();
             Bridge.ResetTimeline();
             PendingHandoffContext = null;
             _taskMemory = null;
@@ -1086,6 +1639,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return 0;
         }
 
+        EnsureLocalMarkdownImageRoots();
         var added = Bridge.HydrateSavedTimeline(document, replaceExisting);
         if (added > 0)
         {
@@ -1188,12 +1742,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return 0;
             }
 
+            EnsureLocalMarkdownImageRoots();
             return Bridge.HydrateSessionTurns(turns, replaceExisting);
         }
         finally
         {
             EndHistoryLoading();
         }
+    }
+
+    private void EnsureLocalMarkdownImageRoots()
+    {
+        if (!State.LocalPathActionsEnabled)
+        {
+            return;
+        }
+
+        AwMarkdownImages.AllowDirectory(State.ProjectDirectory);
+        AwMarkdownImages.AllowDirectory(State.WorkingDirectory);
     }
 
     private async Task<AcpSessionStartResult> StartAndTrackAsync(
@@ -1264,11 +1830,21 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
         });
 
-        if (PrepareBackendBeforeConnectAsync is { } prepareBackend)
+        IReadOnlyList<AcpMcpServerConfig>? connectors = null;
+        if (PrepareBackendBeforeConnectAsync is not null || BotConnectorsProvider is not null)
         {
             try
             {
-                await prepareBackend(cancellationToken).ConfigureAwait(false);
+                if (PrepareBackendBeforeConnectAsync is { } prepareBackend)
+                {
+                    await prepareBackend(cancellationToken).ConfigureAwait(false);
+                }
+
+                // Resolve credentials only for the live session, never in the UI's candidate list.
+                if (BotConnectorsProvider is { } resolveConnectors)
+                {
+                    connectors = await resolveConnectors(cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -1308,9 +1884,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.BeginHistoryReplay(generation, acceptReplay, replaceExistingOnNonEmptyReplay: hasReplaceablePreHydration);
 
         Volatile.Write(ref _holdsProcessBoundWork, false);
+        Volatile.Write(ref _codexCuaPipeFailureObserved, 0);
         void OnTransportEvent(AcpRuntimeEvent evt)
         {
             TrackProcessBoundWork(evt);
+            ObserveCodexComputerUseFailure(evt);
             Bridge.EnqueueEvent(evt, generation);
         }
 
@@ -1325,7 +1903,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _sessionStartedWithPromptSuggestions = enablePromptSuggestions;
         SyncPromptSuggestionSettingsToComposer(isConnectedOverride: false);
 
-        var resolvedMcpServers = ResolveSessionMcpServers();
+        var (resolvedMcpServers, hasActiveBuiltInCollab, hasActiveBuiltInBot) = ResolveSessionMcpServersWithProvenance(connectors);
+        SyncBuiltInAutoApprovePredicate(hasActiveBuiltInCollab, hasActiveBuiltInBot);
         var callbacks = new AcpSessionCallbacks
         {
             PreferredProtocolVersion = AcpProtocolConstants.DefaultPreferredProtocolVersion,
@@ -1337,22 +1916,77 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             McpServers = resolvedMcpServers,
             AllowedFileSystemRoots = string.IsNullOrWhiteSpace(State.WorkingDirectory) ? null : [State.WorkingDirectory],
             GetActivePermissionMode = () => NormalizePermissionMode(State.Composer.SelectedPermissionId),
-            AutoApproveToolCall = Bridge.AutoApproveToolCall,
+            AutoApproveToolCall = CreateTransportAutoApprovePredicate(),
             OnPermissionRequest = Bridge.HandlePermissionRequestAsync,
             OnQuestionRequest = Bridge.HandleQuestionRequestAsync,
             OnFormElicitationRequest = Bridge.HandleFormElicitationRequestAsync,
             OnUrlElicitationRequest = Bridge.HandleUrlElicitationRequestAsync,
         };
 
+        string? pendingModelId;
+        lock (_modelSyncGate)
+        {
+            pendingModelId = string.IsNullOrWhiteSpace(_pendingModelId) ? null : _pendingModelId.Trim();
+        }
+
+        bool hasStartedOnce;
+        lock (_connectGate)
+        {
+            hasStartedOnce = _hasStartedOnce;
+        }
+
+        var hasActiveEngineCatalogModels = State.Composer.EnginePicker.Models.Any(
+            m => string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase));
         var explicitInitialModelId = string.IsNullOrWhiteSpace(ConfiguredInitialModelId) ? null : ConfiguredInitialModelId.Trim();
-        var rawInitialModelId = explicitInitialModelId
-            ?? (string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim());
+        var userRequestedModelId = explicitInitialModelId ?? pendingModelId;
+        var selectedModelId = string.IsNullOrWhiteSpace(State.Composer.SelectedModelId) ? null : State.Composer.SelectedModelId.Trim();
+        var configuredProfileModel = string.IsNullOrWhiteSpace(agentSettings?.ProfileOf(State.AgentId).Model)
+            ? null
+            : agentSettings!.ProfileOf(State.AgentId).Model!.Trim();
+        var configuredDefaultModel = string.IsNullOrWhiteSpace(agentSettings?.DefaultModel)
+            ? null
+            : agentSettings!.DefaultModel!.Trim();
+        var selectedIsConfiguredDefault = selectedModelId is not null
+            && ((configuredProfileModel is not null && string.Equals(selectedModelId, configuredProfileModel, StringComparison.OrdinalIgnoreCase))
+                || (configuredDefaultModel is not null && string.Equals(selectedModelId, configuredDefaultModel, StringComparison.OrdinalIgnoreCase)));
+        var managedProviderCatalogActive = hasActiveEngineCatalogModels
+            && AwAgentTurnBridge.IsManagedProviderBackendRef(ConfiguredBackendRef ?? State.Composer.RunningBackendRef);
+        // A catalog fallback shown before connecting is only a display placeholder for a native CLI: leaving
+        // InitialModelId null lets the agent start with its own configured default model (#543).
+        var rawInitialModelId = userRequestedModelId
+            ?? (hasStartedOnce || (!SkipInitialModelFallback && (selectedIsConfiguredDefault || managedProviderCatalogActive))
+                ? selectedModelId
+                : null);
+        if (AccountEnvironment is ManagedClientEnvironment { DefaultModel: { Length: > 0 } routedModel }
+            && (AgentBackendRefs.IsPool(ConfiguredBackendRef) || AgentBackendRefs.TryParseTunnel(ConfiguredBackendRef, out _)))
+        {
+            rawInitialModelId = routedModel;
+        }
         var effectiveInitialModelId = ApplyModelPrefixIfNeeded(rawInitialModelId, ModelPrefix);
+        var preserveCustomModel = userRequestedModelId is not null
+            || selectedIsConfiguredDefault
+            || hasStartedOnce
+            || _reconnectingForCustomModel
+            || managedProviderCatalogActive;
         var explicitInitialEffortId = string.IsNullOrWhiteSpace(ConfiguredInitialEffortId) ? null : ConfiguredInitialEffortId.Trim();
         var initialEffortId = explicitInitialEffortId ?? ResolveSelectedEffortWireValue();
         var explicitInitialFastMode = ConfiguredInitialFastMode;
         var explicitInitialPermissionId = string.IsNullOrWhiteSpace(ConfiguredInitialPermissionId) ? null : ConfiguredInitialPermissionId.Trim();
         var launchBackendRef = ConfiguredBackendRef;
+
+        string? preStartCodexHome = null;
+        string? preStartCodexCuaPipe = null;
+        if (string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            CodexNativeConfigSync.TryRefreshManagedCodexHome(
+                AccountEnvironment,
+                ResolveUserHome(),
+                CodexWindowsPipeEnumerator);
+            // Capture the pipe before spawning codex-acp so a background config sync while the process is booting
+            // cannot mask the stale pipe value that the child node_repl process actually inherited.
+            preStartCodexHome = ResolveEnvValue(AccountEnvironment, "CODEX_HOME") ?? Path.Combine(ResolveUserHome(), ".codex");
+            preStartCodexCuaPipe = CaptureLaunchedCodexCuaPipe(AccountEnvironment, resolvedMcpServers);
+        }
 
         var request = new AwAgentTransportStartRequest(
             AgentId: State.AgentId,
@@ -1420,9 +2054,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         var fellBackToNew = !string.IsNullOrWhiteSpace(resumeSessionId)
             && string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(State.AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            var actualCodexHome = ResolveEnvValue(transport.LaunchEnvironment ?? AccountEnvironment, "CODEX_HOME")
+                ?? Path.Combine(ResolveUserHome(), ".codex");
+            var pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            _launchedCodexCuaPipe = string.Equals(actualCodexHome, preStartCodexHome, pathComparison)
+                ? preStartCodexCuaPipe
+                : CaptureLaunchedCodexCuaPipe(transport.LaunchEnvironment ?? AccountEnvironment, resolvedMcpServers);
+        }
+        else
+        {
+            _launchedCodexCuaPipe = null;
+        }
+        LaunchedBackendRef = launchBackendRef;
         Bridge.FinishHistoryReplay(generation, discard: fellBackToNew);
         Bridge.ApplySessionStart(started, transport.SourceLabel, transport.ProtocolVersion, transport.Initialized);
-        LaunchedBackendRef = launchBackendRef;
 
         var confirmedModel = GetTransportReportedModelId(transport, started)
             ?? (string.IsNullOrWhiteSpace(request.InitialModelId) ? null : request.InitialModelId);
@@ -1431,7 +2080,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _confirmedTransportModelId = confirmedModel;
             if (!string.IsNullOrWhiteSpace(_pendingModelId)
                 && !string.IsNullOrWhiteSpace(confirmedModel)
-                && string.Equals(_pendingModelId, confirmedModel, StringComparison.OrdinalIgnoreCase))
+                && (string.Equals(_pendingModelId, confirmedModel, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ApplyModelPrefixIfNeeded(_pendingModelId, ModelPrefix), confirmedModel, StringComparison.OrdinalIgnoreCase)))
             {
                 _pendingModelId = null;
             }
@@ -1440,8 +2090,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         await ApplyInitialLaunchPreferencesAsync(
             transport,
             started,
-            explicitInitialModelId,
+            rawInitialModelId,
             effectiveInitialModelId,
+            preserveCustomModel,
             explicitInitialEffortId,
             explicitInitialFastMode,
             explicitInitialPermissionId,
@@ -1473,6 +2124,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         lock (_connectGate)
         {
             _lastStartResult = started;
+            _hasStartedOnce = true;
         }
 
         Volatile.Write(ref _isIdleSuspended, false);
@@ -1518,6 +2170,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         RunOnUi(() => State.CanLogout = SupportsLogout);
         RefreshCustomAgents(_customAgentLocationsOverride);
         _collabBridge?.RegisterSession(this);
+        if (Interlocked.CompareExchange(ref _pluginSessionStartedNotified, 1, 0) == 0)
+        {
+            PluginHost?.Agents.NotifySessionStarted(ItemId, State.AgentId, State.AgentName, DisplayTitle, State.WorkingDirectory);
+        }
+
         SessionStarted?.Invoke(this, started);
         return started;
     }
@@ -1526,7 +2183,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     public Task<AcpPromptResult> SendPromptAsync(
         AwComposerSendPayload payload,
         IReadOnlyList<CollabMentionReference>? mentions = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SendPromptAsync(payload, mentions, cancellationToken, collabTurnRef: null);
+
+    private Task<AcpPromptResult> SendPromptAsync(
+        AwComposerSendPayload payload,
+        IReadOnlyList<CollabMentionReference>? mentions,
+        CancellationToken cancellationToken,
+        CollabTurnRef? collabTurnRef)
     {
         ArgumentNullException.ThrowIfNull(payload);
         if (!string.IsNullOrWhiteSpace(payload.CustomAgentId))
@@ -1546,7 +2210,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         var effectiveMentions = mentions is { Count: > 0 } ? mentions : payload.Mentions;
-        return SendPromptCoreAsync(promptText, payload.Attachments, effectiveMentions, payload.Quotes, cancellationToken);
+        return SendPromptCoreAsync(promptText, payload.Attachments, effectiveMentions, payload.Quotes, payload, cancellationToken, collabTurnRef);
     }
 
     /// <summary>
@@ -1643,7 +2307,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 }
 
                 payload = new AwComposerSendPayload(
-                    Text: prompt.VisibleUserText,
+                    Text: AwBuiltinSkills.Attach(prompt.VisibleUserText, prompt.SentSkills),
                     Attachments: [.. prompt.Attachments],
                     ModeId: State.Composer.SelectedModeId,
                     CustomAgentId: State.Composer.SelectedCustomAgentId,
@@ -1792,7 +2456,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             item = State.EnqueuePrompt(payload);
         });
 
-        if (!IsBusy && !IsInitialPromptPendingOrDispatching && !IsAgentSwitchInFlight && !State.QueuedPrompts.IsQueuePaused)
+        if (!IsBusy && !IsInitialPromptPendingOrDispatching && !IsAgentSwitchInFlight && !IsConnectInFlight && !State.QueuedPrompts.IsQueuePaused)
         {
             ScheduleQueueDrainIfReady();
         }
@@ -2082,14 +2746,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         IReadOnlyList<AwAttachmentChip>? attachments = null,
         IReadOnlyList<CollabMentionReference>? mentions = null,
         CancellationToken cancellationToken = default) =>
-        SendPromptCoreAsync(text, attachments, mentions, quotes: null, cancellationToken);
+        SendPromptCoreAsync(text, attachments, mentions, quotes: null, sourcePayload: null, cancellationToken);
 
     private async Task<AcpPromptResult> SendPromptCoreAsync(
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
         IReadOnlyList<CollabMentionReference>? mentions,
         IReadOnlyList<AwQuoteChip>? quotes,
-        CancellationToken cancellationToken)
+        AwComposerSendPayload? sourcePayload,
+        CancellationToken cancellationToken,
+        CollabTurnRef? collabTurnRef = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var decision = CheckTurnBudget(isBackground: false);
@@ -2099,7 +2765,15 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return new AcpPromptResult { StopReason = "cancelled" };
         }
 
-        return await SendPromptCoreAsync(text ?? string.Empty, attachments, mentions, quotes, decision.OverrideModelId, cancellationToken)
+        return await SendPromptCoreAsync(
+                text ?? string.Empty,
+                attachments,
+                mentions,
+                quotes,
+                decision.OverrideModelId,
+                sourcePayload,
+                cancellationToken,
+                collabTurnRef)
             .ConfigureAwait(false);
     }
 
@@ -2157,137 +2831,219 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
     }
 
+    private Task<AcpPromptResult> SendPromptCoreAsync(
+        string text,
+        IReadOnlyList<AwAttachmentChip>? attachments,
+        IReadOnlyList<CollabMentionReference>? mentions,
+        IReadOnlyList<AwQuoteChip>? quotes,
+        string? budgetModelId,
+        CancellationToken cancellationToken,
+        CollabTurnRef? collabTurnRef = null) =>
+        SendPromptCoreAsync(text, attachments, mentions, quotes, budgetModelId, sourcePayload: null, cancellationToken, collabTurnRef);
+
     private async Task<AcpPromptResult> SendPromptCoreAsync(
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
         IReadOnlyList<CollabMentionReference>? mentions,
         IReadOnlyList<AwQuoteChip>? quotes,
         string? budgetModelId,
-        CancellationToken cancellationToken)
+        AwComposerSendPayload? sourcePayload,
+        CancellationToken cancellationToken,
+        CollabTurnRef? collabTurnRef = null)
     {
+        Interlocked.Increment(ref _promptSendInFlight);
+        var promptInFlightHeld = true;
         RecordActivity();
-        await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
-        if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
-        {
-            var resumed = await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
-            if (resumed is null && IsIdleSuspended)
-            {
-                throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive));
-            }
-        }
+        string? pendingConnectQueuedId = null;
+        var turnStarted = false;
+        var promptWrittenConfirmed = 0;
+        var userCancelled = false;
 
-        await EnsurePendingModelAppliedAsync(cancellationToken).ConfigureAwait(false);
-
-        var transport = _transport ?? throw new InvalidOperationException("Session has not been started.");
-        await ApplyBudgetFallbackModelAsync(budgetModelId, cancellationToken).ConfigureAwait(false);
-
-        var visibleText = text;
-        RunOnUi(() => State.RecordSentPrompt(visibleText));
-
-        var selectedCustomAgent = ResolveSelectedCustomAgent();
-        CustomAgentPromptTracker.PendingPrompt? pendingAgentPrompt;
         try
         {
-            pendingAgentPrompt = PrepareCustomAgentPrompt(selectedCustomAgent);
-        }
-        catch (InvalidDataException ex)
-        {
-            RunOnUi(() =>
+            await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
+            if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
             {
-                State.Messages.Add(new AwTimelineMessageItem
+                if (sourcePayload is not null && IsConnectInFlight)
                 {
-                    Id = "msg-error-" + Guid.NewGuid().ToString("N")[..8],
-                    Kind = AwTimelineItemKind.Error,
-                    Text = ex.Message,
-                });
-                State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
-                _activityService?.ReportStatus(ItemId, ItemActivity.Error);
-            });
-            throw;
-        }
+                    RunOnUi(() => pendingConnectQueuedId = State.EnqueuePrompt(sourcePayload).Id);
+                }
 
-        var wirePrompt = visibleText;
-        if (mentions is { Count: > 0 } && _collabBridge is not null)
-        {
-            wirePrompt = _collabBridge.AppendMentionContext(ItemId, wirePrompt, mentions, linkSessions: true);
-        }
-
-        var editedContextPreamble = Interlocked.Exchange(ref _pendingEditedContextPreamble, null);
-        if (!string.IsNullOrWhiteSpace(editedContextPreamble))
-        {
-            wirePrompt = editedContextPreamble + "\n\n" + wirePrompt;
-        }
-
-        // A compaction arriving during this prompt must survive acknowledgement of the previous reminder.
-        var reminder = Volatile.Read(ref _memoryReminder);
-        var handoffContext = PendingHandoffContext;
-        if (reminder is not null && handoffContext is null && editedContextPreamble is null)
-        {
-            RunOnUi(() => _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks));
-            var checkpoint = _taskMemory?.Render();
-            if (!string.IsNullOrEmpty(checkpoint)) wirePrompt = $"<session_handoff>\n{checkpoint}\n</session_handoff>\n\n{wirePrompt}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(handoffContext))
-        {
-            wirePrompt = handoffContext + "\n\n" + wirePrompt;
-        }
-
-        if (pendingAgentPrompt is not null)
-        {
-            wirePrompt = pendingAgentPrompt.Text + "\n\n" + wirePrompt;
-        }
-
-        if (PluginHost is { } pluginHost)
-        {
-            var intercept = await pluginHost.Composer.EvaluateWillSendPromptAsync(
-                ItemId,
-                State.AgentId,
-                ProjectId,
-                State.WorkingDirectory,
-                wirePrompt,
-                cancellationToken).ConfigureAwait(false);
-            if (intercept.Cancelled)
+                var resumed = await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
+                if (resumed is null && IsIdleSuspended)
+                {
+                    throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive));
+                }
+            }
+            else if (IsConnectInFlight || (_transport is not { IsConnected: true } && _hasStartedOnce))
             {
-                var reason = string.IsNullOrWhiteSpace(intercept.CancelReason)
-                    ? (AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-                        ? $"已被插件「{intercept.CancelledByPlugin ?? "Plugin"}」拦截发送。"
-                        : $"Prompt send blocked by plugin \"{intercept.CancelledByPlugin ?? "Plugin"}\".")
-                    : $"{intercept.CancelledByPlugin ?? "Plugin"}: {intercept.CancelReason}";
+                if (sourcePayload is not null && IsConnectInFlight)
+                {
+                    RunOnUi(() => pendingConnectQueuedId = State.EnqueuePrompt(sourcePayload).Id);
+                }
+
+                await EnsureStartedAsync(
+                    resumeSessionId: SessionId ?? ConfiguredResumeSessionId,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            else if (ShouldReconnectForCodexCuaPipeChange())
+            {
+                CodexNativeConfigSync.TryRefreshManagedCodexHome(
+                    _transport?.LaunchEnvironment ?? AccountEnvironment,
+                    ResolveUserHome(),
+                    CodexWindowsPipeEnumerator);
+                await StartWithTimelinePreservationAsync(
+                    SessionId ?? ConfiguredResumeSessionId,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (pendingConnectQueuedId is not null)
+            {
+                var queuedId = pendingConnectQueuedId;
+                var keepQueued = false;
+                AwQueuedPromptItem? claimed = null;
+                RunOnUi(() =>
+                {
+                    // Exclude our own _promptSendInFlight hold so we only defer when another turn/send claimed the slot.
+                    if (State.IsBusy || Bridge.IsTurnActive || Volatile.Read(ref _promptSendInFlight) > 1)
+                    {
+                        keepQueued = true;
+                        return;
+                    }
+
+                    claimed = State.QueuedPrompts.TakeById(queuedId);
+                });
+                pendingConnectQueuedId = null;
+                if (keepQueued)
+                {
+                    return new AcpPromptResult { StopReason = "queued" };
+                }
+
+                if (claimed is null)
+                {
+                    // User edited or removed the queued prompt before reconnect completed.
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                }
+            }
+
+            if (_refreshBotDefaultsAsync is { } refresh && !Bridge.IsTurnActive && !State.IsBusy
+                && Volatile.Read(ref _promptSendInFlight) == 1)
+            {
+                await refresh(cancellationToken).ConfigureAwait(false);
+            }
+
+            await EnsurePendingModelAppliedAsync(cancellationToken).ConfigureAwait(false);
+
+            var transport = _transport ?? throw new InvalidOperationException("Session has not been started.");
+            await ApplyBudgetFallbackModelAsync(budgetModelId, cancellationToken).ConfigureAwait(false);
+
+            var visibleText = text;
+            RunOnUi(() => State.RecordSentPrompt(visibleText));
+
+            var selectedCustomAgent = ResolveSelectedCustomAgent();
+            CustomAgentPromptTracker.PendingPrompt? pendingAgentPrompt;
+            try
+            {
+                pendingAgentPrompt = PrepareCustomAgentPrompt(selectedCustomAgent);
+            }
+            catch (InvalidDataException ex)
+            {
                 RunOnUi(() =>
                 {
                     State.Messages.Add(new AwTimelineMessageItem
                     {
-                        Id = "msg-plugin-blocked-" + Guid.NewGuid().ToString("N")[..8],
-                        Kind = AwTimelineItemKind.Interrupted,
-                        Text = reason,
+                        Id = "msg-error-" + Guid.NewGuid().ToString("N")[..8],
+                        Kind = AwTimelineItemKind.Error,
+                        Text = ex.Message,
                     });
+                    State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+                    _activityService?.ReportStatus(ItemId, ItemActivity.Error);
                 });
-                return new AcpPromptResult { StopReason = "cancelled" };
+                throw;
             }
 
-            wirePrompt = intercept.Prompt;
-        }
+            var wirePrompt = visibleText;
+            if (mentions is { Count: > 0 } && _collabBridge is not null)
+            {
+                wirePrompt = _collabBridge.AppendMentionContext(ItemId, wirePrompt, mentions, linkSessions: true);
+            }
 
-        var acpAttachments = ConvertAttachments(attachments);
-        var turnStart = 0;
-        RunOnUi(() =>
-        {
-            turnStart = State.Messages.Count;
-            _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks);
-        });
-        var epoch = Bridge.BeginUserTurn(visibleText, attachments, quotes);
+            var editedContextPreamble = Interlocked.Exchange(ref _pendingEditedContextPreamble, null);
+            if (!string.IsNullOrWhiteSpace(editedContextPreamble))
+            {
+                wirePrompt = editedContextPreamble + "\n\n" + wirePrompt;
+            }
 
-        var turn = new ActiveTurn(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
-        lock (_turnGate)
-        {
-            _activeTurn = turn;
-        }
+            // A compaction arriving during this prompt must survive acknowledgement of the previous reminder.
+            var reminder = Volatile.Read(ref _memoryReminder);
+            var handoffContext = PendingHandoffContext;
+            if (reminder is not null && handoffContext is null && editedContextPreamble is null)
+            {
+                RunOnUi(() => _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks));
+                var checkpoint = _taskMemory?.Render();
+                if (!string.IsNullOrEmpty(checkpoint)) wirePrompt = $"<session_handoff>\n{checkpoint}\n</session_handoff>\n\n{wirePrompt}";
+            }
 
-        var promptWrittenConfirmed = 0;
-        Action? onPromptWritten = pendingAgentPrompt is null && string.IsNullOrWhiteSpace(handoffContext)
-            ? null
-            : () =>
+            if (!string.IsNullOrWhiteSpace(handoffContext))
+            {
+                wirePrompt = handoffContext + "\n\n" + wirePrompt;
+            }
+
+            if (pendingAgentPrompt is not null)
+            {
+                wirePrompt = pendingAgentPrompt.Text + "\n\n" + wirePrompt;
+            }
+
+            if (PluginHost is { } pluginHost)
+            {
+                var intercept = await pluginHost.Composer.EvaluateWillSendPromptAsync(
+                    ItemId,
+                    State.AgentId,
+                    ProjectId,
+                    State.WorkingDirectory,
+                    wirePrompt,
+                    cancellationToken).ConfigureAwait(false);
+                if (intercept.Cancelled)
+                {
+                    var reason = string.IsNullOrWhiteSpace(intercept.CancelReason)
+                        ? (AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                            ? $"已被插件「{intercept.CancelledByPlugin ?? "Plugin"}」拦截发送。"
+                            : $"Prompt send blocked by plugin \"{intercept.CancelledByPlugin ?? "Plugin"}\".")
+                        : $"{intercept.CancelledByPlugin ?? "Plugin"}: {intercept.CancelReason}";
+                    RunOnUi(() =>
+                    {
+                        State.Messages.Add(new AwTimelineMessageItem
+                        {
+                            Id = "msg-plugin-blocked-" + Guid.NewGuid().ToString("N")[..8],
+                            Kind = AwTimelineItemKind.Interrupted,
+                            Text = reason,
+                        });
+                    });
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                }
+
+                wirePrompt = intercept.Prompt;
+            }
+
+            var turnStart = 0;
+            RunOnUi(() =>
+            {
+                turnStart = State.Messages.Count;
+                _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks);
+            });
+            var epoch = Bridge.BeginUserTurn(visibleText, attachments, quotes);
+            turnStarted = true;
+
+            var turn = new ActiveTurn(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
+            lock (_turnGate)
+            {
+                _activeTurn = turn;
+            }
+
+            // Capture the live session generation before prompt submission so confirmation always binds to the
+            // exact generation that wrote the prompt rather than a later reconnected session.
+            var promptGeneration = Bridge.SessionGeneration;
+            Action onPromptWritten = () =>
             {
                 if (Interlocked.Exchange(ref promptWrittenConfirmed, 1) == 0)
                 {
@@ -2296,48 +3052,86 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     {
                         Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
                     }
+
+                    if (OnCollabPromptWritten is { } collabWritten
+                        && collabTurnRef is { TaskId: { Length: > 0 }, ThreadId: { Length: > 0 }, DeliveryId: { Length: > 0 } })
+                    {
+                        collabWritten(ItemId, collabTurnRef.TaskId, collabTurnRef.ThreadId, collabTurnRef.DeliveryId, promptGeneration);
+                    }
                 }
             };
 
-        var completedNormally = false;
-        var suppressedCancel = false;
-        try
-        {
-            var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turn.Cts.Token).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(handoffContext))
+            var completedNormally = false;
+            var suppressedCancel = false;
+            string? finalAssistantText = null;
+            try
             {
-                Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
-            }
+                await AwPastedImages.WhenSavedAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
+                var acpAttachments = await ConvertAttachmentsAsync(attachments, turn.Cts.Token).ConfigureAwait(false);
+                var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turn.Cts.Token).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(handoffContext))
+                {
+                    Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
+                }
 
-            Bridge.EndUserTurn(epoch, result);
-            Interlocked.CompareExchange(ref _memoryReminder, null, reminder);
-            RunOnUi(() => _taskMemory = (_taskMemory ?? new AwSessionTaskMemory()).Advance(
-                State.Messages.Skip(turnStart), State.ActivityTray.WorkflowTasks));
-            completedNormally = true;
-            if (result.Usage is { TotalTokens: > 0 } turnUsage)
-            {
-                BudgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
-            }
+                Bridge.EndUserTurn(epoch, result);
+                Interlocked.CompareExchange(ref _memoryReminder, null, reminder);
+                RunOnUi(() =>
+                {
+                    _taskMemory = (_taskMemory ?? new AwSessionTaskMemory()).Advance(
+                        State.Messages.Skip(turnStart), State.ActivityTray.WorkflowTasks);
+                    for (var i = State.Messages.Count - 1; i >= turnStart; i--)
+                    {
+                        var msg = State.Messages[i];
+                        if (msg is null || msg.Kind != AwTimelineItemKind.Assistant) continue;
+                        var text = msg.EffectiveSearchableText.Trim();
+                        if (text.Length > 0)
+                        {
+                            finalAssistantText = text;
+                            break;
+                        }
+                    }
+                });
+                completedNormally = true;
+                if (result.Usage is { TotalTokens: > 0 } turnUsage)
+                {
+                    BudgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
+                }
 
-            if (HasMultiAgentHistory || PersistMultiAgentTimeline)
-            {
-                await PersistSavedTimelineAsync().ConfigureAwait(false);
-            }
-            else if (!string.IsNullOrWhiteSpace(AppDataDirectory) && !string.IsNullOrWhiteSpace(SessionId))
-            {
-                // A single-agent session must not shadow native history replay with a partial timeline.
-                var checkpoint = new AwSavedTimelineDocument { ItemId = ItemId, MemorySessionId = SessionId, TaskMemory = _taskMemory };
-                await AwMultiAgentTimelineLoader.SaveAsync(AppDataDirectory, checkpoint, memoryOnly: true, CancellationToken.None).ConfigureAwait(false);
-            }
+                if (HasMultiAgentHistory || PersistMultiAgentTimeline)
+                {
+                    await PersistSavedTimelineAsync().ConfigureAwait(false);
+                }
+                else if (!string.IsNullOrWhiteSpace(AppDataDirectory) && !string.IsNullOrWhiteSpace(SessionId))
+                {
+                    // A single-agent session must not shadow native history replay with a partial timeline.
+                    var checkpoint = new AwSavedTimelineDocument { ItemId = ItemId, MemorySessionId = SessionId, TaskMemory = _taskMemory };
+                    await AwMultiAgentTimelineLoader.SaveAsync(AppDataDirectory, checkpoint, memoryOnly: true, CancellationToken.None).ConfigureAwait(false);
+                }
 
-            return result;
-        }
-        catch (OperationCanceledException) when (turn.CancelRequested || cancellationToken.IsCancellationRequested)
-        {
-            Bridge.CancelUserTurn(epoch);
-            suppressedCancel = turn.SuppressQueuePause;
-            if (!suppressedCancel)
+                return result;
+            }
+            catch (OperationCanceledException) when (turn.CancelRequested || cancellationToken.IsCancellationRequested)
             {
+                userCancelled = true;
+                Bridge.CancelUserTurn(epoch);
+                suppressedCancel = turn.SuppressQueuePause;
+                if (!suppressedCancel)
+                {
+                    RunOnUi(() =>
+                    {
+                        if (State.QueuedPrompts.HasQueuedPrompts)
+                        {
+                            State.QueuedPrompts.Pause();
+                        }
+                    });
+                }
+
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Bridge.FailUserTurn(epoch, ex.Message);
                 RunOnUi(() =>
                 {
                     if (State.QueuedPrompts.HasQueuedPrompts)
@@ -2345,47 +3139,95 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                         State.QueuedPrompts.Pause();
                     }
                 });
+                throw;
             }
+            finally
+            {
+                lock (_turnGate)
+                {
+                    if (ReferenceEquals(_activeTurn, turn))
+                    {
+                        _activeTurn = null;
+                    }
+                }
 
-            throw;
+                turn.Cts.Dispose();
+                turn.Settled.TrySetResult();
+
+                if (promptInFlightHeld)
+                {
+                    promptInFlightHeld = false;
+                    Interlocked.Decrement(ref _promptSendInFlight);
+                }
+
+                if (!_disposed && collabTurnRef is { ThreadId: { Length: > 0 } })
+                {
+                    OnCollabTurnEnded?.Invoke(ItemId, collabTurnRef, completedNormally, finalAssistantText, completedNormally || userCancelled ? null : State.ErrorBanner);
+                }
+
+                if ((completedNormally || suppressedCancel) && !_disposed)
+                {
+                    var hasReadyQueued = false;
+                    RunOnUi(() => hasReadyQueued = !State.QueuedPrompts.IsQueuePaused && State.QueuedPrompts.QueuedPrompts.Count > 0);
+                    if (hasReadyQueued)
+                    {
+                        ScheduleQueueDrainIfReady();
+                    }
+                    else if (completedNormally && HasPendingModelSwitch && IsConnected && !IsBusy)
+                    {
+                        _ = EnsurePendingModelAppliedAsync(_lifetimeCts.Token);
+                    }
+
+                    // Only notify idle here for non-collab turns; collab deliveries notify idle AFTER releasing _collabDeliveryInFlight.
+                    if (!hasReadyQueued && !IsBusy && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+                    {
+                        NotifyCollabIdleWhenReady();
+                    }
+                }
+                else if (!_disposed && !IsBusy && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+                {
+                    NotifyCollabIdleWhenReady();
+                }
+            }
         }
         catch (Exception ex)
         {
-            Bridge.FailUserTurn(epoch, ex.Message);
-            RunOnUi(() =>
+            if (pendingConnectQueuedId is not null)
             {
-                if (State.QueuedPrompts.HasQueuedPrompts)
+                var queuedId = pendingConnectQueuedId;
+                RunOnUi(() => State.QueuedPrompts.Remove(queuedId));
+            }
+
+            // Restore composer draft when the prompt never reached the transport (reconnect failed, disconnected,
+            // or pre-write transport error). Never restore once written or when the user explicitly stopped (#517).
+            var cancelledByCaller = userCancelled || (ex is OperationCanceledException && cancellationToken.IsCancellationRequested);
+            if (!_disposed
+                && !cancelledByCaller
+                && sourcePayload is { KeepsDraft: false }
+                && Volatile.Read(ref promptWrittenConfirmed) == 0)
+            {
+                RunOnUi(() =>
                 {
-                    State.QueuedPrompts.Pause();
-                }
-            });
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    State.Composer.RestoreDraft(sourcePayload);
+                    if (!turnStarted && string.IsNullOrWhiteSpace(State.ErrorBanner) && ex is not OperationCanceledException)
+                    {
+                        State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
+                    }
+                });
+            }
+
             throw;
         }
         finally
         {
-            lock (_turnGate)
+            if (promptInFlightHeld)
             {
-                if (ReferenceEquals(_activeTurn, turn))
-                {
-                    _activeTurn = null;
-                }
-            }
-
-            turn.Cts.Dispose();
-            turn.Settled.TrySetResult();
-
-            if ((completedNormally || suppressedCancel) && !_disposed)
-            {
-                var hasReadyQueued = false;
-                RunOnUi(() => hasReadyQueued = !State.QueuedPrompts.IsQueuePaused && State.QueuedPrompts.QueuedPrompts.Count > 0);
-                if (hasReadyQueued)
-                {
-                    ScheduleQueueDrainIfReady();
-                }
-                else if (completedNormally && HasPendingModelSwitch && IsConnected && !IsBusy)
-                {
-                    _ = EnsurePendingModelAppliedAsync(_lifetimeCts.Token);
-                }
+                Interlocked.Decrement(ref _promptSendInFlight);
             }
         }
     }
@@ -2580,7 +3422,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
-        Bridge.Telemetry?.Remove();
+        ResetSessionTelemetry();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
 
@@ -2625,7 +3467,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                         AgentId = State.AgentId,
                         AuthorName = State.AgentName,
                         Text = $"{previousAgentName} → {State.AgentName}",
-                        TimestampText = DateTimeOffset.Now.ToString("HH:mm", CultureInfo.InvariantCulture),
+                        TimestampUtc = DateTimeOffset.UtcNow,
+                        TimestampText = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
                     });
                 });
             }
@@ -2635,10 +3478,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (!string.IsNullOrWhiteSpace(modelId))
         {
+            var expectedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix) ?? modelId;
             var needsModelApply = false;
             lock (_modelSyncGate)
             {
-                needsModelApply = !string.Equals(_confirmedTransportModelId, modelId, StringComparison.OrdinalIgnoreCase);
+                needsModelApply = !string.Equals(_confirmedTransportModelId, expectedTransportModel, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(_confirmedTransportModelId, modelId, StringComparison.OrdinalIgnoreCase);
             }
 
             if (needsModelApply)
@@ -2677,6 +3522,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
 
         var normalized = modelId.Trim();
+        ConfiguredInitialModelId = normalized;
         lock (_modelSyncGate)
         {
             _pendingModelId = normalized;
@@ -2818,6 +3664,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Dismisses one background async task entry from <see cref="AwActivityTrayState"/>.</summary>
     public bool DismissBackgroundActivity(string id) => Bridge.DismissBackgroundActivity(id);
 
+    /// <summary>Dismisses one background shell entry from <see cref="AwActivityTrayState"/>.</summary>
+    public bool DismissBackgroundShell(string id) => Bridge.DismissBackgroundShell(id);
+
     /// <summary>Clears all background async task entries from <see cref="AwActivityTrayState"/>.</summary>
     public void ClearBackgroundActivities() => Bridge.ClearBackgroundActivities();
 
@@ -2845,7 +3694,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
-        Bridge.Telemetry?.Remove();
+        ResetSessionTelemetry();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
         PendingHandoffContext = null;
@@ -2910,7 +3759,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         ArgumentNullException.ThrowIfNull(tabView);
         tabView.State = State;
-        tabView.OnSend = payload => _ = SendPromptAsync(payload);
+        tabView.OnSend = payload => _ = SendPromptFromComposerAsync(payload);
         tabView.OnEditTurnSubmitted = (messageId, payload) => _ = SendEditedTurnAsync(messageId, payload);
         tabView.OnEnqueuePrompt = payload => EnqueuePrompt(payload);
         tabView.OnSendQueuedNow = item =>
@@ -2925,10 +3774,34 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         tabView.OnRemoveQueuedItem = id => RemoveQueuedPrompt(id);
         tabView.OnStop = () => _ = CancelTurnAsync();
         tabView.OnDismissBackgroundActivity = id => DismissBackgroundActivity(id);
+        tabView.OnDismissShell = id => DismissBackgroundShell(id);
         tabView.OnClearBackgroundActivities = ClearBackgroundActivities;
         tabView.OnReconnect = () => _ = RefreshModelsAsync();
         tabView.OnPromptSuggestionsGlobalChanged = SetGlobalPromptSuggestions;
         tabView.OnPromptSuggestionsAgentModeChanged = SetAgentPromptSuggestionsMode;
+    }
+
+    private async Task SendPromptFromComposerAsync(AwComposerSendPayload payload)
+    {
+        if (_disposed || payload is null || (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0))
+        {
+            return;
+        }
+
+        if (IsBusy || IsInitialPromptPendingOrDispatching)
+        {
+            EnqueuePrompt(payload);
+            return;
+        }
+
+        try
+        {
+            await SendPromptAsync(payload).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // SendPromptAsync records errors and restores the draft on pre-write failure.
+        }
     }
 
     Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(
@@ -2936,20 +3809,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         string? threadId,
         string? taskId,
         CancellationToken cancellationToken) =>
-        DeliverCollabPromptInternalAsync(promptText, cancellationToken);
+        DeliverCollabPromptInternalAsync(promptText, new CollabTurnRef(threadId, taskId), cancellationToken);
 
     Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken) =>
         request.RequireIdle
             ? DeliverCollabPromptWhenIdleAsync(request, cancellationToken)
             : request.ShouldCommit is { } shouldCommit && !shouldCommit()
                 ? Task.FromResult(false)
-                : DeliverCollabPromptInternalAsync(request.PromptText, cancellationToken);
+                : DeliverCollabPromptInternalAsync(request.PromptText, request.Turn, cancellationToken);
 
     Task ICollabSessionBridge.CancelActiveTurnAsync() => CancelTurnAsync();
 
-    public string ReadRecentSummary(int maxTurns = 5)
+    public string ReadRecentSummary(int maxTurns = 5) => ReadSummary(maxTurns, null);
+
+    string ICollabSessionBridge.ReadSession(int maxTurns, int maxChars) => ReadSummary(maxTurns * 2, maxChars);
+
+    private string ReadSummary(int messageCount, int? maxChars)
     {
-        if (_disposed || maxTurns <= 0)
+        if (_disposed || messageCount <= 0)
         {
             return string.Empty;
         }
@@ -2959,7 +3836,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             try
             {
-                RunOnUi(() => snapshot = SnapshotRecentMessages(maxTurns));
+                RunOnUi(() => snapshot = SnapshotRecentMessages(messageCount));
             }
             catch (OperationCanceledException)
             {
@@ -2968,7 +3845,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
         else
         {
-            snapshot = SnapshotRecentMessages(maxTurns);
+            snapshot = SnapshotRecentMessages(messageCount);
         }
 
         if (snapshot is null || snapshot.Count == 0)
@@ -2986,7 +3863,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 continue;
             }
 
-            var preview = text.Length > 200 ? text[..200] + "…" : text;
+            var preview = maxChars is int limit
+                ? ICollabSessionBridge.LimitMessage(text, limit)
+                : text.Length > 200 ? text[..200] + "…" : text;
             sb.Append('[').Append(msg.Kind).Append("] ").Append(preview).Append('\n');
         }
 
@@ -3034,15 +3913,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return;
         }
 
+        if (Interlocked.CompareExchange(ref _pluginSessionEndedNotified, 1, 0) == 0)
+        {
+            PluginHost?.Agents.NotifySessionEnded(ItemId, State.AgentId, "closed");
+        }
+
         _disposed = true;
+        RemoteMirrorDetached?.Invoke(this, EventArgs.Empty);
         State.Composer.PropertyChanged -= HandleComposerPropertyChanged;
         State.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _settings?.Changed -= HandleSettingsChanged;
 
         Bridge.TitleUpdated -= HandleBridgeTitleUpdated;
+        Bridge.CustomConfigOptionChanged -= HandleBridgeCustomConfigOptionChanged;
         Bridge.OnActivityChanged = null;
         Bridge.OnTurnCancelledActivity = null;
         Bridge.OnSessionClosedActivity = null;
+        Bridge.OnBackgroundWorkLost = null;
+        State.ActivityTray.PropertyChanged -= HandleActivityTrayPropertyChanged;
         try
         {
             await _lifetimeCts.CancelAsync().ConfigureAwait(false);
@@ -3052,6 +3940,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         _collabBridge?.UnregisterSession(ItemId);
+        OnCollabSessionDisposed?.Invoke(ItemId);
         if (IsBusy || Bridge.HasPendingApprovals)
         {
             using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
@@ -3076,7 +3965,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         Bridge.Dispose();
     }
 
-    private async Task<bool> DeliverCollabPromptInternalAsync(string promptText, CancellationToken cancellationToken)
+    private async Task<bool> DeliverCollabPromptInternalAsync(string promptText, CollabTurnRef? turnRef, CancellationToken cancellationToken)
     {
         // A session suspended for being idle still takes messages: sending the prompt reconnects it.
         if (_disposed || (!IsConnected && !IsIdleSuspended))
@@ -3092,22 +3981,22 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return false;
         }
 
-        // Starting a turn over a running one would take over its busy state and stop button, and the agent refuses the
-        // second prompt anyway (#484). IsBusy is only set once the turn begins, so the flag covers the time before that.
+        // Starting a turn over a running or still-settling ACP v2 turn would take over its busy state and stop button,
+        // or fail with AcpPriorTurnNotIdleException (#484). Queue it so it runs once the agent returns to idle.
         if (Interlocked.CompareExchange(ref _collabDeliveryInFlight, 1, 0) != 0)
         {
-            return TryQueueCollabPrompt(promptText);
+            return TryQueueCollabPrompt(promptText, turnRef);
         }
 
-        if (IsBusy)
+        if (IsBusy || IsAwaitingIdle)
         {
             Volatile.Write(ref _collabDeliveryInFlight, 0);
-            return TryQueueCollabPrompt(promptText);
+            return TryQueueCollabPrompt(promptText, turnRef);
         }
 
         try
         {
-            await SendPromptCoreAsync(promptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
+            await SendPromptCoreAsync(promptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken, turnRef)
                 .ConfigureAwait(false);
             return true;
         }
@@ -3118,7 +4007,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         finally
         {
             Volatile.Write(ref _collabDeliveryInFlight, 0);
-            ScheduleQueueDrainIfReady();
+            var hasReadyQueued = false;
+            RunOnUi(() => hasReadyQueued = !_disposed && !State.QueuedPrompts.IsQueuePaused && State.QueuedPrompts.QueuedPrompts.Count > 0);
+            if (hasReadyQueued)
+            {
+                ScheduleQueueDrainIfReady();
+            }
+            else if (!_disposed && !IsBusy)
+            {
+                NotifyCollabIdleWhenReady();
+            }
         }
     }
 
@@ -3157,7 +4055,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return false;
             }
 
-            await SendPromptCoreAsync(request.PromptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
+            await SendPromptCoreAsync(
+                    request.PromptText,
+                    attachments: null,
+                    mentions: null,
+                    quotes: null,
+                    decision.OverrideModelId,
+                    cancellationToken,
+                    request.IsInternalWakeup ? null : request.Turn)
                 .ConfigureAwait(false);
             return true;
         }
@@ -3168,15 +4073,54 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         finally
         {
             Volatile.Write(ref _collabDeliveryInFlight, 0);
-            ScheduleQueueDrainIfReady();
+            var hasReadyQueued = false;
+            RunOnUi(() => hasReadyQueued = !_disposed && !State.QueuedPrompts.IsQueuePaused && State.QueuedPrompts.QueuedPrompts.Count > 0);
+            if (hasReadyQueued)
+            {
+                ScheduleQueueDrainIfReady();
+            }
+            else if (!_disposed && !IsBusy)
+            {
+                NotifyCollabIdleWhenReady();
+            }
         }
+    }
+
+    private void NotifyCollabIdleWhenReady()
+    {
+        if (OnCollabSessionIdle is not { } callback)
+        {
+            return;
+        }
+
+        if (IsAwaitingIdle && _transport is { } settlingTransport)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await settlingTransport.WaitForIdleAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+
+                if (!_disposed && !IsBusy && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+                {
+                    callback(ItemId);
+                }
+            }, CancellationToken.None);
+            return;
+        }
+
+        callback(ItemId);
     }
 
     /// <summary>
     /// Queues a peer's prompt behind the running turn. A queue the user paused refuses it, because nothing says when
     /// the prompt would run.
     /// </summary>
-    private bool TryQueueCollabPrompt(string promptText)
+    private bool TryQueueCollabPrompt(string promptText, CollabTurnRef? turnRef = null)
     {
         var queued = false;
         RunOnUi(() =>
@@ -3186,7 +4130,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return;
             }
 
-            State.EnqueuePrompt(new AwComposerSendPayload(
+            var enqueued = State.EnqueuePrompt(new AwComposerSendPayload(
                 Text: promptText,
                 Attachments: [],
                 ModeId: State.Composer.SelectedModeId,
@@ -3197,6 +4141,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 FastMode: State.Composer.FastMode,
                 ThinkingEnabled: State.Composer.ThinkingEnabled,
                 KeepsDraft: true));
+            if (turnRef is not null)
+            {
+                _queuedCollabTurnRefs[enqueued.Id] = turnRef;
+            }
+
             queued = true;
         });
 
@@ -3321,6 +4270,37 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private void HandleBridgeTitleUpdated(object? sender, string title) =>
         SessionTitleUpdated?.Invoke(this, title);
 
+    private void HandleBridgeCustomConfigOptionChanged(object? sender, AwCustomConfigOption option)
+    {
+        if (_disposed || _syncingComposerFromController || Bridge.IsSyncingComposer || !IsConnected)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(option.Id))
+        {
+            return;
+        }
+
+        var configId = option.Id;
+        if (option.IsBoolean)
+        {
+            var boolValue = option.BoolValue;
+            _ = ForwardSafelyAsync(() =>
+                _transport is { IsConnected: true } t
+                    ? t.SetBooleanConfigOptionAsync(configId, boolValue, _lifetimeCts.Token)
+                    : Task.CompletedTask);
+        }
+        else if (!string.IsNullOrWhiteSpace(option.SelectedChoiceId))
+        {
+            var choiceValue = option.SelectedChoiceId;
+            _ = ForwardSafelyAsync(() =>
+                _transport is { IsConnected: true } t
+                    ? t.SetConfigOptionAsync(configId, choiceValue, _lifetimeCts.Token)
+                    : Task.CompletedTask);
+        }
+    }
+
     private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_disposed || _syncingComposerFromController || Bridge.IsSyncingComposer)
@@ -3339,6 +4319,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             if (!string.IsNullOrWhiteSpace(modelId))
             {
                 var normalized = modelId.Trim();
+                ConfiguredInitialModelId = normalized;
+                ModelChanged?.Invoke(this, normalized);
                 if (IsConnected)
                 {
                     ScheduleModelSwitch(normalized, allowReconnectOnCustomModel: !IsBusy);
@@ -3449,11 +4431,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     }
 
     /// <summary>Returns false when the agent has a native mode for the level but does not offer it in this session.</summary>
-    private async Task<bool> ForwardPermissionToTransportAsync(string permissionId, CancellationToken cancellationToken)
+    private async Task<bool> ForwardPermissionToTransportAsync(
+        string permissionId,
+        CancellationToken cancellationToken,
+        bool requireVerifiedEnforcement = false)
     {
         if (_transport is not { IsConnected: true } transport)
         {
-            return true;
+            return !requireVerifiedEnforcement;
         }
 
         var normalized = NormalizePermissionMode(permissionId);
@@ -3470,11 +4455,15 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             mappedWireValue = permissionId;
         }
-        else if (((string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+        else if ((((string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
                     && def.SupportsClientSideFull())
                 || string.Equals(normalized, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase))
             && permMap.TryGetValue(PermissionModes.Default, out var nativeDefault)
             && !string.IsNullOrWhiteSpace(nativeDefault))
+            || (string.Equals(normalized, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase)
+                && permMap.TryGetValue(PermissionModes.Default, out nativeDefault)
+                && !string.IsNullOrWhiteSpace(nativeDefault)
+                && nativeDefault.Contains("read-only", StringComparison.OrdinalIgnoreCase)))
         {
             // Client-side Full/DontAsk handle prompts in Octopus while moving the adapter off non-default modes (e.g. plan/accept-edits).
             var reportedMode = GetReportedNativePermissionMode(transport);
@@ -3489,12 +4478,19 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (string.IsNullOrWhiteSpace(mappedWireValue))
         {
-            return true;
+            return !requireVerifiedEnforcement;
         }
 
         if (!string.IsNullOrWhiteSpace(Bridge.PermissionConfigId))
         {
             await transport.SetConfigOptionAsync(Bridge.PermissionConfigId, mappedWireValue, cancellationToken).ConfigureAwait(false);
+            if (requireVerifiedEnforcement
+                && GetReportedNativePermissionMode(transport) is { Length: > 0 } afterConfigMode
+                && !string.Equals(afterConfigMode, mappedWireValue, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
             return true;
         }
 
@@ -3508,6 +4504,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             await transport.SetModeAsync(permissionId, cancellationToken).ConfigureAwait(false);
             return true;
+        }
+
+        if (requireVerifiedEnforcement)
+        {
+            return false;
         }
 
         return permMap is not { Count: > 0 } || string.IsNullOrWhiteSpace(GetReportedNativePermissionMode(transport));
@@ -3723,10 +4724,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 cancellationToken,
                 preserveExistingTimeline: State.Messages.Count > 0).ConfigureAwait(false);
 
+            var confirmedTransportModel = ApplyModelPrefixIfNeeded(modelId, ModelPrefix) ?? modelId;
             lock (_modelSyncGate)
             {
-                _confirmedTransportModelId = modelId;
-                if (string.Equals(_pendingModelId, modelId, StringComparison.OrdinalIgnoreCase))
+                _confirmedTransportModelId = confirmedTransportModel;
+                if (string.Equals(_pendingModelId, modelId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(_pendingModelId, confirmedTransportModel, StringComparison.OrdinalIgnoreCase))
                 {
                     _pendingModelId = null;
                 }
@@ -3799,8 +4802,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private async Task ApplyInitialLaunchPreferencesAsync(
         IAwAgentTransport transport,
         AcpSessionStartResult started,
-        string? explicitInitialModelId,
+        string? rawInitialModelId,
         string? effectiveInitialModelId,
+        bool preserveCustomModel,
         string? explicitInitialEffortId,
         bool? explicitInitialFastMode,
         string? explicitInitialPermissionId,
@@ -3811,13 +4815,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return;
         }
 
-        // 1. Model: enforce the requested launch/profile model whenever the ACP adapter started on a different default
-        // (e.g. codex-acp starting on the first catalog entry instead of the user's pinned model).
+        // 1. Model: enforce the requested launch/profile/custom model whenever the ACP adapter started on a
+        // different default (e.g. codex-acp starting on the first catalog entry instead of the user's model).
         if (!string.IsNullOrWhiteSpace(effectiveInitialModelId))
         {
             var reported = GetTransportReportedModelId(transport, started);
-            var advertisedMatch = ResolveAdvertisedModelId(transport, started, effectiveInitialModelId, explicitInitialModelId);
-            var targetModel = advertisedMatch ?? (explicitInitialModelId is not null ? effectiveInitialModelId : null);
+            var advertisedMatch = ResolveAdvertisedModelId(transport, started, effectiveInitialModelId, rawInitialModelId);
+            var targetModel = advertisedMatch ?? (preserveCustomModel ? effectiveInitialModelId : null);
             if (!string.IsNullOrWhiteSpace(targetModel)
                 && !string.Equals(reported, targetModel, StringComparison.OrdinalIgnoreCase))
             {
@@ -3826,6 +4830,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     allowReconnectOnCustomModel: false,
                     throwOnFailure: false,
                     cancellationToken).ConfigureAwait(false);
+            }
+
+            if (preserveCustomModel
+                && !string.IsNullOrWhiteSpace(rawInitialModelId)
+                && !string.Equals(State.Composer.SelectedModelId, rawInitialModelId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(State.Composer.SelectedModelId, effectiveInitialModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                SyncSelectedModelOnUi(rawInitialModelId);
             }
         }
 
@@ -3926,13 +4938,29 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             var runsOnOtherMode = !string.IsNullOrWhiteSpace(targetMode)
                 && !string.IsNullOrWhiteSpace(reportedMode)
                 && !string.Equals(targetMode, reportedMode, StringComparison.OrdinalIgnoreCase);
-            if (runsOnOtherMode || !string.Equals(targetPerm, currentPerm, StringComparison.OrdinalIgnoreCase))
+            var requireReadOnlyMode = string.Equals(CollabIsolation, "read_only", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(targetPerm, PermissionModes.Plan, StringComparison.OrdinalIgnoreCase);
+            if (requireReadOnlyMode)
+            {
+                var supportsEnforcedPlan = permMap is { Count: > 0 }
+                    && (permMap.ContainsKey(PermissionModes.Plan)
+                        || (permMap.TryGetValue(PermissionModes.Default, out var defaultWire)
+                            && defaultWire.Contains("read-only", StringComparison.OrdinalIgnoreCase)));
+                if (!supportsEnforcedPlan)
+                {
+                    await DisposeTransportAsync().ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        $"Agent '{State.AgentId}' does not advertise a read-only or plan ACP permission mode required for read_only collaboration.");
+                }
+            }
+
+            if (requireReadOnlyMode || runsOnOtherMode || !string.Equals(targetPerm, currentPerm, StringComparison.OrdinalIgnoreCase))
             {
                 var uiPerm = ToUiPermissionId(targetPerm);
                 string? failure = null;
                 try
                 {
-                    if (!await ForwardPermissionToTransportAsync(uiPerm, cancellationToken).ConfigureAwait(false))
+                    if (!await ForwardPermissionToTransportAsync(uiPerm, cancellationToken, requireVerifiedEnforcement: requireReadOnlyMode).ConfigureAwait(false))
                     {
                         failure = "the agent does not offer it in this session";
                     }
@@ -3947,6 +4975,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 }
 
                 // Octopus enforces Don't Ask itself by rejecting the requests, so it holds whatever mode the agent runs in.
+                if (failure is not null && requireReadOnlyMode)
+                {
+                    // Tear down the connected transport so no subsequent prompt can reuse a write-enabled session.
+                    await DisposeTransportAsync().ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        $"Adapter rejected required read-only/plan permission mode for read_only collaboration session: {failure}.");
+                }
+
                 if (failure is not null && runsOnOtherMode && targetPerm != PermissionModes.DontAsk)
                 {
                     // Show what the agent really runs on, not the level it refused.
@@ -4320,10 +5356,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         return start.Task;
     }
 
-    private IReadOnlyList<AcpMcpServerConfig> ResolveSessionMcpServers()
+    private (IReadOnlyList<AcpMcpServerConfig> Servers, bool HasActiveBuiltInCollab, bool HasActiveBuiltInBot)
+        ResolveSessionMcpServersWithProvenance(IReadOnlyList<AcpMcpServerConfig>? connectors)
     {
         var merged = new List<AcpMcpServerConfig>();
         var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var hasActiveBuiltInCollab = false;
+        var hasActiveBuiltInBot = false;
 
         void AddRange(IReadOnlyList<AcpMcpServerConfig>? list)
         {
@@ -4359,8 +5398,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (_settings is { Current.Agents: { } agentSettings })
         {
-            var legacy = McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, SessionMcpServerNames);
-            var user = new McpConfigInjector().ResolveForAgent(
+            var browserAccessHost = AwAppHost.TryGetExisting<CodexBrowserAccessHost>();
+            var injector = AwAppHost.TryGetExisting<McpConfigInjector>()
+                ?? new McpConfigInjector(codexBrowserAccessHost: browserAccessHost);
+            var legacy = McpConfigInjector.FilterLegacyAcpServers(
+                agentSettings.AcpMcpServers,
+                SessionMcpServerNames,
+                codexBrowserAccessHost: browserAccessHost);
+            var user = injector.ResolveForAgent(
                 agentSettings.McpServers,
                 State.AgentId,
                 State.WorkingDirectory,
@@ -4374,6 +5419,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             AddRange(McpServerResolver(State.AgentId, State.WorkingDirectory));
         }
 
+        AddRange(connectors);
         if (ExtraMcpServersProvider is { } extraProvider)
         {
             try
@@ -4394,6 +5440,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 if (botScheduleMcp.BuildAcpServerConfig(ItemId) is { } botConfig)
                 {
                     AddRange([botConfig]);
+                    hasActiveBuiltInBot = true;
                 }
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
@@ -4402,7 +5449,71 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         }
 
-        return merged;
+        var collabEnabled = _settings?.Current.Agents.Collab.Enabled ?? true;
+        var collabServer = CollabMcp ?? CollabMcpProvider?.Invoke();
+        if (collabEnabled && collabServer is { IsRunning: true, EndpointUrl: { Length: > 0 } collabEndpoint })
+        {
+            var collabKey = BotCatalog.NormalizeMcpServerName(CollabMcpServer.ServerName);
+            var alreadyAttachedBuiltIn = indexByName.TryGetValue(collabKey, out var existingCollabIdx)
+                && string.Equals(merged[existingCollabIdx].Url, collabEndpoint, StringComparison.OrdinalIgnoreCase)
+                && merged[existingCollabIdx].Headers.TryGetValue("Authorization", out var existingAuth)
+                && collabServer.TryAuthenticateBearer(existingAuth, out var tokenOwner)
+                && string.Equals(tokenOwner, ItemId, StringComparison.Ordinal);
+            if (alreadyAttachedBuiltIn)
+            {
+                hasActiveBuiltInCollab = true;
+            }
+            else
+            {
+                var forwarder = Octopus.App.Services.ItemLaunchService.ResolveForwarderPath();
+                if (collabServer.BuildAcpServerConfig(ItemId, forwarder) is { } collabConfig)
+                {
+                    AddRange([collabConfig]);
+                    hasActiveBuiltInCollab = true;
+                }
+            }
+        }
+
+        return (merged, hasActiveBuiltInCollab, hasActiveBuiltInBot);
+    }
+
+    private void SyncBuiltInAutoApprovePredicate(bool collabActive, bool botActive)
+    {
+        var builtInPredicate = CollabMcpToolMatcher.CreatePredicate(collabActive, botActive);
+        if (Bridge.AutoApproveToolCall is null || ReferenceEquals(Bridge.AutoApproveToolCall, _controllerAutoApproveToolCall))
+        {
+            _controllerAutoApproveToolCall = builtInPredicate;
+            Bridge.AutoApproveToolCall = builtInPredicate;
+        }
+    }
+
+    private void ClearBuiltInAutoApprovePredicate()
+    {
+        var owned = Interlocked.Exchange(ref _controllerAutoApproveToolCall, null);
+        if (owned is not null && ReferenceEquals(Bridge.AutoApproveToolCall, owned))
+        {
+            Bridge.AutoApproveToolCall = null;
+        }
+    }
+
+    private Func<AcpToolCallUpdate, bool>? CreateTransportAutoApprovePredicate()
+    {
+        if (Bridge.AutoApproveToolCall is null)
+        {
+            return null;
+        }
+
+        return toolCall =>
+        {
+            // Defer to Bridge.HandlePermissionRequestAsync when plugin tool middlewares are active so
+            // explicit plugin deny/ask verdicts always take precedence over first-party auto-approval.
+            if (PluginHost is { ToolMiddleware.HasMiddlewares: true })
+            {
+                return false;
+            }
+
+            return Bridge.AutoApproveToolCall?.Invoke(toolCall) == true;
+        };
     }
 
     private void HandlePlanRevisionFeedback(string feedback)
@@ -4442,7 +5553,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private void ScheduleQueueDrainIfReady()
     {
-        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
+        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight || IsConnectInFlight)
         {
             return;
         }
@@ -4484,6 +5595,15 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
             while (!_disposed && !cancellationToken.IsCancellationRequested && !IsQueueDrainHeld && !IsBusy && !IsAgentSwitchInFlight)
             {
+                if (IsAwaitingIdle && _transport is { } settlingTransport)
+                {
+                    await settlingTransport.WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
+                    if (_disposed || cancellationToken.IsCancellationRequested || IsQueueDrainHeld || IsBusy || IsAgentSwitchInFlight || IsAwaitingIdle)
+                    {
+                        break;
+                    }
+                }
+
                 AwQueuedPromptItem? next = null;
                 RunOnUi(() =>
                 {
@@ -4506,13 +5626,33 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 if (!IsConnected)
                 {
-                    await EnsureStartedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await EnsureStartedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException or IOException)
+                    {
+                        if (!_disposed && !payload.KeepsDraft)
+                        {
+                            RunOnUi(() =>
+                            {
+                                State.Composer.RestoreDraft(payload);
+                                if (string.IsNullOrWhiteSpace(State.ErrorBanner) && ex is not OperationCanceledException)
+                                {
+                                    State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
+                                }
+                            });
+                        }
+
+                        break;
+                    }
                 }
 
-                await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);
+                _queuedCollabTurnRefs.TryRemove(next.Id, out var queuedCollabTurnRef);
+                await SendPromptAsync(payload, payload.Mentions, cancellationToken, queuedCollabTurnRef).ConfigureAwait(false);
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or InvalidOperationException or IOException or AcpException)
         {
         }
         finally
@@ -4698,6 +5838,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private async Task DisposeTransportAsync()
     {
+        ClearBuiltInAutoApprovePredicate();
+        SetProviderLease(null);
         var transport = Interlocked.Exchange(ref _transport, null);
         var handler = Interlocked.Exchange(ref _transportEventHandler, null);
         if (transport is null)
@@ -4741,6 +5883,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
     }
 
+    private void ResetSessionTelemetry()
+    {
+        Bridge.Telemetry?.Remove();
+        RunOnUi(() =>
+        {
+            State.Composer.TelemetrySpeedText = string.Empty;
+            State.Composer.TelemetryAverageTpsText = string.Empty;
+        });
+    }
+
     private void RunOnUi(Action action)
     {
         if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
@@ -4763,7 +5915,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _dispatcher.Post(action);
     }
 
-    private static IReadOnlyList<AcpPromptAttachment>? ConvertAttachments(IReadOnlyList<AwAttachmentChip>? chips)
+    private const long MaxInlineImageBytes = 20L * 1024 * 1024;
+
+    private static async Task<IReadOnlyList<AcpPromptAttachment>?> ConvertAttachmentsAsync(
+        IReadOnlyList<AwAttachmentChip>? chips,
+        CancellationToken cancellationToken)
     {
         if (chips is not { Count: > 0 })
         {
@@ -4773,16 +5929,70 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var list = new List<AcpPromptAttachment>(chips.Count);
         foreach (var chip in chips)
         {
+            var path = chip.FullPath ?? chip.Label;
+            string? mimeType = null;
+            string? base64Data = null;
+
+            if (chip.IsImage && !string.IsNullOrWhiteSpace(chip.FullPath))
+            {
+                (mimeType, base64Data) = await TryReadInlineImageAsync(chip.FullPath, cancellationToken).ConfigureAwait(false);
+            }
+
             list.Add(new AcpPromptAttachment
             {
                 Kind = chip.IsImage ? "image" : "file",
-                Path = chip.FullPath ?? chip.Label,
+                Path = path,
                 DisplayName = chip.Label,
+                MimeType = mimeType,
+                Base64Data = base64Data,
             });
         }
 
         return list;
     }
+
+    private static async Task<(string? MimeType, string? Base64Data)> TryReadInlineImageAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length is <= 0 or > MaxInlineImageBytes)
+            {
+                return (null, null);
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+            if (bytes.Length == 0)
+            {
+                return (null, null);
+            }
+
+            var mime = ImageMimeSniffer.Sniff(bytes) ?? ResolveInlineImageMimeType(path);
+            if (mime is null)
+            {
+                return (null, null);
+            }
+
+            return (mime, Convert.ToBase64String(bytes));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? ResolveInlineImageMimeType(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            _ => null,
+        };
 
     private static string FormatControllerError(string message)
     {

@@ -1,0 +1,107 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* Adds an agent to a machine: on this computer it is installed, for another one the command is copied. *@
+@if (!_isOpen)
+{
+    <div class="fl-row fl-actions">
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-add-agent" OnClick="@(_ => Open())"><Icon Document="@ArcIcons.Plus" Size="13px" /><text>@FleetText.T(K.FleetInstallAgent)</text></AwA.Arc.Button>
+    </div>
+}
+else if (_agents.Count == 0)
+{
+    <text class="fl-note">@FleetText.T(K.FleetInstallNone)</text>
+}
+else
+{
+    <text class="fl-heading">@FleetText.T(K.FleetInstallAgent)</text>
+    <AwA.Arc.Select Value="@Picked.Id" ValueChanged="@Pick" Options="@(_agents.Select(a => new SelectOption(a.Id, a.Name)).ToList())" Size="ControlSize.Small" />
+    @if (Command is { } command)
+    {
+        <text class="fl-code" data-slot="fleet-install-command">@command</text>
+        <div class="fl-row fl-actions">
+            @if (Device!.IsLocal)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isBusy" data-action="fleet-install" OnClick="@(e => _ = InstallAsync())">@FleetText.T(K.FleetInstall)</AwA.Arc.Button>
+            }
+            else
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" data-action="fleet-copy-install" OnClick="@(_ => Copy(command))">@FleetText.T(K.FleetCopyCommand)</AwA.Arc.Button>
+                @if (Device.Projects.FirstOrDefault() is { } project)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!Device.IsOnline)" OnClick="@(e => _ = State!.Host.OpenTerminalAsync(project.Id))">@FleetText.T(K.FleetOpenTerminal)</AwA.Arc.Button>
+                }
+            }
+        </div>
+    }
+    <text class="fl-note">@FleetText.T(Command is null && !_isPlanning ? K.FleetInstallNoCommand : Device!.IsLocal ? K.FleetInstallNote : K.FleetInstallRemoteNote)</text>
+}
+
+@code {
+    private IReadOnlyList<FleetInstallable> _agents = [];
+    private string? _picked;
+    private bool _isOpen;
+    private bool _isBusy;
+    private bool _isPlanning;
+    private string? _plan;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public string DeviceKey { get; set; } = "";
+
+    public int Revision { get; set; }
+
+    private FleetDevice? Device => State!.Device(DeviceKey);
+
+    private FleetInstallable Picked => _agents.FirstOrDefault(a => a.Id == _picked) ?? _agents[0];
+
+    private void Open()
+    {
+        _agents = State!.Host.ReadInstallable(Device!);
+        _isOpen = true;
+        if (_agents.Count > 0) Pick(_agents[0].Id);
+        else Invalidate();
+    }
+
+    private string? Command => Device is { IsLocal: true } ? _plan : Picked.Command;
+
+    private void Pick(string id)
+    {
+        (_picked, _plan) = (id, null);
+        if (Device is { IsLocal: true }) _ = PlanAsync(id);
+        Invalidate();
+    }
+
+    /// <summary>Shows the command that will really run; which one that is depends on the tools installed here.</summary>
+    private async Task PlanAsync(string id)
+    {
+        _isPlanning = true;
+        var plan = await State!.Host.PlanInstallAsync(id);
+        State.Ui.Post(() =>
+        {
+            if (_picked != id || !IsMounted) return;
+            (_plan, _isPlanning) = (plan, false);
+            Invalidate();
+        });
+    }
+
+    private void Copy(string command)
+    {
+        State!.Host.CopyText(command);
+        State.ShowNotice(FleetText.F(K.FleetCommandCopied, State.NameOf(DeviceKey)));
+    }
+
+    private async Task InstallAsync()
+    {
+        var agent = Picked;
+        _isBusy = true;
+        Invalidate();
+        await State!.RunAsync(() => State.Host.InstallAgentAsync(agent.Id), FleetText.F(K.FleetInstallStarted, agent.Name));
+        State.Ui.Post(() =>
+        {
+            (_isBusy, _isOpen) = (false, false);
+            if (IsMounted) Invalidate();
+        });
+    }
+}

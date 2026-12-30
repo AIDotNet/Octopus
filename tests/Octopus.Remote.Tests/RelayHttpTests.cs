@@ -271,6 +271,56 @@ public class RelayHttpTests
     }
 
     [Fact]
+    public async Task Desktop_quic_silent_udp_port_does_not_delay_fallback_for_native_shutdown()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()) return;
+        Assert.SkipUnless(QuicConnection.IsSupported, "Requires a QUIC runtime.");
+        var ct = TestContext.Current.CancellationToken;
+        // Accept UDP without replying, as a filtered node would. A closed port can fail immediately with ICMP.
+        using var silent = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = Assert.IsType<IPEndPoint>(silent.Client.LocalEndPoint).Port;
+        var endpoint = new Uri($"quic://127.0.0.1:{port}");
+        var pins = Assert.IsType<DesktopNodePins>(DesktopNodePins.Parse(IPAddress.Loopback, [new string('a', 64)]));
+        var dial = RelaySockets.TryConnectQuicTunnelAsync(endpoint, "test", "desktop", "test", pins, ct);
+        await silent.ReceiveAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+        // Allow scheduling slack above the 1.2 s budget, but not an extra three-second MsQuic drain.
+        Assert.Null(await dial.WaitAsync(TimeSpan.FromSeconds(3), ct));
+    }
+
+    [Fact]
+    public async Task Quic_timeout_skips_the_next_desktop_dial_and_ws_only_discovery_disables_quic()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var endpoint = new Uri("quic://cloud.example.invalid:8443");
+        var info = new RelayServerInfo(2, "cloud", "Octopus Cloud", ["device_code"], ["ws"], QuicEndpoint: endpoint.AbsoluteUri);
+        Assert.Null(info.TryGetQuicUri());
+        Assert.True((info with { Transports = ["ws", "quic"] }).SupportsQuic);
+        var previous = RelaySockets.QuicTunnelDialer;
+        var attempts = 0;
+        try
+        {
+            RelaySockets.QuicTlsFailures.Clear();
+            RelaySockets.QuicTunnelDialer = (_, _, _, _, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                {
+                    throw new QuicException(QuicError.ConnectionTimeout, null, "UDP timeout");
+                }
+                throw new OperationCanceledException();
+            };
+            Assert.Null(await RelaySockets.TryConnectQuicTunnelAsync(endpoint, "0123456789abcdef", "device", "test", ct));
+            Assert.Null(await RelaySockets.TryConnectQuicTunnelAsync(endpoint, "1123456789abcdef", "device", "test", ct));
+            Assert.Equal(1, Volatile.Read(ref attempts));
+        }
+        finally
+        {
+            RelaySockets.QuicTunnelDialer = previous;
+            RelaySockets.QuicTlsFailures.Clear();
+        }
+    }
+
+    [Fact]
     public async Task Quic_tls_failure_caches_endpoint_emits_diagnostic_and_falls_back_to_websocket_while_non_tls_errors_retry()
     {
         var ct = TestContext.Current.CancellationToken;

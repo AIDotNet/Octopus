@@ -37,8 +37,10 @@ public sealed partial class MSegmented : Component
                 Disabled = Disabled,
                 Role = Role.Radio,
                 Children = [new Text(items[i])],
-                OnClick = _ =>
+                OnPointerDown = KitParts.PreserveFocusOnPointerDown,
+                OnClick = e =>
                 {
+                    KitParts.CommitActiveComposition(e);
                     if (index == SelectedIndex) return;
                     Haptics.Trigger(HapticKind.Selection);
                     SelectedIndexChanged?.Invoke(index);

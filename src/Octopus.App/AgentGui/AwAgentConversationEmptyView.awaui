@@ -1,47 +1,41 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using NativeButton = global::AwAUI.UI.Button
 @using Octopus.App.Localization
 
 <div class="aw-agent-empty" data-slot="agent-conversation-empty">
-    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="36" />
+    <div class="aw-agent-empty-content">
+        <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="36" />
+        <text class="aw-agent-empty-title" data-slot="agent-empty-title">@State.EmptyTitle</text>
 
-    <text style="font-size: var(--arc-type-lg, 17px); font-weight: 600; color: var(--arc-foreground); text-align: center;"
-          data-slot="agent-empty-title">
-        @State.EmptyTitle
-    </text>
+        @if (ShowSuggestions)
+        {
+            <text class="aw-agent-empty-hint" data-slot="agent-empty-hint">@AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyHint)</text>
+        }
 
-    <text style="font-size: var(--arc-type-xs, 12.5px); color: var(--arc-text-muted); text-align: center; max-width: 440px; line-height: 1.45;">
-        @AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyHint)
-    </text>
+        @if (State.Composer.CapabilityBadges.Count > 0)
+        {
+            <div class="aw-agent-empty-caps" data-slot="agent-empty-capabilities">
+                @for (var i = 0; i < State.Composer.CapabilityBadges.Count; i++)
+                {
+                    var badge = State.Composer.CapabilityBadges[i];
+                    <span @key="@($"cap-{i}-{badge}")" class="aw-agent-cap-pill">
+                        <text>@badge</text>
+                    </span>
+                }
+            </div>
+        }
 
-    @if (State.Composer.CapabilityBadges.Count > 0)
-    {
-        <div class="aw-agent-empty-caps" data-slot="agent-empty-capabilities">
-            @for (var i = 0; i < State.Composer.CapabilityBadges.Count; i++)
-            {
-                var badge = State.Composer.CapabilityBadges[i];
-                <span @key="@($"cap-{i}-{badge}")" class="aw-agent-cap-pill">
-                    <text>@badge</text>
-                </span>
-            }
-        </div>
-    }
-
-    @if (State.QuickPrompts.Count > 0)
-    {
-        <div class="aw-agent-empty-chips" data-slot="agent-empty-quick-prompts">
-            @for (var i = 0; i < State.QuickPrompts.Count; i++)
-            {
-                var prompt = State.QuickPrompts[i];
-                <div @key="@($"qp-{i}-{prompt}")"
-                     class="aw-prompt-chip"
-                     data-slot="agent-quick-prompt-chip"
-                     @onclick="@(_ => OnQuickPromptSelected?.Invoke(prompt))">
-                    <text>@prompt</text>
-                </div>
-            }
-        </div>
-    }
+        @if (ShowSuggestions)
+        {
+            <div class="aw-agent-empty-prompts" data-slot="agent-empty-quick-prompts">
+                @for (var i = 0; i < State.QuickPrompts.Count; i++)
+                {
+                    @BuildSuggestion(State.QuickPrompts[i], i)
+                }
+            </div>
+        }
+    </div>
 </div>
 
 @code {
@@ -50,6 +44,31 @@
     public Action<string>? OnQuickPromptSelected { get; set; }
 
     private AwAgentGuiTabState? _subscribedState;
+
+    private bool ShowSuggestions => OnQuickPromptSelected is not null && State.QuickPrompts.Count > 0;
+
+    private NativeButton BuildSuggestion(string prompt, int index) => new()
+    {
+        Key = $"qp-{index}-{prompt}",
+        Class = "aw-prompt-row",
+        Attributes = { ["data-slot"] = "agent-quick-prompt-chip" },
+        AriaLabel = prompt,
+        OnClick = _ => OnQuickPromptSelected?.Invoke(prompt),
+        Children =
+        [
+            new Icon { Document = PromptIcon(prompt), Size = "16px" },
+            new Text(prompt) { Class = "aw-prompt-label" },
+            new Icon { Document = ArcIcons.CornerDownLeft, Size = "14px", Class = "aw-prompt-insert" },
+        ],
+    };
+
+    private static SvgDocument PromptIcon(string prompt)
+    {
+        if (prompt == AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptOverview)) return ArcIcons.FolderOpen;
+        if (prompt == AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptDiff)) return ArcIcons.GitBranch;
+        if (prompt == AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptTests)) return ArcIcons.ListChecks;
+        return ArcIcons.MessageSquare;
+    }
 
     protected override void OnMount()
     {

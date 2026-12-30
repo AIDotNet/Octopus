@@ -66,8 +66,25 @@ public abstract partial class MOverlay : Component, IOpenOverlay
         {
             _exit?.Dispose();
             _exit = null;
-            if (Open) OpenOverlays.Add(this);
-            else OpenOverlays.Remove(this);
+            if (Open)
+            {
+                OpenOverlays.Add(this);
+                // Dismiss any keyboard owned by an input behind the overlay without having stolen focus on pointerdown.
+                if (Root?.FocusManager.FocusedElement is { } focused
+                    && !GetRootElements().Any(root => root.IsInclusiveAncestorOf(focused)))
+                {
+                    Root.FocusManager.ClearFocus();
+                }
+            }
+            else
+            {
+                OpenOverlays.Remove(this);
+                if (Root?.FocusManager.FocusedElement is { } focused
+                    && GetRootElements().Any(root => root.IsInclusiveAncestorOf(focused)))
+                {
+                    Root.FocusManager.ClearFocus();
+                }
+            }
             if (!Open && _closing)
             {
                 _exit = UiTimer.RunOnce(() =>
@@ -278,8 +295,10 @@ public sealed partial class MActionItem : Component
         Children = IsChecked
             ? [new Text(Text ?? "") { Class = "m-action-label" }, KitParts.Icon(ArcIcons.Check, "m-action-check")]
             : [new Text(Text ?? "") { Class = "m-action-label" }],
+        OnPointerDown = KitParts.PreserveFocusOnPointerDown,
         OnClick = e =>
         {
+            KitParts.CommitActiveComposition(e);
             Haptics.Trigger(IsDestructive ? HapticKind.Medium : HapticKind.Selection);
             OnClick?.Invoke(e);
         },

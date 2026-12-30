@@ -31,6 +31,14 @@ public partial interface IRemoteWorkspace
         string? backendRef = null) =>
         throw new IOException("Bots are not supported on this host.");
 
+    Task<RemoteBot> UpdateBotAppearanceAsync(
+        RemoteBot bot,
+        string color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default) =>
+        throw new IOException("Bots are not supported on this host.");
+
     Task<IReadOnlyList<BotModelChoice>> ListBotDefaultModelsAsync(RemoteBot bot, string agentId, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<BotModelChoice>>([]);
 

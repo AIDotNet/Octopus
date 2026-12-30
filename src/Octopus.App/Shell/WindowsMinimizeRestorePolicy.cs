@@ -12,6 +12,18 @@ namespace Octopus.App.Shell;
 /// </summary>
 public static class WindowsMinimizeRestorePolicy
 {
+    public const int GwlStyle = -16;
+
+    public const uint WsPopup = 0x8000_0000u;
+    public const uint WsClipChildren = 0x0200_0000u;
+    public const uint WsCaption = 0x00C0_0000u;
+    public const uint WsBorder = 0x0080_0000u;
+    public const uint WsDlgFrame = 0x0040_0000u;
+    public const uint WsSysMenu = 0x0008_0000u;
+    public const uint WsThickFrame = 0x0004_0000u;
+    public const uint WsMinimizeBox = 0x0002_0000u;
+    public const uint WsMaximizeBox = 0x0001_0000u;
+
     public const uint WmActivate = 0x0006;
     public const uint WmSize = 0x0005;
     public const uint WmShowWindow = 0x0018;
@@ -105,6 +117,15 @@ public static class WindowsMinimizeRestorePolicy
         isIconic ? SwRestore
         : isCloaked ? (isZoomed ? SwShowMaximized : SwShow)
         : null;
+
+    /// <summary>
+    /// Ensures a resizable borderless (<see cref="WindowDecorations.None"/>) Win32 window advertises
+    /// <c>WS_MAXIMIZEBOX</c> alongside <c>WS_SYSMENU | WS_MINIMIZEBOX</c> so double-click titlebar zoom,
+    /// OS maximize/restore shortcuts, and Windows 11 Snap Layouts work without adding native frame styles
+    /// (<c>WS_CAPTION</c>, <c>WS_THICKFRAME</c>, <c>WS_BORDER</c>) or disturbing taskbar minimize (#483).
+    /// </summary>
+    public static uint ResolveBorderlessStyle(uint currentStyle, bool isBorderless, bool resizable) =>
+        isBorderless && resizable ? currentStyle | WsMaximizeBox : currentStyle;
 }
 
 /// <summary>
@@ -113,10 +134,33 @@ public static class WindowsMinimizeRestorePolicy
 /// </summary>
 public static partial class WindowsMinimizeRestoreGuard
 {
-    private const uint MfByCommand = 0x0000;
-    private const uint MfEnabled = 0x0000;
-    private const uint MfGrayed = 0x0001;
     private const int DwmwaCloaked = 14;
+
+    public static void EnsureMaximizeCapability(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (!OperatingSystem.IsWindows()
+            || window.IsClosed
+            || window.Decorations != WindowDecorations.None
+            || !window.Resizable)
+        {
+            return;
+        }
+
+        var hWnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hWnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var currentStyle = unchecked((uint)GetWindowLongPtr(hWnd, WindowsMinimizeRestorePolicy.GwlStyle));
+        var desiredStyle = WindowsMinimizeRestorePolicy.ResolveBorderlessStyle(currentStyle, isBorderless: true, resizable: true);
+        if (desiredStyle != currentStyle)
+        {
+            _ = SetWindowLongPtr(hWnd, WindowsMinimizeRestorePolicy.GwlStyle, unchecked((nint)desiredStyle));
+        }
+    }
 
     public static void EnsureRestoredAndForeground(Window window)
     {
@@ -144,11 +188,8 @@ public static partial class WindowsMinimizeRestoreGuard
         var isCloaked = !isIconic && IsCloaked(hWnd);
         var isZoomed = isCloaked && IsZoomed(hWnd) != 0;
 
-        if (isIconic)
-        {
-            ApplyMinimizedSystemMenu(hWnd, window.Resizable);
-        }
-
+        // Leave the system menu alone: Windows 10 reads SC_MINIMIZE from it when the taskbar button is clicked, so graying the
+        // item here would stop the restored window from minimizing (#483).
         if (WindowsMinimizeRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed) is { } showCommand)
         {
             _ = ShowWindow(hWnd, showCommand);
@@ -166,26 +207,27 @@ public static partial class WindowsMinimizeRestoreGuard
         }
     }
 
-    public static void ApplyMinimizedSystemMenu(IntPtr hWnd, bool canMaximize)
-    {
-        if (!OperatingSystem.IsWindows() || hWnd == IntPtr.Zero)
-        {
-            return;
-        }
+    private static nint GetWindowLongPtr(IntPtr hWnd, int index) =>
+        IntPtr.Size == 8 ? GetWindowLongPtrW(hWnd, index) : new nint(GetWindowLongW(hWnd, index));
 
-        var menu = GetSystemMenu(hWnd, false);
-        if (menu == IntPtr.Zero)
-        {
-            return;
-        }
+    private static nint SetWindowLongPtr(IntPtr hWnd, int index, nint value) =>
+        IntPtr.Size == 8 ? SetWindowLongPtrW(hWnd, index, value) : new nint(SetWindowLongW(hWnd, index, value.ToInt32()));
 
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScRestore, MfByCommand | MfEnabled);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMove, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScSize, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMinimize, MfByCommand | MfGrayed);
-        _ = EnableMenuItem(menu, WindowsMinimizeRestorePolicy.ScMaximize, MfByCommand | (canMaximize ? MfEnabled : MfGrayed));
-        _ = SetMenuDefaultItem(menu, WindowsMinimizeRestorePolicy.ScRestore, 0);
-    }
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int GetWindowLongW(IntPtr hWnd, int nIndex);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint GetWindowLongPtrW(IntPtr hWnd, int nIndex);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int SetWindowLongW(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial nint SetWindowLongPtrW(IntPtr hWnd, int nIndex, nint dwNewLong);
 
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -194,19 +236,6 @@ public static partial class WindowsMinimizeRestoreGuard
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsZoomed(IntPtr hWnd);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial IntPtr GetSystemMenu(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool bRevert);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int EnableMenuItem(IntPtr hMenu, uint uIDEnableItem, uint uEnable);
-
-    [LibraryImport("user32.dll")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetMenuDefaultItem(IntPtr hMenu, uint uItem, uint fByPos);
 
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

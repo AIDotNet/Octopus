@@ -4,13 +4,14 @@ using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
-using Octopus.Storage;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
 using Octopus.Runtime.Remote;
+using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
 
@@ -47,7 +48,8 @@ public sealed partial class HeadlessHostWorkspace
             HostDeviceKey: "local",
             Model: request.Model,
             Surface: request.Surface,
-            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)));
+            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef),
+            Icon: request.Icon));
         return Task.FromResult(ToBotMessage(bot));
     }
 
@@ -88,6 +90,14 @@ public sealed partial class HeadlessHostWorkspace
             && !string.Equals(bot.AgentId, definition.Id, StringComparison.OrdinalIgnoreCase)))
         {
             throw new RemoteException(RemoteProtocol.InvalidParams, "The selected harness is not available on this host.");
+        }
+
+        if (string.IsNullOrWhiteSpace(bot.BackendRef) && DefaultGatewayModels(definition, profile, out _) is { } modelsForGateway)
+        {
+            return new BotDefaultModelsMessage
+            {
+                Models = [.. modelsForGateway.Select(static m => new AgentChoiceMessage { Id = m.Id, Label = m.EffectiveLabel })],
+            };
         }
 
         IReadOnlyList<AgentOption>? discovered = null;
@@ -150,8 +160,35 @@ public sealed partial class HeadlessHostWorkspace
         if (model is not null && !IsLocalHostKey(bot.HostDeviceKey))
             throw new RemoteException(RemoteProtocol.InvalidParams, "The default model can only be edited on the Bot's running host.");
 
+        string? validatedBackendRef = null;
+        if (request.BackendRef is not null)
+        {
+            validatedBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
+            if (validatedBackendRef is not null && AgentBackendRefs.TryParseProvider(validatedBackendRef, out var providerId) && _providers is not null)
+            {
+                var targetAgentId = !string.IsNullOrWhiteSpace(agent) ? agent : bot.AgentId;
+                var provider = _providers.Find(providerId);
+                var agentDef = _catalog.Find(targetAgentId);
+                var compatible = provider is { Enabled: true }
+                    && (agentDef is null || _providers.ListCompatibleProviders(agentDef).Any(p => string.Equals(p.Id, provider.Id, StringComparison.Ordinal)));
+                if (!compatible)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "Selected provider is unavailable or incompatible with this agent.");
+                }
+
+                validatedBackendRef = AgentBackendRefs.Provider(provider!.Id);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Name)) bots.RenameBot(bot.Id, request.Name);
         if (request.IsPaused.HasValue) bots.SetBotPaused(bot.Id, request.IsPaused.Value);
+        if (request.Color is not null || request.Icon is not null || request.ClearImage == true)
+        {
+            var nextColor = !string.IsNullOrWhiteSpace(request.Color) ? request.Color.Trim() : bot.Color;
+            var nextIcon = request.Icon is not null ? (string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim()) : bot.Icon;
+            var nextImage = request.ClearImage == true ? null : bot.Image;
+            bots.SetBotAppearance(bot.Id, nextColor, nextIcon, nextImage);
+        }
 
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
             || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
@@ -164,7 +201,7 @@ public sealed partial class HeadlessHostWorkspace
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
-                if (request.BackendRef is not null) target.BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
+                if (request.BackendRef is not null) target.BackendRef = validatedBackendRef;
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
                 if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;
@@ -272,7 +309,16 @@ public sealed partial class HeadlessHostWorkspace
     {
         var bots = RequireBots();
         var bot = FindBot(bots, request.BotId);
-        var chat = bots.CreateChat(bot.Id, request.AgentId, request.Title, activate: false)
+        AgentLaunchOptions? launch = null;
+        var agentId = string.IsNullOrWhiteSpace(request.AgentId) ? bot.AgentId : request.AgentId;
+        if (request.GatewayDeviceId is not null && string.IsNullOrWhiteSpace(bot.BackendRef)
+            && _catalog.Find(agentId) is { } definition && ResolveActiveEnforcedPolicy()?.EnforceTeamProvider != true)
+        {
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = agentId, Launch = new AgentLaunchOptions() };
+            BindDispatchGateway(null, item, definition, request.GatewayDeviceId, request.TunnelProvider);
+            if (item.Launch.GatewayDeviceId is not null) launch = item.Launch;
+        }
+        var chat = bots.CreateChat(bot.Id, request.AgentId, request.Title, activate: false, launch: launch)
             ?? throw new RemoteException(RemoteMethods.NotFound, "The bot does not exist on the host.");
         return Task.FromResult(ToBotChatMessage(bot, chat));
     }
@@ -339,7 +385,7 @@ public sealed partial class HeadlessHostWorkspace
         var bot = FindBot(bots, botId);
         var chat = bot.Chats.FirstOrDefault(c => c.Id == chatId)
             ?? throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
-        if (chat.Kind == BotChatKind.Home)
+        if (chat.Kind == BotChatKind.Home || chat.Id == bot.HomeChatId)
         {
             throw new RemoteException(RemoteMethods.NotAllowed, "Home Chat cannot be deleted.");
         }
@@ -367,6 +413,7 @@ public sealed partial class HeadlessHostWorkspace
             Permission = chat.Permission,
             Fast = chat.Fast,
             BackendRef = chat.BackendRef ?? bot.BackendRef,
+            GatewayDeviceId = chat.GatewayDeviceId,
             AccountId = chat.AccountId,
             SessionId = sessionId,
             Resume = resumeSupported && sessionId is null && definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 },
@@ -604,6 +651,233 @@ public sealed partial class HeadlessHostWorkspace
 
     private IBotChannelStore RequireChannelStore() =>
         _channelStore ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channel state is not available on this host.");
+
+    // ------------------------------------------------------------------ Cross-Host Bot Delegation RPC
+
+    public bool SupportsBotDelegation => _bots is not null && _crossHostDelegation is not null;
+
+    public Task<BotDelegationStateMessage> GetBotDelegationStateAsync(
+        BotDelegationStateRequestMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.BotId);
+        var taskLimit = Math.Clamp(request.TaskLimit <= 0 ? 10 : request.TaskLimit, 1, 100);
+        var auditLimit = Math.Clamp(request.AuditLimit <= 0 ? 12 : request.AuditLimit, 1, 200);
+
+        var grants = delegation.ListGrants(includeInactive: false)
+            .Where(g => string.Equals(g.SourceBotId, bot.Id, StringComparison.Ordinal)
+                || string.Equals(g.SourceBotId, "*", StringComparison.Ordinal))
+            .Select(ToBotDelegationGrantMessage)
+            .ToList();
+        var tasks = delegation.ListTasks(bot.Id, taskLimit)
+            .Select(ToBotDelegationTaskMessage)
+            .ToList();
+        var audit = delegation.ListAudit(limit: auditLimit)
+            .Where(a => string.Equals(a.SourceBotId, bot.Id, StringComparison.Ordinal)
+                || string.Equals(a.SourceBotId, "*", StringComparison.Ordinal))
+            .Select(ToBotDelegationAuditMessage)
+            .ToList();
+
+        return Task.FromResult(new BotDelegationStateMessage
+        {
+            HostDeviceId = delegation.LocalDeviceId ?? CrossHostBotDelegationService.LocalHostAlias,
+            HostName = _groupPeers?.Description.Name ?? ResolveDeviceName(),
+            Grants = grants,
+            Tasks = tasks,
+            Audit = audit,
+        });
+    }
+
+    public async Task<BotDelegationDiscoveryListMessage> DiscoverBotDelegationTargetsAsync(
+        BotRefMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.BotId);
+        var items = await delegation.DiscoverAsync(bot.Id, cancellationToken).ConfigureAwait(false);
+        return new BotDelegationDiscoveryListMessage
+        {
+            Items = [.. items.Select(ToBotDelegationDiscoveryItemMessage)],
+        };
+    }
+
+    public Task<BotDelegationGrantMessage> GrantBotDelegationAsync(
+        GrantBotDelegationMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var bots = RequireBots();
+        var delegation = RequireDelegation();
+        var bot = FindBot(bots, request.SourceBotId);
+        if (string.IsNullOrWhiteSpace(request.TargetHostId) || string.IsNullOrWhiteSpace(request.TargetBotId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "targetHostId and targetBotId are required.");
+        }
+
+        if (!CrossHostBotDelegationService.TryParseScope(request.AllowedScope, out var scope))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown cross-host delegation scope.");
+        }
+
+        var grant = delegation.GrantAuthorization(
+            CrossHostBotDelegationService.LocalHostAlias,
+            bot.Id,
+            request.TargetHostId.Trim(),
+            request.TargetBotId.Trim(),
+            scope,
+            expiresAt: request.ExpiresAt,
+            scopeDescription: request.ScopeDescription,
+            note: request.Note);
+        return Task.FromResult(ToBotDelegationGrantMessage(grant));
+    }
+
+    public Task<BotDelegationGrantMessage> UpdateBotDelegationGrantAsync(
+        UpdateBotDelegationGrantMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.GrantId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "grantId is required.");
+        }
+
+        if (!CrossHostBotDelegationService.TryParseScope(request.AllowedScope, out var scope))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown cross-host delegation scope.");
+        }
+
+        var updated = delegation.UpdateAuthorization(
+            request.GrantId.Trim(),
+            scope,
+            expiresAt: request.ExpiresAt,
+            updateExpiresAt: request.UpdateExpiresAt,
+            scopeDescription: request.ScopeDescription,
+            updateScopeDescription: request.UpdateScopeDescription,
+            note: request.Note,
+            updateNote: request.UpdateNote)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The delegation grant does not exist or is already revoked.");
+        return Task.FromResult(ToBotDelegationGrantMessage(updated));
+    }
+
+    public Task RevokeBotDelegationGrantAsync(
+        RevokeBotDelegationGrantMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.GrantId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "grantId is required.");
+        }
+
+        if (!delegation.RevokeAuthorization(request.GrantId.Trim(), request.Reason))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The delegation grant does not exist or is already revoked.");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task<CancelBotDelegationTaskResultMessage> CancelBotDelegationTaskAsync(
+        CancelBotDelegationTaskMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        var delegation = RequireDelegation();
+        if (string.IsNullOrWhiteSpace(request.TaskId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "taskId is required.");
+        }
+
+        var canceled = await delegation.CancelTaskAsync(request.TaskId.Trim(), cancellationToken).ConfigureAwait(false);
+        return new CancelBotDelegationTaskResultMessage { Canceled = canceled };
+    }
+
+    private CrossHostBotDelegationService RequireDelegation() =>
+        _crossHostDelegation ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Cross-host Bot delegation management is not supported by this host.");
+
+    private static BotDelegationGrantMessage ToBotDelegationGrantMessage(BotDelegationGrant grant) => new()
+    {
+        Id = grant.Id,
+        SourceHostId = grant.SourceHostId,
+        SourceBotId = grant.SourceBotId,
+        TargetHostId = grant.TargetHostId,
+        TargetBotId = grant.TargetBotId,
+        AllowedScope = CrossHostBotDelegationService.FormatScopeName(grant.AllowedScope),
+        ScopeDescription = grant.ScopeDescription,
+        CreatedAt = grant.CreatedAt,
+        ExpiresAt = grant.ExpiresAt,
+        RevokedAt = grant.RevokedAt,
+        Note = grant.Note,
+    };
+
+    private static BotDelegationTaskMessage ToBotDelegationTaskMessage(BotDelegationTask task) => new()
+    {
+        TaskId = task.TaskId,
+        SourceHostId = task.SourceHostId,
+        SourceBotId = task.SourceBotId,
+        SourceBotName = task.SourceBotName,
+        SourceChatId = task.SourceChatId,
+        TargetHostId = task.TargetHostId,
+        TargetHostName = task.TargetHostName,
+        TargetBotId = task.TargetBotId,
+        TargetBotName = task.TargetBotName,
+        TargetChatId = task.TargetChatId,
+        Title = task.Title,
+        Scope = CrossHostBotDelegationService.FormatScopeName(task.Scope),
+        ScopeDescription = task.ScopeDescription,
+        Status = task.Status.ToString(),
+        CreatedAt = task.CreatedAt,
+        StartedAt = task.StartedAt,
+        CompletedAt = task.CompletedAt,
+        RedactedReport = task.RedactedReport,
+        Error = task.Error,
+        AutoReturnDelivered = task.AutoReturnDelivered,
+        AutoReturnPending = task.AutoReturnPending,
+        GrantId = task.GrantId,
+    };
+
+    private static BotDelegationAuditMessage ToBotDelegationAuditMessage(BotDelegationAuditEntry entry) => new()
+    {
+        Id = entry.Id,
+        Timestamp = entry.Timestamp,
+        Direction = entry.Direction.ToString(),
+        TaskId = entry.TaskId,
+        SourceHostId = entry.SourceHostId,
+        SourceBotId = entry.SourceBotId,
+        TargetHostId = entry.TargetHostId,
+        TargetBotId = entry.TargetBotId,
+        Scope = CrossHostBotDelegationService.FormatScopeName(entry.Scope),
+        Action = entry.Action.ToString(),
+        Detail = entry.Detail,
+    };
+
+    private static BotDelegationDiscoveryItemMessage ToBotDelegationDiscoveryItemMessage(RemoteBotDiscoveryItem item) => new()
+    {
+        HostId = item.HostId,
+        HostName = item.HostName,
+        IsCloud = item.IsCloud,
+        BotId = item.BotId,
+        BotName = item.BotName,
+        AgentId = item.AgentId,
+        Status = item.Status switch
+        {
+            RemoteBotDiscoveryStatus.Authorized => "authorized",
+            RemoteBotDiscoveryStatus.Unauthorized => "unauthorized",
+            RemoteBotDiscoveryStatus.HostOffline => "host_offline",
+            RemoteBotDiscoveryStatus.HostNotConnected => "host_not_connected",
+            RemoteBotDiscoveryStatus.Unsupported => "unsupported",
+            _ => "unsupported",
+        },
+        Reason = item.Reason,
+    };
 
     // ------------------------------------------------------------------ Bot Groups & Cross-Host Bot Groups
 
@@ -1008,6 +1282,10 @@ public sealed partial class HeadlessHostWorkspace
             },
             Title = chat.DisplayTitle,
             Subtitle = chat.Subtitle,
+            ParentChatId = chat.ParentChatId,
+            DelegatedFromBotId = chat.DelegatedFromBotId,
+            DelegatedFromBotName = chat.DelegatedFromBotName,
+            DelegatedFromChatId = chat.DelegatedFromChatId,
             IsOpen = chat.IsOpen,
             AgentId = string.IsNullOrWhiteSpace(chat.AgentId) ? bot.AgentId : chat.AgentId,
             Surface = chat.Surface == AgentSurface.Terminal ? ItemSurfaces.Terminal : ItemSurfaces.Gui,
@@ -1019,7 +1297,7 @@ public sealed partial class HeadlessHostWorkspace
 
     private string ResolveBotChatActivity(string chatId)
     {
-        if (_conversations.Find(chatId) is { } conv)
+        if (_conversations.Find(chatId) is { } conv && !string.Equals(conv.Activity, ItemActivities.Idle, StringComparison.Ordinal))
         {
             return conv.Activity;
         }
@@ -1118,6 +1396,7 @@ public sealed partial class HeadlessHostWorkspace
         BotId = turn.BotId,
         BotName = turn.BotName,
         BotColor = string.IsNullOrWhiteSpace(turn.BotColor) ? "#5b5bd6" : turn.BotColor,
+        BotIcon = turn.BotIcon ?? _bots?.Bots.FirstOrDefault(b => string.Equals(b.Id, turn.BotId, StringComparison.Ordinal))?.Icon,
         AgentId = string.IsNullOrWhiteSpace(turn.AgentId) ? "claude" : turn.AgentId,
         ChatId = turn.ChatId,
         Status = turn.Status switch

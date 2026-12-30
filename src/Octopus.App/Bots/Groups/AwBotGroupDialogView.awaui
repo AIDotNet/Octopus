@@ -10,7 +10,9 @@
             <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateTitle)</text>
             <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateDescription)</text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                        title="@AwBotUiHelpers.L(AppLangResourceKind.CloseItem)"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
@@ -33,7 +35,9 @@
                                    Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
                                    Size="ControlSize.Small" />
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleBrowseFolder())">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                title="@AwBotUiHelpers.L(AppLangResourceKind.FolderBrowserSelect)"
+                                OnClick="@(_ => HandleBrowseFolder())">
                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                 </AwA.Arc.Button>
             </div>
@@ -42,13 +46,24 @@
         <div class="octo-bot-form-grid-2">
             <div class="octo-bot-form-field">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)</text>
-                <AwA.Arc.Select Value="@ReplyModeKey" ValueChanged="@(v => ReplyModeKey = v)" Options="@ReplyModeOptions" Size="ControlSize.Small" />
+                <AwA.Arc.Select Value="@ReplyModeKey" ValueChanged="@(v => ReplyModeKey = v)"
+                                Options="@AwBotGroupTimeline.ReplyOptions(AvailableBots.Where(b => _selectedIds.Contains(b.Id)))"
+                                Size="ControlSize.Small" />
             </div>
             <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupCollaboration)</text>
+                <AwA.Arc.Select Value="@Collaboration" ValueChanged="@(v => Collaboration = v)"
+                                Options="@AwBotGroupTimeline.CollaborationOptions" Size="ControlSize.Small" />
+            </div>
+        </div>
+        <text class="octo-settings-row-desc">@AwBotGroupTimeline.CollaborationHelp(Collaboration)</text>
+        @if (Collaboration != nameof(BotGroupCollabMode.IndependentReview))
+        {
+            <div class="octo-bot-form-input-row">
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)</text>
                 <AwA.Arc.Select Value="@MaxHopsKey" ValueChanged="@(v => MaxHopsKey = v)" Options="@MaxHopsOptions" Size="ControlSize.Small" />
             </div>
-        </div>
+        }
 
         <div class="octo-bot-form-field">
             <text class="octo-bot-form-label">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupDialogMembersLabel, _selectedIds.Count)</text>
@@ -68,9 +83,14 @@
                         <div @key="@captured.Id" class="octo-bot-form-list-row" @onclick="@(() => SetMember(captured.Id, !picked))">
                             <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
                                 <AwA.Arc.Checkbox Checked="@picked" CheckedChanged="@(v => SetMember(captured.Id, v))" />
-                                <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(captured.Color)};")">
-                                    @AwBotUiHelpers.GetInitial(captured.Name)
-                                </div>
+                                <AwBotAvatarView BotId="@captured.Id"
+                                                 Name="@captured.Name"
+                                                 Slug="@captured.Slug"
+                                                 Color="@captured.Color"
+                                                 Icon="@captured.Icon"
+                                                 Image="@captured.Image"
+                                                 Size="22"
+                                                 CornerRadius="6" />
                                 <text style="font-weight: 500; font-size: 12.5px;">@captured.Name</text>
                             </div>
                             <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
@@ -121,6 +141,9 @@
     private string _replyModeKey = "mentions";
 
     [State]
+    private string _collaboration = nameof(BotGroupCollabMode.OrchestratorLed);
+
+    [State]
     private string _maxHopsKey = "6";
 
     [State]
@@ -139,12 +162,6 @@
 
     private IBotGroupService? EffectiveGroupService =>
         GroupService ?? EffectiveBridge?.GroupService ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IBotGroupService>() : null);
-
-    private IReadOnlyList<SelectOption> ReplyModeOptions =>
-    [
-        new("mentions", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeMentions)),
-        new("all", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeAll)),
-    ];
 
     private static IReadOnlyList<SelectOption> MaxHopsOptions =>
     [
@@ -178,6 +195,7 @@
         else
         {
             _selectedIds.Remove(id);
+            if (ReplyModeKey == "bot:" + id) ReplyModeKey = "mentions";
         }
 
         ErrorText = "";
@@ -239,12 +257,12 @@
         }
 
         var sharedDir = string.IsNullOrWhiteSpace(SharedDir) ? null : SharedDir.Trim();
-        var replyMode = new BotGroupReplyMode
+        var replyMode = AwBotGroupTimeline.ReplyMode(ReplyModeKey);
+        if (replyMode.BotId is { } botId && !memberIds.Contains(botId))
         {
-            Kind = string.Equals(ReplyModeKey, "all", StringComparison.OrdinalIgnoreCase)
-                ? BotGroupReplyModeKind.All
-                : BotGroupReplyModeKind.Mentions,
-        };
+            ErrorText = AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerErrorDefaultMissing);
+            return;
+        }
         var maxHops = int.TryParse(MaxHopsKey, out var parsed) && parsed > 0 ? parsed : BotGroupDefinition.DefaultMaxHops;
 
         try
@@ -253,6 +271,7 @@
                 Name: name,
                 BotIds: memberIds,
                 ReplyMode: replyMode,
+                CollabMode: AwBotGroupTimeline.CollaborationMode(Collaboration),
                 MaxHops: maxHops,
                 WorkingDirectory: sharedDir);
 

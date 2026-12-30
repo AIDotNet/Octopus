@@ -66,6 +66,53 @@ public sealed class TerminalControlHeadlessTests
     }
 
     [Fact]
+    public async Task Dictation_ExtendingLongCommitDuringOsc8Redraw_SendsOnlyNewText_545()
+    {
+        var platform = new HeadlessPlatform { DefaultScale = 1 };
+        using var window = (HeadlessWindow)platform.CreateWindow(new WindowOptions
+        {
+            Title = "Terminal dictation",
+            Size = new Size(800, 480),
+        });
+        using var backend = new SoftwareRenderBackend();
+        using var host = new UIHost(window, backend, new TestTextEngine(), platform.Dispatcher);
+        var pty = new MockPty();
+        var control = new TerminalControl();
+        host.Mount(control);
+        platform.RunFrame();
+        host.RunFrame();
+        control.Start(new LaunchSpec("zsh", [], null, new Dictionary<string, string>()), pty);
+        PumpUntil(platform, host, () => control.IsRunning);
+        var ime = FindDrawingSurface(control)?.CustomTextInputClient;
+        Assert.NotNull(ime);
+
+        var initial = "开头" + new string('测', 150) + "结尾";
+        ime.Commit(initial);
+        var expected = initial;
+        for (var i = 0; i < 12; i++)
+        {
+            pty.Feed("\u001b[H\u001b[2K\u001b]8;;https://example.org\a路径/result\u001b]8;;\a");
+            // AppKit replacement ranges are clamped to the client document by AwAUI before dispatch.
+            var range = new TextInputRange(0, expected.Length).Clamp(ime.Length);
+            expected += "字";
+            ime.ReplaceRange(range, expected);
+            platform.RunFrame();
+            host.RunFrame();
+        }
+
+        pty.Feed("\u001b[H\u001b[2K完成");
+        ime.ReplaceRange(new TextInputRange(ime.Length - 1, ime.Length), "字字");
+        ime.ReplaceRange(TextInputRange.Caret(ime.Length), "字");
+        ime.Commit("结束");
+        PumpUntil(platform, host, () => pty.Written.EndsWith("结束", StringComparison.Ordinal)
+            && control.ReadVisibleTailText().Contains("完成", StringComparison.Ordinal));
+        Assert.Equal(expected + "字字结束", pty.Written);
+        Assert.DoesNotContain("路径/result", control.ReadVisibleTailText());
+        Assert.DoesNotContain(initial, ime.GetText(new TextInputRange(0, ime.Length)));
+        await control.CloseAsync();
+    }
+
+    [Fact]
     public async Task TerminalControl_MountsRendersAndUpdatesPaintWithoutVdomRebuild()
     {
         var platform = new HeadlessPlatform { DefaultScale = 1 };

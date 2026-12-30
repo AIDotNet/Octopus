@@ -295,6 +295,17 @@ public class SignalSchemaTests
     }
 
     [Theory]
+    [InlineData("""{"background_tasks":[{"id":"b1","type":"shell","status":"running"}]}""", true)]
+    [InlineData("""{"background_tasks":[{"id":"m1","type":"monitor","status":"pending"}]}""", true)]
+    [InlineData("""{"background_tasks":[{"id":"a1","type":"subagent","status":"running"}]}""", true)]
+    [InlineData("""{"background_tasks":[{"id":"b1","type":"shell","status":"completed"}]}""", false)]
+    [InlineData("""{"background_tasks":[],"session_crons":[{"id":"c1","schedule":"*/5 * * * *"}]}""", false)]
+    public void Any_running_background_task_is_reported_as_active(string payload, bool active)
+    {
+        Assert.Equal(active, SignalBackgroundTasks.Read(payload).HasActiveTask);
+    }
+
+    [Theory]
     [InlineData("2.1.322", "2.1.80", true)]
     [InlineData("2.1.80", "2.1.80", true)]
     [InlineData("2.1.79", "2.1.80", false)]

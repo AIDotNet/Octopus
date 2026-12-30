@@ -44,6 +44,32 @@ public interface IItemActivityService
         remove { }
     }
 
+    /// <summary>
+    /// Raised on the UI thread with the item id when the last background task of the item ended. Not raised when the
+    /// tasks were lost with their process (<see cref="ClearBackgroundWork"/>, <see cref="ReportExit"/>).
+    /// </summary>
+    event EventHandler<string>? BackgroundWorkFinished
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
+    /// Whether the agent of the item still has background tasks running (shells, monitors, subagents, workflows). They
+    /// outlive the turn that started them, so the item can be idle while this is true.
+    /// </summary>
+    bool HasBackgroundWork(string itemId) => false;
+
+    /// <summary>Reports whether the agent of the item has background tasks running. Call before reporting the end of the turn.</summary>
+    void ReportBackgroundWork(string itemId, bool running)
+    {
+    }
+
+    /// <summary>Forgets the background tasks of an item whose agent process is gone: they ended without finishing.</summary>
+    void ClearBackgroundWork(string itemId)
+    {
+    }
+
     /// <summary>The terminal of the item set its title (OSC 0/2). Call on the UI thread.</summary>
     void ReportTitle(string itemId, string? rawTitle);
 

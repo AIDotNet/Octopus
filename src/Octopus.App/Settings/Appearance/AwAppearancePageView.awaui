@@ -22,7 +22,7 @@
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDensity)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
             <AwA.Arc.SegmentedControl Value="@DensityMode"
                                       ValueChanged="OnDensityChanged"
                                       Options="@DensityOptions"
@@ -80,7 +80,7 @@
                                     Max="24"
                                     Step="1" />
                 </div>
-                <div style="width: 112px;">
+                <div style="width: 150px;">
                     <AwA.Arc.NumberField Value="@FontSize"
                                          ValueChanged="OnFontSizeChanged"
                                          Min="8"
@@ -91,6 +91,51 @@
                 @if (HasCustomFontSize)
                 {
                     <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetFontSize">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsChatFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontHint)">
+            <div class="octo-row-inline">
+                <div style="width: 240px;">
+                    <AwA.Arc.Select Value="@SelectedChatFontFamily"
+                                    ValueChanged="OnChatFontFamilyChanged"
+                                    Options="@ChatFontOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomChatFontFamily)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetChatFontFamily">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsChatFontSizeHint)">
+            <div class="octo-row-inline">
+                <div style="width: 140px;">
+                    <AwA.Arc.Slider Value="@ChatFontSize"
+                                    ValueChanged="OnChatFontSizeChanged"
+                                    Min="8"
+                                    Max="24"
+                                    Step="1" />
+                </div>
+                <div style="width: 150px;">
+                    <AwA.Arc.NumberField Value="@ChatFontSize"
+                                         ValueChanged="OnChatFontSizeChanged"
+                                         Min="8"
+                                         Max="24"
+                                         Step="1"
+                                         Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomChatFontSize)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetChatFontSize">
                         @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
                     </AwA.Arc.Button>
                 }
@@ -153,50 +198,42 @@
         <!-- Layout Presets -->
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("布局预设", "Layout Presets")</text>
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Classic ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="classic"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Classic))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("经典双栏", "Classic Dual-Rail")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("54px 项目图标轨 + 会话列表 + 右侧辅助栏", "54px project rail + session list + right inspector")</text>
+            @foreach (var preset in AwLayoutPreset.All)
+            {
+                var id = preset.Id;
+                var selected = LayoutPreset == id;
+                <div @key="@id" class="@(selected ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                     data-layout-preset="@id" tabindex="0" role="button"
+                     aria-label="@AppLangResources.Get(preset.Title)" aria-pressed="@(selected ? "true" : "false")"
+                     @onkeydown="@(e => OnPresetKeyDown(e, id))"
+                     @onclick="@(() => OnLayoutPresetChanged(id))">
+                    @preset.BuildPreview()
+                    <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(preset.Title)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(preset.Description)</text>
+                    </div>
+                    @if (selected)
+                    {
+                        <Icon Document="@ArcIcons.Check" Size="14px" />
+                    }
                 </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Classic)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
-
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Codex ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="codex"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Codex))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("Codex 单栏树", "Codex Single-Column Tree")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("收起图标轨，左侧以项目折叠树直接列出聊天与浮层菜单", "Collapses icon rail; expandable project tree with inline chats")</text>
-                </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Codex)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
-
-            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Focus ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
-                 data-layout-preset="focus"
-                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Focus))">
-                <div class="octo-col" style="gap: 2px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("专注模式", "Focus Mode")</text>
-                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("隐藏图标轨与两侧边栏，聚焦主对话工作区", "Hides icon rail and sidebars to focus on main workspace")</text>
-                </div>
-                @if (LayoutPreset == WorkbenchLayoutPresets.Focus)
-                {
-                    <Icon Document="@ArcIcons.Check" Size="14px" />
-                }
-            </div>
+            }
         </div>
 
         <!-- Primary Sidebar Design -->
         <div class="octo-col" style="gap: 6px;">
             <text class="octo-settings-section-label">@AwSettingsText.Bi("左侧主边栏设计", "Primary Sidebar Style")</text>
-            <div class="octo-row-inline">
+            <div class="octo-row-inline" style="flex-wrap: wrap;">
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Split ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Split))">
+                    @AppLangResources.Get(AppLangResourceKind.AppearanceLayoutPresetSplit)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Inset ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Inset))">
+                    @AppLangResources.Get(AppLangResourceKind.AppearanceSidebarStyleInset)
+                </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Classic ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
                                 Size="ControlSize.Small"
                                 OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Classic))">
@@ -217,7 +254,7 @@
                 <div class="octo-layout-check-row">
                     <AwA.Arc.Checkbox Checked="@ShowActivityBar"
                                       CheckedChanged="@(v => SetSlot(nameof(ShowActivityBar), v))"
-                                      Label="@AwSettingsText.Bi("左侧图标轨 (Activity Bar)", "Activity Bar")" />
+                                      Label="@AppLangResources.Get(AppLangResourceKind.NavigationActivityBar)" />
                 </div>
                 <div class="octo-layout-check-row">
                     <AwA.Arc.Checkbox Checked="@ShowPrimarySidebar"
@@ -250,10 +287,12 @@
                                           CheckedChanged="@(v => ToggleSidebarSection(sec.Id, v))"
                                           Label="@sec.Label" />
                         <div class="octo-row-inline" style="gap: 2px;">
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveSidebarSection(sec.Id, -1))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveUp) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveSidebarSection(sec.Id, -1))">
                                 <Icon Document="@ArcIcons.ArrowUp" Size="12px" />
                             </AwA.Arc.Button>
-                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == _sidebarSections.Count - 1)" OnClick="@(_ => MoveSidebarSection(sec.Id, 1))">
+                            <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.GatewayMoveDown) })"
+                                            Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == _sidebarSections.Count - 1)" OnClick="@(_ => MoveSidebarSection(sec.Id, 1))">
                                 <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
                             </AwA.Arc.Button>
                         </div>
@@ -320,6 +359,8 @@
 
     public AwThemeEffectsState? EffectsState { get; set; }
 
+    public LayoutCustomizerState? LayoutState { get; set; }
+
     [State]
     private int _langVersion;
 
@@ -348,6 +389,18 @@
     private bool _hasCustomFontSize;
 
     [State]
+    private string _selectedChatFontFamily = "";
+
+    [State]
+    private bool _hasCustomChatFontFamily;
+
+    [State]
+    private double _chatFontSize = AwUiTypography.DefaultAgentChatFontSize;
+
+    [State]
+    private bool _hasCustomChatFontSize;
+
+    [State]
     private string _streamRevealEffect = StreamRevealEffectValues.Fade;
 
     [State]
@@ -357,13 +410,13 @@
     private int _previewRevision;
 
     [State]
-    private string _layoutPreset = WorkbenchLayoutPresets.Classic;
+    private string _layoutPreset = WorkbenchLayoutPresets.Inset;
 
     [State]
-    private string _sidebarMode = SidebarLayoutModes.Classic;
+    private string _sidebarMode = SidebarLayoutModes.Inset;
 
     [State]
-    private bool _showActivityBar = true;
+    private bool _showActivityBar;
 
     [State]
     private bool _showPrimarySidebar = true;
@@ -393,7 +446,7 @@
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
-    private LayoutCustomizerState? EffectiveLayoutState => AwSettingsServices.Resolve<LayoutCustomizerState>(null);
+    private LayoutCustomizerState? EffectiveLayoutState => AwSettingsServices.Resolve(LayoutState);
 
     private IReadOnlyList<SegmentedOption> ThemeModeOptions =>
     [
@@ -415,53 +468,78 @@
         "SF Pro Text",
         "Segoe UI",
         "PingFang SC",
+        "Microsoft YaHei UI",
         "Noto Sans SC",
     ];
 
     private IReadOnlyList<SelectOption>? _cachedFontOptions;
     private string _cachedFontDefaultLabel = "";
+    private string _cachedSelectedFontFamily = "";
+    private IReadOnlyList<SelectOption>? _cachedChatFontOptions;
+    private string _cachedChatFontDefaultLabel = "";
+    private string _cachedSelectedChatFontFamily = "";
 
-    private IReadOnlyList<SelectOption> FontOptions
+    private IReadOnlyList<SelectOption> FontOptions =>
+        GetFontOptions(
+            AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault),
+            SelectedFontFamily,
+            ref _cachedFontOptions,
+            ref _cachedFontDefaultLabel,
+            ref _cachedSelectedFontFamily);
+
+    private IReadOnlyList<SelectOption> ChatFontOptions =>
+        GetFontOptions(
+            AppLangResources.Get(AppLangResourceKind.SettingsChatFontDefault),
+            SelectedChatFontFamily,
+            ref _cachedChatFontOptions,
+            ref _cachedChatFontDefaultLabel,
+            ref _cachedSelectedChatFontFamily);
+
+    private static IReadOnlyList<SelectOption> GetFontOptions(
+        string defaultLabel,
+        string selectedFamily,
+        ref IReadOnlyList<SelectOption>? cachedOptions,
+        ref string cachedDefaultLabel,
+        ref string cachedSelectedFamily)
     {
-        get
+        if (cachedOptions is not null
+            && string.Equals(cachedDefaultLabel, defaultLabel, StringComparison.Ordinal)
+            && string.Equals(cachedSelectedFamily, selectedFamily, StringComparison.Ordinal))
         {
-            var defaultLabel = AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault);
-            if (_cachedFontOptions is not null && string.Equals(_cachedFontDefaultLabel, defaultLabel, StringComparison.Ordinal))
-            {
-                return _cachedFontOptions;
-            }
-
-            var options = new List<SelectOption>
-            {
-                new("", defaultLabel),
-            };
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var font in CuratedUiFonts)
-            {
-                if (seen.Add(font))
-                {
-                    options.Add(new SelectOption(font, font));
-                }
-            }
-
-            foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
-            {
-                if (seen.Add(font))
-                {
-                    options.Add(new SelectOption(font, font));
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(SelectedFontFamily) && seen.Add(SelectedFontFamily.Trim()))
-            {
-                var custom = SelectedFontFamily.Trim();
-                options.Add(new SelectOption(custom, custom));
-            }
-
-            _cachedFontDefaultLabel = defaultLabel;
-            _cachedFontOptions = options;
-            return options;
+            return cachedOptions;
         }
+
+        var options = new List<SelectOption>
+        {
+            new("", defaultLabel),
+        };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var font in CuratedUiFonts)
+        {
+            if (seen.Add(font))
+            {
+                options.Add(new SelectOption(font, font));
+            }
+        }
+
+        foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
+        {
+            if (seen.Add(font))
+            {
+                options.Add(new SelectOption(font, font));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedFamily) && seen.Add(selectedFamily.Trim()))
+        {
+            var custom = selectedFamily.Trim();
+            options.Add(new SelectOption(custom, custom));
+        }
+
+        cachedDefaultLabel = defaultLabel;
+        cachedSelectedFamily = selectedFamily;
+        cachedOptions = options;
+        return options;
     }
 
     private IReadOnlyList<SelectOption> StreamRevealEffectOptions =>
@@ -607,6 +685,10 @@
             HasCustomFontFamily = theme.FontFamily is not null;
             FontSize = theme.EffectiveFontSize;
             HasCustomFontSize = theme.FontSize is not null;
+            SelectedChatFontFamily = theme.AgentChatFontFamily ?? "";
+            HasCustomChatFontFamily = theme.AgentChatFontFamily is not null;
+            ChatFontSize = theme.AgentChatFontSize ?? AwUiTypography.DefaultAgentChatFontSize;
+            HasCustomChatFontSize = theme.AgentChatFontSize is not null;
             StreamRevealEffect = theme.StreamRevealEffect;
             StreamRevealUnit = theme.StreamRevealUnit;
         }
@@ -620,8 +702,8 @@
         var layout = EffectiveSettings?.Current.Layout;
         if (layout is not null)
         {
-            LayoutPreset = string.IsNullOrWhiteSpace(layout.Preset) ? WorkbenchLayoutPresets.Classic : layout.Preset;
-            SidebarMode = string.IsNullOrWhiteSpace(layout.SidebarMode) ? SidebarLayoutModes.Classic : layout.SidebarMode;
+            LayoutPreset = string.IsNullOrWhiteSpace(layout.Preset) ? WorkbenchLayoutPresets.Inset : layout.Preset;
+            SidebarMode = string.IsNullOrWhiteSpace(layout.SidebarMode) ? SidebarLayoutModes.Inset : layout.SidebarMode;
             ShowActivityBar = layout.ShowActivityBar;
             ShowPrimarySidebar = layout.ShowPrimarySidebar;
             ShowStatusBar = layout.ShowStatusBar;
@@ -663,21 +745,22 @@
         LayoutRevision++;
     }
 
-    private void PersistLayout()
+    private void UpdateLayout(Action<LayoutCustomizerState> update)
     {
-        EffectiveSettings?.Update(s =>
-        {
-            s.Layout.Preset = LayoutPreset;
-            s.Layout.SidebarMode = SidebarMode;
-            s.Layout.ShowActivityBar = ShowActivityBar;
-            s.Layout.ShowPrimarySidebar = ShowPrimarySidebar;
-            s.Layout.ShowStatusBar = ShowStatusBar;
-            s.Layout.SidebarSectionOrder = [.. _sidebarSections.Select(static x => x.Id)];
-            s.Layout.HiddenSidebarSections = [.. _sidebarSections.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.Layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.Layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.Visible).Select(static x => x.Id)];
-            s.RightPanel.IsOpen = ShowSecondarySidebar;
-        });
+        var state = EffectiveLayoutState ?? new LayoutCustomizerState(EffectiveSettings);
+        update(state);
+        LayoutPreset = state.ActivePreset;
+        SidebarMode = state.SidebarMode;
+        ShowActivityBar = state.ShowActivityBar;
+        ShowPrimarySidebar = state.ShowPrimarySidebar;
+        ShowSecondarySidebar = state.ShowSecondarySidebar;
+        ShowStatusBar = state.ShowStatusBar;
+        LayoutRevision++;
+    }
+
+    private void UpdateLayoutItems(Action<WorkbenchLayoutSettings> update)
+    {
+        EffectiveSettings?.Update(s => update(s.Layout));
         LayoutRevision++;
     }
 
@@ -752,6 +835,36 @@
         FontSize = EffectiveThemeService?.EffectiveFontSize ?? 13.0;
     }
 
+    private void OnChatFontFamilyChanged(string value)
+    {
+        SelectedChatFontFamily = value;
+        var normalized = AppearanceSettings.NormalizeFontFamily(value);
+        HasCustomChatFontFamily = normalized is not null;
+        EffectiveThemeService?.SetAgentChatFontFamily(normalized);
+    }
+
+    private void OnResetChatFontFamily(global::AwAUI.UI.PointerEvent _)
+    {
+        SelectedChatFontFamily = "";
+        HasCustomChatFontFamily = false;
+        EffectiveThemeService?.SetAgentChatFontFamily(null);
+    }
+
+    private void OnChatFontSizeChanged(double value)
+    {
+        var clamped = AppearanceSettings.NormalizeFontSize(value) ?? AwUiTypography.DefaultAgentChatFontSize;
+        ChatFontSize = clamped;
+        HasCustomChatFontSize = true;
+        EffectiveThemeService?.SetAgentChatFontSize(clamped);
+    }
+
+    private void OnResetChatFontSize(global::AwAUI.UI.PointerEvent _)
+    {
+        HasCustomChatFontSize = false;
+        EffectiveThemeService?.SetAgentChatFontSize(null);
+        ChatFontSize = EffectiveThemeService?.AgentChatFontSize ?? AwUiTypography.DefaultAgentChatFontSize;
+    }
+
     private void OnStreamRevealEffectChanged(string value)
     {
         var normalized = StreamRevealEffectValues.Normalize(value);
@@ -770,64 +883,38 @@
 
     private void OnReplayClicked(global::AwAUI.UI.PointerEvent _) => ReplayStreamPreview();
 
-    private void OnLayoutPresetChanged(string value)
+    private void OnPresetKeyDown(KeyEvent e, string id)
     {
-        LayoutPreset = value;
-        if (string.Equals(value, WorkbenchLayoutPresets.Codex, StringComparison.Ordinal))
-        {
-            ShowActivityBar = false;
-            ShowPrimarySidebar = true;
-            SidebarMode = SidebarLayoutModes.CodexTree;
-            ShowStatusBar = false;
-        }
-        else if (string.Equals(value, WorkbenchLayoutPresets.Focus, StringComparison.Ordinal))
-        {
-            ShowActivityBar = false;
-            ShowPrimarySidebar = false;
-            ShowSecondarySidebar = false;
-            ShowStatusBar = false;
-        }
-        else
-        {
-            LayoutPreset = WorkbenchLayoutPresets.Classic;
-            ShowActivityBar = true;
-            ShowPrimarySidebar = true;
-            SidebarMode = SidebarLayoutModes.Classic;
-        }
-
-        EffectiveLayoutState?.ApplyPreset(LayoutPreset);
-        PersistLayout();
+        if (e.Key is not ("Enter" or " " or "Space")) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        OnLayoutPresetChanged(id);
     }
 
-    private void SetSidebarMode(string mode)
-    {
-        SidebarMode = mode;
-        LayoutPreset = WorkbenchLayoutPresets.Custom;
-        EffectiveLayoutState?.SetSidebarMode(mode);
-        PersistLayout();
-    }
+    private void OnLayoutPresetChanged(string value) => UpdateLayout(state => state.ApplyPreset(value));
+
+    private void SetSidebarMode(string mode) => UpdateLayout(state => state.SetSidebarMode(mode));
 
     private void SetSlot(string slotName, bool visible)
     {
-        switch (slotName)
+        UpdateLayout(state =>
         {
-            case nameof(ShowActivityBar):
-                ShowActivityBar = visible;
-                LayoutPreset = WorkbenchLayoutPresets.Custom;
-                break;
-            case nameof(ShowPrimarySidebar):
-                ShowPrimarySidebar = visible;
-                LayoutPreset = WorkbenchLayoutPresets.Custom;
-                break;
-            case nameof(ShowSecondarySidebar):
-                ShowSecondarySidebar = visible;
-                break;
-            case nameof(ShowStatusBar):
-                ShowStatusBar = visible;
-                break;
-        }
-
-        PersistLayout();
+            switch (slotName)
+            {
+                case nameof(ShowActivityBar):
+                    state.SetShowActivityBar(visible);
+                    break;
+                case nameof(ShowPrimarySidebar):
+                    state.SetShowPrimarySidebar(visible);
+                    break;
+                case nameof(ShowSecondarySidebar):
+                    state.SetShowSecondarySidebar(visible);
+                    break;
+                case nameof(ShowStatusBar):
+                    state.SetShowStatusBar(visible);
+                    break;
+            }
+        });
     }
 
     private void ToggleSidebarSection(string id, bool visible)
@@ -836,7 +923,7 @@
         if (idx >= 0)
         {
             _sidebarSections[idx] = _sidebarSections[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenSidebarSections = [.. _sidebarSections.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
@@ -847,7 +934,7 @@
         if (idx >= 0 && next >= 0 && next < _sidebarSections.Count)
         {
             (_sidebarSections[idx], _sidebarSections[next]) = (_sidebarSections[next], _sidebarSections[idx]);
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.SidebarSectionOrder = [.. _sidebarSections.Select(static x => x.Id)]);
         }
     }
 
@@ -857,7 +944,7 @@
         if (idx >= 0)
         {
             _projectMenuItems[idx] = _projectMenuItems[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
@@ -867,32 +954,13 @@
         if (idx >= 0)
         {
             _statusBarItems[idx] = _statusBarItems[idx] with { Visible = visible };
-            PersistLayout();
+            UpdateLayoutItems(layout => layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.Visible).Select(static x => x.Id)]);
         }
     }
 
     private void OnResetLayoutToDefault(global::AwAUI.UI.PointerEvent _)
     {
-        LayoutPreset = WorkbenchLayoutPresets.Classic;
-        SidebarMode = SidebarLayoutModes.Classic;
-        ShowActivityBar = true;
-        ShowPrimarySidebar = true;
-        ShowSecondarySidebar = false;
-        ShowStatusBar = false;
-        EffectiveSettings?.Update(s =>
-        {
-            s.Layout.Preset = WorkbenchLayoutPresets.Classic;
-            s.Layout.SidebarMode = SidebarLayoutModes.Classic;
-            s.Layout.ShowActivityBar = true;
-            s.Layout.ShowPrimarySidebar = true;
-            s.Layout.ShowStatusBar = false;
-            s.Layout.SidebarSectionOrder = [];
-            s.Layout.HiddenSidebarSections = [];
-            s.Layout.HiddenProjectMenuItems = [];
-            s.Layout.HiddenStatusBarItems = [];
-            s.RightPanel.IsOpen = false;
-        });
-        EffectiveLayoutState?.ResetToDefault();
+        UpdateLayout(static state => state.ResetToDefault());
         SyncLayoutFromSettings();
     }
 

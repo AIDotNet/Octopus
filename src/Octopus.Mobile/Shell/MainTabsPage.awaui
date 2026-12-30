@@ -127,7 +127,7 @@
         }
         @* Primary 4-Tab Liquid Glass Bottom Navigation *@
         <div data-name="MainTabbar" class="glass-tabs appleMainTabs" style="align-self: end; margin: 0 14px 10px;">
-            <AwA.Arc.Special.GlassTabBar Tabs="@([new() { Id = "ActivityTab", Label = L(MobileLangResourceKind.TabActivity), Icon = ArcIcons.Sparkles, Badge = Vm.ActivityTabBadge }, new() { Id = "BotsTab", Label = L(MobileLangResourceKind.TabBots), Icon = ArcIcons.MessageSquare, Badge = Vm.BotsTabBadge }, new() { Id = "HostsTab", Label = L(MobileLangResourceKind.TabHosts), Icon = ArcIcons.Monitor }, new() { Id = "AccountTab", Label = L(MobileLangResourceKind.TabMe), Icon = ArcIcons.User, Badge = Vm.MeTabBadge }])" SelectedIndex="@Vm.SelectedTab" OnSelect="@((i, _) => Vm.SelectedTab = i)" ShowLabels="@true" />
+            <AwA.Arc.Special.GlassTabBar NoBackdrop="@MobileHost.PreferReducedGlassEffects" Tabs="@([new() { Id = "ActivityTab", Label = L(MobileLangResourceKind.TabActivity), Icon = ArcIcons.Sparkles, Badge = Vm.ActivityTabBadge }, new() { Id = "BotsTab", Label = L(MobileLangResourceKind.TabBots), Icon = ArcIcons.MessageSquare, Badge = Vm.BotsTabBadge }, new() { Id = "HostsTab", Label = L(MobileLangResourceKind.TabHosts), Icon = ArcIcons.Monitor }, new() { Id = "AccountTab", Label = L(MobileLangResourceKind.TabMe), Icon = ArcIcons.User, Badge = Vm.MeTabBadge }])" SelectedIndex="@Vm.SelectedTab" OnSelect="@((i, _) => Vm.SelectedTab = i)" ShowLabels="@true" />
         </div>
     </div>
     <Overlay>
@@ -381,9 +381,14 @@
                                 Watch(botGroupMemberToggle);
                                 <MListCell @key="botGroupMemberToggle">
                                     <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
-                                        <div class="p badge @(botGroupMemberToggle.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupMemberToggle.AvatarBrush)">
-                                            <text class="t" style="justify-self: center; align-self: center;">@botGroupMemberToggle.Initial</text>
-                                        </div>
+                                        <BotAvatarView Bot="@botGroupMemberToggle.Bot"
+                                                       BotId="@botGroupMemberToggle.BotId"
+                                                       Name="@botGroupMemberToggle.BotName"
+                                                       Color="@botGroupMemberToggle.BotColor"
+                                                       Icon="@botGroupMemberToggle.BotIcon"
+                                                       Size="32"
+                                                       CornerRadius="9"
+                                                       Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
                                         <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
                                             <text class="t trim sessionTitle">@botGroupMemberToggle.BotName</text>
                                             <text class="t trim secondary">@botGroupMemberToggle.AgentLabel</text>

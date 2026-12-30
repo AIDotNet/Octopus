@@ -31,6 +31,8 @@ internal interface IAwSubagentTrackerOwner
 /// </summary>
 internal sealed class AwSubagentTracker : IDisposable
 {
+    // ACP has no message-end event. Retain only recent routes, never the message bodies.
+    private const int MaxMessageRoutes = 256;
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
 
     private readonly IAwSubagentTrackerOwner _owner;
@@ -38,6 +40,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
     // Launch tool-call id, child session or thread id, and Antigravity conversation id of each subagent -> its row id.
     private readonly ConcurrentDictionary<string, string> _aliases = new(StringComparer.Ordinal);
+    private readonly OrderedDictionary<(string? SessionId, string MessageId), (string Id, bool IsReply)> _messageRoutes = [];
     private readonly HashSet<string> _boundToChildSession = new(StringComparer.Ordinal);
 
     private readonly Queue<AgySubagentSpawn> _unmatchedSpawns = new();
@@ -94,6 +97,7 @@ internal sealed class AwSubagentTracker : IDisposable
         _parentTranscriptPath = null;
         _parentTranscriptOffset = 0;
         _aliases.Clear();
+        _messageRoutes.Clear();
         _boundToChildSession.Clear();
         _unmatchedSpawns.Clear();
         _earlyMessages.Clear();
@@ -202,19 +206,74 @@ internal sealed class AwSubagentTracker : IDisposable
         }
     }
 
-    /// <summary>A message the parent sent to a subagent becomes part of its prompt. Returns false when it is not for one.</summary>
+    /// <summary>Child-bound messages extend the prompt. Replies belong to the sender even on the parent's envelope.</summary>
     public bool TryHandleMessage(AcpSessionMessageUpdate message, string? envelopeSessionId)
     {
-        var id = IsChildSession(message.RecipientSessionId)
-            ? Find(message.RecipientSessionId) ?? AddChildSession(message.RecipientSessionId!)
-            : Find(envelopeSessionId);
-        if (id is null || string.IsNullOrWhiteSpace(message.Text))
+        // ACP chunks carry only the message id. Sender and recipient arrive on a separate, often empty header.
+        var key = (envelopeSessionId ?? _rootSessionId, message.MessageId);
+        if (message.IsChunk && _messageRoutes.TryGetValue(key, out var route))
         {
-            return id is not null;
+            ApplyMessage(route.Id, route.IsReply, message);
+            return true;
         }
 
-        Change(id, item => item.AppendPrompt(message.Text));
+        var recipient = message.RecipientSessionId;
+        var sender = message.SenderSessionId;
+        var isReply = false;
+        var id = Find(envelopeSessionId);
+        if (!string.IsNullOrWhiteSpace(recipient) && IsMessageChild(recipient))
+        {
+            id = Find(recipient) ?? AddChildSession(recipient);
+        }
+        else if (!string.IsNullOrWhiteSpace(sender) && IsMessageChild(sender))
+        {
+            isReply = true;
+            id = Find(sender) ?? AddChildSession(sender);
+        }
+
+        if (id is null)
+        {
+            // Codex can omit an ambiguous sender. Only suppress an answer we already have, never guess its author.
+            return !message.IsChunk && string.IsNullOrWhiteSpace(sender)
+                && !string.IsNullOrWhiteSpace(recipient) && string.Equals(recipient, _rootSessionId, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(message.Text)
+                && Items.Any(item => IsKnownChildSession(item.Id) && item.HasReply(message.Text));
+        }
+
+        if (!string.IsNullOrEmpty(message.MessageId))
+        {
+            _messageRoutes[key] = (id, isReply);
+            if (_messageRoutes.Count > MaxMessageRoutes)
+            {
+                _messageRoutes.RemoveAt(0);
+            }
+        }
+
+        ApplyMessage(id, isReply, message);
         return true;
+    }
+
+    // During session/load the root has not been attached yet, but Codex already names its children.
+    private bool IsMessageChild(string id) =>
+        IsChildSession(id) || (_rootSessionId is null && id.Contains(":subagent:", StringComparison.Ordinal));
+
+    private void ApplyMessage(string id, bool isReply, AcpSessionMessageUpdate message)
+    {
+        if (message.Text is not { Length: > 0 } text)
+        {
+            return;
+        }
+
+        if (!isReply)
+        {
+            Change(id, item => message.IsChunk ? item.AppendPromptChunk(text, message.MessageId) : item.AppendPrompt(text));
+            return;
+        }
+
+        if (message.IsChunk || !string.IsNullOrWhiteSpace(text))
+        {
+            Change(id, item => !message.IsChunk && item.HasReply(text) ? item : item.AppendText(text, message.MessageId));
+        }
     }
 
     /// <summary>

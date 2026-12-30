@@ -279,6 +279,381 @@ public sealed class BotGroupWorkItemMetricsAndWakeupTests
         Assert.NotEqual(BotGroupTurnStatus.Completed, orphanAfter.Status);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Everyone_greeting_never_wakes_a_member_twice(bool automatic, bool workerFinishedFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        var deliveries = new List<string>();
+        fx.GroupService.DeliverOverride = (bot, _, _, _) =>
+        {
+            deliveries.Add(bot.Id);
+            return Task.FromResult(true);
+        };
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id], AutoHandoffOnMention: automatic));
+        var message = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@everyone hello", cancellationToken: ct);
+        var first = message.Turns.Single(t => t.BotId == lead.Id);
+        var second = message.Turns.Single(t => t.BotId == worker.Id);
+        if (workerFinishedFirst)
+        {
+            await fx.GroupService.HandleTurnSettledAsync(second.ChatId, second.OperationId, "Hello!", false, null);
+        }
+
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId, "Welcome! I work with @Worker.", false, null);
+        var only = Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages);
+        Assert.Equal(2, only.Turns.Count);
+        Assert.Equal(2, deliveries.Count);
+        Assert.Single(deliveries, id => id == worker.Id);
+    }
+
+    [Theory]
+    [InlineData(false, "Please ask @Worker for help.", false)]
+    [InlineData(true, "Please ask @Worker for help.", true)]
+    [InlineData(false, "/handoff @Worker review the patch", true)]
+    [InlineData(false, "/handoff @Worker", false)]
+    [InlineData(false, "> /handoff @Worker review the patch", false)]
+    [InlineData(false, "/handoff @everyone review the patch", false)]
+    [InlineData(false, "/handoff @Lead review the patch", false)]
+    [InlineData(false, "\u0060\u0060\u0060\n/handoff @Worker review the patch\n\u0060\u0060\u0060", false)]
+    public async Task Dispatch_requires_an_explicit_assignment_unless_enabled(bool automatic, string reply, bool expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        var prompts = new List<string>();
+        fx.GroupService.DeliverOverride = (_, _, _, prompt) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult(true);
+        };
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id]));
+        Assert.False(group.AutoHandoffOnMention);
+        group = await fx.GroupService.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision,
+            AutoHandoffOnMention: automatic), ct);
+        var message = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@Lead hello", cancellationToken: ct);
+        var first = Assert.Single(message.Turns);
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId, reply, false, null);
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId, reply, false, null);
+        var messages = fx.GroupService.ReadRoom(group.Id).Messages;
+        Assert.Equal(expected ? 2 : 1, messages.Count);
+        Assert.Equal(messages.Count, prompts.Count);
+        if (!expected) return;
+        Assert.Equal(worker.Id, Assert.Single(messages[1].Turns).BotId);
+        Assert.Equal(message.Id, messages[1].RootRequestId);
+        if (!automatic)
+        {
+            Assert.Equal("review the patch", messages[1].HandoffContent);
+            Assert.Contains("Assignment: review the patch", prompts[1], StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stopping_one_turn_leaves_other_requests_intact_and_ignores_late_handoffs(bool stopRunning)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        fx.GroupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        fx.GroupService.StopOverride = static (_, _) => Task.CompletedTask;
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id]));
+        var running = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@Lead first", cancellationToken: ct);
+        var queued = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@Lead second", cancellationToken: ct);
+        var stop = Assert.Single((stopRunning ? running : queued).Turns);
+        var keep = Assert.Single((stopRunning ? queued : running).Turns);
+        Assert.Equal(stop.ChatId, keep.ChatId);
+        Assert.True(fx.GroupService.IsTopicWorking(group.Id, null));
+        await fx.GroupService.StopTurnAsync(group.Id, "another-topic", stop.OperationId, ct);
+        Assert.DoesNotContain(fx.GroupService.ReadRoom(group.Id).Messages.SelectMany(m => m.Turns), t => t.Status == BotGroupTurnStatus.Stopped);
+        await fx.GroupService.StopTurnAsync(group.Id, null, stop.OperationId, ct);
+        await fx.GroupService.HandleTurnSettledAsync(stop.ChatId, stop.OperationId, "/handoff @Worker too late", false, null);
+        var turns = fx.GroupService.ReadRoom(group.Id).Messages.SelectMany(m => m.Turns).ToList();
+        Assert.Equal(2, turns.Count);
+        Assert.Equal(BotGroupTurnStatus.Stopped, turns.Single(t => t.OperationId == stop.OperationId).Status);
+        Assert.Equal(BotGroupTurnStatus.Running, turns.Single(t => t.OperationId == keep.OperationId).Status);
+        await fx.GroupService.HandleTurnSettledAsync(keep.ChatId, keep.OperationId, "finished", false, null);
+        Assert.False(fx.GroupService.IsTopicWorking(group.Id, null));
+        Assert.Equal(0, fx.GroupService.FindGroup(group.Id)?.Members.First(m => m.BotId == lead.Id).StoppedThroughSequence);
+    }
+
+    [Fact]
+    public async Task Repeated_retry_of_the_same_attempt_runs_once_and_can_still_coordinate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        fx.GroupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id]));
+        var root = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@Lead review", cancellationToken: ct);
+        var first = Assert.Single(root.Turns);
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId, null, false, "offline");
+        Assert.True(await fx.GroupService.RetryTurnAsync(group.Id, root.Id, first.OperationId, cancellationToken: ct));
+        Assert.False(await fx.GroupService.RetryTurnAsync(group.Id, root.Id, first.OperationId, cancellationToken: ct));
+        var retry = Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages[0].Turns, t => t.RetryOfOperationId == first.OperationId);
+        await fx.GroupService.HandleTurnSettledAsync(retry.ChatId, retry.OperationId, "/handoff @Worker review", false, null);
+        var assigned = Assert.Single(Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages, m => m.IsExplicitAssignment).Turns);
+        await fx.GroupService.HandleTurnSettledAsync(assigned.ChatId, assigned.OperationId, "done", false, null);
+        Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary);
+    }
+
+    [Theory]
+    [InlineData(BotGroupCollabMode.IndependentReview, false)]
+    [InlineData(BotGroupCollabMode.ParallelByNeed, true)]
+    public async Task Collaboration_policy_is_independent_of_the_audience(BotGroupCollabMode mode, bool delegateWork)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        fx.GroupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id],
+            ReplyMode: new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Bot, BotId = lead.Id },
+            CollabMode: mode, AutoHandoffOnMention: true));
+        var root = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "review", cancellationToken: ct);
+        var first = Assert.Single(root.Turns);
+        Assert.Equal(lead.Id, first.BotId);
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId, "@Worker\n/handoff @Worker review", false, null);
+        if (delegateWork)
+        {
+            var child = Assert.Single(Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages, m => m.IsExplicitAssignment).Turns);
+            await fx.GroupService.HandleTurnSettledAsync(child.ChatId, child.OperationId, "finished", false, null);
+        }
+        Assert.Equal(delegateWork ? 2 : 1, fx.GroupService.ReadRoom(group.Id).Messages.Count);
+        var all = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@everyone review", cancellationToken: ct);
+        Assert.Equal(2, all.Turns.Count);
+    }
+
+    [Fact]
+    public async Task Rejoining_members_keep_separate_history_and_cannot_receive_old_requests()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        fx.GroupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var service = fx.GroupService;
+        var group = service.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, worker.Id]));
+        var initial = await service.SendMessageAsync(group.Id, group.Revision, "@everyone hello", cancellationToken: ct);
+        var first = initial.Turns.Single(t => t.BotId == lead.Id);
+        var previous = initial.Turns.Single(t => t.BotId == worker.Id);
+        await service.HandleTurnSettledAsync(previous.ChatId, previous.OperationId, "before leaving", false, null);
+        group = await service.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, BotIds: [lead.Id]), ct);
+        group = await service.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, BotIds: [lead.Id, worker.Id]), ct);
+        var current = group.Members.Single(m => m.BotId == worker.Id);
+        Assert.NotEqual(previous.ChatId, current.ChatId);
+        await service.HandleTurnSettledAsync(first.ChatId, first.OperationId, "/handoff @Worker too late", false, null);
+        Assert.Single(service.ReadRoom(group.Id).Messages);
+        Assert.Equal("before leaving", Assert.Single(service.ReadMemberSession(group.Id, null, worker.Id, previous.ChatId)).Turn.Reply);
+        Assert.Empty(service.ReadMemberSession(group.Id, null, worker.Id, current.ChatId));
+        var fresh = await service.SendMessageAsync(group.Id, group.Revision, "@Worker welcome back", cancellationToken: ct);
+        Assert.Equal(current.ChatId, Assert.Single(fresh.Turns).ChatId);
+        Assert.Equal(fresh.Id, Assert.Single(service.ReadMemberSession(group.Id, null, worker.Id, current.ChatId)).Message.Id);
+    }
+
+    [Fact]
+    public async Task Resuming_a_paused_chain_preserves_the_task_and_skips_an_assignment_already_taken_by_another_branch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        fx.GroupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var dev = fx.BotService.CreateBot(new NewBotRequest("Dev", "codex", "#4F46E5", "blank", Soul: ""));
+        var qa = fx.BotService.CreateBot(new NewBotRequest("QA", "claude", "#16A34A", "blank", Soul: ""));
+        var worker = fx.BotService.CreateBot(new NewBotRequest("Worker", "claude", "#16A34A", "blank", Soul: ""));
+        var service = fx.GroupService;
+        var group = service.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, dev.Id, qa.Id, worker.Id], MaxHops: 1));
+        var root = await service.SendMessageAsync(group.Id, group.Revision, "@Lead @Dev review", cancellationToken: ct);
+        var first = root.Turns.Single(t => t.BotId == lead.Id);
+        var second = root.Turns.Single(t => t.BotId == dev.Id);
+        await service.HandleTurnSettledAsync(first.ChatId, first.OperationId, "/handoff @QA review", false, null);
+        var tester = Assert.Single(Assert.Single(service.ReadRoom(group.Id).Messages, m => m.IsExplicitAssignment).Turns);
+        await service.HandleTurnSettledAsync(tester.ChatId, tester.OperationId, "/handoff @Worker tests\n/handoff @Lead notes", false, null);
+        var paused = Assert.Single(service.ReadRoom(group.Id).Messages, m => m.PausedByHopLimit);
+        await service.HandleTurnSettledAsync(second.ChatId, second.OperationId, "/handoff @Worker tests", false, null);
+        Assert.True(await service.ContinueHandoffAsync(group.Id, paused.Id, cancellationToken: ct));
+        Assert.False(await service.ContinueHandoffAsync(group.Id, paused.Id, cancellationToken: ct));
+        var children = service.ReadRoom(group.Id).Messages.Where(m => m.IsExplicitAssignment).ToList();
+        Assert.Equal(3, children.Count);
+        Assert.Equal("tests", Assert.Single(children, m => m.Turns[0].BotId == worker.Id).HandoffContent);
+        Assert.Equal("notes", Assert.Single(children, m => m.Turns[0].BotId == lead.Id).HandoffContent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_planner_can_assign_the_next_step_to_the_same_coder_after_review(bool automatic)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        var service = fx.GroupService;
+        var deliveries = new List<(string BotId, string Prompt)>();
+        service.DeliverOverride = (bot, _, _, prompt) =>
+        {
+            deliveries.Add((bot.Id, prompt));
+            return Task.FromResult(true);
+        };
+        var planner = fx.BotService.CreateBot(new NewBotRequest("@Planner-GPT", "codex", "#4F46E5", "blank", ""));
+        var coder = fx.BotService.CreateBot(new NewBotRequest("@Coder-DS", "codex", "#16A34A", "blank", ""));
+        var qa = fx.BotService.CreateBot(new NewBotRequest("QA", "codex", "#4F46E5", "blank", ""));
+        var group = service.CreateGroup(new CreateBotGroupRequest("Team", [planner.Id, coder.Id, qa.Id], AutoHandoffOnMention: automatic));
+        var root = await service.SendMessageForWorkItemAsync(group.Id, group.Revision, "@Planner-GPT work through the plan", "plan",
+            cancellationToken: ct);
+        Assert.DoesNotContain("@@", Assert.Single(deliveries).Prompt, StringComparison.Ordinal);
+
+        async Task FinishAsync(BotGroupTurn turn, string reply) =>
+            await service.HandleTurnSettledAsync(turn.ChatId, turn.OperationId, reply, false, null);
+
+        await FinishAsync(Assert.Single(root.Turns), "/handoff @Coder-DS I0-B-001 check prerequisites");
+        var first = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(coder.Id, first.BotId);
+        await FinishAsync(first, "@@Planner-GPT I0-B-001 completed. All checks passed.");
+        var review = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(planner.Id, review.BotId);
+        Assert.Contains("I0-B-001 completed", deliveries.Last().Prompt, StringComparison.Ordinal);
+        Assert.Contains("/handoff", deliveries.Last().Prompt, StringComparison.Ordinal);
+
+        const string next = "@Coder-DS **I0-B-002 已正式下发，请立即开始编码，无需继续等待。**\n\n任务：独立验证。\n1. 创建探针。\n2. 输出报告。";
+        await FinishAsync(review, next);
+        await FinishAsync(review, next);
+        var assignment = service.ReadRoom(group.Id).Messages.Last();
+        Assert.True(assignment.IsExplicitAssignment);
+        Assert.Equal(review.OperationId, assignment.HandoffSourceOperationId);
+        Assert.Contains("输出报告", deliveries.Last().Prompt, StringComparison.Ordinal);
+        var second = Assert.Single(assignment.Turns);
+        Assert.Equal(coder.Id, second.BotId);
+        Assert.False(second.DuplicateDispatchDetected);
+        await FinishAsync(second, "I0-B-002 verified.");
+        var secondReview = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(planner.Id, secondReview.BotId);
+        await FinishAsync(secondReview, "I0-B-002 verified.\n/handoff @Coder-DS I0-B-003 publish the report");
+        var third = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(coder.Id, third.BotId);
+        await FinishAsync(third, "I0-B-003 completed.");
+        var last = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        await FinishAsync(last, "Finished, thanks @Coder-DS and @QA.\n/handoff @Coder-DS I0-B-002 same step, different wording");
+
+        var messages = service.ReadRoom(group.Id).Messages;
+        Assert.Equal(7, deliveries.Count);
+        Assert.Equal([1, 2, 3], messages.Where(m => m.IsExplicitAssignment).Select(m => m.HopDepth));
+        Assert.All(messages, m =>
+        {
+            Assert.Equal(root.Id, m.EffectiveRootRequestId);
+            Assert.Equal("plan", m.WorkItemId);
+            Assert.Equal(BotGroupTurnStatus.Completed, Assert.Single(m.Turns).Status);
+        });
+    }
+
+    [Fact]
+    public async Task A_planner_invited_by_a_worker_receives_the_result_of_the_task_it_issued()
+    {
+        using var fx = new TestFixture();
+        var service = fx.GroupService;
+        service.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var planner = fx.BotService.CreateBot(new NewBotRequest("@Planner-GPT", "codex", "#4F46E5", "blank", ""));
+        var coder = fx.BotService.CreateBot(new NewBotRequest("@Coder-DS", "codex", "#16A34A", "blank", ""));
+        var group = service.CreateGroup(new CreateBotGroupRequest("Team", [planner.Id, coder.Id], AutoHandoffOnMention: true));
+        var root = await service.SendMessageAsync(group.Id, group.Revision, "@@Coder-DS status",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var check = Assert.Single(root.Turns);
+        await service.HandleTurnSettledAsync(check.ChatId, check.OperationId, "@@Planner-GPT I0-B-001 已验收关闭，等待派发。", false, null);
+        var issuer = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(planner.Id, issuer.BotId);
+        await service.HandleTurnSettledAsync(issuer.ChatId, issuer.OperationId, "@Coder-DS **I0-B-002 已正式下发，请立即开始编码。**", false, null);
+        var child = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        Assert.Equal(coder.Id, child.BotId);
+        await service.HandleTurnSettledAsync(child.ChatId, child.OperationId, "Done.", false, null);
+        var review = Assert.Single(service.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary);
+        Assert.Equal(planner.Id, Assert.Single(review.Turns).BotId);
+    }
+
+    [Fact]
+    public async Task A_new_assignment_from_review_obeys_the_hop_budget_and_resumes_only_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        var service = fx.GroupService;
+        service.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", ""));
+        var dev = fx.BotService.CreateBot(new NewBotRequest("Dev", "codex", "#16A34A", "blank", ""));
+        var group = service.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, dev.Id], MaxHops: 1));
+        var root = await service.SendMessageAsync(group.Id, group.Revision, "@Lead run both steps", cancellationToken: ct);
+        var start = Assert.Single(root.Turns);
+        await service.HandleTurnSettledAsync(start.ChatId, start.OperationId, "/handoff @Dev first", false, null);
+        var first = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        await service.HandleTurnSettledAsync(first.ChatId, first.OperationId, "done", false, null);
+        var review = Assert.Single(service.ReadRoom(group.Id).Messages.Last().Turns);
+        await service.HandleTurnSettledAsync(review.ChatId, review.OperationId, "/handoff @Dev second", false, null);
+        var pause = Assert.Single(service.ReadRoom(group.Id).Messages, m => m.PausedByHopLimit);
+        Assert.True(await service.ContinueHandoffAsync(group.Id, pause.Id, cancellationToken: ct));
+        Assert.False(await service.ContinueHandoffAsync(group.Id, pause.Id, cancellationToken: ct));
+        var second = Assert.Single(service.ReadRoom(group.Id).Messages, m => m.HandoffContent == "second");
+        var turn = Assert.Single(second.Turns);
+        await service.HandleTurnSettledAsync(turn.ChatId, turn.OperationId, "stopped", true, null);
+        Assert.Single(service.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary);
+    }
+
+    [Fact]
+    public async Task Only_one_coordinator_review_runs_after_all_assignments_and_repeated_work_is_not_dispatched()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fx = new TestFixture();
+        var prompts = new List<string>();
+        fx.GroupService.DeliverOverride = (_, _, _, prompt) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult(true);
+        };
+        var lead = fx.BotService.CreateBot(new NewBotRequest("Lead", "codex", "#4F46E5", "blank", Soul: ""));
+        var dev = fx.BotService.CreateBot(new NewBotRequest("Dev", "claude", "#16A34A", "blank", Soul: ""));
+        var qa = fx.BotService.CreateBot(new NewBotRequest("QA", "codex", "#4F46E5", "blank", Soul: ""));
+        var group = fx.GroupService.CreateGroup(new CreateBotGroupRequest("Team", [lead.Id, dev.Id, qa.Id]));
+        var root = await fx.GroupService.SendMessageAsync(group.Id, group.Revision, "@Lead inspect the change", cancellationToken: ct);
+        var first = Assert.Single(root.Turns);
+        await fx.GroupService.HandleTurnSettledAsync(first.ChatId, first.OperationId,
+            "I will coordinate.\n/handoff @Dev inspect code\n/handoff @QA inspect tests", false, null);
+        var children = fx.GroupService.ReadRoom(group.Id).Messages.Where(m => m.IsExplicitAssignment).SelectMany(m => m.Turns).ToList();
+        Assert.Equal(2, children.Count);
+        var worker = children.Single(t => t.BotId == dev.Id);
+        var tester = children.Single(t => t.BotId == qa.Id);
+        var longReport = "Code checked.\n" + new string('测', 8_000) + "\nBuild passed.\n/handoff @QA inspect tests";
+        await fx.GroupService.HandleTurnSettledAsync(worker.ChatId, worker.OperationId, longReport, false, null);
+        Assert.Equal(3, prompts.Count);
+        await fx.GroupService.HandleTurnSettledAsync(tester.ChatId, tester.OperationId, "Tests passed.", false, null);
+        var summary = Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary);
+        var final = Assert.Single(summary.Turns);
+        Assert.Equal(lead.Id, final.BotId);
+        var review = prompts.Last();
+        var start = review.IndexOf("<quoted_room_history>", StringComparison.Ordinal) + "<quoted_room_history>".Length;
+        var end = review.IndexOf("</quoted_room_history>", StringComparison.Ordinal);
+        var context = review[start..end].Trim();
+        Assert.True(context.Length <= BotGroupContextBuilder.MaxContextChars);
+        using var history = JsonDocument.Parse(context);
+        Assert.Equal(2, history.RootElement.GetArrayLength());
+        var firstResult = history.RootElement[0].GetProperty("text").GetString();
+        Assert.Contains("inspect code", firstResult, StringComparison.Ordinal);
+        Assert.Contains("Code checked", firstResult, StringComparison.Ordinal);
+        Assert.Contains("Build passed", firstResult, StringComparison.Ordinal);
+        Assert.Contains("Tests passed", history.RootElement[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+        await fx.GroupService.HandleTurnSettledAsync(final.ChatId, final.OperationId, null, false, "Connection lost");
+        Assert.Equal(4, prompts.Count);
+        Assert.True(await fx.GroupService.RetryTurnAsync(group.Id, summary.Id, final.OperationId, cancellationToken: ct));
+        Assert.Contains(context, prompts.Last(), StringComparison.Ordinal);
+        var retriedReview = Assert.Single(fx.GroupService.ReadRoom(group.Id).Messages, m => m.IsCoordinatorSummary);
+        var retry = Assert.Single(retriedReview.Turns, t => t.RetryOfOperationId == final.OperationId);
+        await fx.GroupService.HandleTurnSettledAsync(retry.ChatId, retry.OperationId, "Finished.\n/handoff @QA inspect tests", false, null);
+        Assert.Equal(5, prompts.Count);
+    }
+
     [Fact]
     public async Task Duplicate_dispatch_guard_and_active_assignments_context_injection_work()
     {

@@ -29,14 +29,27 @@ public sealed class OctopusOhosHostBridge : OhosHostBridge
 {
     private readonly DefaultOhosHostBridge _fallback = new();
 
+    public Action<int, int>? KeyboardRequested { get; set; }
+    public override void ShowSoftKeyboard(OhosSoftKeyboardConfig config) =>
+        KeyboardRequested?.Invoke((int)config.KeyboardType, (int)config.EnterKeyType);
+
+    public override void HideSoftKeyboard() => KeyboardRequested?.Invoke(-1, 0);
+
     public Action? WakeupRequested { get; set; }
     public Action? VSyncRequested { get; set; }
     public Action<OhosSystemBarsState>? SystemBarsApplied { get; set; }
     public Action<HapticFeedbackKind>? HapticsPerformed { get; set; }
+    internal Func<FilePickerOptions, Task<IReadOnlyList<StorageFile>>>? FilePicker { get; init; }
+    public override Task<IReadOnlyList<StorageFile>> OpenFilesAsync(FilePickerOptions options) =>
+        FilePicker?.Invoke(options) ?? base.OpenFilesAsync(options);
+
     public Func<Uri, Task<bool>>? LaunchUriHandler { get; set; }
     public Action? ExitRequested { get; set; }
 
     public override void RequestWakeup() => WakeupRequested?.Invoke();
+
+    // A frame posted through OhosDispatcher can re-enter Drain while a previous frame is still rendering.
+    public override bool PreferHostVSync => VSyncRequested is not null;
 
     public override void RequestVSync() => VSyncRequested?.Invoke();
 
@@ -284,9 +297,12 @@ public static class OhosNativeEntry
 {
     private static readonly Lock Gate = new();
     private static OhosAwHost? s_host;
+    private static readonly OhosFilePicker Picker = new();
 
     [UnmanagedCallersOnly(EntryPoint = "octopus_ohos_init", CallConvs = [typeof(CallConvCdecl)])]
-    public static int Init(int pixelWidth, int pixelHeight, double density)
+    public static unsafe int Init(int pixelWidth, int pixelHeight, double density,
+        delegate* unmanaged[Cdecl]<int, void> request, delegate* unmanaged[Cdecl]<int, int, void> keyboard,
+        delegate* unmanaged[Cdecl]<int, int, byte*, int, int> service)
     {
         lock (Gate)
         {
@@ -297,7 +313,23 @@ public static class OhosNativeEntry
 
             try
             {
-                s_host = OhosAwHost.Start(pixelWidth, pixelHeight, density);
+                var bridge = new OctopusOhosHostBridge
+                {
+                    WakeupRequested = () => request(0),
+                    VSyncRequested = () => request(1),
+                    KeyboardRequested = (type, enter) => keyboard(type, enter),
+                    FilePicker = options => Picker.OpenAsync(options, (id, images) => service(id, images ? 1 : 0, null, 0) != 0),
+                    LaunchUriHandler = uri =>
+                    {
+                        if (!uri.IsAbsoluteUri || uri.Scheme is not ("https" or "http")) return Task.FromResult(false);
+                        var bytes = Encoding.UTF8.GetBytes(uri.AbsoluteUri);
+                        fixed (byte* ptr = bytes)
+                        {
+                            return Task.FromResult(service(0, 2, ptr, bytes.Length) != 0);
+                        }
+                    },
+                };
+                s_host = OhosAwHost.Start(pixelWidth, pixelHeight, density, bridge);
                 return 1;
             }
             catch (Exception ex)
@@ -306,6 +338,27 @@ public static class OhosNativeEntry
                 return 0;
             }
         }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "octopus_ohos_file_result", CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe void FileResult(int id, int status, byte* name, int nameLength, byte* data, int length)
+    {
+        var filename = name is not null && nameLength is > 0 and <= 4096 ? Encoding.UTF8.GetString(name, nameLength) : "";
+        Picker.Complete(id, status, filename, new ReadOnlySpan<byte>(data, length));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "octopus_ohos_cursor_text", CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe int CursorText(int before, char* buffer, int capacity)
+    {
+        var ime = s_host?.Window.OhosTextInput;
+        if (buffer is null || capacity <= 0 || ime?.Client is not { } client) return 0;
+        var options = client.Options;
+        if (options.IsPassword || options.IsSensitive || options.ContentType == TextInputContentType.OneTimeCode) return 0;
+        var count = Math.Min(4096, capacity);
+        var text = before != 0 ? ime.GetLeftTextOfCursor(count) : ime.GetRightTextOfCursor(count);
+        var length = Math.Min(count, text.Length);
+        text.AsSpan(0, length).CopyTo(new Span<char>(buffer, length));
+        return length;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "octopus_ohos_shutdown", CallConvs = [typeof(CallConvCdecl)])]
@@ -318,6 +371,7 @@ public static class OhosNativeEntry
             s_host = null;
         }
 
+        Picker.Cancel();
         host?.Dispose();
     }
 

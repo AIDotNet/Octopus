@@ -15,6 +15,54 @@ namespace Octopus.App.Composition;
 /// </summary>
 internal static class AwPlatformRegistration
 {
+    private static readonly string[] MacCjkFontFamilies =
+    [
+        "PingFang SC",
+        "Hiragino Sans GB",
+        "Heiti SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+    ];
+
+    private static readonly string[] WindowsCjkFontFamilies =
+    [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "SimHei",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+    ];
+
+    private static readonly string[] LinuxCjkFontFamilies =
+    [
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "HarmonyOS Sans SC",
+        "WenQuanYi Micro Hei",
+        "PingFang SC",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+    ];
+
+    /// <summary>Returns OS-prioritized Simplified Chinese UI sans-serif families for <see cref="Appearance.AwUiTypography.RegisterSystemCjkFallback"/>.</summary>
+    public static IReadOnlyList<string> GetPreferredCjkFontFamilies()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacCjkFontFamilies;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsCjkFontFamilies;
+        }
+
+        return LinuxCjkFontFamilies;
+    }
+
     public static IServiceCollection AddCurrentPlatform(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);

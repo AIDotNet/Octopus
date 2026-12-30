@@ -1,0 +1,42 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* The colors an asset lets people change. *@
+@foreach (var key in Asset!.Colors.Keys)
+{
+    var chosen = Colors?.GetValueOrDefault(key);
+    <div @key="@key" class="fl-slot" data-slot="fleet-color" data-color="@key">
+        <text class="fl-ellipsis fl-slot-name">@Asset.ColorName(key, AppLangResources.CurrentLanguage)</text>
+        <div role="button" tabindex="0" class="@Cx("fl-swatch-default", ("on", chosen is null))" aria-pressed="@(chosen is null ? "true" : "false")" @onclick="@(() => OnChange?.Invoke(key, null))">@FleetText.T(K.FleetColorDefault)</div>
+        @foreach (var color in Swatches)
+        {
+            <div role="button" tabindex="0" @key="@color" class="@Cx("fl-swatch", ("on", chosen == color))" style="@($"background-color: {color};")" aria-label="@color" data-value="@color" @onclick="@(() => OnChange?.Invoke(key, color))"></div>
+        }
+        <input class="fl-hex" value="@(_typing == key ? _typed : chosen ?? "")" placeholder="#rrggbb" aria-label="@FleetText.T(K.FleetColorOwn)"
+                     @oninput="@(e => Type(key, e.Value ?? ""))" @onblur="@(_ => { _typing = null; Invalidate(); })" />
+    </div>
+}
+
+@code {
+    private static readonly string[] Swatches = ["#8b949b", "#e8e6df", "#23272b", "#c1554b", "#d98b3a", "#4d8a57", "#3f78b5", "#7a6aa0"];
+
+    private string? _typing;
+    private string _typed = "";
+
+    public FleetAsset? Asset { get; set; }
+
+    public IReadOnlyDictionary<string, string>? Colors { get; set; }
+
+    /// <summary>The slot, and its color or null for the asset's own.</summary>
+    public Action<string, string?>? OnChange { get; set; }
+
+    public int Revision { get; set; }
+
+    private void Type(string key, string text)
+    {
+        (_typing, _typed) = (key, text.Trim());
+        if (FleetColor.IsHex(_typed)) OnChange?.Invoke(key, _typed.ToLowerInvariant());
+        Invalidate();
+    }
+}

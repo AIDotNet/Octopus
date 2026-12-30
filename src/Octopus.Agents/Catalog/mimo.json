@@ -27,6 +27,11 @@
     "extraArgs": true,
     "env": { "allowCustom": true }
   },
+  "providerSupport": {
+    "protocols": ["openaiChat", "openaiResponses", "anthropic", "gemini", "geminiOfficialKey"],
+    "strategy": "mimoConfigOverlay",
+    "modelPrefix": "octopus/"
+  },
   "acp": {
     "mode": "native",
     "args": ["acp"],

@@ -1,0 +1,1022 @@
+@using global::Octopus.Agents.Providers
+@using global::Octopus.Agents.Providers.Subscription
+@using Octopus.App.Common
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
+
+@{
+    var accounts = GetOrderedAccounts();
+    var now = DateTimeOffset.UtcNow;
+    var totalCount = accounts.Count;
+    var usableCount = accounts.Count(a => a.IsUsable(now));
+    var coolingCount = accounts.Count(a => a.Enabled && a.Status == SubscriptionAccountStatus.Active && a.IsCooling(now));
+    var deadCount = accounts.Count(static a => a.Status != SubscriptionAccountStatus.Active);
+    var disabledCount = accounts.Count(static a => !a.Enabled);
+    var switchMode = ProviderSubscriptionSwitchModes.Normalize(Provider.Subscription?.SwitchMode);
+    var effectiveVersion = EffectiveSubscriptions?.ResolveCodexClientVersion(Provider) ?? CodexSubscriptionProtocol.BaselineClientVersion;
+    var filtered = FilterAccounts(accounts, now);
+    var refreshLabel = AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaRefresh);
+}
+
+<div class="octo-col octo-sub-accounts" style="gap: 12px;" data-slot="provider-subscription-accounts" data-rev="@Revision">
+
+    <!-- Pool Status + Switching Strategy Bar -->
+    <div class="octo-sub-pool-bar" data-slot="sub-pool-bar">
+        <div class="octo-row-between" style="gap: 10px; flex-wrap: wrap;">
+            <div class="octo-row-inline" style="gap: 10px; flex-wrap: wrap;">
+                <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                    @AwSettingsText.Bi($"共 {totalCount} 个账号", $"{totalCount} accounts")
+                </text>
+                <text style="font-size: 12px; color: var(--arc-success); font-weight: 500;">
+                    @AwSettingsText.Bi($"可用 {usableCount}", $"{usableCount} usable")
+                </text>
+                @if (coolingCount > 0)
+                {
+                    <text style="font-size: 12px; color: var(--arc-warning); font-weight: 500;">
+                        @AwSettingsText.Bi($"冷却 {coolingCount}", $"{coolingCount} cooling")
+                    </text>
+                }
+                @if (deadCount > 0)
+                {
+                    <text style="font-size: 12px; color: var(--arc-danger); font-weight: 500;">
+                        @AwSettingsText.Bi($"失效 {deadCount}", $"{deadCount} invalid")
+                    </text>
+                }
+                <span class="octo-prov-proto-chip" title="@AwSettingsText.Bi("Codex 请求版本（可在连接与协议标签页覆盖）", "Codex client version (override in Connection tab)")">
+                    @($"codex/{effectiveVersion}")
+                </span>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px;">
+                <text class="octo-settings-row-desc" style="font-size: 11.5px;">@AwSettingsText.Bi("多号切换策略", "Switching")</text>
+                <div style="width: 175px;">
+                    <AwA.Arc.Select Value="@switchMode"
+                                    ValueChanged="OnSwitchModeChanged"
+                                    Options="@SwitchModeOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </div>
+        </div>
+        <text class="octo-settings-row-desc" style="font-size: 11.5px;">@SwitchModeDescription(switchMode)</text>
+    </div>
+
+    <!-- Action Toolbar: Search + Filter Chips + Login / Import / Export -->
+    <div class="octo-col" style="gap: 8px;">
+        <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                Disabled="@(IsLoginActive || IsBusy)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "sub-browser-login" })"
+                                OnClick="@(_ => StartBrowserLogin(reloginAccountId: null))">
+                    <Icon Document="@ArcIcons.Globe" Size="13px" />
+                    <span>@AwSettingsText.Bi("浏览器登录", "Browser Login")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Disabled="@(IsLoginActive || IsBusy)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "sub-device-login" })"
+                                OnClick="@(_ => StartDeviceLogin(reloginAccountId: null))">
+                    <Icon Document="@ArcIcons.Key" Size="13px" />
+                    <span>@AwSettingsText.Bi("设备码登录", "Device Code")</span>
+                </AwA.Arc.Button>
+                <AwProviderSubscriptionImportDialog Local="true" ProviderId="@Provider.Id" Subscriptions="@EffectiveSubscriptions"
+                                                    Disabled="@IsBusy" OnToast="@OnToast" OnAccountsChanged="AccountsImported" />
+                <AwProviderSubscriptionImportDialog ProviderId="@Provider.Id" Subscriptions="@EffectiveSubscriptions"
+                                                    Disabled="@IsBusy" OnToast="@OnToast" OnAccountsChanged="AccountsImported" />
+                @if (totalCount > 0)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    Disabled="@IsBusy"
+                                    Rest="@(new AttributeDictionary { ["data-action"] = "sub-refresh-all-quotas" })"
+                                    OnClick="@(_ => RefreshAllQuotas())">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                        <span>@AwSettingsText.Bi("刷新全部额度", "Refresh Quotas")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    Disabled="@IsBusy"
+                                    Rest="@(new AttributeDictionary { ["data-action"] = "sub-export" })"
+                                    OnClick="@(_ => ExportAllAccounts())">
+                        <Icon Document="@ArcIcons.Copy" Size="12px" />
+                        <span>@AwSettingsText.Bi("导出", "Export")</span>
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </div>
+
+        @if (totalCount > 0)
+        {
+            <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+                <div style="width: 210px;">
+                    <AwA.Arc.SearchField Value="@SearchQuery"
+                                         ValueChanged="@(v => SearchQuery = v)"
+                                         Placeholder="@AwSettingsText.Bi("搜索邮箱、名称或套餐…", "Search email, name, or plan…")"
+                                         Size="ControlSize.Small" />
+                </div>
+                <div class="octo-row-inline" style="gap: 4px; flex-wrap: wrap;">
+                    @foreach (var chip in new (string Key, string Label, int Count)[]
+                    {
+                        ("all", AwSettingsText.Bi("全部", "All"), totalCount),
+                        ("usable", AwSettingsText.Bi("可用", "Usable"), usableCount),
+                        ("cooling", AwSettingsText.Bi("冷却中", "Cooling"), coolingCount),
+                        ("dead", AwSettingsText.Bi("需重登", "Needs Login"), deadCount),
+                        ("disabled", AwSettingsText.Bi("已停用", "Disabled"), disabledCount),
+                    })
+                    {
+                        var capturedKey = chip.Key;
+                        var active = string.Equals(FilterStatus, capturedKey, StringComparison.Ordinal);
+                        <div @key="@($"chip-{capturedKey}")"
+                             class="@(active ? "octo-sub-chip active" : "octo-sub-chip")"
+                             @onclick="@(() => FilterStatus = capturedKey)">
+                            <text>@chip.Label</text>
+                            <span style="opacity: 0.7;">@chip.Count</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+
+    <!-- Active Browser PKCE Login Banner -->
+    @if (_browserLogin is { } activeBrowser)
+    {
+        <div class="octo-sub-panel" data-slot="sub-browser-login-panel">
+            <div class="octo-row-between" style="gap: 8px;">
+                <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                        @AwSettingsText.Bi($"等待浏览器完成 ChatGPT 授权（回环端口 {activeBrowser.Port}）…", $"Waiting for ChatGPT browser authorization (port {activeBrowser.Port})…")
+                    </text>
+                    <text class="octo-settings-row-desc" style="font-size: 11.5px;">
+                        @AwSettingsText.Bi("已启用账号选择提示（prompt=select_account），可在浏览器里直接切换或添加新号。", "Account picker (prompt=select_account) is enabled so you can sign in with another ChatGPT account.")
+                    </text>
+                </div>
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(activeBrowser.AuthorizeUrl))">
+                        <span>@AwSettingsText.Bi("重新打开", "Open Browser")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyText(activeBrowser.AuthorizeUrl, AwSettingsText.Bi("已复制登录链接", "Copied login URL")))">
+                        <span>@AwSettingsText.Bi("复制链接", "Copy URL")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelActiveLogins())">
+                        <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Active Device Code Login Banner -->
+    @if (_deviceLogin is { } activeDevice)
+    {
+        <div class="octo-sub-panel" data-slot="sub-device-login-panel">
+            <div class="octo-row-between" style="gap: 10px; flex-wrap: wrap;">
+                <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                        @AwSettingsText.Bi("在浏览器中输入以下设备码完成授权", "Enter this device code in your browser to sign in")
+                    </text>
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        <span class="octo-sub-device-code" @onclick="@(() => CopyText(activeDevice.UserCode, AwSettingsText.Bi("已复制设备码", "Copied device code")))">
+                            @activeDevice.UserCode
+                        </span>
+                        <text class="octo-settings-row-desc" style="font-size: 11.5px;">@activeDevice.VerificationUrl</text>
+                    </div>
+                </div>
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(activeDevice.VerificationUrl))">
+                        <span>@AwSettingsText.Bi("打开验证页", "Open Verification Page")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => CopyText(activeDevice.UserCode, AwSettingsText.Bi("已复制设备码", "Copied device code")))">
+                        <span>@AwSettingsText.Bi("复制设备码", "Copy Code")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelActiveLogins())">
+                        <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Account Cards List -->
+    @if (totalCount == 0)
+    {
+        <div class="octo-sub-empty" data-slot="sub-empty-accounts">
+            <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                @AwSettingsText.Bi("还没有登录 ChatGPT（Codex）订阅账号", "No ChatGPT (Codex) subscription accounts yet")
+            </text>
+            <text class="octo-settings-row-desc" style="font-size: 12px;">
+                @AwSettingsText.Bi("点击「浏览器登录」「设备码登录」添加账号，或点击「从本机 Codex 导入」一键接入已登录的多个 Codex 账号。", "Click Browser Login or Device Code to sign in, or Import Local Codex to bring in existing local accounts.")
+            </text>
+        </div>
+    }
+    else if (filtered.Count == 0)
+    {
+        <text class="octo-settings-row-desc" style="padding: 12px 0;">
+            @AwSettingsText.Bi("没有符合筛选条件的账号。", "No accounts match the current filter.")
+        </text>
+    }
+    else
+    {
+        <div class="octo-sub-cards" data-slot="sub-accounts-list">
+            @for (var i = 0; i < filtered.Count; i++)
+            {
+                var acc = filtered[i];
+                var capturedId = acc.Id;
+                var idx = i;
+                var isCooling = acc.IsCooling(now);
+                var isRefreshingThis = string.Equals(BusyAccountId, capturedId, StringComparison.Ordinal);
+                var isEditingThis = string.Equals(EditingAccountId, capturedId, StringComparison.Ordinal);
+                var status = AccountStatus(acc, now);
+                var cardClass = !acc.Enabled ? "octo-sub-card off" : acc.IsCurrent ? "octo-sub-card is-current" : "octo-sub-card";
+                var enableLabel = AwSettingsText.Format(AppLangResourceKind.ProvidersAccountEnable, acc.DisplayName);
+
+                <AwA.Arc.Card @key="@capturedId" Class="@cardClass"
+                              Rest="@(new AttributeDictionary { ["data-slot"] = "sub-account-card", ["data-account-id"] = capturedId })">
+                    <div class="octo-row-between">
+                        <AwA.Arc.Avatar Name="@acc.DisplayName" Size="ControlSize.Medium" />
+                        <div class="octo-col octo-sub-identity">
+                            <text class="octo-sub-name" title="@acc.DisplayName">@acc.DisplayName</text>
+                            @if (!string.IsNullOrWhiteSpace(acc.Email) && !string.Equals(acc.Email, acc.DisplayName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                <text class="octo-settings-row-desc octo-sub-email" title="@acc.Email">@acc.Email</text>
+                            }
+                            <div class="octo-row-inline octo-sub-meta">
+                                @if (!string.IsNullOrWhiteSpace(acc.Plan))
+                                {
+                                    <AwA.Arc.Badge Class="octo-sub-plan">@acc.Plan.ToUpperInvariant()</AwA.Arc.Badge>
+                                }
+                                <AwA.Arc.Badge Class="octo-sub-status" Variant="@status.Variant" ShowDot="true">@status.Text</AwA.Arc.Badge>
+                                @if (!string.IsNullOrWhiteSpace(acc.HttpProxy))
+                                {
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountProxy)</text>
+                                }
+                            </div>
+                        </div>
+                        <AwA.Arc.Switch Checked="@acc.Enabled" CheckedChanged="@(v => ToggleAccountEnabled(capturedId, v))"
+                                        Rest="@(new AttributeDictionary { ["aria-label"] = enableLabel })" />
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(acc.LastError) && (isCooling || acc.Status != SubscriptionAccountStatus.Active))
+                    {
+                        <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@acc.LastError</text>
+                    }
+
+                    @if (acc.Quota is { } quota && (quota.Session is not null || quota.Weekly is not null))
+                    {
+                        <div class="octo-sub-quota-grid">
+                            @foreach (var window in new[] { quota.Session, quota.Weekly })
+                            {
+                                if (window is null) continue;
+                                var left = 100 - Math.Clamp(window.UsedPercent, 0, 100);
+                                var tone = left <= 5 ? ProgressTone.Danger : left <= 20 ? ProgressTone.Warning : ProgressTone.Success;
+                                var windowLabel = WindowLabel(window, window == quota.Weekly);
+                                <div @key="@(window == quota.Weekly ? "secondary" : "primary")"
+                                     class="octo-col octo-sub-window" data-tone="@tone.ToString()">
+                                    <div class="octo-row-inline octo-sub-window-row">
+                                        <text class="octo-sub-period">@windowLabel</text>
+                                        @if (window.ResetsAtUtc is { } reset && reset > now)
+                                        {
+                                            var time = FormatRemaining(reset - now);
+                                            <div class="octo-row-inline octo-sub-reset">
+                                                <Icon Document="@ArcIcons.Clock" Size="11px" />
+                                                <text>@AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaReset, time)</text>
+                                            </div>
+                                        }
+                                        <text class="octo-sub-left">@AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaLeft, left)</text>
+                                    </div>
+                                    <!-- A reused fill can retain its previous layout width after the percentage changes. -->
+                                    <AwA.Arc.Progress @key="@left" Value="@left" Max="100" Tone="@tone" Size="ControlSize.Small"
+                                                      Rest="@(new AttributeDictionary { ["aria-label"] = windowLabel })" />
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-row-inline octo-sub-unknown" data-slot="sub-quota-empty">
+                            <Icon Document="@ArcIcons.Gauge" Size="16px" />
+                            <text>@AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaUnavailable)</text>
+                        </div>
+                    }
+
+                    <div class="octo-row-inline octo-sub-actions">
+                        @if (acc.IsCurrent)
+                        {
+                            <div class="octo-row-inline octo-sub-current" data-slot="sub-current">
+                                <Icon Document="@ArcIcons.CircleCheck" Size="14px" />
+                                <text>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountCurrent)</text>
+                            </div>
+                        }
+                        else if (acc.Status == SubscriptionAccountStatus.Active)
+                        {
+                            <AwA.Arc.Button Class="octo-sub-use" Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-action"] = "sub-activate" })"
+                                            OnClick="@(_ => ActivateAccount(capturedId))">
+                                <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountUse)</span>
+                                <Icon Document="@ArcIcons.ArrowRight" Size="12px" />
+                            </AwA.Arc.Button>
+                        }
+                        @if (isCooling)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearAccountCooldown(capturedId))">
+                                <span>@AwSettingsText.Get(AppLangResourceKind.ProvidersAccountClearCooldown)</span>
+                            </AwA.Arc.Button>
+                        }
+                        <div class="octo-row-inline octo-sub-tools">
+                            <AwA.Arc.Tooltip Content="@refreshLabel">
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["aria-label"] = refreshLabel })"
+                                                IsLoading="@isRefreshingThis" Disabled="@isRefreshingThis" OnClick="@(_ => RefreshAccountQuota(capturedId))">
+                                    <Icon Document="@ArcIcons.RefreshCw" Size="14px" />
+                                </AwA.Arc.Button>
+                            </AwA.Arc.Tooltip>
+                            <AwA.Arc.DropdownMenu Align="global::AwAUI.Controls.Primitives.PopperAlign.End"
+                                                  Trigger="@AccountMenuTrigger()"
+                                                  Items="@AccountMenu(acc, idx, filtered.Count, isRefreshingThis)" />
+                        </div>
+                    </div>
+
+                    @if (isEditingThis)
+                    {
+                        <div class="octo-col" style="gap: 6px; padding-top: 8px; border-top: 1px solid var(--arc-border-subtle);">
+                            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                <div style="flex: 1; min-width: 160px;">
+                                    <AwA.Arc.Input Value="@EditDisplayName"
+                                                   ValueChanged="@(v => EditDisplayName = v)"
+                                                   Placeholder="@AwSettingsText.Bi("账号显示名称", "Account display name")"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                                <div style="flex: 1; min-width: 200px;">
+                                    <AwA.Arc.Input Value="@EditAccountProxy"
+                                                   ValueChanged="@(v => EditAccountProxy = v)"
+                                                   Placeholder="@AwSettingsText.Bi("账号代理（留空跟随系统，如 http://127.0.0.1:7890）", "Per-account proxy (blank = system)")"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => SaveEditAccount(capturedId))">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.Save)</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => EditingAccountId = "")">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                </AwA.Arc.Card>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public ModelProviderRecord Provider { get; set; } = new();
+    public IProviderSubscriptionService? Subscriptions { get; set; }
+    public Action<string>? OnToast { get; set; }
+    public Action<string>? OnError { get; set; }
+    public Action? OnAccountsChanged { get; set; }
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private string _filterStatus = "all";
+
+    [State]
+    private bool _isBusy;
+
+    [State]
+    private string _busyAccountId = "";
+
+    [State]
+    private string _editingAccountId = "";
+
+    [State]
+    private string _editDisplayName = "";
+
+    [State]
+    private string _editAccountProxy = "";
+
+    [State]
+    private int _revision;
+
+    private SubscriptionBrowserLoginHandle? _browserLogin;
+    private SubscriptionDeviceLoginHandle? _deviceLogin;
+    private CancellationTokenSource? _devicePollCts;
+    private bool _mounted;
+
+    private IProviderSubscriptionService? EffectiveSubscriptions => AwSettingsServices.Resolve(Subscriptions);
+    private bool IsLoginActive => _browserLogin is not null || _deviceLogin is not null;
+
+    private IReadOnlyList<SelectOption> SwitchModeOptions =>
+    [
+        new(ProviderSubscriptionSwitchModes.Failover, AwSettingsText.Bi("故障转移 (Failover)", "Failover")),
+        new(ProviderSubscriptionSwitchModes.Balanced, AwSettingsText.Bi("均衡调度 (Balanced)", "Balanced")),
+        new(ProviderSubscriptionSwitchModes.Smart, AwSettingsText.Bi("智能额度 (Smart)", "Smart Quota")),
+        new(ProviderSubscriptionSwitchModes.Pace, AwSettingsText.Bi("节奏分配 (Pace)", "Quota Pace")),
+        new(ProviderSubscriptionSwitchModes.Usage, AwSettingsText.Bi("最低用量 (Usage)", "Lowest Usage")),
+        new(ProviderSubscriptionSwitchModes.Manual, AwSettingsText.Bi("手动切换 (Manual)", "Manual")),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        CancelActiveLogins();
+    }
+
+    private List<ProviderSubscriptionAccount> GetOrderedAccounts()
+    {
+        var list = EffectiveSubscriptions?.ListAccounts(Provider.Id)
+            ?? (IReadOnlyList<ProviderSubscriptionAccount>?)Provider.Subscription?.Accounts
+            ?? [];
+        return list
+            .OrderBy(static a => a.SortOrder)
+            .ThenBy(static a => a.CreatedAt)
+            .ThenBy(static a => a.Id, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private List<ProviderSubscriptionAccount> FilterAccounts(List<ProviderSubscriptionAccount> accounts, DateTimeOffset now)
+    {
+        var q = SearchQuery.Trim();
+        return accounts.Where(a =>
+        {
+            var matchFilter = FilterStatus switch
+            {
+                "usable" => a.IsUsable(now),
+                "cooling" => a.Enabled && a.Status == SubscriptionAccountStatus.Active && a.IsCooling(now),
+                "dead" => a.Status != SubscriptionAccountStatus.Active,
+                "disabled" => !a.Enabled,
+                _ => true,
+            };
+            if (!matchFilter) return false;
+            if (q.Length == 0) return true;
+            return (a.DisplayName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                || (a.Email?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                || (a.Plan?.Contains(q, StringComparison.OrdinalIgnoreCase) == true);
+        }).ToList();
+    }
+
+    private void OnSwitchModeChanged(string mode)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        svc.SetSwitchMode(Provider.Id, mode);
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private void StartBrowserLogin(string? reloginAccountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        CancelActiveLogins();
+        try
+        {
+            var handle = svc.StartBrowserLogin(Provider.Id, reloginAccountId, selectAccount: reloginAccountId is null);
+            _browserLogin = handle;
+            OpenUrl(handle.AuthorizeUrl);
+            Revision++;
+            _ = AwaitBrowserLoginAsync(handle);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            OnError?.Invoke(ex.Message);
+        }
+    }
+
+    private async Task AwaitBrowserLoginAsync(SubscriptionBrowserLoginHandle handle)
+    {
+        var outcome = await handle.Completion.ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            if (ReferenceEquals(_browserLogin, handle)) _browserLogin = null;
+            if (outcome.Succeeded)
+            {
+                OnToast?.Invoke(outcome.Message);
+                OnAccountsChanged?.Invoke();
+            }
+            else if (!string.IsNullOrWhiteSpace(outcome.Message) && !outcome.Message.Contains("cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                OnError?.Invoke(outcome.Message);
+            }
+
+            Revision++;
+        });
+    }
+
+    private void StartDeviceLogin(string? reloginAccountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        CancelActiveLogins();
+        IsBusy = true;
+        _ = StartDeviceLoginAsync(svc, reloginAccountId);
+    }
+
+    private async Task StartDeviceLoginAsync(IProviderSubscriptionService svc, string? reloginAccountId)
+    {
+        try
+        {
+            var handle = await svc.StartDeviceLoginAsync(Provider.Id, reloginAccountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsBusy = false;
+                _deviceLogin = handle;
+                _devicePollCts = new CancellationTokenSource();
+                OpenUrl(handle.VerificationUrl);
+                Revision++;
+                _ = PollDeviceLoginLoopAsync(svc, handle, _devicePollCts.Token);
+            });
+        }
+        catch (Exception ex) when (ex is OAuthProtocolException or HttpRequestException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsBusy = false;
+                OnError?.Invoke(ex.Message);
+                Revision++;
+            });
+        }
+    }
+
+    private async Task PollDeviceLoginLoopAsync(IProviderSubscriptionService svc, SubscriptionDeviceLoginHandle handle, CancellationToken ct)
+    {
+        var delay = TimeSpan.FromSeconds(Math.Max(3, handle.IntervalSeconds));
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+                var outcome = await svc.PollDeviceLoginAsync(handle.SessionId, ct).ConfigureAwait(false);
+                if (outcome.Status == SubscriptionDevicePollStatus.Pending)
+                {
+                    continue;
+                }
+
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted) return;
+                    if (_deviceLogin?.SessionId == handle.SessionId) _deviceLogin = null;
+                    if (outcome.Status == SubscriptionDevicePollStatus.Completed)
+                    {
+                        OnToast?.Invoke(outcome.Message ?? AwSettingsText.Bi("设备码登录成功。", "Device login succeeded."));
+                        OnAccountsChanged?.Invoke();
+                    }
+                    else
+                    {
+                        OnError?.Invoke(outcome.Message ?? AwSettingsText.Bi("设备码授权未完成。", "Device authorization did not complete."));
+                    }
+
+                    Revision++;
+                });
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OAuthProtocolException)
+            {
+                // Transient network error while polling; keep waiting until expiry or cancel.
+            }
+        }
+    }
+
+    private void CancelActiveLogins()
+    {
+        if (_browserLogin is { } browser)
+        {
+            _browserLogin = null;
+            _ = browser.CancelAsync();
+        }
+
+        if (_devicePollCts is { } cts)
+        {
+            _devicePollCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+
+        if (_deviceLogin is { } device)
+        {
+            _deviceLogin = null;
+            EffectiveSubscriptions?.CancelDeviceLogin(device.SessionId);
+        }
+
+        Revision++;
+    }
+
+    private void AccountsImported()
+    {
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private void ExportAllAccounts()
+    {
+        if (IsBusy || EffectiveSubscriptions is not { } svc) return;
+        IsBusy = true;
+        _ = ExportAllAsync(svc);
+    }
+
+    private async Task ExportAllAsync(IProviderSubscriptionService svc)
+    {
+        try
+        {
+            var exported = await svc.ExportCredentialsAsync(Provider.Id).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsBusy = false;
+                if (exported.ExportedCount == 0)
+                {
+                    OnError?.Invoke(AwSettingsText.Bi("没有可导出的账号凭据。", "No exportable account credentials found."));
+                }
+                else
+                {
+                    CopyText(exported.Text, AwSettingsText.Bi(
+                        $"已复制 {exported.ExportedCount} 个账号的导出凭据到剪贴板。",
+                        $"Copied {exported.ExportedCount} account credential(s) to clipboard."));
+                }
+
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsBusy = false;
+                OnError?.Invoke(ex.Message);
+                Revision++;
+            });
+        }
+    }
+
+    private void ActivateAccount(string accountId)
+    {
+        EffectiveSubscriptions?.ActivateAccount(Provider.Id, accountId);
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private void ToggleAccountEnabled(string accountId, bool enabled)
+    {
+        EffectiveSubscriptions?.SetAccountEnabled(Provider.Id, accountId, enabled);
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private void ClearAccountCooldown(string accountId)
+    {
+        EffectiveSubscriptions?.ClearCooldown(Provider.Id, accountId);
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private static AwA.Arc.Button AccountMenuTrigger() => new()
+    {
+        Variant = ButtonVariant.Ghost,
+        Size = ControlSize.Small,
+        Rest = new AttributeDictionary
+        {
+            ["aria-label"] = AwSettingsText.Get(AppLangResourceKind.ProvidersQuotaMore),
+            ["data-action"] = "sub-account-more",
+        },
+        Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+    };
+
+    private IReadOnlyList<ArcMenuItem> AccountMenu(ProviderSubscriptionAccount account, int index, int count, bool busy)
+    {
+        var id = account.Id;
+        var items = new List<ArcMenuItem>
+        {
+            new("edit", AwSettingsText.Bi("别名/代理", "Edit"), Icon: ArcIcons.Pencil, OnClick: () => BeginEditAccount(account)),
+        };
+        if (count > 1)
+        {
+            items.Add(new("up", AwSettingsText.Bi("上移优先级", "Move Up"), Icon: ArcIcons.ChevronUp,
+                IsEnabled: index > 0, OnClick: () => MoveAccount(id, -1)));
+            items.Add(new("down", AwSettingsText.Bi("下移优先级", "Move Down"), Icon: ArcIcons.ChevronDown,
+                IsEnabled: index < count - 1, OnClick: () => MoveAccount(id, 1)));
+        }
+
+        items.Add(ArcMenuItem.Separator("quota"));
+        if (account.ResetCredits is { AvailableCount: > 0 } credits)
+        {
+            var credit = credits.Credits.FirstOrDefault(static c => string.Equals(c.Status, "available", StringComparison.OrdinalIgnoreCase));
+            var label = AwSettingsText.Bi($"使用重置卡（余 {credits.AvailableCount}）", $"Use Reset Credit ({credits.AvailableCount})");
+            items.Add(new("redeem", label, Icon: ArcIcons.Zap, IsEnabled: !busy, OnClick: () => RedeemResetCredit(id, credit?.Id)));
+        }
+        else
+        {
+            items.Add(new("credits", AwSettingsText.Bi("查重置卡", "Reset Credits"), Icon: ArcIcons.Zap,
+                IsEnabled: !busy, OnClick: () => CheckResetCredits(id)));
+        }
+
+        items.Add(new("refresh", AwSettingsText.Bi("刷新令牌", "Refresh Token"), Icon: ArcIcons.Key,
+            IsEnabled: !busy, OnClick: () => RefreshAccountToken(id)));
+        items.Add(new("login", AwSettingsText.Bi("重新登录", "Re-login"), Icon: ArcIcons.Globe,
+            IsEnabled: !IsLoginActive, OnClick: () => StartBrowserLogin(reloginAccountId: id)));
+        items.Add(ArcMenuItem.Separator("remove"));
+        items.Add(new("delete", AwSettingsText.Get(AppLangResourceKind.AccountRemove), Icon: ArcIcons.Trash2,
+            Danger: true, OnClick: () => DeleteAccount(id)));
+        return items;
+    }
+
+    private void MoveAccount(string accountId, int delta)
+    {
+        var ordered = GetOrderedAccounts().Select(static a => a.Id).ToList();
+        var idx = ordered.IndexOf(accountId);
+        var next = idx + delta;
+        if (idx < 0 || next < 0 || next >= ordered.Count) return;
+        (ordered[idx], ordered[next]) = (ordered[next], ordered[idx]);
+        EffectiveSubscriptions?.ReorderAccounts(Provider.Id, ordered);
+        OnAccountsChanged?.Invoke();
+        Revision++;
+    }
+
+    private void BeginEditAccount(ProviderSubscriptionAccount account)
+    {
+        EditingAccountId = account.Id;
+        EditDisplayName = account.DisplayName;
+        EditAccountProxy = account.HttpProxy ?? "";
+    }
+
+    private void SaveEditAccount(string accountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(EditDisplayName))
+            {
+                svc.RenameAccount(Provider.Id, accountId, EditDisplayName);
+            }
+
+            svc.SetAccountProxy(Provider.Id, accountId, EditAccountProxy);
+            EditingAccountId = "";
+            OnAccountsChanged?.Invoke();
+            OnToast?.Invoke(AwSettingsText.Bi("已更新账号设置。", "Account settings updated."));
+            Revision++;
+        }
+        catch (ArgumentException ex)
+        {
+            OnError?.Invoke(ex.Message);
+        }
+    }
+
+    private void DeleteAccount(string accountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        _ = DeleteAccountAsync(svc, accountId);
+    }
+
+    private async Task DeleteAccountAsync(IProviderSubscriptionService svc, string accountId)
+    {
+        await svc.RemoveAccountAsync(Provider.Id, accountId).ConfigureAwait(false);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            OnToast?.Invoke(AwSettingsText.Bi("已删除订阅账号。", "Subscription account removed."));
+            OnAccountsChanged?.Invoke();
+            Revision++;
+        });
+    }
+
+    private void RefreshAccountQuota(string accountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        BusyAccountId = accountId;
+        _ = RefreshAccountQuotaAsync(svc, accountId);
+    }
+
+    private async Task RefreshAccountQuotaAsync(IProviderSubscriptionService svc, string accountId)
+    {
+        try
+        {
+            await svc.RefreshQuotaAsync(Provider.Id, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is SubscriptionAuthException or OAuthProtocolException or HttpRequestException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnError?.Invoke(ex.Message);
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+    }
+
+    private void RefreshAllQuotas()
+    {
+        if (IsBusy || EffectiveSubscriptions is not { } svc) return;
+        IsBusy = true;
+        var ids = GetOrderedAccounts().Where(static a => a.Enabled && a.Status == SubscriptionAccountStatus.Active).Select(static a => a.Id).ToList();
+        _ = RefreshAllQuotasAsync(svc, ids);
+    }
+
+    private async Task RefreshAllQuotasAsync(IProviderSubscriptionService svc, List<string> ids)
+    {
+        var okCount = 0;
+        foreach (var id in ids)
+        {
+            try
+            {
+                await svc.RefreshQuotaAsync(Provider.Id, id).ConfigureAwait(false);
+                okCount++;
+            }
+            catch (Exception ex) when (ex is SubscriptionAuthException or OAuthProtocolException or HttpRequestException)
+            {
+            }
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted) return;
+            IsBusy = false;
+            OnToast?.Invoke(AwSettingsText.Bi($"已刷新 {okCount}/{ids.Count} 个账号的额度。", $"Refreshed quota for {okCount}/{ids.Count} account(s)."));
+            OnAccountsChanged?.Invoke();
+            Revision++;
+        });
+    }
+
+    private void RefreshAccountToken(string accountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        BusyAccountId = accountId;
+        _ = RefreshAccountTokenAsync(svc, accountId);
+    }
+
+    private async Task RefreshAccountTokenAsync(IProviderSubscriptionService svc, string accountId)
+    {
+        try
+        {
+            await svc.ForceRefreshAccountAsync(Provider.Id, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnToast?.Invoke(AwSettingsText.Bi("令牌已刷新。", "Token refreshed."));
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is SubscriptionAuthException or OAuthProtocolException or HttpRequestException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnError?.Invoke(ex.Message);
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+    }
+
+    private void CheckResetCredits(string accountId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        BusyAccountId = accountId;
+        _ = CheckResetCreditsAsync(svc, accountId);
+    }
+
+    private async Task CheckResetCreditsAsync(IProviderSubscriptionService svc, string accountId)
+    {
+        try
+        {
+            var credits = await svc.ListResetCreditsAsync(Provider.Id, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnToast?.Invoke(credits is { AvailableCount: > 0 }
+                    ? AwSettingsText.Bi($"发现 {credits.AvailableCount} 张可用重置卡。", $"Found {credits.AvailableCount} available reset credit(s).")
+                    : AwSettingsText.Bi("当前账号没有可用重置卡。", "No available reset credits for this account."));
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is SubscriptionAuthException or OAuthProtocolException or HttpRequestException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnError?.Invoke(ex.Message);
+                Revision++;
+            });
+        }
+    }
+
+    private void RedeemResetCredit(string accountId, string? creditId)
+    {
+        if (EffectiveSubscriptions is not { } svc) return;
+        BusyAccountId = accountId;
+        _ = RedeemResetCreditAsync(svc, accountId, creditId);
+    }
+
+    private async Task RedeemResetCreditAsync(IProviderSubscriptionService svc, string accountId, string? creditId)
+    {
+        try
+        {
+            await svc.ConsumeResetCreditAsync(Provider.Id, accountId, creditId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnToast?.Invoke(AwSettingsText.Bi("已使用重置卡并刷新额度。", "Redeemed reset credit and refreshed quota."));
+                OnAccountsChanged?.Invoke();
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is SubscriptionAuthException or OAuthProtocolException or HttpRequestException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                BusyAccountId = "";
+                OnError?.Invoke(ex.Message);
+                Revision++;
+            });
+        }
+    }
+
+    private static string SwitchModeDescription(string mode) => mode switch
+    {
+        ProviderSubscriptionSwitchModes.Manual => AwSettingsText.Bi("始终使用当前账号，除非手动切换。", "Always uses the current account until you switch manually."),
+        ProviderSubscriptionSwitchModes.Failover => AwSettingsText.Bi("当前账号遇到 429 限流或鉴权拒绝时自动冷却，并切换到顺位下一个可用账号。", "On 429 or auth rejection, cools down the current account and promotes the next usable one."),
+        ProviderSubscriptionSwitchModes.Balanced => AwSettingsText.Bi("将新会话均衡分配给最少并发的可用账号，并为同一会话保持 1 小时缓存粘性。", "Spreads new conversations across least-busy accounts with 1h sticky session affinity."),
+        ProviderSubscriptionSwitchModes.Smart => AwSettingsText.Bi("优先消耗最快重置且有余量的账号，避免配额浪费，同时保持会话粘性。", "Prefers healthy accounts whose quota resets soonest so allowance is not wasted."),
+        ProviderSubscriptionSwitchModes.Pace => AwSettingsText.Bi("按距离重置时间每小时剩余配额最高者优先分配，平滑消化周额度。", "Prefers the account with the most remaining allowance per hour until reset."),
+        ProviderSubscriptionSwitchModes.Usage => AwSettingsText.Bi("优先分配当前已用比例最低的健康账号。", "Prefers the healthy account with the lowest utilization percentage."),
+        _ => "",
+    };
+
+    private static (BadgeVariant Variant, string Text) AccountStatus(ProviderSubscriptionAccount account, DateTimeOffset now)
+    {
+        if (!account.Enabled) return (BadgeVariant.Default, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountDisabled));
+        return account.Status switch
+        {
+            SubscriptionAccountStatus.Revoked => (BadgeVariant.Danger, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountRevoked)),
+            SubscriptionAccountStatus.Expired => (BadgeVariant.Danger, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountExpired)),
+            _ when account.CooldownUntilUtc is { } until && until > now =>
+                (BadgeVariant.Warning, AwSettingsText.Format(AppLangResourceKind.ProvidersAccountCooling, FormatRemaining(until - now))),
+            _ => (BadgeVariant.Success, AwSettingsText.Get(AppLangResourceKind.ProvidersAccountActive)),
+        };
+    }
+
+    private static string WindowLabel(ProviderQuotaWindow window, bool secondary)
+    {
+        if (window.WindowMinutes is not > 0)
+        {
+            return AwSettingsText.Get(secondary ? AppLangResourceKind.ProvidersQuotaSecondary : AppLangResourceKind.ProvidersQuotaPrimary);
+        }
+
+        var minutes = window.WindowMinutes.Value;
+        if (minutes % 1440 == 0) return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaDays, minutes / 1440);
+        if (minutes % 60 == 0) return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaHours, minutes / 60);
+        return AwSettingsText.Format(AppLangResourceKind.ProvidersQuotaMinutes, minutes);
+    }
+
+    private static string FormatRemaining(TimeSpan span)
+    {
+        if (span.TotalMinutes < 1) return AwSettingsText.Get(AppLangResourceKind.ProvidersTimeUnderMinute);
+        if (span.TotalHours < 1) return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeMinutes, span.Minutes);
+        if (span.TotalDays < 1) return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeHours, span.Hours, span.Minutes);
+        return AwSettingsText.Format(AppLangResourceKind.ProvidersTimeDays, span.Days, span.Hours);
+    }
+
+    private void CopyText(string text, string toast)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(text);
+        }
+
+        OnToast?.Invoke(toast);
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+}

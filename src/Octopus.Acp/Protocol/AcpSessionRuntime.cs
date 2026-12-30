@@ -65,6 +65,8 @@ public sealed record AcpModelsUpdatedEvent(AcpSessionModelState Models) : AcpRun
 public sealed record AcpTitleUpdatedEvent(string Title) : AcpRuntimeEvent;
 public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : AcpRuntimeEvent;
 public sealed record AcpSessionNoticeEvent(AcpSessionNotice Notice) : AcpRuntimeEvent;
+/// <summary>Signals that a previously active transient (<c>WillRetry</c>) notice from <c>session_info_update</c> cleared.</summary>
+public sealed record AcpSessionNoticeClearedEvent(string Key) : AcpRuntimeEvent;
 public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
 {
     public bool AfterV2Idle { get; init; }
@@ -163,8 +165,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<int> _activeTurnEpochs = [];
     private readonly HashSet<int> _cancelledTurnEpochs = [];
     private readonly HashSet<string> _terminalCancelRequests = [];
-    private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? Kind, string? Name, bool IsBackground)> _knownToolCalls = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Fingerprint, bool WillRetry)> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
     private int _cancelScope;
     private Task? _previousPromptServerSettled;
@@ -276,6 +278,20 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 return _previousPromptServerSettled is { IsCompleted: false };
             }
         }
+    }
+
+    /// <summary>
+    /// Completes once the last ACP v2 turn has returned to idle on the server (or immediately when already idle or ACP v1).
+    /// </summary>
+    public Task WaitForIdleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_initialized?.UsesV2WireFormat != true) return Task.CompletedTask;
+        Task? settled;
+        lock (_terminalTrackingGate)
+        {
+            settled = _previousPromptServerSettled;
+        }
+        return settled is { IsCompleted: false } ? settled.WaitAsync(cancellationToken) : Task.CompletedTask;
     }
     public Exception? ClosedError => _peer.ClosedError;
     internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
@@ -1917,7 +1933,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 req.IsPlanApproval = true;
                 req.PlanMarkdown ??= dialectHandled.PlanMarkdown ?? req.ToolCall.PlanMarkdown;
             }
-            else if (string.Equals(req.ToolCall.WorkflowAction, "exit_plan", StringComparison.Ordinal))
+            else if (string.Equals(req.ToolCall.WorkflowAction, "exit_plan", StringComparison.Ordinal)
+                || IsPlanImplementationPermission(req))
             {
                 req.IsPlanApproval = true;
                 req.PlanMarkdown ??= req.ToolCall.PlanMarkdown
@@ -1926,8 +1943,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             // First-party tools (the host's own MCP servers) never depend on the active permission mode: they are
             // the client's own IPC, and gating them behind interactive or remote-reviewed approval would break
             // unattended collaboration. Manual-approval requirements and plan gates still win.
+            var toolLabel = !string.IsNullOrWhiteSpace(req.ToolCall.Name)
+                ? req.ToolCall.Name
+                : (!string.IsNullOrWhiteSpace(req.ToolCall.Title) ? req.ToolCall.Title : req.ToolCall.ToolCallId);
             if (!req.IsPlanApproval
                 && !req.RequireManualApproval
+                && string.IsNullOrWhiteSpace(req.WarningMessage)
                 && dialectHandled?.RequireManualApproval != true
                 && _options.AutoApproveToolCall?.Invoke(req.ToolCall) == true
                 && AcpPermissionCoordinator.SelectAllowOptionId(req.Options) is { } firstPartyAllow)
@@ -1940,16 +1961,33 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 requireManualApproval: req.RequireManualApproval || dialectHandled?.RequireManualApproval == true || req.IsPlanApproval);
             if (auto is not null)
             {
+                if (string.Equals(mode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase)
+                    && AcpPermissionCoordinator.IsRejectOption(req.Options, auto))
+                {
+                    Emit(new AcpDiagnosticEvent(
+                        $"Permission auto-denied by policy 'dontAsk' for '{toolLabel}' (selected '{auto}')."));
+                }
                 return AcpPermissionCoordinator.BuildSelectedReply(auto);
             }
             if (_options.OnPermissionRequest is null)
             {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' cancelled: no interactive approval channel is attached."));
                 return AcpPermissionCoordinator.BuildCancelledReply();
             }
             var chosen = await _options.OnPermissionRequest(req, context.CancellationToken).ConfigureAwait(false);
-            return string.IsNullOrEmpty(chosen)
-                ? AcpPermissionCoordinator.BuildCancelledReply()
-                : AcpPermissionCoordinator.BuildSelectedReply(chosen);
+            if (string.IsNullOrEmpty(chosen))
+            {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' cancelled without a user selection."));
+                return AcpPermissionCoordinator.BuildCancelledReply();
+            }
+            if (AcpPermissionCoordinator.IsRejectOption(req.Options, chosen))
+            {
+                Emit(new AcpDiagnosticEvent(
+                    $"Permission request for '{toolLabel}' explicitly denied by user (selected '{chosen}')."));
+            }
+            return AcpPermissionCoordinator.BuildSelectedReply(chosen);
         }
 
         // 4. Client-hosted filesystem callbacks (fs/read_text_file, fs/write_text_file) when explicitly enabled.
@@ -2286,24 +2324,60 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 var channel = kind == "agent_thought_chunk" ? "reasoning" : "assistant";
                 var messageId = AcpProtocolParser.TryStr(upd, "messageId");
-                if (AcpProtocolParser.TryObj(upd, "content") is { } block)
+                if (AcpProtocolParser.TryObj(upd, "content") is not { } block)
                 {
-                    if (kind == "agent_message_chunk" && AcpProtocolParser.ExtractImageContent(block) is { } img)
+                    break;
+                }
+
+                var subagentStreamId = _options.Dialect.ExtractSubagentStreamId(upd);
+                if (!string.IsNullOrEmpty(subagentStreamId))
+                {
+                    // Subagent work reported on the root session envelope belongs to that subagent's row, never to the
+                    // parent conversation. Replayed subagent text is omitted like child-session replay text in the GUI.
+                    if (!isReplay && AcpProtocolParser.ExtractContentBlockText(block) is { Length: > 0 } subText)
                     {
-                        Emit(new AcpImageEvent(img, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                    }
-                    else if (kind == "agent_message_chunk" && AcpProtocolParser.ExtractAudioContent(block) is { } audio)
-                    {
-                        Emit(new AcpAudioEvent(audio, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                    }
-                    else
-                    {
-                        var text = AcpProtocolParser.ExtractContentBlockText(block);
-                        if (!string.IsNullOrEmpty(text))
+                        Emit(new AcpTextDeltaEvent(channel, subText, messageId)
                         {
-                            Emit(new AcpTextDeltaEvent(channel, text, messageId) { IsReplay = isReplay, SessionId = sessionId });
-                        }
+                            IsReplay = false,
+                            SessionId = subagentStreamId,
+                        });
                     }
+                    break;
+                }
+
+                if (kind == "agent_message_chunk"
+                    && AcpProtocolParser.ExtractImageContent(block) is { } img)
+                {
+                    Emit(new AcpImageEvent(img, messageId) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                else if (kind == "agent_message_chunk"
+                    && AcpProtocolParser.ExtractAudioContent(block) is { } audio)
+                {
+                    Emit(new AcpAudioEvent(audio, messageId) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                else
+                {
+                    var text = AcpProtocolParser.ExtractContentBlockText(block);
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        break;
+                    }
+
+                    if (string.IsNullOrEmpty(messageId)
+                        && _options.Dialect.ExtractMessageChunkNotice(kind, upd, text) is { } notice)
+                    {
+                        if (!isReplay)
+                        {
+                            if (notice.Severity is "warning" or "error")
+                            {
+                                Emit(new AcpDiagnosticEvent($"ACP {notice.Severity} notice: {notice.FormatDisplayText()}"));
+                            }
+                            Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+                        }
+                        break;
+                    }
+
+                    Emit(new AcpTextDeltaEvent(channel, text, messageId) { IsReplay = isReplay, SessionId = sessionId });
                 }
                 break;
             }
@@ -2316,24 +2390,27 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     : null;
                 string? knownKind = null;
                 string? knownName = null;
+                var knownIsBackground = false;
                 if (knownKey is not null && _knownToolCalls.TryGetValue(knownKey, out var known))
                 {
                     knownKind = known.Kind;
                     knownName = known.Name;
+                    knownIsBackground = known.IsBackground;
                 }
-                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName);
+                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName, knownIsBackground);
                 if (!string.IsNullOrEmpty(tc.ToolCallId))
                 {
                     var storeKey = string.IsNullOrEmpty(sessionId) ? tc.ToolCallId : $"{sessionId}\0{tc.ToolCallId}";
                     var mergedKind = !string.IsNullOrWhiteSpace(tc.Kind) ? tc.Kind : knownKind;
                     var mergedName = !string.IsNullOrWhiteSpace(tc.Name) ? tc.Name : knownName;
-                    if (mergedKind is not null || mergedName is not null)
+                    var mergedIsBackground = tc.IsBackground || knownIsBackground;
+                    if (mergedKind is not null || mergedName is not null || mergedIsBackground)
                     {
                         if (_knownToolCalls.Count >= 512 && !_knownToolCalls.ContainsKey(storeKey))
                         {
                             _knownToolCalls.Clear();
                         }
-                        _knownToolCalls[storeKey] = (mergedKind, mergedName);
+                        _knownToolCalls[storeKey] = (mergedKind, mergedName, mergedIsBackground);
                     }
                 }
                 if (!isReplay)
@@ -2346,7 +2423,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Emit(new AcpToolCallEvent(tc)
                 {
                     IsReplay = isReplay,
-                    SessionId = sessionId,
+                    SessionId = _options.Dialect.ExtractSubagentStreamId(upd) is { Length: > 0 } subToolStreamId
+                        ? subToolStreamId
+                        : sessionId,
                     IsToolCallUpdate = kind == "tool_call_update",
                 });
                 break;
@@ -2487,7 +2566,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             case "session_info_update":
             {
                 var info = AcpProtocolParser.ParseSessionInfoUpdate(upd);
-                Emit(new AcpSessionInfoUpdatedEvent(info) { SessionId = sessionId });
+                Emit(new AcpSessionInfoUpdatedEvent(info) { IsReplay = isReplay, SessionId = sessionId });
                 if (!string.IsNullOrWhiteSpace(info.Title))
                 {
                     Emit(new AcpTitleUpdatedEvent(info.Title.Trim()) { SessionId = sessionId });
@@ -2543,6 +2622,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (candidates.Count == 0) return;
 
         List<AcpSessionNotice>? toEmit = null;
+        List<string>? toClear = null;
         lock (_stateRevisionGate)
         {
             for (var i = 0; i < candidates.Count; i++)
@@ -2550,16 +2630,27 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 var candidate = candidates[i];
                 if (candidate.Notice is null || string.IsNullOrEmpty(candidate.Fingerprint))
                 {
-                    _sessionInfoNoticeFingerprints.Remove(candidate.Key);
+                    if (_sessionInfoNoticeFingerprints.Remove(candidate.Key, out var cleared) && cleared.WillRetry)
+                    {
+                        (toClear ??= []).Add(candidate.Key);
+                    }
                     continue;
                 }
                 if (_sessionInfoNoticeFingerprints.TryGetValue(candidate.Key, out var previous)
-                    && string.Equals(previous, candidate.Fingerprint, StringComparison.Ordinal))
+                    && string.Equals(previous.Fingerprint, candidate.Fingerprint, StringComparison.Ordinal))
                 {
                     continue;
                 }
-                _sessionInfoNoticeFingerprints[candidate.Key] = candidate.Fingerprint;
+                _sessionInfoNoticeFingerprints[candidate.Key] = (candidate.Fingerprint, candidate.Notice.WillRetry);
                 (toEmit ??= []).Add(candidate.Notice);
+            }
+        }
+
+        if (toClear is not null)
+        {
+            for (var i = 0; i < toClear.Count; i++)
+            {
+                Emit(new AcpSessionNoticeClearedEvent(toClear[i]) { SessionId = sessionId });
             }
         }
 
@@ -2748,8 +2839,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             return true;
         }
         var combined = ExtractDetailedErrorMessage(ex);
-        return combined.Contains("already has an active prompt", StringComparison.OrdinalIgnoreCase)
-            || combined.Contains("already has an active turn", StringComparison.OrdinalIgnoreCase)
+        // OpenCode words this as "already has an active ACP prompt: <sessionId>", so match the
+        // components instead of requiring "active" and "prompt"/"turn" to be adjacent.
+        return (combined.Contains("already has an active", StringComparison.OrdinalIgnoreCase)
+                && (combined.Contains("prompt", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("turn", StringComparison.OrdinalIgnoreCase)))
             || combined.Contains("prompt already in progress", StringComparison.OrdinalIgnoreCase)
             || combined.Contains("turn already in progress", StringComparison.OrdinalIgnoreCase)
             || combined.Contains("session is busy", StringComparison.OrdinalIgnoreCase)
@@ -3551,5 +3645,25 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             var ceiled = Math.Ceiling(milliseconds);
             return ceiled >= MaxTimerDelayMilliseconds ? MaxTimerDelayMilliseconds : (int)ceiled;
         }
+    }
+
+    /// <summary>
+    /// Detects ACP plan-implementation confirmation gates such as Codex's <c>switch_mode</c>
+    /// <c>Implement this plan?</c> prompt (<c>implement_plan</c>/<c>revise_plan</c>), which must never be
+    /// auto-approved even under full-access mode (#552).
+    /// </summary>
+    private static bool IsPlanImplementationPermission(AcpPermissionRequest request)
+    {
+        if (request.Options.Any(o =>
+            string.Equals(o.OptionId, "implement_plan", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(o.OptionId, "revise_plan", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return string.Equals(request.ToolCall.Kind, "switch_mode", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(request.ToolCall.Title)
+            && request.ToolCall.Title.Contains("implement", StringComparison.OrdinalIgnoreCase)
+            && request.ToolCall.Title.Contains("plan", StringComparison.OrdinalIgnoreCase);
     }
 }

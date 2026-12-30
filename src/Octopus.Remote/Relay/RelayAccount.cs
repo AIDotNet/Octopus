@@ -85,6 +85,9 @@ public sealed record RelayCloudMachinePreview(string Slug, string OriginTemplate
 /// <summary>A cloud machine of the account, as the relay describes it at <c>GET /v1/cloud/machines/{id}</c>.</summary>
 public sealed record RelayCloudMachine(string Id, string State, string Stage, RelayCloudMachinePreview? Preview, bool DesktopEnabled = true);
 
+/// <summary>Result of a conditional <c>GET /v1/devices</c> request supporting HTTP <c>ETag</c> / <c>304 Not Modified</c>.</summary>
+public sealed record RelayDevicesFetchResult(bool NotModified, IReadOnlyList<RelayDevice>? Devices, string? ETag);
+
 public enum RelayLoginStatus
 {
     /// <summary>Nobody confirmed yet: ask again after the interval.</summary>
@@ -100,7 +103,7 @@ public enum RelayLoginStatus
     SignedIn,
 }
 
-/// <summary>Public capabilities advertised by a self-hosted relay at <c>GET /v1/info</c>.</summary>
+/// <summary>Public capabilities advertised by a cloud or self-hosted relay at <c>GET /v1/info</c>.</summary>
 public sealed record RelayServerInfo(
     int Protocol,
     string Mode,
@@ -113,12 +116,13 @@ public sealed record RelayServerInfo(
 {
     public bool SupportsDeviceCode => Auth.Contains("device_code", StringComparer.OrdinalIgnoreCase);
     public bool SupportsAccessKey => Auth.Contains("access_key", StringComparer.OrdinalIgnoreCase);
-    public bool SupportsQuic => TryGetQuicUri() is not null && (Transports is null || Transports.Contains("quic", StringComparer.OrdinalIgnoreCase));
+    public bool SupportsQuic => TryGetQuicUri() is not null;
 
     /// <summary>Parses <see cref="QuicEndpoint"/> as a normalized <c>quic://host:port</c> URI when advertised.</summary>
     public Uri? TryGetQuicUri()
     {
-        if (string.IsNullOrWhiteSpace(QuicEndpoint)
+        if ((Transports is not null && !Transports.Contains("quic", StringComparer.OrdinalIgnoreCase))
+            || string.IsNullOrWhiteSpace(QuicEndpoint)
             || !Uri.TryCreate(QuicEndpoint, UriKind.Absolute, out var uri)
             || !uri.Scheme.Equals("quic", StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrEmpty(uri.Host)
@@ -519,7 +523,7 @@ public static class RelayAccountClient
     public static Uri? ParseUrl(string? typed) => RelayEndpoint.TryCreate(typed, "-")?.Url;
 
     /// <summary>
-    /// Queries <c>GET /v1/info</c> to discover capabilities of a self-hosted relay. Returns null when the endpoint is
+    /// Queries <c>GET /v1/info</c> to discover capabilities of a cloud or self-hosted relay. Returns null when the endpoint is
     /// absent (404, such as older servers that only support device-code login). Throws <see cref="RelayException"/> on network failure.
     /// </summary>
     public static async Task<RelayServerInfo?> GetInfoAsync(Uri relay, CancellationToken cancellationToken = default)
@@ -930,14 +934,37 @@ public static class RelayAccountClient
     /// </summary>
     public static async Task<IReadOnlyList<RelayDevice>> ListDevicesAsync(RelayEndpoint relay, CancellationToken cancellationToken = default)
     {
+        var result = await ListDevicesConditionalAsync(relay, ifNoneMatch: null, cancellationToken).ConfigureAwait(false);
+        return result.Devices ?? [];
+    }
+
+    /// <summary>
+    /// Conditional <c>GET /v1/devices</c> supporting HTTP <c>If-None-Match</c> / <c>304 Not Modified</c>.
+    /// Older servers that do not emit an <c>ETag</c> simply reply <c>200 OK</c> with <see cref="RelayDevicesFetchResult.NotModified"/> false.
+    /// </summary>
+    public static async Task<RelayDevicesFetchResult> ListDevicesConditionalAsync(
+        RelayEndpoint relay,
+        string? ifNoneMatch,
+        CancellationToken cancellationToken = default)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, relay.Http("v1/devices"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", relay.Token);
+        if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+        {
+            request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch.Trim());
+        }
         HttpStatusCode status;
         byte[] bytes;
+        string? etag;
         try
         {
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             status = response.StatusCode;
+            etag = response.Headers.ETag?.ToString();
+            if (status == HttpStatusCode.NotModified)
+            {
+                return new RelayDevicesFetchResult(NotModified: true, Devices: null, ETag: etag ?? ifNoneMatch);
+            }
             bytes = response.Content.Headers.ContentLength > 1024 * 1024 ? [] : await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -949,11 +976,15 @@ public static class RelayAccountClient
         var answer = status == HttpStatusCode.OK ? Parse(bytes, RelayAccountJsonContext.Default.RelayDevicesResponse) : null;
         if (answer?.Devices is not { } devices) throw new RelayException(RelayFailure.Protocol, $"The relay answered {(int)status} to the request for the account's devices.");
         // Only what looks like a device: an id of the form the apps derive, and a name of a bounded length.
-        return [.. devices.Where(d => d.Id is { Length: 26 } id && id.All(char.IsAsciiLetterOrDigit))
-            .Select(d => new RelayDevice(d.Id!, d.Name is { Length: > 0 and <= 128 } name ? name : d.Id!, d.Kind is "phone" or "cloud" ? d.Kind : "desktop", d.Online, d.Current, d.LastSeenAt,
-                d.Online && d.PasswordAccess, d.Platform is { Length: > 0 and <= 32 } platform ? platform : null, d.Online ? d.Features : null,
-                d.PublicKey is { Length: > 0 and <= 128 } pk ? pk : null,
-                d.Cloud is { MachineId.Length: > 0, State.Length: > 0 } c ? new RelayDeviceCloudInfo(c.MachineId!, c.State!, c.Stage ?? "") : null))];
+        IReadOnlyList<RelayDevice> parsed =
+        [
+            .. devices.Where(d => d.Id is { Length: 26 } id && id.All(char.IsAsciiLetterOrDigit))
+                .Select(d => new RelayDevice(d.Id!, d.Name is { Length: > 0 and <= 128 } name ? name : d.Id!, d.Kind is "phone" or "cloud" ? d.Kind : "desktop", d.Online, d.Current, d.LastSeenAt,
+                    d.Online && d.PasswordAccess, d.Platform is { Length: > 0 and <= 32 } platform ? platform : null, d.Online ? d.Features : null,
+                    d.PublicKey is { Length: > 0 and <= 128 } pk ? pk : null,
+                    d.Cloud is { MachineId.Length: > 0, State.Length: > 0 } c ? new RelayDeviceCloudInfo(c.MachineId!, c.State!, c.Stage ?? "") : null)),
+        ];
+        return new RelayDevicesFetchResult(NotModified: false, Devices: parsed, ETag: etag);
     }
 
     /// <summary>

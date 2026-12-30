@@ -69,6 +69,7 @@
 @code {
     private const long MentionRefreshIntervalMs = 10_000;
 
+    public Action<AwRemoteBotConversationView, bool>? OnMountChanged { get; set; }
     public BotDefinition? Bot { get; set; }
 
     public Action? OnConfigureRemoteChannel { get; set; }
@@ -249,6 +250,7 @@
         _sessionState.Composer.MentionPicker.PropertyChanged += HandleMentionPickerChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
         SyncRemoteAttachment();
+        OnMountChanged?.Invoke(this, true);
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -282,6 +284,7 @@
 
     protected override void OnUnmount()
     {
+        OnMountChanged?.Invoke(this, false);
         _unmounted = true;
         StageDraft();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
@@ -645,6 +648,10 @@
         };
         Adapter.BindToTabView(view);
         Runtime?.BindLocalActions(view, _sessionState);
+        _sessionState.Composer.ShowUnifiedModes = true;
+        Runtime?.PopulateCustomAgentsForState(_sessionState, Bot?.WorkingDirectory);
+        _sessionState.Header.SessionTitle = Bot?.Chats
+            .FirstOrDefault(chat => string.Equals(chat.Id, EffectiveItemId, StringComparison.Ordinal))?.DisplayTitle ?? string.Empty;
         if (!CanClearChat)
         {
             view.OnClearTimeline = null;

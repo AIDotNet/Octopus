@@ -7,9 +7,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.AgentGui;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Platform;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Terminals;
@@ -226,7 +228,7 @@ public sealed class DetachedSessionPlaceholderView : Component
                 Variant = ButtonVariant.Primary,
                 Size = ControlSize.Small,
                 OnClick = _ => OnFocusWindow(),
-                Children = [new Text(AppLangResources.Get(AppLangResourceKind.DetachedWindowBadge))],
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.FocusDetachedWindow))],
             });
         }
 
@@ -237,7 +239,7 @@ public sealed class DetachedSessionPlaceholderView : Component
                 Variant = ButtonVariant.Secondary,
                 Size = ControlSize.Small,
                 OnClick = _ => OnReattach(),
-                Children = [new Text(AppLangResources.Get(AppLangResourceKind.DetachedExpandCapsuleTip))],
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.MoveBackToMainWindow))],
             });
         }
 
@@ -295,6 +297,7 @@ public sealed class DetachedSessionWindowHost : Component
     private AwThemeService? _subscribedThemeService;
     private Window? _subscribedWindow;
     private bool _pendingFocusOnActivate;
+    private readonly AwIconTips _iconTips = new();
     private readonly Ref<Element> _sessionContentRef = new();
 
     public DetachedSessionWindowModel? Model { get; set; }
@@ -310,6 +313,7 @@ public sealed class DetachedSessionWindowHost : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        _ = AwMenuViewportClamper.Attach(Root);
         AttachThemeToRoot();
         SyncSessionDetachedFlag(SessionContent, detached: true);
 
@@ -397,6 +401,7 @@ public sealed class DetachedSessionWindowHost : Component
             Decorations = decorations,
             Topmost = model.IsPinned || model.IsMiniCapsule,
             StartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            Icon = AwAppIconLoader.LoadWindowIcon(),
         });
 
         var resolvedThemeService = themeService
@@ -441,6 +446,7 @@ public sealed class DetachedSessionWindowHost : Component
         else
         {
             ArcTheme.Attach(Root);
+            AwThemeService.ApplyGlobalScrollbarStyle(Root);
         }
     }
 
@@ -644,7 +650,12 @@ public sealed class DetachedSessionWindowHost : Component
             return new Div { Style = "width:100%;height:100%;" };
         }
 
-        return model.IsMiniCapsule ? BuildMiniCapsule(model) : BuildNormalWindow(model);
+        var root = model.IsMiniCapsule ? BuildMiniCapsule(model) : BuildNormalWindow(model);
+        root.OnPointerMoveCapture += _iconTips.Move;
+        root.OnPointerLeave += _iconTips.Leave;
+        root.OnWheel += _iconTips.Leave;
+        root.Children.Add(_iconTips);
+        return root;
     }
 
     private Div BuildNormalWindow(DetachedSessionWindowModel model)
@@ -906,7 +917,7 @@ public sealed class DetachedSessionWindowHost : Component
             OnClose = () => model.RequestClose(),
         };
 
-    private static Div BuildToolbarIconButton(
+    private static Node BuildToolbarIconButton(
         SvgDocument icon,
         string tooltip,
         string actionId,
@@ -933,7 +944,15 @@ public sealed class DetachedSessionWindowHost : Component
         btn.Attributes["data-window-region"] = "client";
         btn.Attributes["title"] = tooltip;
         btn.Attributes["aria-label"] = tooltip;
-        return btn;
+        return string.IsNullOrWhiteSpace(tooltip)
+            ? btn
+            : new Tooltip
+            {
+                Key = $"tip-{actionId}",
+                Content = tooltip,
+                Side = global::AwAUI.Controls.Primitives.Side.Bottom,
+                Children = new NodeList { btn },
+            };
     }
 
     private Div BuildMiniCapsule(DetachedSessionWindowModel model)

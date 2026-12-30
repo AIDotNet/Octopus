@@ -6,10 +6,14 @@ namespace Octopus.Remote.Protocol;
 public static class RemoteMethods
 {
     public const string HostInfo = "host/info";
+    /// <summary>Single-RPC incremental workspace sync using per-domain content digests (<see cref="CapabilityWorkspaceSyncV2"/>).</summary>
+    public const string WorkspaceSync = "workspace/sync";
     public const string ProjectList = "project/list";
     public const string ProjectCreate = "project/create";
     /// <summary>Fetches the custom thumbnail PNG of a project whose <see cref="ProjectMessage.Image"/> is set.</summary>
     public const string ProjectIcon = "project/icon";
+    /// <summary>Updates a project's color, icon (Lucide, pixel, or <c>bloub:...</c>), and optionally clears its custom image.</summary>
+    public const string ProjectAppearance = "project/appearance";
     /// <summary>Moves a project into a Desktop project group, or out of any group when <c>groupId</c> is null.</summary>
     public const string ProjectSetGroup = "project/setGroup";
     /// <summary>Creates a Desktop project group (<see cref="ProjectGroupMessage"/>).</summary>
@@ -49,6 +53,9 @@ public static class RemoteMethods
     public const string WorkspaceMarkFetched = "workspace/markFetched";
     /// <summary>Asks a controller host (e.g. from Mobile) to fetch a remote device workspace back into its local repository (design/29).</summary>
     public const string WorkspaceFetchBack = "workspace/fetchBack";
+    public const string ProjectSessions = "project/sessions";
+    public const string ResumeProjectSession = "project/resumeSession";
+    public const string CapabilityProjectSessions = "project.sessions";
     public const string AgentCatalog = "agent/catalog";
     public const string AgentCatalogChanged = "agent/catalogChanged";
     public const string SessionAttach = "session/attach";
@@ -101,6 +108,13 @@ public static class RemoteMethods
     public const string SystemMetrics = "system/metrics";
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
+
+    /// <summary>
+    /// A device that just connected to this host offers the addresses where it can be reached, so this computer can
+    /// connect back to it too. Whether the offering device lets this one in is its own person's decision, made before
+    /// the offer is sent.
+    /// </summary>
+    public const string PeerReverseAccess = "peer/reverseAccess";
 
     // Remote Language Server Protocol (stdio bridged over a binary stream channel).
     public const string LspStart = "lsp/start";
@@ -159,6 +173,12 @@ public static class RemoteMethods
     public const string BotChannelRemove = "bot/channel/remove";
     public const string BotChannelPairingDecide = "bot/channel/pairing/decide";
     public const string BotChannelDetailGet = "bot/channel/detail";
+    public const string BotDelegationState = "bot/delegation/state";
+    public const string BotDelegationDiscover = "bot/delegation/discover";
+    public const string BotDelegationGrant = "bot/delegation/grant";
+    public const string BotDelegationUpdate = "bot/delegation/update";
+    public const string BotDelegationRevoke = "bot/delegation/revoke";
+    public const string BotDelegationTaskCancel = "bot/delegation/task/cancel";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
@@ -324,11 +344,17 @@ public static class RemoteMethods
     public const string CapabilityBotWorkItems = "bot.items";
     /// <summary>The host supports discovering, creating, configuring, pairing, and managing IM Bot channels (<c>bot/channel/*</c>).</summary>
     public const string CapabilityBotChannels = "bot.channels";
+    /// <summary>The host supports inspecting and managing outbound cross-host Bot delegation grants, discovery, tasks, and audit (<c>bot/delegation/*</c>).</summary>
+    public const string CapabilityBotDelegation = "bot.delegation";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";
     /// <summary>Both sides support encrypted reverse LLM API proxy tunneling (<c>llm/proxy/*</c>).</summary>
     public const string CapabilityLlmTunnel = "llm.tunnel";
+    public const string CapabilityLlmGateway = "llm.gateway.v1";
+    public const string LlmGatewayList = "llm/gateway/list";
+    public const string LlmGatewayOpen = "llm/gateway/open";
+    public const string LlmGatewayChanged = "llm/gateway/changed";
     /// <summary>The host exposes cross-session unresolved ACP approval cards (<see cref="AcpPendingApprovals"/>).</summary>
     public const string CapabilityAcpInbox = "acp.inbox";
     /// <summary>The host exposes multi-agent usage &amp; quota snapshots (<see cref="UsageSummary"/>).</summary>
@@ -337,10 +363,18 @@ public static class RemoteMethods
     public const string CapabilitySshTunnels = "ssh.tunnels";
     /// <summary>The host enforces team-scoped ECDSA P-256 ticket authentication (<c>team/authenticate</c>, <c>team/refreshTicket</c>).</summary>
     public const string CapabilityTeamAuth = "team.auth";
+    /// <summary>The host answers <see cref="PeerReverseAccess"/>: it remembers the connecting device as one it can connect to.</summary>
+    public const string CapabilityPeerReverse = "peer.reverse";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
     /// <summary>The host exposes spawned subagent runs on items (<see cref="ItemMessage.Subagents"/>) and ACP snapshots/updates (<see cref="AcpSnapshotMessage.Subagents"/>).</summary>
     public const string CapabilitySubagents = "acp.subagents";
+    /// <summary>Both sides support single-RPC digest-based incremental workspace sync (<see cref="WorkspaceSync"/>).</summary>
+    public const string CapabilityWorkspaceSyncV2 = "workspace.sync.v2";
+    /// <summary>Both sides support incremental ACP conversation resume and entry-hash diff snapshots on <see cref="AcpAttach"/>.</summary>
+    public const string CapabilityAcpResume = "acp.resume";
+    /// <summary>Both sides support incremental delta reads on <see cref="BotGroupRead"/> (<c>afterSequence</c> + entry digests).</summary>
+    public const string CapabilityBotGroupDelta = "botGroup.delta";
     /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
     public const string CapabilityHostConfigSync = "host.configSync";
 
@@ -775,6 +809,15 @@ public sealed class SetProjectGroupMessage
     public string? GroupId { get; set; }
 }
 
+/// <summary>Updates a project's visual appearance (<see cref="RemoteMethods.ProjectAppearance"/>).</summary>
+public sealed class UpdateProjectAppearanceMessage
+{
+    public string ProjectId { get; set; } = "";
+    public string? Color { get; set; }
+    public string? Icon { get; set; }
+    public bool? ClearImage { get; set; }
+}
+
 public sealed class ProjectListMessage
 {
     public List<ProjectMessage>? Projects { get; set; }
@@ -883,6 +926,15 @@ public sealed class ItemListMessage
 
 public sealed class CreateItemMessage
 {
+    public CreateItemMessage WithTunnel(LlmTunnelProviderMessage tunnel)
+    {
+        var copy = (CreateItemMessage)MemberwiseClone();
+        copy.TunnelProvider = tunnel;
+        return copy;
+    }
+
+    [JsonIgnore]
+    public string? GatewayDeviceId { get; set; }
     public string ProjectId { get; set; } = "";
     public string Kind { get; set; } = ItemKinds.Terminal;
     public string? AgentId { get; set; }
@@ -946,6 +998,36 @@ public sealed class RenameItemMessage
     public string ItemId { get; set; } = "";
     /// <summary>Null or empty goes back to the item's own title.</summary>
     public string? Title { get; set; }
+}
+
+public sealed class ProjectSessionsRequest
+{
+    public string ProjectId { get; set; } = "";
+}
+
+public sealed class ProjectSessionsMessage
+{
+    public List<ProjectSessionMessage> Sessions { get; set; } = [];
+}
+
+public sealed class ProjectSessionMessage
+{
+    public string AgentId { get; set; } = "";
+    public string SessionId { get; set; } = "";
+    public string? WorkspaceId { get; set; }
+    public string? WorkspaceLabel { get; set; }
+    public string Title { get; set; } = "";
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string? Model { get; set; }
+}
+
+public sealed class ResumeProjectSessionRequest
+{
+    public string ProjectId { get; set; } = "";
+    public string AgentId { get; set; } = "";
+    public string SessionId { get; set; } = "";
+    public string? WorkspaceId { get; set; }
+    public string? BackendRef { get; set; }
 }
 
 /// <summary>Parameters for <see cref="RemoteMethods.AgentCatalog"/>; empty JSON (<c>{}</c>) defaults <see cref="Rescan"/> to false.</summary>

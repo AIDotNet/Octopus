@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -48,6 +50,7 @@ using Octopus.App.Terminals;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
 using Octopus.Core.Mcp;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
@@ -85,6 +88,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 {
     private const int InitialFileTreeDepth = 1;
     private const int MaxFileTreeEntriesPerDirectory = 200;
+    private long _sessionsRefreshGeneration;
     private long _explorerRefreshGeneration;
     private long _contentSearchGeneration;
     private CancellationTokenSource? _nameSearchCts;
@@ -138,17 +142,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly TerminalSessionRegistry? _terminalSessionRegistry;
     private readonly ISandboxManager? _sandboxManager;
     private readonly HeadlessAcpManager? _headlessAcpManager;
+    private AgentTakeoverService? _subscribedTakeovers;
+    private IModelProviderService? _subscribedProviders;
     private IItemActivityService? _subscribedActivityService;
     private HeadlessAcpManager? _subscribedHeadlessAcpManager;
     private static readonly ConcurrentDictionary<AwWorkbenchRuntime, byte> LiveRuntimes = new();
 
     private readonly Dictionary<string, AwProjectDockController> _projectDocks = new(StringComparer.Ordinal);
+    private readonly AwTabNavigationHistory _tabNavigationHistory = new();
     private readonly List<string> _warmProjectOrder = [];
     private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwHeadlessConversationAdapter> _headlessAgentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _mentionPickerAppliedVersions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _deferredAutoConnectItems = new(StringComparer.Ordinal);
     private readonly SshCredentialStore _sshCredentials;
     private AwAcpIdleReaper? _acpIdleReaper;
     private readonly ConcurrentDictionary<string, AwPluginLiveSurface> _pluginSurfaces = new(StringComparer.Ordinal);
@@ -176,6 +184,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private AwTeamSyncBridge? _teamSyncBridge;
     private FileSystemWatcher? _projectFileWatcher;
     private Timer? _projectWatchDebounceTimer;
+    private readonly Lock _remoteBotHostsGate = new();
+    private readonly HashSet<string> _connectedRemoteBotHostIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _syncedPairedRemoteBotHostIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _relayKeepFreshCts;
     private CancellationTokenSource? _projectSwitchCts;
     private AwBotDockController? _activeBotDock;
@@ -618,6 +629,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
 
+    /// <summary>Returns a snapshot of all currently open desktop <see cref="AwAcpSessionController"/> tabs.</summary>
+    internal IReadOnlyList<AwAcpSessionController> GetOpenAgentSessions() => [.. _agentSessions.Values];
+
     /// <summary>
     /// Returns desktop <see cref="AwAcpSessionController"/> instances matching <paramref name="itemId"/> or holding
     /// a live/connecting transport for <paramref name="acpSessionId"/> (#470).
@@ -687,7 +701,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         foreach (var conversation in matches)
         {
-            await manager.CloseAsync(conversation.ItemId).ConfigureAwait(false);
+            await manager.HandOffAsync(conversation.ItemId).ConfigureAwait(false);
         }
 
         return SessionHandoffResult.Released;
@@ -739,6 +753,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public bool IsPluginMarketplaceMode { get; private set; }
 
     public string SettingsSection { get; private set; } = "general";
+
+    /// <summary>The paired machine the settings open for; null for this computer.</summary>
+    public string? SettingsHostId { get; private set; }
 
     public bool IsLauncherOpen { get; private set; }
 
@@ -815,6 +832,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _lastSidebarBotMode = false;
         SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SidebarState.BotCount = Bots.Count;
+        AwBuiltinSkills.FleetAssetDirectory = FleetAssetDirectory;
 
         SubscribeEvents();
 
@@ -829,6 +847,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             // Avoid deadlocking synchronous UI-thread startup callers (e.g. OctopusAwApplication.Initialize)
             // because AwRemoteHostBridge.EnsureIdentityAsync marshals snapshot updates back onto the UI dispatcher.
             _ = Task.Run(() => EnsureRemoteIdentitySafelyAsync(CancellationToken.None), CancellationToken.None);
+        }
+
+        // Ensure the built-in octopus-collab loopback MCP server is attached and listening BEFORE
+        // SyncFromProjectServiceCore() restores persisted ACP sessions (e.g. agy/codex) so resumed sessions
+        // receive the live endpoint URL and fresh bearer token immediately on startup. Avoid binding a loopback
+        // socket during headless unit tests unless persisted ACP tabs actually exist to be restored.
+        if (IsLiveDesktopPlatform || HasPersistedAcpItems())
+        {
+            EnsureCollabMcpServerStarted();
         }
 
         // Startup blocks the UI thread on this method, so nothing else touches the sidebar yet and a posted sync would come too late.
@@ -920,6 +947,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        CloseNavigationPage();
         var switchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var previousSwitchCts = Interlocked.Exchange(ref _projectSwitchCts, switchCts);
         if (previousSwitchCts is not null)
@@ -1415,7 +1443,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             surfaceKey,
             panelId,
             isView: false,
-            panelHost,
+            action => action(panelHost),
             () => _disposed || !_explorerPluginPanels.ContainsKey(panelId),
             _ => { });
 
@@ -1510,10 +1538,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string? workspaceId = null,
         string? title = null,
         DockGroup? targetGroup = null,
-        AgentLaunchOptions? launch = null)
+        AgentLaunchOptions? launch = null,
+        Project? targetProject = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var project = _projects.Current;
+        var project = targetProject ?? _projects.Current;
         if (project is null)
         {
             return null;
@@ -1563,7 +1592,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Launch = launch,
         };
 
-        return OpenProjectItem(project, item, targetGroup);
+        return OpenAgentItem(project, item, targetGroup, targetProject is not null);
     }
 
     /// <summary>
@@ -1577,10 +1606,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string? workingDirectory = null,
         string? workspaceId = null,
         string? title = null,
-        DockGroup? targetGroup = null)
+        DockGroup? targetGroup = null,
+        Project? targetProject = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var project = _projects.Current;
+        var project = targetProject ?? _projects.Current;
         if (project is null)
         {
             return null;
@@ -1617,7 +1647,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var effectiveCwd = ResolveWorkingDirectory(project, workspaceId, workingDirectory);
         if (def is null)
         {
-            return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
+            return targetProject is null ? OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup) : null;
         }
 
         var effectiveLaunch = launch ?? new AgentLaunchOptions();
@@ -1647,26 +1677,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ?? new AgentCommandCompiler(
                 (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
                 ?? FallbackShellCommandBuilder.Instance);
-        var resolvedBackend = ResolveTerminalBackendSync(def, profile, project, effectiveLaunch);
+        // The launch service owns process-scoped credentials. Never save its environment in projects.json.
         var request = new AgentCompileRequest(
             Definition: def,
             Profile: profile,
             Launch: effectiveLaunch,
             GlobalPermission: _settings.Current.Agents.DefaultPermission,
             InstalledPath: installedPath,
-            AccountEnvironment: resolvedBackend?.AccountEnv,
-            UnsetEnvironment: resolvedBackend?.UnsetEnv,
-            ModelPrefix: resolvedBackend?.ModelPrefix,
-            BackendArgs: resolvedBackend?.ExtraArgs,
             DefaultModel: _settings.Current.Agents.DefaultModel);
         var compiled = compiler.Compile(request);
         var commandLine = compiler.Preview(request);
         if (string.IsNullOrWhiteSpace(compiled.Executable) || string.IsNullOrWhiteSpace(commandLine))
         {
-            return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
+            return targetProject is null ? OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup) : null;
         }
 
-        var runEnv = compiled.Environment.Count > 0
+        var runEnv = ItemLaunchService is null && compiled.Environment.Count > 0
             ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
             : null;
         var termItem = new ProjectItem
@@ -1683,7 +1709,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Launch = effectiveLaunch,
         };
 
-        return OpenProjectItem(project, termItem, targetGroup);
+        return OpenAgentItem(project, termItem, targetGroup, targetProject is not null);
     }
 
     /// <summary>
@@ -1762,7 +1788,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             throw;
         }
-        catch (Exception ex) when (ex is IOException or Octopus.Remote.Protocol.RemoteException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or Octopus.Remote.Protocol.RemoteException or InvalidOperationException or TimeoutException)
         {
             LastRemoteItemError = ex.Message;
             NotifyStateChanged();
@@ -1880,7 +1906,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     }
 
     /// <summary>Opens an interactive <see cref="AwDiffTabView"/> for explicit original/modified texts.</summary>
-    public DockPane? OpenDiffTab(string filePath, string originalText, string modifiedText, bool canEditModified = false)
+    public DockPane? OpenDiffTab(
+        string filePath,
+        string originalText,
+        string modifiedText,
+        bool canEditModified = false,
+        bool openOnRight = false,
+        string? sourceItemId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var project = _projects.Current;
@@ -1904,6 +1936,51 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             WorkingDirectory = project.Path,
             RemoteHostId = project.RemoteHost,
         };
+
+        if (openOnRight)
+        {
+            return OpenProjectItemOnRight(project, item, sourceItemId);
+        }
+
+        return OpenProjectItem(project, item);
+    }
+
+    private DockPane OpenProjectItemOnRight(Project project, ProjectItem item, string? sourceItemId)
+    {
+        var dock = GetOrCreateProjectDock(project);
+        var groups = dock.Workspace.AllGroups().ToList();
+        var sourceGroup = !string.IsNullOrWhiteSpace(sourceItemId) && dock.Workspace.FindPane(sourceItemId) is { } srcPane
+            ? dock.Workspace.FindGroupContaining(srcPane)
+            : null;
+        var anchorGroup = sourceGroup
+            ?? (dock.Workspace.ActivePane is { } active ? dock.Workspace.FindGroupContaining(active) : null)
+            ?? groups.FirstOrDefault();
+
+        // Reuse an already-open sibling split group (typically the right pane) so clicking multiple modified files
+        // updates the right-hand review pane without covering the agent conversation or spawning extra columns.
+        var siblingGroup = anchorGroup is not null
+            ? groups.FirstOrDefault(g => !ReferenceEquals(g, anchorGroup))
+            : null;
+        if (siblingGroup is not null)
+        {
+            return OpenProjectItem(project, item, targetGroup: siblingGroup);
+        }
+
+        if (anchorGroup is not null && dock.CanSplitGroup)
+        {
+            using (EnterSidebarSync())
+            {
+                _projects.AddItem(project, item, activate: true);
+            }
+
+            if (dock.SplitNewItem(anchorGroup, item, DockDropZone.Right))
+            {
+                SyncFromProjectService();
+                RefreshQuickJumpSources();
+                NotifyStateChanged();
+                return dock.Workspace.FindPane(item.Id) ?? OpenProjectItem(project, item);
+            }
+        }
 
         return OpenProjectItem(project, item);
     }
@@ -1948,18 +2025,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
-        {
-            SwitchCurrentProjectAndSyncExpandedGroup(project);
-        }
+        ExitCoveringWorkspacePages();
 
         var existing = project.Items.FirstOrDefault(i =>
             i.Kind == ProjectItemKind.Plugin
             && string.Equals(i.ViewId, viewId, StringComparison.Ordinal));
         if (existing is not null)
         {
-            _projects.ActivateItem(existing.Id);
-            return GetOrCreateProjectDock(project).Panes.GetValueOrDefault(existing.Id);
+            return OpenProjectItem(project, existing);
+        }
+
+        if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
+        {
+            SwitchCurrentProjectAndSyncExpandedGroup(project);
         }
 
         var resolvedTitle = !string.IsNullOrWhiteSpace(title)
@@ -2147,6 +2225,28 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var sessionService = AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentSessionService>() : null;
+        if (controller.State.LocalPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(controller.State.WorkingDirectory);
+            AwMarkdownImages.AllowDirectory(controller.State.ProjectDirectory);
+            if (_projects.FindProjectOf(itemId) is { } historyProject)
+            {
+                AwMarkdownImages.AllowDirectory(historyProject.Path);
+            }
+
+            AwSessionHistoryEntry? selectedEntry = null;
+            RunOnUi(() =>
+            {
+                selectedEntry = controller.State.SessionHistoryEntries
+                    .FirstOrDefault(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal));
+            });
+            if (selectedEntry is not null)
+            {
+                AwMarkdownImages.AllowDirectory(selectedEntry.Cwd);
+                AwMarkdownImages.AllowDirectory(selectedEntry.ProjectPath);
+            }
+        }
+
         var loaded = await controller.LoadHistorySessionAsync(sessionId, sessionService, cancellationToken).ConfigureAwait(false);
         if (loaded)
         {
@@ -2246,6 +2346,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (EnsureRemoteProjectsBridge() is { } remoteBridge)
             {
                 await remoteBridge.RefreshRemoteExplorerAsync(remoteProject.RemoteHost, remoteProject.Path, cancellationToken).ConfigureAwait(false);
+                if (ExplorerState.ActiveTab == AwExplorerTabKind.Sessions && ReferenceEquals(remoteProject, _projects.Current))
+                {
+                    _ = RefreshExplorerSessionsSafelyAsync();
+                }
+                RunOnUi(ReloadVisibleBranchGraphs);
             }
             else
             {
@@ -2401,12 +2506,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 using (ExplorerState.BeginBatchUpdate())
                 {
-                    ExplorerState.GitRepositories.Clear();
-                    foreach (var group in scanResult.Groups)
-                    {
-                        ExplorerState.GitRepositories.Add(group);
-                    }
-
+                    ExplorerState.ReplaceGitRepositories(scanResult.Groups);
                     ExplorerState.WorkspaceBranchBanner = scanResult.Groups.FirstOrDefault()?.Branch;
                     ExplorerState.IsLoadingGit = false;
 
@@ -2419,6 +2519,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 UpdateProjectFileWatcher(fullRoot);
                 RefreshNameSearchIfActive();
+                ReloadVisibleBranchGraphs();
 
                 SyncRunConfigsForCurrentProject();
                 SyncTunnelsForCurrentProject();
@@ -3580,11 +3681,65 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var project = _projects.Current;
+        var generation = Interlocked.Increment(ref _sessionsRefreshGeneration);
+        bool IsCurrent() => !_disposed && generation == Volatile.Read(ref _sessionsRefreshGeneration)
+            && ReferenceEquals(project, _projects.Current);
+
+        if (project is { RemoteHost.Length: > 0 } && EnsureRemoteProjectsBridge() is { } bridge)
+        {
+            await _platformServices.Dispatcher.InvokeAsync(() =>
+            {
+                if (!IsCurrent()) return;
+                var state = ExplorerState.Sessions;
+                state.IsLoading = true;
+                state.Agents.Clear();
+                state.QuietAgents.Clear();
+                state.InstalledCount = 0;
+                state.NotInstalledCount = 0;
+            }, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var rows = await bridge.ListSessionRowsAsync(project, cancellationToken).ConfigureAwait(false);
+                await _platformServices.Dispatcher.InvokeAsync(() =>
+                {
+                    if (!IsCurrent()) return;
+                    var state = ExplorerState.Sessions;
+                    foreach (var row in rows)
+                    {
+                        (row.Sessions is { Count: > 0 } ? state.Agents : state.QuietAgents).Add(row);
+                    }
+                    state.InstalledCount = rows.Count;
+                    if (!state.Agents.Any(a => a.AgentId == state.SelectedAgentId)) state.SelectedAgentId = null;
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or Octopus.Remote.Protocol.RemoteException or TimeoutException or InvalidOperationException)
+            {
+                RunOnUi(() =>
+                {
+                    if (!IsCurrent()) return;
+                    _ = Dialogs.ConfirmAsync(
+                        AppLangResources.Get(AppLangResourceKind.SessionsRefresh),
+                        AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchFailed, e.Message),
+                        AppLangResources.Get(AppLangResourceKind.RemoteOk));
+                });
+            }
+            finally
+            {
+                RunOnUi(() =>
+                {
+                    if (!IsCurrent()) return;
+                    ExplorerState.Sessions.IsLoading = false;
+                    NotifyStateChanged();
+                });
+            }
+            return;
+        }
+
         if (project is null || string.IsNullOrWhiteSpace(project.Path) || !ProjectLocation.IsOnThisComputer(project))
         {
             await _platformServices.Dispatcher.InvokeAsync(() =>
             {
-                if (_disposed)
+                if (!IsCurrent())
                 {
                     return;
                 }
@@ -3607,7 +3762,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         await _platformServices.Dispatcher.InvokeAsync(() =>
         {
-            if (!_disposed)
+            if (IsCurrent())
             {
                 ExplorerState.Sessions.IsLoading = true;
             }
@@ -3778,7 +3933,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             await _platformServices.Dispatcher.InvokeAsync(() =>
             {
-                if (_disposed)
+                if (!IsCurrent())
                 {
                     return;
                 }
@@ -3803,9 +3958,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
         finally
         {
-            if (!_disposed && ExplorerState.Sessions.IsLoading)
+            if (IsCurrent() && ExplorerState.Sessions.IsLoading)
             {
-                RunOnUi(() => ExplorerState.Sessions.IsLoading = false);
+                RunOnUi(() =>
+                {
+                    if (IsCurrent()) ExplorerState.Sessions.IsLoading = false;
+                });
             }
         }
     }
@@ -3819,6 +3977,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var project = _projects.Current;
         if (project is null)
         {
+            return;
+        }
+
+        if (session.RemoteProjectKey is not null || ProjectLocation.IsOnRemoteHost(project))
+        {
+            if (session.RemoteProjectKey == project.Id && ProjectLocation.IsOnRemoteHost(project)
+                && !string.IsNullOrWhiteSpace(session.SessionId))
+            {
+                _ = OpenRemoteItemAsync(project, session.AgentId, new AgentLaunchOptions { SessionId = session.SessionId },
+                    workspaceId: session.WorkspaceId, title: session.Title);
+            }
             return;
         }
 
@@ -5524,6 +5693,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var entry = repo.CommitEntries.FirstOrDefault(c => string.Equals(c.Hash, commitHash, StringComparison.Ordinal));
+        return await LoadGitCommitFilesAsync(repo, commitHash, entry, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Loads the changed files of <paramref name="commit"/>, which need not be one of the repository's recent commits.</summary>
+    public Task<IReadOnlyList<GitCommitFile>> LoadGitCommitFilesAsync(
+        AwGitRepositoryGroup repo,
+        AwGitCommitEntry commit,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(repo);
+        ArgumentNullException.ThrowIfNull(commit);
+        return LoadGitCommitFilesAsync(repo, commit.Hash, commit, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<GitCommitFile>> LoadGitCommitFilesAsync(
+        AwGitRepositoryGroup repo,
+        string commitHash,
+        AwGitCommitEntry? entry,
+        CancellationToken cancellationToken)
+    {
         if (entry is not null)
         {
             RunOnUi(() => entry.IsLoadingFiles = true);
@@ -6402,8 +6592,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     public int ProviderImportRequestVersion { get; private set; }
 
-    public void OpenSettings(string section = "general")
+    /// <param name="hostId">The paired machine whose settings are shown; null for this computer.</param>
+    public void OpenSettings(string section = "general", string? hostId = null)
     {
+        SettingsHostId = hostId;
         SettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
         IsSettingsOpen = true;
         CloseTransientPopovers();
@@ -6415,6 +6607,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(uri);
         PendingProviderImportUri = uri.AbsoluteUri;
         ProviderImportRequestVersion++;
+        SettingsHostId = null;
         SettingsSection = "providers";
         IsSettingsOpen = true;
         CloseTransientPopovers();
@@ -6441,6 +6634,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         IsSettingsOpen = false;
         SidebarState.IsBotMode = false;
+        LeaveFleetMode();
         IsPluginMarketplaceMode = true;
         SidebarState.IsPluginMarketplaceActive = true;
         SyncActiveDockVisibility();
@@ -6974,7 +7168,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 QuickJumpItemKind.Project,
                 Badge: isCurrentProject ? currentBadge : null,
                 Keywords: $"project {project.Name} {project.Path}",
-                Execute: () => _ = SelectProjectAsync(capturedProjectId),
+                Execute: () => SidebarState.SelectProject(capturedProjectId),
                 ColorHex: project.BackgroundHex));
 
             foreach (var session in SidebarState.GetAllSessions(project.Id))
@@ -7215,6 +7409,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Keywords: "plugins marketplace extensions 插件市场",
             Execute: OpenPluginMarketplace));
         items.Add(new QuickJumpItem(
+            "cmd:fleet",
+            AppLangResources.Get(AppLangResourceKind.Fleet),
+            isZh ? "设备" : "Devices",
+            cmdCategory,
+            QuickJumpItemKind.Command,
+            Keywords: "fleet devices machines canvas workbench 设备工作台 画布 机器",
+            Execute: OpenFleet));
+        items.Add(new QuickJumpItem(
             "cmd:layout-customizer",
             isZh ? "自定义布局" : "Customize Layout",
             isZh ? "视图" : "View",
@@ -7320,11 +7522,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _disposed = true;
         LiveRuntimes.TryRemove(this, out _);
+        NavigationPage = null;
         ExplorerState.PropertyChanged -= OnSearchWorkspaceChanged;
         ReplaceNameSearch(null);
         _acpIdleReaper?.Dispose();
         _acpIdleReaper = null;
         UnsubscribeEvents();
+        DisposeFleet();
         StopObservingScheduleStore();
         DisposeWorkspaceCleanup();
         DisposeProjectFileWatcher();
@@ -7412,8 +7616,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _pluginHost?.Dispose();
     }
 
+    private DockPane OpenAgentItem(Project project, ProjectItem item, DockGroup? targetGroup, bool preserveCurrentProject)
+    {
+        if (!preserveCurrentProject || ReferenceEquals(project, _projects.Current))
+        {
+            return OpenProjectItem(project, item, targetGroup);
+        }
+
+        var dock = GetOrCreateProjectDock(project);
+        _projects.AddItem(project, item, activate: false);
+        return dock.OpenItem(item, activate: false);
+    }
+
     private DockPane OpenProjectItem(Project project, ProjectItem item, DockGroup? targetGroup = null)
     {
+        CloseNavigationPage();
         var dock = GetOrCreateProjectDock(project);
         var wasExisting = _projects.FindItem(item.Id) is not null;
         var isCurrentProject = ReferenceEquals(_projects.Current, project);
@@ -7506,17 +7723,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             // The dock writes the active item straight into the project, which raises no project event.
             _pluginHost?.TelemetryService.RefreshActiveItem();
-            if (pane is not null)
+            if (ReferenceEquals(ActiveProjectDock, dock))
             {
-                SidebarState.ActiveSessionId = pane.Id;
-                if (_agentSessions.TryGetValue(pane.Id, out var activeController))
+                if (pane is not null)
                 {
-                    RefreshMentionPickerIfStale(activeController);
+                    _tabNavigationHistory.Record(project.Id, pane.Id);
+                    SidebarState.ActiveSessionId = pane.Id;
+                    if (_agentSessions.TryGetValue(pane.Id, out var activeController))
+                    {
+                        RefreshMentionPickerIfStale(activeController);
+                    }
                 }
-            }
-            else if (ReferenceEquals(ActiveProjectDock, dock))
-            {
-                SidebarState.ActiveSessionId = null;
+                else
+                {
+                    SidebarState.ActiveSessionId = null;
+                }
             }
 
             NotifyStateChanged();
@@ -7524,6 +7745,40 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _projectDocks[project.Id] = dock;
         return dock;
+    }
+
+    /// <summary>Activates the previously visited open tab in the workbench navigation history (#524).</summary>
+    public bool NavigateBackTab()
+    {
+        if (NavigationPage is null) return _tabNavigationHistory.TryNavigateBack(TryActivateHistoryEntry);
+        CloseNavigationPage();
+        return true;
+    }
+
+    /// <summary>Activates the next open tab in the workbench navigation history (#524).</summary>
+    public bool NavigateForwardTab() => NavigationPage is null && _tabNavigationHistory.TryNavigateForward(TryActivateHistoryEntry);
+
+    private bool TryActivateHistoryEntry(AwTabHistoryEntry entry)
+    {
+        if (!_projectDocks.TryGetValue(entry.ProjectId, out var dock) || !dock.Panes.ContainsKey(entry.PaneId))
+        {
+            return false;
+        }
+
+        if (!string.Equals(_projects.Current?.Id, entry.ProjectId, StringComparison.Ordinal))
+        {
+            _projects.SetCurrent(entry.ProjectId);
+        }
+
+        if (!dock.ActivateTab(entry.PaneId))
+        {
+            return false;
+        }
+
+        _projects.ActivateItem(entry.PaneId);
+        SidebarState.ActiveSessionId = entry.PaneId;
+        NotifyStateChanged();
+        return true;
     }
 
     private AwBotDockController GetOrCreateBotDock(string? botId)
@@ -7752,14 +8007,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         TerminalLaunch? plannedLaunch = null;
         var launchService = ItemLaunchService;
         var useLaunchService = launchService is not null
-            && (isRemote || isSsh || isSandboxed || item.Kind == ProjectItemKind.Agent);
+            && (isRemote || isSsh || isSandboxed || item.Kind == ProjectItemKind.Agent || item is { AgentId: not null, Launch.Surface: AgentSurface.Terminal });
         if (useLaunchService && launchService is not null)
         {
             try
             {
                 plannedLaunch = launchService.PlanLaunch(project, item, allowResume: true);
                 state.LaunchSpec = plannedLaunch.Spec;
-                if (plannedLaunch.McpServers is { Count: > 0 } mcpServers)
+                if (plannedLaunch.Lease is not null)
+                {
+                    // Hand the first plan to TerminalSession and mint a new lease on every restart.
+                    state.LaunchFactory = id => Interlocked.Exchange(ref plannedLaunch, null)
+                        ?? launchService.PlanLaunch(project, item, allowResume: true, leaseId: id);
+                }
+                if (plannedLaunch?.McpServers is { Count: > 0 } mcpServers)
                 {
                     foreach (var entry in mcpServers)
                     {
@@ -7776,7 +8037,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
             catch (InvalidOperationException ex)
             {
-                state.Error = ex.Message;
+                state.Error = ex is SandboxProviderGatewayException ? AppLangResources.Get(AppLangResourceKind.ProviderSandboxUnavailable) : ex.Message;
                 if (isSsh)
                 {
                     state.Connect.IsVisible = true;
@@ -7951,7 +8212,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     {
                         _ = ConfirmAndRemoveDeviceWorkspaceAsync(project, workspace);
                     }
-                });
+                },
+                onPickAttachment: tabState => _ = PickAgentAttachmentsAsync(tabState));
         }
 
         var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
@@ -8006,6 +8268,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
             ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
             : string.Empty;
+        var localPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost);
+        if (localPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(project.Path);
+            AwMarkdownImages.AllowDirectory(workingDir);
+        }
+
         var state = new AwAgentGuiTabState
         {
             AgentId = definition?.Id ?? requestedAgentId,
@@ -8013,13 +8282,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             AcpProtocolBadgeText = definition?.SupportsAcp == true ? "ACP" : "CLI",
             SourceLabel = definition?.OriginName ?? (definition?.IsCustom == true ? "Custom" : "Built-in"),
             WorkingDirectory = workingDir,
-            LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
+            ProjectDirectory = project.Path,
+            LocalPathActionsEnabled = localPathActionsEnabled,
             StreamRevealEffect = _themeService.StreamRevealEffect,
             StreamRevealUnit = _themeService.StreamRevealUnit,
             HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),
             CollabParentLabel = parentTitle,
         };
 
+        state.Composer.ShowUnifiedModes = true;
         PopulateAgentCatalogEngines(state, definition, item);
         PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);
@@ -8058,7 +8329,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var teamDefaults = ResolveTeamConfigService()?.ResolveEffectiveAgentDefaults(project, state.AgentId, workingDir, item.Launch);
         var initialConfiguredModel = !string.IsNullOrWhiteSpace(item.Launch?.Model)
             ? item.Launch.Model.Trim()
-            : (!string.IsNullOrWhiteSpace(agentProfile.Model) ? agentProfile.Model.Trim() : null);
+            : (item.Launch?.ModelPinned != true && !string.IsNullOrWhiteSpace(agentProfile.Model) ? agentProfile.Model.Trim() : null);
         var initialConfiguredEffort = !string.IsNullOrWhiteSpace(item.Launch?.Effort)
             ? item.Launch.Effort.Trim()
             : (!string.IsNullOrWhiteSpace(agentProfile.Effort) ? agentProfile.Effort.Trim() : null);
@@ -8086,6 +8357,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 state.Composer.InputText = initialLaunch.DraftText;
                 initialLaunch.DraftText = null;
+                state.Composer.SetSkills(initialLaunch.DraftSkill is { } skill ? [skill] : null);
+                initialLaunch.DraftSkill = null;
             }
         }
 
@@ -8112,6 +8385,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ConfiguredResumeSessionId = resumeSessionId,
             ConfiguredBackendRef = item.Launch?.BackendRef,
             ConfiguredInitialModelId = initialConfiguredModel,
+            SkipInitialModelFallback = item.Launch?.ModelPinned == true,
             ConfiguredInitialEffortId = initialConfiguredEffort,
             ConfiguredInitialFastMode = initialConfiguredFast,
             ConfiguredInitialPermissionId = initialConfiguredPermission,
@@ -8127,13 +8401,87 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             HasMultiAgentHistory = item.AgentSegments is { Count: > 1 },
             SessionMcpServerNames = item.Launch?.McpServers,
             McpServerResolver = (agentId, cwd) => ResolveSessionMcpServers(agentId, cwd, project, item),
+            CandidateMcpServersProvider = () => ResolveCandidateSessionMcpServers(state.AgentId, workingDir, project),
+            CollabMcpProvider = EnsureCollabMcpServerStarted,
             BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
+            BotConnectorsProvider = isBotProject && _botBridge is { } botBridge
+                ? ct => botBridge.BotService.BuildAcpMcpServersAsync(botId, ct)
+                : null,
             ExtraMcpServersProvider = isBotProject
                 ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
                 : null,
+            CollabIsolation = item.CollabIsolation,
         };
+        SeedInitialSessionMcpServers(state, project, item, workingDir);
+        if (isBotProject && _botBridge is { } defaultsBridge)
+        {
+            controller.FollowBotDefaults(item, () => defaultsBridge.BotService.FindBotByChatId(item.Id));
+        }
         controller.PrepareBackendBeforeConnectAsync = ct => PrepareAgentControllerBackendAsync(controller, project, item, ct);
         controller.ReleaseConflictingHostSessionAsync = ReleaseIdleHeadlessConversationAsync;
+        controller.OnCollabPromptWritten = static (sessionItemId, taskId, threadId, deliveryId, generation) =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                collab.ConfirmIndependentJudgePromptWritten(sessionItemId, taskId, threadId, deliveryId, generation);
+            }
+        };
+        controller.OnCollabTurnEnded = static (sessionItemId, turnRef, succeeded, finalText, errorText) =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await collab.NotifyTurnEndedAsync(
+                            sessionItemId,
+                            turnRef.ThreadId,
+                            turnRef.TaskId,
+                            finalText,
+                            succeeded,
+                            errorText,
+                            CancellationToken.None,
+                            deliveryId: turnRef.DeliveryId).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
+        controller.OnCollabSessionIdle = static sessionItemId =>
+        {
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await collab.NotifySessionIdleAsync(sessionItemId, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
+        controller.OnCollabSessionDisposed = sessionItemId =>
+        {
+            if (!_disposed && AwAppHost.IsInitialized && AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collab)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await collab.NotifySessionExitedAsync(sessionItemId, "Session closed", CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+        };
 
         // Restore any persisted multi-agent or forked timeline snapshot on open without blocking the UI thread
         // on live desktop (headless tests hydrate synchronously for deterministic assertions).
@@ -8153,6 +8501,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         void OnSessionStarted(object? sender, AcpSessionStartResult started)
         {
+            // A takeover may have switched while the transport was starting.
+            if (controller.FollowsTakeover) RunOnUi(() => RefreshFollowedBackend(item.Id, controller));
             if (!_disposed && !string.IsNullOrWhiteSpace(started.SessionId))
             {
                 _projects.SetItemSessionId(item.Id, started.SessionId, isAcp: true);
@@ -8165,9 +8515,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         void OnSessionTitleUpdated(object? sender, string title)
         {
-            if (!_disposed && string.IsNullOrWhiteSpace(item.CustomTitle) && !string.IsNullOrWhiteSpace(title))
+            if (_disposed || !string.IsNullOrWhiteSpace(item.CustomTitle) || SessionName.IsAgentLabel(title, state.AgentId, state.AgentName)) return;
+            if (isBotProject)
+            {
+                _botBridge?.BotService.SetChatTitle(item.Id, title);
+            }
+            else
             {
                 _projects.SetItemTitle(item.Id, title);
+            }
+        }
+
+        void OnMessagesAdded(object? sender, NotifyCollectionChangedEventArgs args)
+        {
+            if (args.Action != NotifyCollectionChangedAction.Add || args.NewItems is null) return;
+
+            // Both live sends and restored history append user entries to the timeline.
+            foreach (AwTimelineMessageItem message in args.NewItems)
+            {
+                if (message.Kind != AwTimelineItemKind.User || message.IsCollabMessage || message.IsSystemTrigger) continue;
+                var candidate = SessionName.FromGuiPrompt(item, item.Title, state.AgentId, state.AgentName, message.UserBodyText);
+                if (SessionName.IsAgentLabel(candidate, state.AgentId, state.AgentName)) continue;
+                OnSessionTitleUpdated(sender, candidate);
+                state.Messages.CollectionChanged -= OnMessagesAdded;
+                break;
             }
         }
 
@@ -8183,15 +8554,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        void OnModelChanged(object? sender, string modelId)
+        {
+            if (!_disposed && !string.IsNullOrWhiteSpace(modelId))
+            {
+                _projects.SetItemModel(item.Id, modelId);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.UpdateChatLaunch(item.Id, chat => chat.Model = modelId);
+                }
+            }
+        }
+
         controller.SessionStarted += OnSessionStarted;
+        state.Messages.CollectionChanged += OnMessagesAdded;
         controller.SessionTitleUpdated += OnSessionTitleUpdated;
         controller.PermissionChanged += OnPermissionChanged;
+        controller.ModelChanged += OnModelChanged;
 
         if (!isBotProject)
         {
             AttachSessionDevicePicker(project, item, state, isStarted: wasRestored && !string.IsNullOrWhiteSpace(resumeSessionId));
         }
 
+        AttachConversationHeader(state, project, item);
         _agentSessions[item.Id] = controller;
         _mentionPickerAppliedVersions[item.Id] = Volatile.Read(ref _mentionPickerVersion);
         PublishSubagents(item.Id, state);
@@ -8251,6 +8637,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     : () => _ = controller.ResetForFreshSessionAsync(CancellationToken.None),
                 OnCopyConversation = () => CopyAgentConversation(state),
                 OnOpenMcpSettings = () => OpenSettings("mcp"),
+                OnToggleSessionMcp = (mcpName, enabled) => HandleToggleSessionMcp(controller, project, item, isBotProject, botId, mcpName, enabled),
+                OnApplySessionMcpChanges = () => _ = controller.ApplySessionMcpChangesAsync(CancellationToken.None),
                 OnOpenCollab = () =>
                 {
                     if (!LayoutState.ShowSecondarySidebar)
@@ -8281,7 +8669,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     NotifyStateChanged();
                 },
                 OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
-                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenWorkingChanges = path => _ = OpenWorkingChangesAsync(ResolveAgentFilePath(path, workingDir), workingDir),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnRetryTurn = msg => RetryAgentTurn(controller, msg),
                 OnForkTurn = msg => ForkAgentSession(project, item, state, upToMessage: msg),
@@ -8303,10 +8691,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     ForkAgentSession(project, item, state, initialQuote: quote);
                 },
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnAddProviderRequested = () => OpenSettings("providers"),
                 OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
                 OnBackendSelected = (engineId, backendRef) => PreviewEngineInPicker(item.Id, engineId, backendRef),
+                OnCancelEnginePickerPreview = () => CancelEnginePickerPreview(item.Id),
                 OnModelPinToggled = (engineId, modelId) => ToggleModelPin(item.Id, engineId, modelId),
                 OnReconnect = () => _ = RefreshAgentModelsAsync(item.Id),
                 OnSwitchAgent = (engineId, modelId) => _ = SwitchAgentOnTabAsync(item.Id, engineId, modelId),
@@ -8366,7 +8756,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _ = HydrateLocalTranscriptInBackgroundAsync(controller, resumeSessionId);
         }
 
-        if (_agentTransportFactory is not null && definition?.SupportsAcp != false)
+        var deferAutoConnect = _deferredAutoConnectItems.Remove(item.Id);
+        if (!deferAutoConnect && _agentTransportFactory is not null && definition?.SupportsAcp != false)
         {
             state.IsConnecting = true;
             state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
@@ -8381,8 +8772,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             onRelease: async () =>
             {
                 controller.SessionStarted -= OnSessionStarted;
+                state.Messages.CollectionChanged -= OnMessagesAdded;
                 controller.SessionTitleUpdated -= OnSessionTitleUpdated;
                 controller.PermissionChanged -= OnPermissionChanged;
+                controller.ModelChanged -= OnModelChanged;
                 _previewedBackendsByTab.TryRemove(item.Id, out _);
                 _modelDiscoveryVersions.TryRemove(item.Id, out _);
                 _mentionPickerAppliedVersions.TryRemove(item.Id, out _);
@@ -8425,6 +8818,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
             ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
             : string.Empty;
+        var localPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost);
+        if (localPathActionsEnabled)
+        {
+            AwMarkdownImages.AllowDirectory(project.Path);
+            AwMarkdownImages.AllowDirectory(workingDir);
+        }
+
         var state = new AwAgentGuiTabState
         {
             AgentId = definition?.Id ?? conversation.AgentId,
@@ -8432,13 +8832,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             AcpProtocolBadgeText = definition?.SupportsAcp != false ? "ACP" : "CLI",
             SourceLabel = definition?.OriginName ?? (definition?.IsCustom == true ? "Custom" : "Built-in"),
             WorkingDirectory = workingDir,
-            LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
+            ProjectDirectory = project.Path,
+            LocalPathActionsEnabled = localPathActionsEnabled,
             StreamRevealEffect = _themeService.StreamRevealEffect,
             StreamRevealUnit = _themeService.StreamRevealUnit,
             HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),
             CollabParentLabel = parentTitle,
         };
 
+        state.Composer.ShowUnifiedModes = true;
         PopulateAgentCatalogEngines(state, definition, item);
         PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);
@@ -8451,6 +8853,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             onActivityStateChanged: RefreshExplorerCollab);
         adapter.Attach();
 
+        AttachConversationHeader(state, project, item);
         _headlessAgentSessions[item.Id] = adapter;
         _collabBridge?.RegisterSession(conversation);
         RefreshExplorerCollab();
@@ -8534,9 +8937,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     NotifyStateChanged();
                 },
                 OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
-                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenWorkingChanges = path => _ = OpenWorkingChangesAsync(ResolveAgentFilePath(path, workingDir), workingDir),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnAddProviderRequested = () => OpenSettings("providers"),
                 OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
                 OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state),
@@ -8589,6 +8993,121 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     }
 
     /// <summary>
+    /// Resolves all candidate user/team/legacy MCP servers eligible for <paramref name="agentId"/> in
+    /// <paramref name="workingDirectory"/> before applying any per-session allowlist filter (#529).
+    /// </summary>
+    internal IReadOnlyList<AcpMcpServerConfig> ResolveCandidateSessionMcpServers(
+        string agentId,
+        string workingDirectory,
+        Project? project = null)
+    {
+        var effectiveProject = project ?? _projects.Current;
+        var results = new List<AcpMcpServerConfig>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var agentSettings = _settings.Current.Agents;
+        var teamConfig = AwAppHost.TryGetExisting<ITeamConfigService>();
+        var effectiveRecords = teamConfig is not null
+            ? teamConfig.ResolveEffectiveMcpServers(effectiveProject, workingDirectory)
+            : agentSettings.McpServers;
+        var injector = AwAppHost.TryGetExisting<McpConfigInjector>() ?? new McpConfigInjector();
+        foreach (var cfg in injector.ResolveForAgent(effectiveRecords, agentId, workingDirectory, sessionMcpNames: null))
+        {
+            if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
+            {
+                results.Add(cfg);
+            }
+        }
+
+        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames: null,
+            injector.NativeCodexConfigPath,
+            codexBrowserAccessHost: injector.CodexBrowserAccessHost))
+        {
+            if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
+            {
+                results.Add(cfg);
+            }
+        }
+
+        return results;
+    }
+
+    private void SeedInitialSessionMcpServers(
+        AwAgentGuiTabState state,
+        Project project,
+        ProjectItem item,
+        string workingDirectory)
+    {
+        var candidates = ResolveCandidateSessionMcpServers(state.AgentId, workingDirectory, project);
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        var allowlist = item.Launch?.McpServers;
+        var allowSet = allowlist is not null
+            ? new HashSet<string>(allowlist, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var disabledReason = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "已在当前会话禁用"
+            : "Disabled in this session";
+
+        state.SessionMcpServers.Clear();
+        var enabledCount = 0;
+        foreach (var candidate in candidates)
+        {
+            var isEnabled = allowSet is null || allowSet.Contains(candidate.Name);
+            if (isEnabled)
+            {
+                enabledCount++;
+            }
+
+            var isBuiltIn = AwAgentTurnBridge.IsBuiltInSessionMcp(candidate.Name);
+            state.SessionMcpServers.Add(new Octopus.App.AgentGui.AwSessionMcpItem(
+                Name: candidate.Name,
+                Transport: string.IsNullOrWhiteSpace(candidate.Transport) ? "stdio" : candidate.Transport,
+                State: isEnabled ? "loaded" : "disabled",
+                Reason: isEnabled ? null : disabledReason,
+                IsEnabled: isEnabled,
+                IsToggleable: !isBuiltIn,
+                IsBuiltIn: isBuiltIn));
+        }
+
+        state.McpServerCount = enabledCount;
+        state.HasMcpIssues = false;
+    }
+
+    private void HandleToggleSessionMcp(
+        AwAcpSessionController controller,
+        Project project,
+        ProjectItem item,
+        bool isBotProject,
+        string? botId,
+        string mcpName,
+        bool enabled)
+    {
+        var candidates = ResolveCandidateSessionMcpServers(controller.State.AgentId, controller.State.WorkingDirectory, project);
+        var updatedAllowed = controller.SetSessionMcpServerEnabled(mcpName, enabled, candidates);
+        var persistedList = new List<string>(updatedAllowed);
+
+        item.Launch ??= new AgentLaunchOptions();
+        item.Launch.McpServers = persistedList;
+
+        if (isBotProject && !string.IsNullOrWhiteSpace(botId))
+        {
+            _botBridge?.UpdateChatMcpServers(botId, item.Id, persistedList);
+        }
+        else if (_projects.FindItem(item.Id) is { } liveProjectItem)
+        {
+            liveProjectItem.Launch ??= new AgentLaunchOptions();
+            liveProjectItem.Launch.McpServers = [.. persistedList];
+            _ = _projects.FlushAsync();
+        }
+    }
+
+    /// <summary>
     /// Resolves effective MCP servers for an agent session by merging user <see cref="ISettingsStore"/> servers,
     /// trusted team servers from <see cref="ITeamConfigService"/>, legacy ACP servers, and the live loopback
     /// <see cref="CollabMcpServer"/> endpoint when started and enabled.
@@ -8618,7 +9137,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
-        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames))
+        foreach (var cfg in McpConfigInjector.FilterLegacyAcpServers(
+            agentSettings.AcpMcpServers,
+            sessionMcpNames,
+            injector.NativeCodexConfigPath,
+            codexBrowserAccessHost: injector.CodexBrowserAccessHost))
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {
@@ -8627,16 +9150,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         if (agentSettings.Collab.Enabled
-            && AwAppHost.TryGetExisting<CollabMcpServer>() is { IsRunning: true } collabServer)
+            && EnsureCollabMcpServerStarted() is { IsRunning: true } collabServer)
         {
             var callerItemId = !string.IsNullOrWhiteSpace(item?.Id) ? item.Id : agentId;
             if (!string.IsNullOrWhiteSpace(callerItemId))
             {
                 var forwarder = Octopus.App.Services.ItemLaunchService.ResolveForwarderPath();
-                if (collabServer.BuildAcpServerConfig(callerItemId, forwarder) is { } collabCfg
-                    && seen.Add(collabCfg.Name))
+                if (collabServer.BuildAcpServerConfig(callerItemId, forwarder) is { } collabCfg)
                 {
-                    results.Add(collabCfg);
+                    // Built-in octopus-collab always takes precedence so a user-configured server cannot shadow it.
+                    if (seen.Add(collabCfg.Name))
+                    {
+                        results.Add(collabCfg);
+                    }
+                    else
+                    {
+                        var existingIdx = results.FindIndex(c => string.Equals(c.Name, collabCfg.Name, StringComparison.OrdinalIgnoreCase));
+                        if (existingIdx >= 0)
+                        {
+                            results[existingIdx] = collabCfg;
+                        }
+                    }
                 }
             }
         }
@@ -8986,6 +9520,34 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 var viewId = item.ViewId;
                 var displayTitle = viewDesc?.DisplayTitle ?? panelDesc?.DisplayTitle ?? item.DisplayTitle;
+                var hostsLock = new Lock();
+                var panelHosts = new List<WeakReference<AwPluginPanelHost>>();
+
+                void ForEachPanelHost(Action<AwPluginPanelHost> action)
+                {
+                    List<AwPluginPanelHost> live;
+                    lock (hostsLock)
+                    {
+                        live = new List<AwPluginPanelHost>(panelHosts.Count);
+                        for (var i = panelHosts.Count - 1; i >= 0; i--)
+                        {
+                            if (panelHosts[i].TryGetTarget(out var target))
+                            {
+                                live.Add(target);
+                            }
+                            else
+                            {
+                                panelHosts.RemoveAt(i);
+                            }
+                        }
+                    }
+
+                    foreach (var target in live)
+                    {
+                        action(target);
+                    }
+                }
+
                 AwPluginPanelHost CreatePanelHost()
                 {
                     var host = new AwPluginPanelHost
@@ -8996,9 +9558,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     };
                     if (_pluginSurfaces.TryGetValue(item.Id, out var loadedSurface))
                     {
+                        host.OnRefresh = () => _ = loadedSurface.RefreshAsync();
                         loadedSurface.ApplyToPanelHost(host);
                         host.IsLoading = false;
-                        host.OnRefresh = () => _ = loadedSurface.RefreshAsync();
+                    }
+
+                    lock (hostsLock)
+                    {
+                        panelHosts.Add(new WeakReference<AwPluginPanelHost>(host));
                     }
 
                     return host;
@@ -9012,7 +9579,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     item.Id,
                     viewId,
                     isView: viewDesc is not null,
-                    panelHost,
+                    ForEachPanelHost,
                     () => Volatile.Read(ref tabReleased) != 0,
                     handler => surfaceUpdatedHandler = handler);
 
@@ -9112,7 +9679,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 || AcpLaunchResolver.IsRemoteTransport(definition.Acp?.Transport),
             isTeamProviderEnforced: teamConfig is null
                 ? null
-                : project => project is not null && teamConfig.ResolveEnforcedPolicy(project)?.EnforceTeamProvider == true);
+                : project => project is not null && teamConfig.ResolveEnforcedPolicy(project)?.EnforceTeamProvider == true,
+            takeovers: AwAppHost.TryGetExisting<AgentTakeoverService>(),
+            agentGateway: AwAppHost.TryGetExisting<AgentGatewayService>(),
+            gatewayModels: static (deviceId, agentId) => AwAppHost.TryGetExisting<RemoteClientRuntime>()?.GatewayModels(deviceId, agentId) ?? []);
 
         return _engineCatalog;
     }
@@ -9137,7 +9707,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             IsRemoteHost: isRemoteHost,
             CurrentAgentId: currentAgentId,
             SessionAgentIds: sessionAgentIds,
-            Language: AppLangResources.CurrentLanguage);
+            Language: AppLangResources.CurrentLanguage)
+        {
+            GatewayDeviceId = item?.Launch?.GatewayDeviceId,
+        };
     }
 
     private string? ResolveDefaultBackendRef(
@@ -9166,6 +9739,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             && TryMatchBackendRef(backends, remembered, out var matchedRemembered))
         {
             return matchedRemembered;
+        }
+
+        if (item?.Launch?.GatewayDeviceId is { } owner && string.Equals(item.AgentId, def.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return AgentBackendRefs.Tunnel(owner);
         }
 
         if (item?.Launch?.BackendRef is { } launchBackend
@@ -9431,6 +10009,114 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    internal bool ClearPreviewedBackend(string itemId, string? engineId = null)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(engineId))
+        {
+            return _previewedBackendsByTab.TryRemove(itemId, out _);
+        }
+
+        if (!_previewedBackendsByTab.TryGetValue(itemId, out var perEngine))
+        {
+            return false;
+        }
+
+        var removed = perEngine.TryRemove(engineId.Trim(), out _);
+        if (perEngine.IsEmpty)
+        {
+            _previewedBackendsByTab.TryRemove(new KeyValuePair<string, ConcurrentDictionary<string, string>>(itemId, perEngine));
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Clears any uncommitted EnginePicker backend preview for <paramref name="itemId"/> and restores the picker
+    /// display back to the session's active engine and backend without recording a new preview entry.
+    /// </summary>
+    public void CancelEnginePickerPreview(string itemId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        var hadAnyPreview = _previewedBackendsByTab.TryRemove(itemId, out var removedPreviews);
+        if (!_agentSessions.TryGetValue(itemId, out var controller))
+        {
+            return;
+        }
+
+        var def = _agentCatalog.Find(controller.AgentId);
+        if (def is null)
+        {
+            return;
+        }
+
+        var state = controller.State;
+        var project = _projects.Current;
+        var projectItem = _projects.FindItem(itemId);
+        var engineCatalog = GetOrCreateEngineCatalog();
+        var context = BuildEngineContext(project, state.AgentId, projectItem);
+        var backends = engineCatalog.ListBackends(def, context);
+        var runningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? (string.IsNullOrWhiteSpace(state.Composer.RunningBackendRef) ? null : state.Composer.RunningBackendRef);
+        var effectiveBackend = ResolveDefaultBackendRef(def, backends, projectItem, project, explicitOverride: runningBackend);
+        var backendOptions = BuildBackendOptions(backends, context.IsRemoteHost);
+        var hadActiveEngineBackendPreview = hadAnyPreview
+            && removedPreviews is not null
+            && removedPreviews.ContainsKey(def.Id);
+        var shouldReplaceModels = hadActiveEngineBackendPreview
+            || !state.Composer.EnginePicker.Models.Any(m => string.Equals(m.EngineId, def.Id, StringComparison.OrdinalIgnoreCase));
+        var catalogModels = shouldReplaceModels
+            ? BuildModelsForEngine(engineCatalog, def, effectiveBackend, context)
+            : null;
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var picker = state.Composer.EnginePicker;
+            picker.SelectedEngineId = def.Id;
+            picker.Backends.Clear();
+            foreach (var option in backendOptions)
+            {
+                picker.Backends.Add(option);
+            }
+
+            picker.SelectedBackendRef = effectiveBackend ?? string.Empty;
+
+            if (catalogModels is not null)
+            {
+                ReplaceEngineModelsInPicker(
+                    picker,
+                    def.Id,
+                    catalogModels,
+                    activeModelId: state.Composer.SelectedModelId,
+                    _settings.Current.Agents);
+            }
+
+            ApplyPreviewCapabilitiesToPicker(
+                state,
+                def,
+                effectiveBackend,
+                isActiveEngine: true,
+                useLiveActiveEffort: state.Composer.EffortLabels.Count > 0,
+                engineCatalog,
+                context);
+            picker.IsLoadingModels = false;
+        });
+    }
+
     private async Task RefreshAgentModelsOrPreviewAsync(string itemId)
     {
         if (_disposed
@@ -9440,24 +10126,138 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var selectedEngine = controller.State.Composer.EnginePicker.SelectedEngineId;
-        var selectedBackend = controller.State.Composer.EnginePicker.SelectedBackendRef;
-        if (!string.IsNullOrWhiteSpace(selectedEngine)
-            && !string.Equals(selectedEngine, controller.AgentId, StringComparison.OrdinalIgnoreCase))
+        RefreshSessionPickerBackends(itemId, controller);
+
+        var picker = controller.State.Composer.EnginePicker;
+        var selectedEngine = picker.SelectedEngineId;
+        var selectedBackend = picker.SelectedBackendRef;
+        var runningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? (string.IsNullOrWhiteSpace(controller.State.Composer.RunningBackendRef) ? null : controller.State.Composer.RunningBackendRef);
+
+        RunOnUi(() =>
         {
-            PreviewEngineInPicker(itemId, selectedEngine, selectedBackend, forceRefresh: true);
+            if (!_disposed)
+            {
+                picker.IsRefreshing = true;
+            }
+        });
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(selectedEngine)
+                && !string.Equals(selectedEngine, controller.AgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                PreviewEngineInPicker(itemId, selectedEngine, selectedBackend, forceRefresh: true);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(selectedBackend)
+                && !SameBackendRef(selectedBackend, runningBackend))
+            {
+                PreviewEngineInPicker(itemId, controller.AgentId, selectedBackend, forceRefresh: true);
+                return;
+            }
+
+            var refreshed = await RefreshAgentModelsAsync(itemId).ConfigureAwait(false);
+            if (!refreshed && !_disposed)
+            {
+                PreviewEngineInPicker(
+                    itemId,
+                    controller.AgentId,
+                    string.IsNullOrEmpty(selectedBackend) ? null : selectedBackend,
+                    forceRefresh: true);
+            }
+        }
+        finally
+        {
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    picker.IsRefreshing = false;
+                }
+            });
+        }
+    }
+
+    private void RefreshOpenSessionPickers() => RunOnUi(() =>
+    {
+        if (_disposed)
+        {
             return;
         }
 
-        var refreshed = await RefreshAgentModelsAsync(itemId).ConfigureAwait(false);
-        if (!refreshed && !_disposed)
+        foreach (var (itemId, controller) in _agentSessions)
         {
-            PreviewEngineInPicker(
-                itemId,
-                controller.AgentId,
-                string.IsNullOrEmpty(selectedBackend) ? null : selectedBackend,
-                forceRefresh: true);
+            RefreshSessionPickerBackends(itemId, controller);
         }
+    });
+
+    private void RefreshSessionPickerBackends(string itemId, AwAcpSessionController controller)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var state = controller.State;
+        var picker = state.Composer.EnginePicker;
+        var engineId = !string.IsNullOrWhiteSpace(picker.SelectedEngineId) ? picker.SelectedEngineId : controller.AgentId;
+        var def = _agentCatalog.Find(engineId);
+        if (def is null)
+        {
+            return;
+        }
+
+        var project = _projects.Current;
+        var projectItem = _projects.FindItem(itemId);
+        var engineCatalog = GetOrCreateEngineCatalog();
+        var context = BuildEngineContext(project, def.Id, projectItem);
+        var backends = engineCatalog.ListBackends(def, context);
+        var currentSelected = string.IsNullOrWhiteSpace(picker.SelectedBackendRef) ? null : picker.SelectedBackendRef;
+        var stillValid = currentSelected is not null
+            && backends.Any(b => SameBackendRef(b.BackendRef, currentSelected));
+        var fallbackExplicit = stillValid
+            ? currentSelected
+            : (string.Equals(def.Id, controller.AgentId, StringComparison.OrdinalIgnoreCase)
+                ? (controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef)
+                : null);
+        var effectiveBackend = ResolveDefaultBackendRef(def, backends, projectItem, project, explicitOverride: fallbackExplicit);
+        var backendOptions = BuildBackendOptions(backends, context.IsRemoteHost);
+        var selectionChanged = !SameBackendRef(currentSelected, effectiveBackend);
+        var shouldRefreshModels = selectionChanged
+            || AwAgentTurnBridge.IsManagedProviderBackendRef(effectiveBackend)
+            || !picker.Models.Any(m => string.Equals(m.EngineId, def.Id, StringComparison.OrdinalIgnoreCase));
+        var catalogModels = shouldRefreshModels
+            ? BuildModelsForEngine(engineCatalog, def, effectiveBackend, context)
+            : null;
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            picker.Backends.Clear();
+            foreach (var option in backendOptions)
+            {
+                picker.Backends.Add(option);
+            }
+
+            picker.SelectedBackendRef = effectiveBackend ?? string.Empty;
+
+            if (catalogModels is not null)
+            {
+                ReplaceEngineModelsInPicker(
+                    picker,
+                    def.Id,
+                    catalogModels,
+                    activeModelId: state.Composer.SelectedModelId,
+                    _settings.Current.Agents);
+            }
+        });
     }
 
     private async Task DiscoverPreviewModelsAsync(
@@ -9778,19 +10578,24 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         picker.SelectedEngineId = state.AgentId;
         if (!string.IsNullOrWhiteSpace(activeDefaultModel))
         {
-            state.Composer.SelectedModelId = activeDefaultModel;
-            state.Composer.SelectedModelLabel = activeDefaultLabel ?? activeDefaultModel;
-            state.Composer.SelectedModelIconKey = ModelIcons.KeyFor(activeDefaultModel)
+            var iconKey = ModelIcons.KeyFor(activeDefaultModel)
                 ?? ModelIcons.KeyFor(activeDefaultLabel)
                 ?? state.AgentId;
+            state.Composer.SetSelectedModel(
+                activeDefaultModel,
+                activeDefaultLabel ?? activeDefaultModel,
+                iconKey,
+                suppressTransportSync: true);
             picker.SelectModel(activeDefaultModel, state.AgentId);
             state.Composer.ShowModelSelector = true;
         }
         else
         {
-            state.Composer.SelectedModelId = string.Empty;
-            state.Composer.SelectedModelLabel = state.AgentName;
-            state.Composer.SelectedModelIconKey = state.AgentId;
+            state.Composer.SetSelectedModel(
+                string.Empty,
+                state.AgentName,
+                state.AgentId,
+                suppressTransportSync: true);
             state.Composer.ShowModelSelector = false;
         }
 
@@ -10112,7 +10917,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string? ResolvedBackendRef,
         string? ModelPrefix,
         IReadOnlyList<string>? ExtraArgs,
-        IReadOnlyList<string>? ForceUnsetEnv);
+        IReadOnlyList<string>? ForceUnsetEnv,
+        ProviderSessionLease? Lease = null,
+        bool FollowsTakeover = false);
 
     private static string NormalizeBackendRefForComparison(string? backendRef)
     {
@@ -10137,44 +10944,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         return string.IsNullOrWhiteSpace(resolvedBackendRef) ? null : resolvedBackendRef.Trim();
-    }
-
-    private ResolvedAgentBackendLaunch? ResolveTerminalBackendSync(
-        AgentDefinition definition,
-        AgentProfile profile,
-        Project project,
-        AgentLaunchOptions launch)
-    {
-        if (!AwAppHost.IsInitialized || AwAppHost.TryGet<IAgentBackendResolver>() is not { } backendResolver)
-        {
-            return null;
-        }
-
-        try
-        {
-            var resolved = Task.Run(() => backendResolver.ResolveAsync(
-                definition,
-                profile,
-                project,
-                launch,
-                CancellationToken.None,
-                defaultModel: _settings.Current.Agents.DefaultModel)).GetAwaiter().GetResult();
-            var badge = resolved.IsProvider || (resolved.Account is { IsDefaultOrigin: false })
-                ? resolved.DisplayName
-                : null;
-            return new ResolvedAgentBackendLaunch(
-                badge,
-                resolved.Environment,
-                resolved.UnsetEnvironment,
-                resolved.BackendRef,
-                resolved.ModelPrefix,
-                resolved.ExtraArgs,
-                ComputeDefaultAccountForceUnset(definition, resolved, launch));
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 
     private static IReadOnlyList<string>? ComputeDefaultAccountForceUnset(
@@ -10215,14 +10984,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (definition is not null && AwAppHost.IsInitialized && AwAppHost.TryGet<IAgentBackendResolver>() is { } backendResolver)
         {
             var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+            var keepGateway = explicitBackendRef is null || item?.Launch?.GatewayDeviceId is not { } owner
+                || explicitBackendRef == AgentBackendRefs.Tunnel(owner);
             var launch = explicitBackendRef is not null || !string.IsNullOrWhiteSpace(modelId)
                 ? new AgentLaunchOptions
                 {
                     Model = !string.IsNullOrWhiteSpace(modelId) ? modelId : item?.Launch?.Model,
+                    ModelPinned = item?.Launch?.ModelPinned == true,
+                    BackendPinned = item?.Launch?.BackendPinned == true,
                     Effort = item?.Launch?.Effort,
                     Permission = item?.Launch?.Permission,
                     AccountId = item?.Launch?.AccountId,
                     BackendRef = explicitBackendRef ?? item?.Launch?.BackendRef,
+                    GatewayDeviceId = keepGateway ? item?.Launch?.GatewayDeviceId : null,
+                    TunnelProvider = keepGateway ? item?.Launch?.TunnelProvider : null,
+                    TunnelLoopbackBaseUrl = keepGateway ? item?.Launch?.TunnelLoopbackBaseUrl : null,
                     Surface = item?.Launch?.Surface ?? AgentSurface.Gui,
                 }
                 : item?.Launch;
@@ -10236,6 +11012,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     launch,
                     cancellationToken,
                     defaultModel: _settings.Current.Agents.DefaultModel).ConfigureAwait(false);
+                if (resolved.RequiresTerminal)
+                {
+                    resolved.Lease?.Dispose();
+                    throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TakeoverTerminalOnly));
+                }
                 var badge = resolved.IsProvider || (resolved.Account is { IsDefaultOrigin: false })
                     ? resolved.DisplayName
                     : null;
@@ -10246,7 +11027,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     resolved.BackendRef,
                     resolved.ModelPrefix,
                     resolved.ExtraArgs,
-                    ComputeDefaultAccountForceUnset(definition, resolved, launch));
+                    ComputeDefaultAccountForceUnset(definition, resolved, launch),
+                    resolved.Lease,
+                    resolved.FollowsTakeover);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -10280,12 +11063,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var liveItem = _projects.FindItem(item.Id) ?? item;
-        var effectiveProject = _projects.FindProjectOf(item.Id) ?? _projects.Current ?? project;
+        var effectiveProject = _projects.FindProjectOf(item.Id)
+            ?? (project.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) ? project : _projects.Current ?? project);
         var def = _agentCatalog.Find(controller.AgentId);
-        var explicitBackendRef = controller.ConfiguredBackendRef ?? liveItem.Launch?.BackendRef;
+        var explicitBackendRef = (controller.FollowsTakeover ? null : controller.ConfiguredBackendRef) ?? liveItem.Launch?.BackendRef;
         var targetModel = !string.IsNullOrWhiteSpace(controller.ConfiguredInitialModelId)
             ? controller.ConfiguredInitialModelId
-            : (!string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId)
+            : (liveItem.Launch?.ModelPinned != true && !string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId)
                 ? controller.State.Composer.SelectedModelId
                 : liveItem.Launch?.Model);
 
@@ -10299,11 +11083,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             cancellationToken,
             throwOnResolverError: true).ConfigureAwait(false);
 
+        controller.SetProviderLease(resolved.Lease);
         controller.AccountEnvironment = resolved.AccountEnv;
         controller.UnsetEnvironment = resolved.UnsetEnv;
         controller.ModelPrefix = resolved.ModelPrefix;
         controller.BackendExtraArgs = resolved.ExtraArgs;
         controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = resolved.ResolvedBackendRef ?? explicitBackendRef;
 
         RunOnUi(() =>
@@ -10391,7 +11177,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var resolvedId = targetDef?.Id ?? requestedId;
         var resolvedName = targetDef?.Name ?? resolvedId;
         var projectItem = _projects.FindItem(itemId);
-        var project = _projects.Current;
+        var project = _projects.FindProjectOf(itemId) ?? _projects.Current;
 
         string? chosenBackendRef = null;
         if (_previewedBackendsByTab.TryGetValue(itemId, out var perEngine)
@@ -10406,17 +11192,24 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         // restarts the transport instead of silently reusing the outgoing process.
         var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? projectItem?.Launch?.BackendRef;
         var backendChanged = chosenBackendRef is not null
-            && (!controller.IsConnected || !SameBackendRef(chosenBackendRef, currentRunningBackend));
+            && (controller.FollowsTakeover || !controller.IsConnected || !SameBackendRef(chosenBackendRef, currentRunningBackend));
 
         if (sameAgent && !backendChanged)
         {
+            ClearPreviewedBackend(itemId, resolvedId);
             if (!string.IsNullOrWhiteSpace(modelId)
-                && (!string.Equals(controller.ActiveModelId, modelId, StringComparison.Ordinal)
+                && (!controller.IsModelConfirmedOnTransport(modelId)
+                    || !string.Equals(controller.ActiveModelId, modelId, StringComparison.Ordinal)
                     || controller.HasPendingModelSwitch))
             {
                 try
                 {
                     await controller.SelectModelAsync(modelId, cancellationToken).ConfigureAwait(false);
+                    _projects.SetItemModel(itemId, modelId);
+                    if (project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true)
+                    {
+                        _botBridge?.BotService.UpdateChatLaunch(itemId, chat => chat.Model = modelId);
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -10459,23 +11252,56 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var persistedBackendRef = NormalizePersistedBackendRef(chosenBackendRef, resolved.ResolvedBackendRef);
+        var persistedBackendRef = resolved.FollowsTakeover ? null : NormalizePersistedBackendRef(chosenBackendRef, resolved.ResolvedBackendRef);
 
+        controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = persistedBackendRef;
         controller.ConfiguredInitialModelId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
-        controller.AccountEnvironment = resolved.AccountEnv;
-        controller.UnsetEnvironment = resolved.UnsetEnv;
-        controller.ModelPrefix = resolved.ModelPrefix;
-        controller.BackendExtraArgs = resolved.ExtraArgs;
-        controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        var switched = sameAgent && targetDef?.ProviderSupport?.Strategy == ProviderMaterializeStrategies.Env
+            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, modelId, resolved.ModelPrefix);
+        if (!switched)
+        {
+            // The controller prepares a fresh lease immediately before starting the new process.
+            resolved.Lease?.Dispose();
+            controller.AccountEnvironment = resolved.AccountEnv;
+            controller.UnsetEnvironment = resolved.UnsetEnv;
+            controller.ModelPrefix = resolved.ModelPrefix;
+            controller.BackendExtraArgs = resolved.ExtraArgs;
+            controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
+        }
 
         if (sameAgent)
         {
+            ClearPreviewedBackend(itemId, resolvedId);
+            var preferredModel = !string.IsNullOrWhiteSpace(modelId)
+                ? modelId
+                : (string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId) ? null : controller.State.Composer.SelectedModelId);
             if (projectItem is not null)
             {
-                await ChangeProjectsAsync(() => _projects.SetItemBackendRef(itemId, persistedBackendRef)).ConfigureAwait(false);
+                await ChangeProjectsAsync(() =>
+                {
+                    if (projectItem.Launch is { GatewayDeviceId: { } owner } routed && persistedBackendRef != AgentBackendRefs.Tunnel(owner))
+                    {
+                        routed.GatewayDeviceId = null;
+                        routed.TunnelProvider = null;
+                        routed.TunnelLoopbackBaseUrl = null;
+                    }
+                    _projects.SetItemBackendRef(itemId, persistedBackendRef);
+                    _projects.SetItemModel(itemId, preferredModel);
+                }).ConfigureAwait(false);
             }
-
+            if (project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true)
+            {
+                _botBridge?.BotService.UpdateChatLaunch(itemId, chat =>
+                {
+                    if (chat.GatewayDeviceId is { } owner && persistedBackendRef != AgentBackendRefs.Tunnel(owner))
+                    {
+                        chat.GatewayDeviceId = null;
+                    }
+                    chat.BackendRef = persistedBackendRef;
+                    chat.Model = preferredModel;
+                });
+            }
             RunOnUi(() =>
             {
                 var state = controller.State;
@@ -10486,10 +11312,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     state,
                     targetDef,
                     projectItem,
-                    preferredModelOverride: modelId,
+                    preferredModelOverride: preferredModel,
                     preferredBackendOverride: persistedBackendRef);
             });
 
+            if (switched) return;
             var sameAgentName = controller.DisplayTitle;
             try
             {
@@ -10563,6 +11390,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             nextLaunch?.Permission,
             nextProfile.Permission,
             _settings.Current.Agents.DefaultPermission);
+
+        ClearPreviewedBackend(itemId);
 
         var previousAgentId = controller.AgentId;
         var previousAgentName = controller.DisplayTitle;
@@ -10733,6 +11562,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private readonly ConcurrentDictionary<string, (IReadOnlyList<AwChoiceItem> Choices, long TickMs)> _customAgentsCache =
         new(StringComparer.Ordinal);
+
+    /// <summary>Populates discovered custom agents and enables unified modes on an external session state such as a remote Bot conversation (#528).</summary>
+    public void PopulateCustomAgentsForState(AwAgentGuiTabState state, string? workingDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        state.Composer.ShowUnifiedModes = true;
+        PopulateCustomAgentsCached(state, workingDirectory ?? string.Empty);
+    }
 
     private void PopulateCustomAgentsCached(AwAgentGuiTabState state, string workingDirectory)
     {
@@ -11821,8 +12658,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     AwDeviceKind.Ssh => raw.ProjectCount,
                     _ => _projects.Projects.Count(p => string.Equals(p.RemoteHost, raw.Id, StringComparison.Ordinal)),
                 };
-                var pixelIconId = IsPixelIcon(appearance?.Icon) ? appearance!.Icon : null;
-                var lucideIconName = IsLucideIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var bloubIconSpec = BotAvatarSpec.IsBloubIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var pixelIconId = bloubIconSpec is null && IsPixelIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var lucideIconName = bloubIconSpec is null && IsLucideIcon(appearance?.Icon) ? appearance!.Icon : null;
                 devices.Add(raw with
                 {
                     Subtitle = AwDeviceSwitcherView.LocalizeSubtitle(raw),
@@ -11830,6 +12668,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     IconImagePath = ResolveProjectIconPath(appearance?.Image),
                     PixelIconId = pixelIconId,
                     LucideIconName = lucideIconName,
+                    BloubIconSpec = bloubIconSpec,
                     ProjectCount = projectCount,
                     HasCustomAppearance = appearance is not null,
                     IsCollabAllowed = raw.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud
@@ -11854,8 +12693,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         : !string.IsNullOrWhiteSpace(project.SshHost)
                             ? DeviceKeys.Ssh(project.SshHost)
                             : "local";
-                    var pixelIconId = IsPixelIcon(project.Icon) ? project.Icon : null;
-                    var lucideIconName = IsLucideIcon(project.Icon) ? project.Icon : null;
+                    var bloubIconSpec = BotAvatarSpec.IsBloubIcon(project.Icon) ? project.Icon : null;
+                    var pixelIconId = bloubIconSpec is null && IsPixelIcon(project.Icon) ? project.Icon : null;
+                    var lucideIconName = bloubIconSpec is null && IsLucideIcon(project.Icon) ? project.Icon : null;
 
                     var (sessions, projectActivity) = BuildProjectSessionRows(project, activityService);
 
@@ -11877,7 +12717,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         IconImagePath: ResolveProjectIconPath(project.Image),
                         RunConfigCount: project.RunConfigurations.Count,
                         SandboxBadge: sandboxBadge,
-                        LucideIconName: lucideIconName));
+                        LucideIconName: lucideIconName,
+                        BloubIconSpec: bloubIconSpec));
 
                     var workspaces = new List<AwWorkspaceGroupItem>();
                     if (project.Workspaces.Count > 0)
@@ -11900,7 +12741,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         g.Name,
                         string.IsNullOrWhiteSpace(g.Color) ? "#6366F1" : g.Color,
                         IsExpanded: string.Equals(_projects.ExpandedGroupId, g.Id, StringComparison.Ordinal),
-                        IsMergedWorkspaces: g.MergeWorkspaces))
+                        IsMergedWorkspaces: g.MergeWorkspaces,
+                        RemoteHost: g.RemoteHost))
                     .ToList();
 
                 SidebarState.SetProjects(chips, groups);
@@ -11946,14 +12788,52 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SyncExplorerPluginPanels();
     }
 
+    private void OnTakeoversChanged(object? sender, EventArgs e) => RunOnUi(() =>
+    {
+        foreach (var (itemId, controller) in _agentSessions) RefreshFollowedBackend(itemId, controller);
+    });
+
+    private void OnProvidersChanged(object? sender, EventArgs e) => RefreshOpenSessionPickers();
+
+    private void RefreshFollowedBackend(string itemId, AwAcpSessionController controller)
+    {
+        if (_disposed || _subscribedTakeovers is null || !controller.FollowsTakeover || !controller.IsConnected) return;
+        if (!controller.RefreshFollowedBackend(_subscribedTakeovers.Find(controller.AgentId))) return;
+        var state = controller.State;
+        var definition = _agentCatalog.Find(controller.AgentId);
+        var label = definition is null ? null
+            : AwAppHost.TryGetExisting<IAgentBackendResolver>()?.DescribeBackend(definition, controller.LaunchedBackendRef);
+        state.Composer.AccountBadgeLabel = label ?? string.Empty;
+        state.Composer.RunningBackendLabel = label ?? string.Empty;
+        state.Composer.RunningBackendRef = controller.LaunchedBackendRef ?? string.Empty;
+        if (!_previewedBackendsByTab.TryGetValue(itemId, out var previews) || !previews.ContainsKey(controller.AgentId))
+        {
+            var preservedModel = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId)
+                ? null
+                : state.Composer.SelectedModelId;
+            PopulateAgentCatalogEngines(
+                state,
+                definition,
+                _projects.FindItem(itemId),
+                preferredModelOverride: preservedModel,
+                preferredBackendOverride: controller.LaunchedBackendRef);
+        }
+    }
+
     private void SubscribeEvents()
     {
+        _subscribedTakeovers = AwAppHost.TryGetExisting<AgentTakeoverService>();
+        _subscribedTakeovers?.Changed += OnTakeoversChanged;
+        _subscribedProviders = AwAppHost.TryGetExisting<IModelProviderService>();
+        _subscribedProviders?.Changed += OnProvidersChanged;
         _projects.Changed += OnProjectsChanged;
         _settings.Changed += OnSettingsChanged;
         _themeService.ThemeApplied += OnThemeApplied;
         _platformServices.PlatformAttached += OnPlatformAttached;
         AppLangResources.LanguageChanged += OnGlobalLanguageChanged;
         SidebarState.Changed += OnSidebarChanged;
+        SidebarState.LoadFolding(_settings.Current.Sidebar.ProjectFolding);
+        SidebarState.FoldingChanged += OnSidebarFoldingChanged;
         SidebarState.ProjectSelected += OnSidebarProjectSelected;
         SidebarState.GroupExpandedChanged += OnSidebarGroupExpandedChanged;
         SidebarState.DeviceSelected += OnSidebarDeviceSelected;
@@ -11968,6 +12848,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested += OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested += OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested += OnSidebarPluginMarketplaceRequested;
+        SidebarState.FleetRequested += OnSidebarFleetRequested;
+        StateChanged += OnFleetSourceChanged;
+        SidebarState.Changed += OnFleetSourceChanged;
+        _projects.Changed += OnFleetSourceChanged;
         SidebarState.PluginMarketplacePinnedChanged += OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested += OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested += OnSidebarDeviceCustomizeRequested;
@@ -11982,11 +12866,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.ProjectRenameRequested += OnSidebarProjectRenameRequested;
         SidebarState.ProjectAppearanceRequested += OnSidebarProjectAppearanceRequested;
         SidebarState.ProjectRelocateRequested += OnSidebarProjectRelocateRequested;
+        SidebarState.ProjectMoveToGroupRequested += OnSidebarProjectMoveToGroupRequested;
         SidebarState.ProjectMoveRequested += OnSidebarProjectMoveRequested;
         SidebarState.ProjectSandboxRequested += OnSidebarProjectSandboxRequested;
         SidebarState.ProjectRevealRequested += OnSidebarProjectRevealRequested;
         SidebarState.ProjectHiddenToggled += OnSidebarProjectHiddenToggled;
         SidebarState.ProjectRemoveRequested += OnSidebarProjectRemoveRequested;
+        SidebarState.GroupCreateRequested += OnSidebarGroupCreateRequested;
         SidebarState.GroupRenameRequested += OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested += OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested += OnSidebarGroupMoveRequested;
@@ -12006,6 +12892,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService = ActivityService;
         _subscribedActivityService?.Changed += OnItemActivityChanged;
+        _subscribedActivityService?.Changed += OnFleetSourceChanged;
         _subscribedHeadlessAcpManager = EffectiveHeadlessAcpManager;
         if (_subscribedHeadlessAcpManager is not null)
         {
@@ -12055,12 +12942,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void UnsubscribeEvents()
     {
+        _subscribedTakeovers?.Changed -= OnTakeoversChanged;
+        _subscribedTakeovers = null;
+        _subscribedProviders?.Changed -= OnProvidersChanged;
+        _subscribedProviders = null;
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
         _themeService.ThemeApplied -= OnThemeApplied;
         _platformServices.PlatformAttached -= OnPlatformAttached;
         AppLangResources.LanguageChanged -= OnGlobalLanguageChanged;
         SidebarState.Changed -= OnSidebarChanged;
+        SidebarState.FoldingChanged -= OnSidebarFoldingChanged;
         SidebarState.ProjectSelected -= OnSidebarProjectSelected;
         SidebarState.GroupExpandedChanged -= OnSidebarGroupExpandedChanged;
         SidebarState.DeviceSelected -= OnSidebarDeviceSelected;
@@ -12075,6 +12967,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested -= OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested -= OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested -= OnSidebarPluginMarketplaceRequested;
+        SidebarState.FleetRequested -= OnSidebarFleetRequested;
+        StateChanged -= OnFleetSourceChanged;
+        SidebarState.Changed -= OnFleetSourceChanged;
+        _projects.Changed -= OnFleetSourceChanged;
         SidebarState.PluginMarketplacePinnedChanged -= OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested -= OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested -= OnSidebarDeviceCustomizeRequested;
@@ -12089,11 +12985,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.ProjectRenameRequested -= OnSidebarProjectRenameRequested;
         SidebarState.ProjectAppearanceRequested -= OnSidebarProjectAppearanceRequested;
         SidebarState.ProjectRelocateRequested -= OnSidebarProjectRelocateRequested;
+        SidebarState.ProjectMoveToGroupRequested -= OnSidebarProjectMoveToGroupRequested;
         SidebarState.ProjectMoveRequested -= OnSidebarProjectMoveRequested;
         SidebarState.ProjectSandboxRequested -= OnSidebarProjectSandboxRequested;
         SidebarState.ProjectRevealRequested -= OnSidebarProjectRevealRequested;
         SidebarState.ProjectHiddenToggled -= OnSidebarProjectHiddenToggled;
         SidebarState.ProjectRemoveRequested -= OnSidebarProjectRemoveRequested;
+        SidebarState.GroupCreateRequested -= OnSidebarGroupCreateRequested;
         SidebarState.GroupRenameRequested -= OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested -= OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested -= OnSidebarGroupMoveRequested;
@@ -12112,6 +13010,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.SessionMoveEdgeRequested -= OnSidebarSessionMoveEdgeRequested;
 
         _subscribedActivityService?.Changed -= OnItemActivityChanged;
+        _subscribedActivityService?.Changed -= OnFleetSourceChanged;
         _subscribedActivityService = null;
         if (_subscribedHeadlessAcpManager is not null)
         {
@@ -12166,6 +13065,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             _platformServices.Dispatcher.Post(() => OnProjectsChanged(sender, e));
             return;
+        }
+
+        if (!_disposed)
+        {
+            RefreshConversationHeaders(e);
         }
 
         if (_disposed || IsSyncingSidebar || e.Kind == ProjectChangeKind.Layout)
@@ -12376,15 +13280,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private bool IsProjectWorkspaceEffectivelyVisible() =>
         _windowHostVisible
+        && NavigationPage is null
         && !SidebarState.IsBotMode
         && !IsPluginMarketplaceMode
-        && !SidebarState.IsPluginMarketplaceActive;
+        && !SidebarState.IsPluginMarketplaceActive
+        && !IsFleetMode;
 
     private bool IsBotWorkspaceEffectivelyVisible() =>
         _windowHostVisible
         && SidebarState.IsBotMode
         && !IsPluginMarketplaceMode
-        && !SidebarState.IsPluginMarketplaceActive;
+        && !SidebarState.IsPluginMarketplaceActive
+        && !IsFleetMode;
 
     private AwBotDockController? ResolveActiveBotDockOrNull()
     {
@@ -12402,6 +13309,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (_disposed)
         {
             return;
+        }
+
+        if (IsFleetMode || IsPluginMarketplaceMode || SidebarState.IsBotMode)
+        {
+            NavigationPage = null;
         }
 
         var projectVisible = IsProjectWorkspaceEffectivelyVisible();
@@ -12595,6 +13507,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SidebarState.IsPluginMarketplaceActive = false;
             }
 
+            if (SidebarState.IsBotMode)
+            {
+                LeaveFleetMode();
+            }
+
             if (_botBridge is not null && _botBridge.IsBotMode != SidebarState.IsBotMode)
             {
                 _botBridge.SetBotMode(SidebarState.IsBotMode);
@@ -12628,7 +13545,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             SidebarState.IsPluginMarketplaceActive = false;
         }
 
+        LeaveFleetMode();
         _ = SelectProjectAsync(chip.Id);
+    }
+
+    private void OnSidebarFoldingChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Projects that are gone are dropped here, so the list does not grow for ever.
+        var projects = SidebarState.ProjectFolding
+            .Where(x => SidebarState.Projects.Any(p => string.Equals(p.Id, x.Key, StringComparison.Ordinal)))
+            .ToDictionary(static x => x.Key, static x => x.Value, StringComparer.Ordinal);
+        _settings.UpdateQuiet(s => s.Sidebar.ProjectFolding = projects);
     }
 
     private void OnSidebarGroupExpandedChanged(object? sender, string? expandedGroupId)
@@ -12709,10 +13641,34 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        var leftOverlayMode = IsPluginMarketplaceMode
+            || SidebarState.IsPluginMarketplaceActive
+            || IsFleetMode
+            || SidebarState.IsFleetActive
+            || SidebarState.IsBotMode;
+        if (SidebarState.IsBotMode)
+        {
+            SidebarState.ExitBotMode();
+        }
+
+        if (IsPluginMarketplaceMode || SidebarState.IsPluginMarketplaceActive)
+        {
+            IsPluginMarketplaceMode = false;
+            SidebarState.IsPluginMarketplaceActive = false;
+        }
+
+        LeaveFleetMode();
+
         if (_projects.FindProjectOf(session.Id) is { } project
             && _projects.FindItem(session.Id) is { } item)
         {
             OpenProjectItem(project, item);
+        }
+
+        if (leftOverlayMode)
+        {
+            SyncActiveDockVisibility();
+            NotifyStateChanged();
         }
     }
 
@@ -13763,8 +14719,89 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
     }
 
+    private const string MoveToGroupChoiceNone = "__none__";
+    private const string MoveToGroupChoiceNew = "__new__";
+
     private void OnSidebarProjectRelocateRequested(object? sender, AwProjectChipItem chip) =>
         _ = PromptRelocateProjectAsync(chip.Id);
+
+    private void OnSidebarProjectMoveToGroupRequested(object? sender, AwProjectChipItem chip) =>
+        _ = PromptMoveProjectToGroupAsync(chip);
+
+    private async Task PromptMoveProjectToGroupAsync(AwProjectChipItem chip)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var project = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, chip.Id, StringComparison.Ordinal));
+        if (project is null)
+        {
+            return;
+        }
+
+        var currentLabel = AppLangResources.Get(AppLangResourceKind.MoveToGroupCurrent);
+        var isUngrouped = string.IsNullOrEmpty(project.GroupId);
+        var choices = new List<AwChoiceOption>
+        {
+            new(
+                Id: MoveToGroupChoiceNone,
+                Label: (isUngrouped ? "✓ " : string.Empty) + AppLangResources.Get(AppLangResourceKind.NoGroup),
+                Description: isUngrouped ? currentLabel : null,
+                IsPrimary: isUngrouped),
+        };
+
+        foreach (var group in _projects.Groups)
+        {
+            if (!string.Equals(group.RemoteHost, project.RemoteHost, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var isCurrent = string.Equals(group.Id, project.GroupId, StringComparison.Ordinal);
+            choices.Add(new AwChoiceOption(
+                Id: group.Id,
+                Label: (isCurrent ? "✓ " : string.Empty) + group.Name,
+                Description: isCurrent ? currentLabel : null,
+                IsPrimary: isCurrent));
+        }
+
+        choices.Add(new AwChoiceOption(
+            Id: MoveToGroupChoiceNew,
+            Label: AppLangResources.Get(AppLangResourceKind.NewGroupMenu)));
+
+        var chosen = await Dialogs.AskChoiceAsync(
+            title: AppLangResources.Get(AppLangResourceKind.MoveToGroup),
+            message: project.Name,
+            choices: choices).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(chosen) || _disposed)
+        {
+            return;
+        }
+
+        if (string.Equals(chosen, MoveToGroupChoiceNew, StringComparison.Ordinal))
+        {
+            await PromptCreateGroupAsync([project.Id]).ConfigureAwait(false);
+            return;
+        }
+
+        var targetGroupId = string.Equals(chosen, MoveToGroupChoiceNone, StringComparison.Ordinal)
+            ? null
+            : chosen;
+        if (string.Equals(project.GroupId, targetGroupId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await ChangeProjectsAsync(() => _projects.MoveProjectToGroup(project.Id, targetGroupId)).ConfigureAwait(false);
+        await _projects.FlushAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
+    }
 
     private void OnSidebarProjectMoveRequested(object? sender, (string ProjectId, bool MoveUp) e)
     {
@@ -13855,6 +14892,67 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         await RemoveProjectAsync(chip.Id).ConfigureAwait(false);
+    }
+
+    private void OnSidebarGroupCreateRequested(object? sender, IReadOnlyList<string> projectIds) =>
+        _ = PromptCreateGroupAsync(projectIds);
+
+    private async Task PromptCreateGroupAsync(IReadOnlyList<string> projectIds)
+    {
+        if (_disposed || projectIds.Count == 0)
+        {
+            return;
+        }
+
+        var targetProjects = new List<Project>(projectIds.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in projectIds)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var found = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+            if (found is not null)
+            {
+                targetProjects.Add(found);
+            }
+        }
+
+        if (targetProjects.Count == 0)
+        {
+            return;
+        }
+
+        var defaultName = AppLangResources.Get(AppLangResourceKind.NewGroupDefaultName);
+        var description = targetProjects.Count == 1
+            ? AppLangResources.Format(AppLangResourceKind.NewGroupMemberDescription, targetProjects[0].Name)
+            : AppLangResources.Format(AppLangResourceKind.NewGroupMembersDescription, targetProjects.Count);
+
+        var entered = await Dialogs.PromptNameAsync(new AwNameInputDialogRequest(
+            Title: AppLangResources.Get(AppLangResourceKind.NewGroupTitle),
+            Placeholder: defaultName,
+            InitialValue: defaultName,
+            ConfirmLabel: AppLangResources.Get(AppLangResourceKind.CreateGroup),
+            Description: description,
+            FieldLabel: AppLangResources.Get(AppLangResourceKind.GroupNameLabel))).ConfigureAwait(false);
+        if (entered is null || _disposed)
+        {
+            return;
+        }
+
+        var trimmed = entered.Trim();
+        var resolvedName = trimmed.Length > 0 ? trimmed : defaultName;
+        var memberIds = targetProjects.Select(static p => p.Id).ToList();
+
+        await ChangeProjectsAsync(() => _projects.AddGroup(resolvedName, memberIds)).ConfigureAwait(false);
+        await _projects.FlushAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
     }
 
     private void OnSidebarGroupRenameRequested(object? sender, AwProjectGroupItem group) =>
@@ -14075,6 +15173,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        _ = await ConfirmAndRemoveWorkspaceAsync(project, ws).ConfigureAwait(false);
+    }
+
+    /// <summary>For a worktree of this computer. False when the user cancelled or git kept it.</summary>
+    private async Task<bool> ConfirmAndRemoveWorkspaceAsync(Project project, ProjectWorkspace ws)
+    {
         var dirtyCount = 0;
         if (!string.IsNullOrWhiteSpace(ws.Path) && Directory.Exists(ws.Path))
         {
@@ -14104,7 +15208,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             isDanger: true).ConfigureAwait(false);
         if (!confirmed || _disposed)
         {
-            return;
+            return false;
         }
 
         var removedOnDisk = string.IsNullOrWhiteSpace(ws.Path) || !Directory.Exists(ws.Path);
@@ -14116,7 +15220,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (!removedOnDisk)
             {
                 ReportConvergenceStatus(project.Path, rm.Error ?? $"Failed to remove worktree '{branchLabel}'.");
-                return;
+                return false;
             }
         }
 
@@ -14129,6 +15233,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             RefreshQuickJumpSources();
             NotifyStateChanged();
         });
+        return true;
     }
 
     private void OnSidebarSessionRenameRequested(object? sender, AwSessionRowItem session) =>
@@ -15111,20 +16216,66 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (clientRuntime is not null)
         {
+            var pairedPeerIds = new HashSet<string>(StringComparer.Ordinal);
+            var cloudMachineDeviceId = _cloudAutoStartService?.Machine?.DeviceId;
             foreach (var peer in clientRuntime.Hosts.Peers)
             {
-                if (string.IsNullOrWhiteSpace(peer.Id)
-                    || clientRuntime.StateOf(peer.Id) != RemoteHostState.Connected)
+                if (string.IsNullOrWhiteSpace(peer.Id))
                 {
                     continue;
                 }
 
+                pairedPeerIds.Add(peer.Id);
+                var isPeerConnected = clientRuntime.StateOf(peer.Id) == RemoteHostState.Connected;
+                bool newlyConnected;
+                lock (_remoteBotHostsGate)
+                {
+                    if (!isPeerConnected)
+                    {
+                        _connectedRemoteBotHostIds.Remove(peer.Id);
+                        continue;
+                    }
+
+                    newlyConnected = _connectedRemoteBotHostIds.Add(peer.Id);
+                    _syncedPairedRemoteBotHostIds.Add(peer.Id);
+                }
+
                 var isCloud = clientRuntime.IsCloudHost(peer.Id)
                     || _cloudAutoStartService?.IsCloudHost(peer.Id) == true;
-                if ((forceRefresh || !_botBridge.HasSyncedOrSyncingRemoteHost(peer.Id))
+                if ((forceRefresh || newlyConnected || !_botBridge.HasSyncedOrSyncingRemoteHost(peer.Id))
                     && seenHostIds.Add(peer.Id))
                 {
                     targets.Add((peer.Id, ResolveRemoteHostDisplayName(peer.Id), isCloud));
+                }
+            }
+
+            List<string>? removedPairedHostIds = null;
+            lock (_remoteBotHostsGate)
+            {
+                foreach (var trackedHostId in _syncedPairedRemoteBotHostIds)
+                {
+                    if (!pairedPeerIds.Contains(trackedHostId)
+                        && !string.Equals(trackedHostId, cloudMachineDeviceId, StringComparison.Ordinal))
+                    {
+                        (removedPairedHostIds ??= []).Add(trackedHostId);
+                    }
+                }
+
+                if (removedPairedHostIds is not null)
+                {
+                    foreach (var removedHostId in removedPairedHostIds)
+                    {
+                        _syncedPairedRemoteBotHostIds.Remove(removedHostId);
+                        _connectedRemoteBotHostIds.Remove(removedHostId);
+                    }
+                }
+            }
+
+            if (removedPairedHostIds is not null)
+            {
+                foreach (var removedHostId in removedPairedHostIds)
+                {
+                    _botBridge.RemoveRemoteHost(removedHostId);
                 }
             }
         }
@@ -15520,6 +16671,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             await RefreshExplorerSessionsAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException
+            or Octopus.Remote.Protocol.RemoteException
+            or TimeoutException
             or UnauthorizedAccessException
             or InvalidOperationException
             or OperationCanceledException
@@ -15711,6 +16864,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 isRemote ? NormalizeRemotePathForGit(repo.RootPath) : Path.GetFullPath(repo.RootPath),
                 statusByFullPath,
                 isRemote);
+            if (repo.IsBranchGraphVisible)
+            {
+                _ = LoadGitBranchGraphAsync(repo, CancellationToken.None);
+            }
+
             NotifyStateChanged();
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -15865,6 +17023,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 OpenFileTab(resolved, lineNumber);
             }
+            else if (pathPart.Contains('%') && FilePathDetector.ResolveTarget(trimmed, workingDir, File.Exists) is { } link)
+            {
+                // A bare Windows path can keep %20 in Uri.LocalPath. Prefer a real file with that spelling before decoding.
+                OpenFileTab(link.Path, link.Line);
+            }
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -16010,22 +17173,59 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void OpenImpactedFileDiff(AwImpactedFileItem impacted, string workingDir)
+    private async Task OpenWorkingChangesAsync(string fullPath, string workingDir)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(impacted.Path))
+        if (_disposed)
         {
             return;
         }
 
-        var fullPath = ResolveAgentFilePath(impacted.Path, workingDir);
-        if (impacted.HasDiffContent)
+        var project = _projects.Current;
+        var isRemote = !string.IsNullOrWhiteSpace(project?.RemoteHost);
+        var repoRoot = !string.IsNullOrWhiteSpace(workingDir) ? workingDir : project?.Path;
+
+        if (!isRemote && !string.IsNullOrWhiteSpace(repoRoot) && Directory.Exists(repoRoot))
         {
-            OpenDiffTab(fullPath, impacted.DiffOriginal ?? string.Empty, impacted.DiffModified ?? string.Empty);
+            try
+            {
+                var relPath = Path.GetRelativePath(repoRoot, fullPath).Replace('\\', '/');
+                if (!relPath.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relPath))
+                {
+                    var git = ResolveGitService(project);
+                    var head = await git.ReadObjectTextAsync(repoRoot, "HEAD", relPath, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                    var currentExists = File.Exists(fullPath);
+                    var currentText = currentExists ? SafeReadText(fullPath) : string.Empty;
+                    var originalText = head.Status == GitObjectReadStatus.Found ? head.Text ?? string.Empty : string.Empty;
+                    if (head.Status == GitObjectReadStatus.Found || currentExists)
+                    {
+                        _platformServices.Dispatcher.Post(() =>
+                        {
+                            if (!_disposed)
+                            {
+                                OpenDiffTab(
+                                    fullPath,
+                                    originalText,
+                                    currentText,
+                                    canEditModified: currentExists);
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Fall back to opening the plain file when Git history lookup is unavailable.
+            }
         }
-        else
+
+        _platformServices.Dispatcher.Post(() =>
         {
-            OpenFileTab(fullPath);
-        }
+            if (!_disposed)
+            {
+                OpenFileTab(fullPath);
+            }
+        });
     }
 
     /// <summary>
@@ -16058,7 +17258,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Surface = AgentSurface.Terminal,
             Model = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId) ? null : state.Composer.SelectedModelId,
             Permission = AwAcpSessionController.NormalizePermissionMode(state.Composer.SelectedPermissionId),
-            BackendRef = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? sourceItem.Launch?.BackendRef,
+            BackendRef = controller.FollowsTakeover ? null
+                : controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? sourceItem.Launch?.BackendRef,
             Resume = !hasById && hasContinueLatest,
             SessionId = hasById ? sessionId : null,
         };
@@ -16084,17 +17285,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ?? new AgentCommandCompiler(
                 (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
                 ?? FallbackShellCommandBuilder.Instance);
-        var resolvedBackend = ResolveTerminalBackendSync(def, profile, project, launch);
         var request = new AgentCompileRequest(
             Definition: def,
             Profile: profile,
             Launch: launch,
             GlobalPermission: _settings.Current.Agents.DefaultPermission,
             InstalledPath: installedPath,
-            AccountEnvironment: resolvedBackend?.AccountEnv,
-            UnsetEnvironment: resolvedBackend?.UnsetEnv,
-            ModelPrefix: resolvedBackend?.ModelPrefix,
-            BackendArgs: resolvedBackend?.ExtraArgs,
             DefaultModel: _settings.Current.Agents.DefaultModel);
         var compiled = compiler.Compile(request);
         var commandLine = compiler.Preview(request);
@@ -16103,7 +17299,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return OpenTerminalTab(workingDir, sourceItem.WorkspaceId);
         }
 
-        var runEnv = compiled.Environment.Count > 0
+        var runEnv = ItemLaunchService is null && compiled.Environment.Count > 0
             ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
             : null;
         var termItem = new ProjectItem
@@ -16116,6 +17312,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             WorkspaceId = sourceItem.WorkspaceId,
             RunCommand = commandLine,
             RunEnvironment = runEnv,
+            Launch = launch,
+            Surface = AgentSurface.Terminal,
         };
 
         return OpenProjectItem(project, termItem);
@@ -16156,7 +17354,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Surface = AgentSurface.Gui,
                 Model = string.IsNullOrWhiteSpace(sourceState.Composer.SelectedModelId) ? null : sourceState.Composer.SelectedModelId,
                 Permission = AwAcpSessionController.NormalizePermissionMode(sourceState.Composer.SelectedPermissionId),
-                BackendRef = NormalizePersistedBackendRef(
+                BackendRef = FindAgentSession(sourceItem.Id)?.FollowsTakeover == true ? null : NormalizePersistedBackendRef(
                     string.IsNullOrWhiteSpace(sourceState.Composer.EnginePicker.SelectedBackendRef) ? null : sourceState.Composer.EnginePicker.SelectedBackendRef,
                     sourceItem.Launch?.BackendRef),
             },
@@ -16231,10 +17429,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return true;
         }
 
-        var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef;
-        return _previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
-            && tabPreview.TryGetValue(state.AgentId, out var previewedBackend)
-            && (!controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
+        var currentRunningBackend = controller.LaunchedBackendRef
+            ?? controller.ConfiguredBackendRef
+            ?? _projects.FindItem(controller.ItemId)?.Launch?.BackendRef;
+        if (!_previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
+            || !tabPreview.TryGetValue(state.AgentId, out var previewedBackend))
+        {
+            return false;
+        }
+
+        if (!SameBackendRef(previewedBackend, currentRunningBackend))
+        {
+            return true;
+        }
+
+        // Before first connect with no explicit backend configured, an explicit preview (such as opting out of
+        // takeover/CoWork to Official Default "") still needs SwitchAgentCoreAsync to apply it.
+        return !controller.IsConnected
+            && string.IsNullOrWhiteSpace(controller.LaunchedBackendRef)
+            && string.IsNullOrWhiteSpace(controller.ConfiguredBackendRef);
     }
 
     private static List<AwTimelineMessageItem> CloneTimelineMessages(
@@ -16541,10 +17754,51 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
+            if (NavigationPage is { View: not null } page && FindNavigationView(page.Id) is null)
+            {
+                CloseNavigationPage();
+            }
+
             SyncExplorerPluginPanels();
             RefreshQuickJumpSources();
             NotifyStateChanged();
         });
+    }
+
+    private void ExitCoveringWorkspacePages(AwNavigationPage? nextPage = null)
+    {
+        var changed = NavigationPage != nextPage;
+        NavigationPage = nextPage;
+        if (IsSettingsOpen)
+        {
+            IsSettingsOpen = false;
+            changed = true;
+        }
+
+        if (IsPluginMarketplaceMode || SidebarState.IsPluginMarketplaceActive)
+        {
+            IsPluginMarketplaceMode = false;
+            SidebarState.IsPluginMarketplaceActive = false;
+            changed = true;
+        }
+
+        if (IsFleetMode || SidebarState.IsFleetActive)
+        {
+            LeaveFleetMode();
+            changed = true;
+        }
+
+        if (SidebarState.IsBotMode)
+        {
+            SidebarState.ExitBotMode();
+            changed = true;
+        }
+
+        CloseTransientPopovers();
+        if (changed)
+        {
+            SyncActiveDockVisibility();
+        }
     }
 
     private void OnPluginPanelOpenRequested(object? sender, string panelId)
@@ -16556,6 +17810,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         RunOnUi(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ExitCoveringWorkspacePages();
             if (!LayoutState.ShowSecondarySidebar)
             {
                 LayoutState.ToggleSecondarySidebar();
@@ -16575,6 +17835,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _signedOutOverride = false;
         SyncAccountState();
+        RefreshOpenSessionPickers();
         NotifyStateChanged();
     }
 
@@ -17168,6 +18429,54 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         StartBackgroundCoreServicesIfLive();
     }
 
+    private bool HasPersistedAcpItems()
+    {
+        foreach (var project in _projects.Projects)
+        {
+            foreach (var item in project.Items)
+            {
+                if (item.Kind == ProjectItemKind.Agent && item.Surface == AgentSurface.Gui && !item.TabClosed)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private CollabMcpServer? EnsureCollabMcpServerStarted()
+    {
+        if (_disposed || !_settings.Current.Agents.Collab.Enabled || !AwAppHost.IsInitialized)
+        {
+            return null;
+        }
+
+        var collabServer = AwAppHost.TryGetExisting<CollabMcpServer>();
+        if (collabServer is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collabHandler)
+            {
+                collabServer.AttachHandler(collabHandler);
+            }
+
+            if (!collabServer.IsRunning)
+            {
+                collabServer.Start();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+
+        return collabServer;
+    }
+
     private void StartBackgroundCoreServicesIfLive()
     {
         if (_disposed || _backgroundCoreServicesStarted || !IsLiveDesktopPlatform)
@@ -17193,13 +18502,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
         _ = Task.Run(static () => _ = AwMarkdownServicesFactory.Shared);
 
+        var client = _remoteHost?.ClientRuntime
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+        if (client is not null)
+        {
+            var monitor = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<SystemConnectivityMonitor>() : null;
+            _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
+        }
+
         if (AwAppHost.IsInitialized)
         {
-            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client)
-            {
-                var monitor = AwAppHost.TryGetExisting<SystemConnectivityMonitor>();
-                _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
-            }
 
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)
             {
@@ -17223,21 +18535,29 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
             }
 
-            if (AwAppHost.TryGetExisting<CollabMcpServer>() is { } collabServer)
+            if (AwAppHost.TryGetExisting<CodexNativeConfigWatcher>() is { } codexNativeConfigWatcher)
             {
                 try
                 {
-                    if (AwAppHost.TryGetExisting<HeadlessCollabHandler>() is { } collabHandler)
-                    {
-                        collabServer.AttachHandler(collabHandler);
-                    }
-
-                    collabServer.Start();
+                    codexNativeConfigWatcher.Start();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
                 {
                 }
             }
+
+            if (AwAppHost.TryGetExisting<CodexBrowserAccessHost>() is { } codexBrowserAccessHost)
+            {
+                try
+                {
+                    codexBrowserAccessHost.Start();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or SocketException or InvalidOperationException or ObjectDisposedException)
+                {
+                }
+            }
+
+            EnsureCollabMcpServerStarted();
 
             if (AwAppHost.TryGetExisting<IProjectScheduleStore>() is { } scheduleStore)
             {
@@ -17719,10 +19039,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         RunOnUi(() =>
         {
-            if (_disposed || surface.IsDisposed)
+            if (_disposed || surface.IsDisposed || ReferenceEquals(NavigationPage?.Surface, surface))
             {
                 return;
             }
+
+            ExitCoveringWorkspacePages();
 
             foreach (var proj in _projects.Projects)
             {
@@ -17731,13 +19053,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     && string.Equals(i.ViewId, surface.ViewId, StringComparison.Ordinal));
                 if (existing is not null)
                 {
-                    if (_projects.Current is null || !string.Equals(_projects.Current.Id, proj.Id, StringComparison.Ordinal))
-                    {
-                        SwitchCurrentProjectAndSyncExpandedGroup(proj);
-                        SyncFromProjectService();
-                    }
-
-                    _projects.ActivateItem(existing.Id);
+                    OpenProjectItem(proj, existing);
                     return;
                 }
             }
@@ -17947,7 +19263,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             };
         }
 
-        api.ActiveSessionProvider ??= () =>
+        api.ActiveSessionProvider ??= () => ReadPluginSessionSnapshotOnUi(() =>
         {
             var pane = ActiveProjectDock?.ActivePane;
             if (pane is null)
@@ -17955,36 +19271,63 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 return null;
             }
 
-            var obj = new System.Text.Json.Nodes.JsonObject();
-            obj["id"] = pane.Id;
-            obj["title"] = pane.Title;
             if (_agentSessions.TryGetValue(pane.Id, out var ctrl))
             {
-                obj["kind"] = "agent";
-                obj["agentId"] = ctrl.State.AgentId;
-                obj["isBusy"] = ctrl.IsBusy;
+                return BuildPluginSessionJson(pane.Id, ctrl, isActive: true);
             }
 
-            return obj;
-        };
+            var fallback = new System.Text.Json.Nodes.JsonObject();
+            fallback["itemId"] = pane.Id;
+            fallback["id"] = pane.Id;
+            fallback["title"] = pane.Title;
+            return fallback;
+        });
 
         if (api.ListSessionsProvider is null)
         {
-            api.ListSessionsProvider = () =>
+            api.ListSessionsProvider = () => ReadPluginSessionSnapshotOnUi(() =>
             {
+                var activeItemId = ActiveProjectDock?.ActivePane?.Id ?? _projects.Current?.ActiveItemId;
                 var arr = new System.Text.Json.Nodes.JsonArray();
                 foreach (var (id, ctrl) in _agentSessions)
                 {
-                    var obj = new System.Text.Json.Nodes.JsonObject();
-                    obj["id"] = id;
-                    obj["agentId"] = ctrl.State.AgentId;
-                    obj["title"] = _projects.FindItem(id)?.Title ?? ctrl.State.AgentName;
-                    obj["isBusy"] = ctrl.IsBusy;
-                    arr.Add((System.Text.Json.Nodes.JsonNode)obj);
+                    var isActive = string.Equals(id, activeItemId, StringComparison.Ordinal);
+                    System.Text.Json.Nodes.JsonNode node;
+                    try
+                    {
+                        node = BuildPluginSessionJson(id, ctrl, isActive);
+                    }
+                    catch (Exception ex)
+                    {
+                        var errObj = new System.Text.Json.Nodes.JsonObject();
+                        errObj["itemId"] = id;
+                        errObj["id"] = id;
+                        errObj["agentId"] = ctrl.State.AgentId;
+                        errObj["agentName"] = ctrl.State.AgentName;
+                        errObj["title"] = _projects.FindItem(id)?.Title ?? ctrl.State.AgentName;
+                        errObj["state"] = "error";
+                        errObj["isActive"] = isActive;
+                        errObj["isBusy"] = ctrl.IsBusy;
+                        errObj["isTurnActive"] = ctrl.Bridge.IsTurnActive;
+                        errObj["statusDetail"] = ex.Message;
+                        node = errObj;
+                    }
+
+                    arr.Add(node);
                 }
 
                 return arr;
-            };
+            });
+        }
+
+        if (api.LaunchAgentHandler is null)
+        {
+            api.LaunchAgentHandler = (request, ct) => LaunchPluginAgentAsync(request, requireExplicitSurface: false, ct);
+        }
+
+        if (api.LaunchAgentOnSurfaceHandler is null)
+        {
+            api.LaunchAgentOnSurfaceHandler = (request, ct) => LaunchPluginAgentAsync(request, requireExplicitSurface: true, ct);
         }
 
         if (api.AppendDraftHandler is null)
@@ -18120,6 +19463,257 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    private T ReadPluginSessionSnapshotOnUi<T>(Func<T> read)
+    {
+        if (_platformServices.Dispatcher.CheckAccess())
+        {
+            return read();
+        }
+
+        // Plugin handlers execute on the Jaunt worker thread while the UI thread never blocks on plugin calls.
+        T result = default!;
+        _platformServices.Dispatcher.InvokeAsync(() => result = read()).GetAwaiter().GetResult();
+        return result;
+    }
+
+    private System.Text.Json.Nodes.JsonObject BuildPluginSessionJson(
+        string itemId,
+        AwAcpSessionController ctrl,
+        bool isActive)
+    {
+        var state = ctrl.State;
+        var item = _projects.FindItem(itemId);
+        var project = _projects.FindProjectOf(itemId)
+            ?? (!string.IsNullOrWhiteSpace(ctrl.ProjectId)
+                ? _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, ctrl.ProjectId, StringComparison.Ordinal))
+                : null);
+        var tray = state.ActivityTray;
+        var pendingApprovals = ctrl.Bridge.PendingApprovals;
+        var hasPendingApproval = pendingApprovals.Count > 0 || state.BubbledApprovals.Count > 0;
+
+        string sessionState;
+        if (state.IsConnecting)
+        {
+            sessionState = "connecting";
+        }
+        else if (hasPendingApproval)
+        {
+            sessionState = "waiting";
+        }
+        else if (ctrl.IsBusy)
+        {
+            sessionState = "working";
+        }
+        else if (!string.IsNullOrWhiteSpace(state.ErrorBanner))
+        {
+            sessionState = "error";
+        }
+        else
+        {
+            sessionState = "ready";
+        }
+
+        System.Text.Json.Nodes.JsonObject? pendingApprovalJson = null;
+        if (pendingApprovals.Count > 0)
+        {
+            var first = pendingApprovals[0];
+            pendingApprovalJson = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = first.Id,
+                ["title"] = first.Title,
+                ["description"] = first.Description,
+                ["toolName"] = first.ToolName,
+            };
+        }
+
+        var workflowTotal = tray.WorkflowTotalCount;
+        var workflowDone = tray.WorkflowCompletedCount;
+        var subagentCount = tray.Subagents.Count;
+        var runningSubagents = subagentCount == 0 ? 0 : tray.Subagents.Count(static s => s.IsRunning);
+        var shellCount = tray.BackgroundShells.Count;
+        var runningShells = shellCount == 0 ? 0 : tray.BackgroundShells.Count(static s => s.IsRunning);
+
+        var workspace = project is not null && !string.IsNullOrWhiteSpace(item?.WorkspaceId)
+            ? _projects.FindWorkspace(project, item.WorkspaceId)
+            : null;
+        var obj = new System.Text.Json.Nodes.JsonObject
+        {
+            ["itemId"] = itemId,
+            ["id"] = itemId,
+            ["kind"] = "agent",
+            ["agentId"] = state.AgentId,
+            ["agentName"] = state.AgentName,
+            ["title"] = item?.Title ?? ctrl.DisplayTitle,
+            ["state"] = sessionState,
+            ["workingDirectory"] = state.WorkingDirectory,
+            ["isActive"] = isActive,
+            ["isBusy"] = ctrl.IsBusy,
+            ["isTurnActive"] = ctrl.Bridge.IsTurnActive,
+            ["supportsImageAttachments"] = state.Composer.SupportsImageAttachments,
+            ["supportsDraft"] = true,
+            ["lastActiveAt"] = ctrl.LastActivityAt.ToUnixTimeMilliseconds(),
+            ["projectId"] = project?.Id ?? ctrl.ProjectId,
+            ["projectName"] = project?.Name,
+            ["branch"] = workspace?.Branch,
+            ["modelId"] = ctrl.ActiveModelId,
+            ["phase"] = sessionState,
+            ["statusDetail"] = state.StatusText,
+            ["turnCount"] = state.SessionTurnCount,
+            ["toolCalls"] = state.SessionToolCallCount,
+            ["workflowDone"] = workflowDone,
+            ["workflowTotal"] = workflowTotal,
+            ["activeWorkflowTask"] = string.IsNullOrWhiteSpace(tray.ActiveWorkflowTaskTitle) ? null : tray.ActiveWorkflowTaskTitle,
+            ["subagentCount"] = subagentCount,
+            ["runningSubagentCount"] = runningSubagents,
+            ["backgroundShellCount"] = shellCount,
+            ["runningBackgroundShellCount"] = runningShells,
+            ["bubbledApprovalCount"] = state.BubbledApprovals.Count,
+            ["pendingApproval"] = pendingApprovalJson,
+            ["totalTokens"] = state.SessionTotalTokens,
+            ["estimatedCostUsd"] = state.SessionCostAmount,
+            ["contextUsed"] = state.ContextUsedTokens,
+            ["contextSize"] = state.ContextWindowTokens,
+        };
+        return obj;
+    }
+
+    private ProjectWorkspace? ResolvePluginLaunchWorkspace(Project project, string? workingDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory));
+            return project.Workspaces.FirstOrDefault(w =>
+                !w.IsOnOtherDevice()
+                && !string.IsNullOrWhiteSpace(w.Path)
+                && string.Equals(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(w.Path)),
+                    normalized,
+                    comparison));
+        }
+
+        if (project.ActiveItemId is { } activeId
+            && project.Items.FirstOrDefault(i => string.Equals(i.Id, activeId, StringComparison.Ordinal))?.WorkspaceId is { Length: > 0 } workspaceId)
+        {
+            return _projects.FindWorkspace(project, workspaceId);
+        }
+
+        return null;
+    }
+
+    private async Task<string> LaunchPluginAgentAsync(
+        AwPluginAgentLaunchRequest request,
+        bool requireExplicitSurface,
+        CancellationToken cancellationToken)
+    {
+        var project = await _platformServices.Dispatcher.InvokeAsync(() =>
+            Task.FromResult(request.ProjectId is null
+                ? _projects.Current
+                : _projects.Projects.FirstOrDefault(p => p.Id == request.ProjectId)), cancellationToken).ConfigureAwait(false)
+            ?? throw new PluginApiException("NotFound", "The requested project is not open.");
+        if (!ProjectLocation.CanRunAgents(project))
+        {
+            throw new PluginApiException("Unsupported", "Agents cannot run in SSH projects.");
+        }
+
+        var workingDirectory = PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, request.WorkingDirectory);
+        var workspace = ResolvePluginLaunchWorkspace(project, workingDirectory);
+        var options = new AgentLaunchOptions
+        {
+            BackendRef = request.BackendRef,
+            AccountId = request.AccountId,
+            BackendPinned = request.BackendPinned,
+            ModelPinned = request.ModelPinned,
+            Model = request.Model,
+            Effort = request.Effort,
+            Prompt = request.Prompt,
+            Surface = request.Surface,
+        };
+
+        if (ProjectLocation.IsOnRemoteHost(project))
+        {
+            if (request.ProjectId is not null)
+            {
+                var bridge = EnsureRemoteProjectsBridge()
+                    ?? throw new PluginApiException("Unavailable", "The remote host is unavailable.");
+                var created = await bridge.CreateItemAsync(project, agentId: request.AgentId, launch: options,
+                    workspaceId: workspace?.Id, activate: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+                return created?.Id ?? throw new PluginApiException("NotFound", "The remote agent could not be started.");
+            }
+
+            var remotePane = await OpenRemoteItemAsync(
+                project,
+                agentId: request.AgentId,
+                launch: options,
+                workspaceId: workspace?.Id,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (remotePane is null)
+            {
+                if (!string.IsNullOrWhiteSpace(LastRemoteItemError))
+                {
+                    throw new PluginApiException("Unavailable", LastRemoteItemError);
+                }
+
+                throw new PluginApiException("NotFound", "The agent could not be started on that computer.");
+            }
+
+            return remotePane.Id;
+        }
+
+        var definition = _agentCatalog.Find(request.AgentId)
+            ?? throw new PluginApiException("NotFound", $"The agent \"{request.AgentId}\" is not available.");
+        var sandboxes = EffectiveSandboxManager;
+        var sandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
+        var acpAvailable = !sandboxed || sandboxes!.SupportsAcpStdio(project, workspace);
+
+        AgentSurface targetSurface;
+        if (requireExplicitSurface || request.Surface is not null)
+        {
+            var requestedSurface = request.Surface ?? AgentSurface.Gui;
+            var resolved = AgentSurfaceResolver.Resolve(definition, _settings.Current.Agents, requestedSurface, acpAvailable);
+            if (resolved != requestedSurface)
+            {
+                throw new PluginApiException(
+                    "Unsupported",
+                    $"The \"{requestedSurface.ToString().ToLowerInvariant()}\" surface is not supported for {request.AgentId} here.");
+            }
+
+            targetSurface = requestedSurface;
+        }
+        else
+        {
+            targetSurface = AgentSurfaceResolver.Resolve(definition, _settings.Current.Agents, explicitOverride: null, acpAvailable);
+        }
+
+        options.Surface = targetSurface;
+        string? openedId = null;
+        await _platformServices.Dispatcher.InvokeAsync(() =>
+        {
+            if (!_projects.Projects.Contains(project)) return;
+            var pane = targetSurface == AgentSurface.Terminal
+                ? OpenAgentTerminalTab(
+                    definition.Id,
+                    launch: options,
+                    workingDirectory: workingDirectory,
+                    workspaceId: workspace?.Id,
+                    targetProject: project)
+                : OpenAgentTab(
+                    definition.Id,
+                    workingDirectory: workingDirectory,
+                    workspaceId: workspace?.Id,
+                    launch: options,
+                    targetProject: project);
+            openedId = pane?.Id;
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(openedId))
+        {
+            throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
+        }
+
+        return openedId;
+    }
+
     private async Task NotifyPluginProjectOpenedSafelyAsync(string? projectPath, CancellationToken cancellationToken)
     {
         if (_pluginHost is null || !_pluginHostStarted || _disposed)
@@ -18176,6 +19770,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             RunOnUi(() => state.Composer.InputText = string.Empty);
         }
 
+        if (payload.PluginContextMentions is { Count: > 0 } pluginContextMentions && _pluginHost is not null)
+        {
+            var enrichedText = payload.Text;
+            for (var i = 0; i < pluginContextMentions.Count; i++)
+            {
+                var mention = pluginContextMentions[i];
+                var resolved = await _pluginHost.Agents.ResolveContextAsync(
+                    mention.ProviderId,
+                    mention.ItemId,
+                    state.WorkingDirectory,
+                    state.AgentId,
+                    cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    enrichedText += resolved;
+                }
+            }
+
+            if (!string.Equals(enrichedText, payload.Text, StringComparison.Ordinal))
+            {
+                payload = payload with { Text = enrichedText };
+            }
+        }
+
         await controller.WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
 
         var selectedEngine = state.Composer.EnginePicker.SelectedEngineId;
@@ -18201,10 +19819,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             catch (Exception ex) when (ex is InvalidOperationException or IOException or Win32Exception or UnauthorizedAccessException)
             {
                 EmitAgentUnavailableTurn(state, payload, ex.Message);
+                if (!payload.KeepsDraft)
+                {
+                    RunOnUi(() => state.Composer.RestoreDraft(payload));
+                }
+
                 return false;
             }
         }
-        else if (!controller.IsConnected)
+        else if (!controller.IsConnected && !controller.IsConnectInFlight)
         {
             try
             {
@@ -18217,6 +19840,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             catch (Exception ex)
             {
                 EmitAgentUnavailableTurn(state, payload, ex.Message);
+                if (!payload.KeepsDraft)
+                {
+                    RunOnUi(() => state.Composer.RestoreDraft(payload));
+                }
+
                 return false;
             }
         }
@@ -18308,7 +19936,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string itemId,
         string viewId,
         bool isView,
-        AwPluginPanelHost panelHost,
+        Action<Action<AwPluginPanelHost>> forEachPanelHost,
         Func<bool> isReleased,
         Action<EventHandler> registerUpdateHandler)
     {
@@ -18339,7 +19967,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 RunOnUi(() =>
                 {
-                    surface.ApplyToPanelHost(panelHost);
+                    forEachPanelHost(host => surface.ApplyToPanelHost(host));
                     NotifyStateChanged();
                 });
             }
@@ -18349,9 +19977,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             RunOnUi(() =>
             {
-                surface.ApplyToPanelHost(panelHost);
-                panelHost.IsLoading = false;
-                panelHost.OnRefresh = () => _ = surface.RefreshAsync();
+                forEachPanelHost(host =>
+                {
+                    host.OnRefresh = () => _ = surface.RefreshAsync();
+                    host.IsLoading = false;
+                    surface.ApplyToPanelHost(host);
+                });
                 NotifyStateChanged();
             });
         }
@@ -18364,8 +19995,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             RunOnUi(() =>
             {
-                panelHost.IsLoading = false;
-                panelHost.ErrorMessage = ex.Message;
+                forEachPanelHost(host =>
+                {
+                    host.IsLoading = false;
+                    host.ErrorMessage = ex.Message;
+                    host.NotifyUpdated();
+                });
                 NotifyStateChanged();
             });
         }
@@ -19492,7 +21127,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private List<AwNewProjectLocationOption> BuildNewProjectLocations()
+    internal List<AwNewProjectLocationOption> BuildNewProjectLocations()
     {
         var options = new List<AwNewProjectLocationOption>
         {
@@ -19501,7 +21136,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (_remoteHost is not null)
         {
-            foreach (var device in SidebarState.Devices)
+            foreach (var device in AwDeviceOrdering.OnlineFirst(SidebarState.Devices))
             {
                 if (device.Kind == AwDeviceKind.Remote || device.Kind == AwDeviceKind.Cloud)
                 {
@@ -19631,6 +21266,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             if (_agentSessions.TryRemove(key, out var session))
             {
+                session.OnCollabSessionDisposed = null;
                 asyncDisposals.Add(DisposeResourceSafelyAsync(session));
             }
         }

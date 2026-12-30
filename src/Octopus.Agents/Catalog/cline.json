@@ -5,6 +5,7 @@
   "icon": "cline",
   "homepage": "https://cline.bot",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat"], "terminalOnly": true },
   "detect": {
     "executables": ["cline"],
     "versionArgs": ["--version"],

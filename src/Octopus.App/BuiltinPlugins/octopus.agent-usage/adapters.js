@@ -79,6 +79,23 @@ export function codexFromRateLimits(data, account) {
   return snapshot;
 }
 
+export function isCodexAuthRequiredError(message) {
+  return typeof message === 'string' && /authentication required|not authenticated|not logged in/i.test(message);
+}
+
+export function codexNotSignedIn(account) {
+  return {
+    account,
+    windows: [],
+    source: 'official',
+    retry: true,
+    unavailable: {
+      reason: 'loginHasNoQuota',
+      hint: t('当前 Codex 账户尚未登录，或正在使用 API 密钥（无订阅额度）。', 'This Codex account is not signed in, or is using an API key (no subscription quota).'),
+    },
+  };
+}
+
 // ───────────────────────── Antigravity CLI: `agy --print /usage --output-format json` ─────────────────────────
 
 function agyWindowMinutes(windowText) {

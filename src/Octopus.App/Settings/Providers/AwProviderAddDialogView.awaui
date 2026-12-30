@@ -1,0 +1,360 @@
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Common
+@using global::Octopus.Core.Agents
+
+<div class="octo-prov-add-modal"
+     @ref="_modalRef"
+     data-slot="provider-add-dialog"
+     data-rev="@Revision"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
+
+    <div class="octo-prov-test-hd">
+        <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+            <text style="font-size: 16px; font-weight: 600;">@AwSettingsText.Bi("添加模型提供商", "Add Model Provider")</text>
+            <text class="octo-settings-row-desc">@AwSettingsText.Bi("一个提供商支持多个协议，共享同一份 API Key 与模型目录。", "One provider supports multiple protocols with one API key and shared model catalog.")</text>
+        </div>
+        <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.CloseItem) })"
+                        Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-col" style="gap: 10px; padding: 12px 18px 16px 18px; flex: 1; min-height: 0; overflow-y: auto;">
+        <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+            <AwA.Arc.SegmentedControl Value="@SelectedCategory"
+                                      ValueChanged="@(v => SelectedCategory = v)"
+                                      Options="@CategoryOptions"
+                                      Size="ControlSize.Small" />
+            <div style="width: 210px;">
+                <AwA.Arc.SearchField Value="@SearchQuery"
+                                     ValueChanged="@(v => SearchQuery = v)"
+                                     Placeholder="@AwSettingsText.Bi("搜索厂商或协议…", "Search vendor or protocol…")"
+                                     Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <!-- Local Inference Engines Auto-Discovery Section -->
+        @if (SelectedCategory is "all" or "local")
+        {
+            <div class="octo-prov-endpoint-card" data-slot="provider-add-local-discovery">
+                <div class="octo-row-between">
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <Icon Document="@ArcIcons.Cpu" Size="14px" />
+                        <text style="font-size: var(--arc-type-sm); font-weight: 600;">@AwSettingsText.Bi("本机推理服务（自动探测）", "Local Inference Engines (Auto-Detected)")</text>
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsScanningLocal"
+                                    Disabled="@IsScanningLocal"
+                                    OnClick="@(_ => ScanLocalEngines())">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                        <span>@AwSettingsText.Bi("重新探测", "Rescan")</span>
+                    </AwA.Arc.Button>
+                </div>
+
+                @if (_localEngines.Count == 0 && IsScanningLocal)
+                {
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("正在探测本机 Ollama / LM Studio 端口…", "Probing local Ollama / LM Studio ports…")</text>
+                }
+                else
+                {
+                    <div class="octo-col" style="gap: 6px;">
+                        @foreach (var engine in _localEngines)
+                        {
+                            var captured = engine;
+                            <div @key="@captured.EngineId" class="octo-row-between" style="gap: 8px;">
+                                <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0;">
+                                    <div class="@(captured.IsRunning ? "octo-prov-stat ok" : "octo-prov-stat off")">
+                                        <div class="octo-prov-stat-dot" />
+                                    </div>
+                                    <text style="font-size: var(--arc-type-sm); font-weight: 500;">
+                                        @(AwSettingsText.IsChinese ? captured.DisplayNameZh : captured.DisplayName)
+                                    </text>
+                                    <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted);">@captured.RootUrl</text>
+                                    @if (captured.IsRunning)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">
+                                            @AwSettingsText.Bi($"运行中 · {captured.Models.Count} 模型 · {captured.LatencyMs} ms", $"Running · {captured.Models.Count} models · {captured.LatencyMs} ms")
+                                        </AwA.Arc.Badge>
+                                    }
+                                    else
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("未运行", "Offline")</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <AwA.Arc.Button Variant="@(captured.IsRunning ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => OnSelectLocalEngine?.Invoke(captured))">
+                                    <span>@(captured.IsRunning ? AwSettingsText.Bi("一键接入", "Connect") : AwSettingsText.Bi("添加模版", "Add Template"))</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <!-- Custom local loopback server probe (e.g. llama.cpp / vLLM / MLX) -->
+                <div class="octo-row-inline" style="gap: 6px; padding-top: 4px; border-top: 1px solid var(--arc-border-subtle);">
+                    <div style="flex: 1; min-width: 0;">
+                        <AwA.Arc.Input Value="@CustomLocalUrl"
+                                       ValueChanged="@(v => CustomLocalUrl = v)"
+                                       Placeholder="@AwSettingsText.Bi("探测其他本机服务（如 http://127.0.0.1:8080）", "Probe another local server (e.g. http://127.0.0.1:8080)")"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsProbingCustomLocal"
+                                    Disabled="@(IsProbingCustomLocal || string.IsNullOrWhiteSpace(CustomLocalUrl))"
+                                    OnClick="@(_ => ProbeCustomLocal())">
+                        <span>@AwSettingsText.Bi("探测并接入", "Probe & Connect")</span>
+                    </AwA.Arc.Button>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(LocalProbeError))
+                {
+                    <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@LocalProbeError</text>
+                }
+            </div>
+        }
+
+        <!-- Categorized Presets Grid -->
+        <div @key="@($"add-grid-{SelectedCategory}")" class="octo-prov-add-grid octo-prov-reveal" data-slot="provider-add-grid">
+            @foreach (var preset in FilteredPresets)
+            {
+                var captured = preset;
+                var iconKey = AwProvidersWorkbenchLogic.ResolvePresetIconKey(captured);
+                var endpoints = captured.GetEffectiveEndpoints();
+                <div @key="@captured.Id"
+                     class="octo-prov-add-tile"
+                     data-preset-id="@captured.Id"
+                     @onclick="@(() => OnSelectPreset?.Invoke(captured))">
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        @if (!string.IsNullOrWhiteSpace(iconKey))
+                        {
+                            <ModelIconView IconKey="@iconKey" Size="20" />
+                        }
+                        else
+                        {
+                            <div class="octo-prov-gateway-icon" style="width: 20px; height: 20px;">
+                                <Icon Document="@ArcIcons.Server" Size="15px" />
+                            </div>
+                        }
+                        <text style="font-size: var(--arc-type-sm); font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            @(AwSettingsText.IsChinese ? captured.NameZh : captured.Name)
+                        </text>
+                    </div>
+                    <div class="octo-prov-proto-row">
+                        @if (captured.AuthKind == ProviderAuthKind.OAuthSubscription)
+                        {
+                            <span class="octo-prov-proto-chip active">@AwSettingsText.Bi("OAuth 订阅 · 多号", "OAuth · Multi-Account")</span>
+                        }
+                        @foreach (var ep in endpoints)
+                        {
+                            <span @key="@($"{captured.Id}-{ep.Protocol}")"
+                                  class="@(ep.EnabledByDefault ? "octo-prov-proto-chip active" : "octo-prov-proto-chip")">
+                                @ProviderProtocolNames.ShortLabel(ep.Protocol)
+                            </span>
+                        }
+                    </div>
+                    <text class="octo-settings-row-desc" style="font-size: 11px;">
+                        @(AwSettingsText.IsChinese ? captured.DescriptionZh : captured.Description)
+                    </text>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="octo-prov-test-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnImportLink?.Invoke())">
+            <Icon Document="@ArcIcons.Link2" Size="13px" />
+            <span>@AwSettingsText.Bi("从分享链接导入 (OPIP)", "Import from Share Link")</span>
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public ILocalInferenceScanner? LocalScanner { get; set; }
+    public Action<ProviderPreset>? OnSelectPreset { get; set; }
+    public Action<DetectedLocalEngine>? OnSelectLocalEngine { get; set; }
+    public Action? OnImportLink { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _selectedCategory = "all";
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private bool _isScanningLocal;
+
+    [State]
+    private bool _isProbingCustomLocal;
+
+    [State]
+    private string _customLocalUrl = "";
+
+    [State]
+    private string _localProbeError = "";
+
+    [State]
+    private int _revision;
+
+    private readonly Ref<Element> _modalRef = new();
+    private readonly List<DetectedLocalEngine> _localEngines = [];
+    private bool _mounted;
+
+    private ILocalInferenceScanner? EffectiveLocalScanner => AwSettingsServices.Resolve(LocalScanner);
+
+    private IReadOnlyList<SegmentedOption> CategoryOptions =>
+    [
+        new("all", AwSettingsText.Bi("全部", "All")),
+        new("subscription", AwSettingsText.Bi("订阅", "Subscription")),
+        new("official", AwSettingsText.Bi("官方", "Official")),
+        new("domestic", AwSettingsText.Bi("国内主力", "Domestic")),
+        new("gateway", AwSettingsText.Bi("聚合网关", "Gateways")),
+        new("local", AwSettingsText.Bi("本机", "Local")),
+        new("custom", AwSettingsText.Bi("自定义", "Custom")),
+    ];
+
+    private IReadOnlyList<ProviderPreset> FilteredPresets
+    {
+        get
+        {
+            var q = SearchQuery.Trim();
+            var list = new List<ProviderPreset>();
+            foreach (var preset in ProviderPresets.All)
+            {
+                var catMatch = SelectedCategory switch
+                {
+                    "subscription" => preset.Category == ProviderPresetCategory.Subscription,
+                    "official" => preset.Category == ProviderPresetCategory.Official,
+                    "domestic" => preset.Category == ProviderPresetCategory.Domestic,
+                    "gateway" => preset.Category == ProviderPresetCategory.Gateway,
+                    "local" => preset.Category == ProviderPresetCategory.Local,
+                    "custom" => preset.Category == ProviderPresetCategory.Custom,
+                    _ => true,
+                };
+                if (!catMatch) continue;
+
+                if (q.Length > 0)
+                {
+                    var matches = preset.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || preset.NameZh.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || preset.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || preset.GetEffectiveEndpoints().Any(e =>
+                            ProviderProtocolNames.DisplayLabel(e.Protocol).Contains(q, StringComparison.OrdinalIgnoreCase));
+                    if (!matches) continue;
+                }
+
+                list.Add(preset);
+            }
+            return list;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        ScanLocalEngines();
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted && _modalRef.Current is { IsAttached: true } el)
+            {
+                el.Focus();
+            }
+        });
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+    }
+
+    private void OnKeyDown(KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
+    private void ScanLocalEngines()
+    {
+        if (IsScanningLocal) return;
+        if (EffectiveLocalScanner is not { } scanner) return;
+        IsScanningLocal = true;
+        _ = ScanLocalAsync(scanner);
+    }
+
+    private async Task ScanLocalAsync(ILocalInferenceScanner scanner)
+    {
+        try
+        {
+            var engines = await scanner.ScanAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                _localEngines.Clear();
+                _localEngines.AddRange(engines);
+                IsScanningLocal = false;
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsScanningLocal = false;
+                Revision++;
+            });
+        }
+    }
+
+    private void ProbeCustomLocal()
+    {
+        if (IsProbingCustomLocal || string.IsNullOrWhiteSpace(CustomLocalUrl)) return;
+        if (EffectiveLocalScanner is not { } scanner) return;
+        LocalProbeError = "";
+        IsProbingCustomLocal = true;
+        var url = CustomLocalUrl.Trim();
+        _ = ProbeCustomLocalAsync(scanner, url);
+    }
+
+    private async Task ProbeCustomLocalAsync(ILocalInferenceScanner scanner, string url)
+    {
+        try
+        {
+            var detected = await scanner.ProbeCustomLoopbackAsync(url).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsProbingCustomLocal = false;
+                if (detected is null)
+                {
+                    LocalProbeError = AwSettingsText.Bi("无法连接该本机地址（仅支持 localhost/127.0.0.1 OpenAI 兼容服务）。", "Could not reach that local address (localhost OpenAI-compatible server expected).");
+                }
+                else
+                {
+                    OnSelectLocalEngine?.Invoke(detected);
+                }
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsProbingCustomLocal = false;
+                LocalProbeError = ex.Message;
+                Revision++;
+            });
+        }
+    }
+}

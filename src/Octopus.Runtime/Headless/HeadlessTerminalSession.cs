@@ -14,7 +14,8 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
 {
     public const int RingCapacity = 1024 * 1024; // 1 MiB history ring buffer
 
-    private readonly Func<LaunchSpec> _planLaunch;
+    private readonly Func<TerminalLaunch> _planLaunch;
+    private TerminalLaunch? _launch;
     private readonly ITerminalConnectionFactory _factory;
     private readonly Lock _gate = new();
     private readonly byte[] _ring = new byte[RingCapacity];
@@ -35,6 +36,11 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
     private bool _disposed;
 
     public HeadlessTerminalSession(Func<LaunchSpec> planLaunch, ITerminalConnectionFactory factory, int columns, int rows)
+        : this(() => new TerminalLaunch(planLaunch()), factory, columns, rows)
+    {
+    }
+
+    internal HeadlessTerminalSession(Func<TerminalLaunch> planLaunch, ITerminalConnectionFactory factory, int columns, int rows)
     {
         _planLaunch = planLaunch;
         _factory = factory;
@@ -82,6 +88,8 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
             oldCts = _readCts;
             oldTask = _readTask;
             oldWriteTask = _writeTask;
+            _launch?.Dispose();
+            _launch = null;
             _connection = null;
             _writeQueue = null;
             _readCts = null;
@@ -205,6 +213,8 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
             cts = _readCts;
             readTask = _readTask;
             writeTask = _writeTask;
+            _launch?.Dispose();
+            _launch = null;
             _connection = null;
             _writeQueue = null;
             _readCts = null;
@@ -239,8 +249,18 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
 
     private void StartLocked()
     {
-        var spec = _planLaunch();
-        var connection = _factory.Start(spec, _columns, _rows);
+        var launch = _planLaunch();
+        ITerminalConnection connection;
+        try
+        {
+            connection = _factory.Start(launch.Spec, _columns, _rows);
+            _launch = launch;
+        }
+        catch
+        {
+            launch.Dispose();
+            throw;
+        }
         var writeQueue = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions
         {
             SingleReader = true,
@@ -339,6 +359,8 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         {
             if (!ReferenceEquals(_connection, connection)) return;
             _running = false;
+            _launch?.Dispose();
+            _launch = null;
             _exitCode = exitCode;
             viewers = [.. _viewers];
         }
@@ -549,6 +571,13 @@ public sealed class HeadlessTerminalRegistry : IAsyncDisposable
     public HeadlessTerminalSession GetOrCreate(
         string itemId,
         Func<LaunchSpec> planLaunch,
+        ITerminalConnectionFactory factory,
+        int columns,
+        int rows) => GetOrCreateWithLease(itemId, () => new TerminalLaunch(planLaunch()), factory, columns, rows);
+
+    internal HeadlessTerminalSession GetOrCreateWithLease(
+        string itemId,
+        Func<TerminalLaunch> planLaunch,
         ITerminalConnectionFactory factory,
         int columns,
         int rows)

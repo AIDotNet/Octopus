@@ -464,6 +464,18 @@ public sealed class AwPluginViewsHost : IDisposable
     }
 }
 
+/// <summary>One item row returned by a <c>sidebar.registerSection</c> provider using <c>getItems</c>.</summary>
+public sealed record AwPluginSidebarSectionItemEntry(
+    string Id,
+    string Label,
+    string? Description,
+    string? Badge);
+
+/// <summary>Loaded content for a plugin sidebar section: either a live declarative surface or a list of items.</summary>
+public sealed record AwPluginSidebarSectionContent(
+    AwPluginLiveSurface? Surface,
+    IReadOnlyList<AwPluginSidebarSectionItemEntry> Items);
+
 /// <summary>
 /// Tracks plugin-contributed sidebar sections, sidebar layouts, and layout presets (<c>octopus.sidebar</c>).
 /// </summary>
@@ -511,8 +523,79 @@ public sealed class AwPluginSidebarHost : IDisposable
     public AwPluginSidebarLayoutDescriptor? FindLayout(string layoutId) =>
         _layouts.FirstOrDefault(l => string.Equals(l.Id, layoutId, StringComparison.Ordinal));
 
+    public bool IsSectionHidden(string sectionId)
+    {
+        var hidden = _settings.Current.Layout.HiddenSidebarSections;
+        if (hidden is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        for (var i = 0; i < hidden.Count; i++)
+        {
+            if (string.Equals(hidden[i], sectionId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public IReadOnlyList<AwPluginSidebarSectionDescriptor> GetVisibleSections() =>
+        _sections.Where(s => !IsSectionHidden(s.Id)).ToArray();
+
     public void NotifySectionRefresh(string sectionId) =>
         SectionRefreshRequested?.Invoke(this, sectionId);
+
+    /// <summary>
+    /// Loads a sidebar section supporting both registration protocols: declarative <c>open(ctx)</c> surfaces
+    /// and tree/list <c>getItems(project)</c> providers.
+    /// </summary>
+    public async Task<AwPluginSidebarSectionContent> OpenOrLoadSectionAsync(
+        string sectionId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var surface = await OpenSurfaceAsync("sidebarSection", sectionId, cancellationToken).ConfigureAwait(false);
+            return new AwPluginSidebarSectionContent(surface, []);
+        }
+        catch (Exception ex) when (IsMissingOpenFallback(ex))
+        {
+            var rawItems = await GetSectionItemsAsync(sectionId, cancellationToken).ConfigureAwait(false);
+            var parsed = new List<AwPluginSidebarSectionItemEntry>(rawItems.Count);
+            foreach (var node in rawItems)
+            {
+                if (node is not JsonObject obj)
+                {
+                    continue;
+                }
+
+                var id = AwPluginLiveHelpers.Str(obj, "id");
+                var label = AwPluginLiveHelpers.Str(obj, "label") ?? AwPluginLiveHelpers.Str(obj, "title") ?? id;
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(label))
+                {
+                    continue;
+                }
+
+                parsed.Add(new AwPluginSidebarSectionItemEntry(
+                    id,
+                    label,
+                    AwPluginLiveHelpers.Str(obj, "description") ?? AwPluginLiveHelpers.Str(obj, "detail"),
+                    AwPluginLiveHelpers.Str(obj, "badge")));
+            }
+
+            return new AwPluginSidebarSectionContent(null, parsed);
+        }
+    }
+
+    private static bool IsMissingOpenFallback(Exception ex) =>
+        ex is PluginApiException { Code: "Unsupported" }
+        || (ex is PluginInvokeException invoke
+            && (invoke.Message.Contains("does not implement open", StringComparison.OrdinalIgnoreCase)
+                || invoke.Message.Contains("is not a function", StringComparison.OrdinalIgnoreCase)
+                || invoke.Message.Contains("Unsupported", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Opens a declarative sidebar layout or sidebar section surface via <c>view.open</c>.</summary>
     public async Task<AwPluginLiveSurface> OpenSurfaceAsync(

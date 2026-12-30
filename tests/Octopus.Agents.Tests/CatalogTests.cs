@@ -104,7 +104,11 @@ public class CatalogTests
         Assert.Equal("pi-rpc", Builtins.Get("pi").Acp?.Transport);
         Assert.Equal("pi-acp", Builtins.Get("pi").Acp?.Adapter?.RegistryId);
         Assert.Equal("pi-acp", Builtins.Get("pi").Acp?.Adapter?.NpxPackage);
-        Assert.Equal("https://github.com/earendil-works/pi", Builtins.Get("pi").Homepage);
+        Assert.Equal("1", Builtins.Get("pi").Acp?.Env?["PI_SKIP_VERSION_CHECK"]);
+        Assert.Equal("PI_ACP_PI_COMMAND", Builtins.Get("pi").Acp?.Adapter?.NativeExecutableEnvVar);
+        Assert.False(Builtins.Get("pi").Acp?.Adapter?.ResolveWindowsBatchShim);
+        Assert.Equal("https://github.com/earendil-works/pi-mono", Builtins.Get("pi").Homepage);
+        Assert.NotNull(Builtins.Get("pi").ProviderTakeover);
         Assert.Contains(Builtins.Get("pi").Detect!.InstallHints, h => h.Command.Contains("@earendil-works/pi-coding-agent", StringComparison.Ordinal));
 
         var gemini = Builtins.Get("gemini").CliMcp;
@@ -350,6 +354,47 @@ public class CatalogTests
         var cursorIds = Builtins.Get("cursor").Capabilities.Model!.Options.Select(o => o.Id).ToList();
         Assert.Contains("claude-opus-5-6-high", cursorIds);
         Assert.Contains("claude-sonnet-5-6-high", cursorIds);
+    }
+
+    [Fact]
+    public void Built_in_agent_model_catalogs_include_current_flagship_models()
+    {
+        var agyIds = Builtins.Get("agy").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("gemini-4-neon-high", agyIds);
+        Assert.Contains("gemini-4-carbon-high", agyIds);
+        Assert.Contains("gemini-helium-high", agyIds);
+        Assert.Contains("gemini-pro-orchestrator", agyIds);
+        Assert.DoesNotContain("gemini-4-argon-high", agyIds);
+        Assert.DoesNotContain("gpt-oss-120b-medium", agyIds);
+
+        var codexIds = Builtins.Get("codex").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("gpt-6.3-astra", codexIds);
+        Assert.Contains("gpt-6.2-sol", codexIds);
+        Assert.Contains("gpt-6-sol", codexIds);
+        Assert.Contains("gpt-5.6-sol", codexIds);
+        Assert.Contains("gpt-5.5", codexIds);
+
+        var cursorIds = Builtins.Get("cursor").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("gpt-6.3-astra", cursorIds);
+        Assert.Contains("gemini-4-carbon", cursorIds);
+        Assert.Contains("grok-4.7", cursorIds);
+        Assert.DoesNotContain("gpt-5.3-codex", cursorIds);
+
+        var grokIds = Builtins.Get("grok").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("grok-4.7", grokIds);
+        Assert.Contains("grok-4.7-high-fast", grokIds);
+        Assert.Contains("xhigh", Builtins.Get("grok").Capabilities.Effort!.Options.Select(o => o.Id));
+
+        var geminiIds = Builtins.Get("gemini").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("auto", geminiIds);
+        Assert.Contains("gemini-4-carbon", geminiIds);
+        Assert.Contains("gemini-helium", geminiIds);
+
+        Assert.Contains("fusion", Builtins.Get("copilot").Capabilities.Model!.Options.Select(o => o.Id));
+        Assert.Contains("muse-spark-1.3", Builtins.Get("muse").Capabilities.Model!.Options.Select(o => o.Id));
+        Assert.Contains("kimi-k3.1-pro", Builtins.Get("kimi").Capabilities.Model!.Options.Select(o => o.Id));
+        Assert.Contains("MiniMax-M4", Builtins.Get("minimax").Capabilities.Model!.Options.Select(o => o.Id));
+        Assert.Contains("doubao-seed-2.1-pro", Builtins.Get("doubao").Capabilities.Model!.Options.Select(o => o.Id));
     }
 
     [Fact]
@@ -720,7 +765,10 @@ public class CatalogTests
 
         Assert.Equal("DeepSeek Harness", def.Name);
         Assert.Equal(["dsh"], def.Detect.Executables);
-        Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@deepseek-ai/dsh", StringComparison.Ordinal));
+        // Without a tag npm looks for a stable version, and this package has only published prereleases: ETARGET.
+        var hint = Assert.Single(def.Detect.InstallHints);
+        Assert.StartsWith("npm install -g @deepseek-ai/dsh@latest ", hint.Command, StringComparison.Ordinal);
+        Assert.True(ManagedNodeRuntime.Satisfies(ManagedNodeRuntime.Version, hint.Node!));
 
         Assert.True(def.SupportsAcp);
         Assert.NotNull(def.Acp);
@@ -743,6 +791,8 @@ public class CatalogTests
         Assert.Equal(["rpi"], def.Detect.Executables);
         Assert.Equal("rpi\\s+(\\d+\\.\\d+\\.\\d+)", def.Detect.VersionRegex);
         Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@bigfishnpm/rpi", StringComparison.Ordinal));
+        Assert.Equal("github", def.Detect.Latest?.Kind);
+        Assert.Equal("bigfish1913/pi-rust", def.Detect.Latest?.Package);
 
         Assert.Equal(["--model", "{value}"], def.Capabilities.Model!.Args);
         Assert.Equal(["--thinking", "{value}"], def.Capabilities.Effort!.Args);
@@ -757,6 +807,10 @@ public class CatalogTests
         Assert.Equal("1", def.Acp.Env["RPI_ACP_NO_AUTO_REGISTER_ZED"]);
         Assert.Equal("generic", def.Acp.Dialect);
         Assert.Equal("1.4.0", def.Acp.MinVersion);
+        // rpi has no native modes; Full maps to the permission-gate extension's --bypass switch.
+        Assert.Equal(["--bypass"], def.Acp.FullAccessArgs);
+        // ACP sessions share one rpi Host process per area instead of one RPC process per session.
+        Assert.True(def.Acp.HostMode);
 
         Assert.True(def.SupportsManagedProviders);
         Assert.Equal(ProviderMaterializeStrategies.PiAgentDirOverlay, def.ProviderSupport!.Strategy);
@@ -766,5 +820,12 @@ public class CatalogTests
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.OpenAIResponses));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Anthropic));
         Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Gemini));
+
+        Assert.NotNull(def.ProviderTakeover);
+        Assert.True(def.ProviderTakeover!.Supports(ProviderProtocol.OpenAIChat));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.OpenAIResponses));
+        Assert.True(def.ProviderTakeover.Supports(ProviderProtocol.Anthropic));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.Gemini));
+        Assert.False(def.ProviderTakeover.Supports(ProviderProtocol.GeminiOfficialKey));
     }
 }

@@ -36,7 +36,9 @@
                     </div>
                     <div class="octo-settings-row-control">
                         <AwA.Arc.Switch Checked="@(!captured.ReadOnly)" CheckedChanged="@(rw => SetWritable(captured.Path, rw))" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveRoot(captured.Path))">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small"
+                                        title="@AwBotUiHelpers.L(AppLangResourceKind.BotRemoveAuthorizedFolder)"
+                                        OnClick="@(_ => RemoveRoot(captured.Path))">
                             <Icon Document="@ArcIcons.Trash2" Size="13px" />
                         </AwA.Arc.Button>
                     </div>

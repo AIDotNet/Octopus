@@ -22,6 +22,11 @@
       "allowCustom": true
     }
   },
+  "providerSupport": {
+    "protocols": ["openaiResponses", "openaiChat", "anthropic"],
+    "strategy": "fastAgentConfigOverlay",
+    "unsetEnv": ["OPENAI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "FAST_AGENT_SERVE_OAUTH"]
+  },
   "acp": {
     "mode": "adapter",
     "dialect": "generic",

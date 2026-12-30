@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "kind": "device",
+  "id": "cloud",
+  "name": "Cloud",
+  "locales": {
+    "zh-CN": {
+      "name": "云",
+      "colors": {
+        "cloud": "云",
+        "light": "底座灯",
+        "base": "投影底座"
+      }
+    }
+  },
+  "height": 114,
+  "colors": {
+    "cloud": {
+      "name": "Cloud",
+      "value": [
+        "#edf8ff",
+        "#accee8"
+      ]
+    },
+    "light": {
+      "name": "Base light",
+      "value": "#55adff"
+    },
+    "base": {
+      "name": "Projector",
+      "value": [
+        "#425361",
+        "#293744"
+      ]
+    }
+  },
+  "shapes": [
+    {"type": "cylinder", "at": [0.5, 0.5, 0], "r": 0.363, "h": 4, "color": "#17232f"},
+    {"type": "cylinder", "at": [0.5, 0.5, 4], "r": 0.411, "h": 6, "color": "base"},
+    {"type": "cylinder", "at": [0.5, 0.5, 10], "r": 0.405, "h": 3, "color": "light", "glow": true},
+    {"type": "cylinder", "at": [0.5, 0.5, 13], "r": 0.41, "h": 4, "color": "base"},
+    {"type": "cylinder", "at": [0.5, 0.5, 17], "r": 0.333, "h": 1, "color": "#17232f"},
+    {"type": "cylinder", "at": [0.5, 0.5, 18], "r": 0.29, "h": 1, "color": "light", "glow": true},
+    {"type": "cylinder", "at": [0.5, 0.5, 19], "r": 0.243, "h": 0, "color": "base"},
+    {"type": "cylinder", "at": [0.5, 0.5, 19], "r": 0.172, "h": 0, "color": "light", "glow": true},
+    {"type": "poly", "points": [[0.22, 0.78, 19], [0.78, 0.22, 19], [0.774, 0.226, 79], [0.226, 0.774, 79]], "color": "light", "beam": true, "opacity": 0.14},
+    {"type": "poly", "points": [[0.337, 0.663, 19], [0.663, 0.337, 19], [0.765, 0.235, 79], [0.235, 0.765, 79]], "color": "light", "beam": true, "opacity": 0.23},
+    {"type": "poly", "points": [[0.428, 0.572, 19], [0.572, 0.428, 19], [0.609, 0.391, 79], [0.391, 0.609, 79]], "color": "light", "beam": true, "opacity": 0.24},
+    {"type": "poly", "points": [[0.345, 0.655, 33], [0.362, 0.638, 37], [0.345, 0.655, 41], [0.328, 0.672, 37]], "color": "light", "beam": true, "float": true},
+    {"type": "poly", "points": [[0.572, 0.428, 47], [0.589, 0.411, 51], [0.572, 0.428, 55], [0.555, 0.445, 51]], "color": "light", "beam": true, "float": true},
+    {"type": "poly", "points": [[0.68, 0.32, 39], [0.697, 0.303, 43], [0.68, 0.32, 47], [0.663, 0.337, 43]], "color": "light", "beam": true, "float": true},
+    {"type": "poly", "points": [[0.45, 0.55, 55], [0.467, 0.533, 59], [0.45, 0.55, 63], [0.433, 0.567, 59]], "color": "light", "beam": true, "float": true},
+    {"type": "path", "at": [0.5, 0.5, 82], "scale": 3.91, "d": "M6 19 C0 19 0 10 5 9.5 C6 2 16 2 17.5 9 C24.5 9 24.5 19 18 19 Z", "color": "#517ba0", "float": true},
+    {"type": "path", "at": [0.5, 0.5, 81], "scale": 3.59, "d": "M6 19 C0 19 0 10 5 9.5 C6 2 16 2 17.5 9 C24.5 9 24.5 19 18 19 Z", "color": "cloud", "float": true, "shade": -14},
+    {"type": "path", "at": [0.5, 0.5, 83], "scale": 3.44, "d": "M6 19 C0 19 0 10 5 9.5 C6 2 16 2 17.5 9 C24.5 9 24.5 19 18 19 Z", "color": "cloud", "float": true},
+    {"type": "path", "at": [0.5, 0.5, 83], "scale": 3.44, "d": "M6.6 10 Q7 5 12 5.6 Q9 6.1 8.2 10 Z", "color": "#f4fcff", "float": true, "opacity": 0.75}
+  ]
+}

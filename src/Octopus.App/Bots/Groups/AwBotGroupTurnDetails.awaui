@@ -1,0 +1,272 @@
+@using global::System.Globalization
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
+
+@if (Turn is { } original && Message is { } message && Service is { } service)
+{
+    var turn = _position < 0 ? original : _session[_position].Turn;
+    var origin = L(turn.Source is null ? AppLangResourceKind.BotGroupLocal : AppLangResourceKind.BotGroupRemote);
+    var reply = turn.Reply ?? service.GetStreamingPreview(turn.OperationId) ?? _trace?.Reply;
+    var request = message.IsMentionHandoff ? message.HandoffContent : message.Text;
+    <div class="octo-bots-right-scroll" data-slot="group-turn-details" data-operation="@turn.OperationId" data-rev="@Revision">
+        <div class="octo-row-between">
+            <text style="font-weight: 600;">@L(AppLangResourceKind.BotGroupExecution)</text>
+            <div class="octo-bots-icon-btn" data-action="group-details-close" title="@L(AppLangResourceKind.UpdateClose)"
+                 @onclick="@(() => OnClose?.Invoke())">
+                <Icon Document="@ArcIcons.X" Size="15px" />
+            </div>
+        </div>
+        <div class="octo-col" style="gap: 6px;">
+            <div class="octo-row-inline" style="gap: 8px;">
+                <AwBotAvatarView BotId="@turn.BotId" Name="@turn.BotName" Icon="@turn.BotIcon" Color="@turn.BotColor" Size="24" CornerRadius="7" />
+                <text style="font-size: 14px; font-weight: 600;">@turn.BotName</text>
+            </div>
+            <text class="octo-group-meta">@origin · @turn.AgentId</text>
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                <text class="octo-group-meta">@turn.CreatedAt.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)</text>
+                <text class="octo-group-meta">@AwBotGroupTimeline.Status(turn.Status)</text>
+                @if (AwBotGroupTimeline.FormatTurnDuration(turn) is { } duration)
+                {
+                    <text data-slot="group-turn-duration" class="octo-group-meta">@duration</text>
+                }
+                @if (AwBotGroupTimeline.FormatTurnTokens(turn) is { } tokens)
+                {
+                    <text data-slot="group-turn-tokens" class="octo-group-meta">@tokens</text>
+                }
+            </div>
+            @if (turn.VerificationState != BotGroupTurnVerificationState.None)
+            {
+                var verification = AwBotGroupTimeline.FormatVerificationState(turn.VerificationState);
+                <text data-slot="group-turn-verification" class="octo-group-meta">@verification</text>
+            }
+            @if (turn.DuplicateDispatchDetected)
+            {
+                <text data-slot="group-turn-duplicate" class="octo-group-meta">@L(AppLangResourceKind.BotGroupTurnDuplicateWarning)</text>
+            }
+        </div>
+        @if (_session.Count > 1 && _position >= 0)
+        {
+            <div class="octo-row-between" data-slot="group-session-navigation">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(_position == 0)" OnClick="@(_ => Navigate(-1))">
+                    <Icon Document="@ArcIcons.ChevronLeft" Size="12px" />
+                    @L(AppLangResourceKind.BotGroupPrevious)
+                </AwA.Arc.Button>
+                <text class="octo-group-meta">@(_position + 1) / @_session.Count</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(_position + 1 == _session.Count)" OnClick="@(_ => Navigate(1))">
+                    @L(AppLangResourceKind.BotGroupNext)
+                    <Icon Document="@ArcIcons.ChevronRight" Size="12px" />
+                </AwA.Arc.Button>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(request))
+        {
+            <div class="octo-col" style="gap: 5px;">
+                <text class="octo-settings-group-header">@(message.IsMentionHandoff && !message.IsCoordinatorSummary
+                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotGroupAssignedBy, message.RequesterBotName ?? message.AuthorBotName ?? "")
+                    : L(AppLangResourceKind.BotGroupRequest))</text>
+                <text class="octo-group-detail-text">@request</text>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(reply))
+        {
+            <div class="octo-col" style="gap: 5px;">
+                <text class="octo-settings-group-header">@L(AppLangResourceKind.BotGroupResponse)</text>
+                <text class="octo-group-detail-text" data-slot="group-details-reply">@reply</text>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(turn.Error))
+        {
+            <text class="octo-group-detail-text" style="color: var(--arc-danger);">@turn.Error</text>
+        }
+        @if (turn.ImpactedFiles is { Count: > 0 } files)
+        {
+            <div class="octo-col" style="gap: 5px;">
+                <text class="octo-settings-group-header">@L(AppLangResourceKind.BotGroupChangedFiles)</text>
+                @foreach (var file in files)
+                {
+                    <text @key="@file.Path" class="octo-group-detail-text">@file.Path (+@file.AddedLines / -@file.RemovedLines)</text>
+                }
+            </div>
+        }
+        <div class="octo-col" style="gap: 8px;" data-slot="group-member-trace">
+            <div class="octo-row-between">
+                <text class="octo-settings-group-header">@L(AppLangResourceKind.BotGroupTools)</text>
+                @if (!Loading)
+                {
+                    <div class="octo-bots-icon-btn" data-action="group-details-refresh"
+                         title="@L(AppLangResourceKind.ExplorerRefresh)" @onclick="Reload">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="14px" />
+                    </div>
+                }
+            </div>
+            @if (Loading)
+            {
+                <text class="octo-group-meta">@L(AppLangResourceKind.SessionsLoading)</text>
+            }
+            else if (_failed)
+            {
+                <text class="octo-group-meta" data-slot="group-details-unavailable">@L(AppLangResourceKind.BotGroupTraceFailed)</text>
+            }
+            else if (_trace is null)
+            {
+                <text class="octo-group-meta">@L(turn.Status == BotGroupTurnStatus.Queued
+                    ? AppLangResourceKind.BotGroupTraceWaiting : AppLangResourceKind.BotGroupTraceMissing)</text>
+            }
+            else if (_trace.Steps.Count == 0)
+            {
+                <text class="octo-group-meta">@L(AppLangResourceKind.BotGroupNoTools)</text>
+            }
+            else
+            {
+                @foreach (var step in _trace.Steps)
+                {
+                    <div @key="@step.Index" class="octo-col" style="gap: 4px;">
+                        <text style="font-size: 12px; font-weight: 600;">@step.Title</text>
+                        <text class="octo-group-meta">@AwBotGroupTimeline.Status(step.IsFailed ? BotGroupTurnStatus.Failed
+                            : step.IsRunning ? BotGroupTurnStatus.Running : BotGroupTurnStatus.Completed)</text>
+                        @if (!string.IsNullOrWhiteSpace(step.Body))
+                        {
+                            <text class="octo-group-detail-text">@step.Body</text>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    public IBotGroupService? Service { get; set; }
+    public string GroupId { get; set; } = "";
+    public string? ThreadId { get; set; }
+    public BotGroupMessage? Message { get; set; }
+    public BotGroupTurn? Turn { get; set; }
+    public Action? OnClose { get; set; }
+    public AwBotGroupPanelActions PanelActions { get; set; } = new();
+
+    private CancellationTokenSource? _read;
+    private IReadOnlyList<BotGroupSessionEntry> _session = [];
+    private int _position = -1;
+    private BotGroupTurnStatus? _lastStatus;
+    private BotGroupTurnTrace? _trace;
+    private bool _failed;
+    private bool _unmounted;
+
+    [State]
+    private int _revision;
+
+    [State]
+    private bool _loading;
+
+    private static string L(AppLangResourceKind key) => AwBotUiHelpers.L(key);
+
+    protected override void OnMount()
+    {
+        if (Service is not { } service) return;
+        service.Changed += OnChanged;
+        service.StreamingUpdated += OnStreaming;
+        ReadSession();
+        Reload();
+    }
+
+    protected override void OnUnmount()
+    {
+        _unmounted = true;
+        _read?.Cancel();
+        _read?.Dispose();
+        if (Service is not { } service) return;
+        service.Changed -= OnChanged;
+        service.StreamingUpdated -= OnStreaming;
+    }
+
+    private void OnStreaming(object? sender, BotGroupStreamingEventArgs e)
+    {
+        if (e.OperationId == Turn?.OperationId) Post(() => Revision++);
+    }
+
+    private void OnChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        if (e.Kind != BotGroupChangeKind.Messages || e.GroupId != GroupId || e.ThreadId != ThreadId) return;
+        Post(() =>
+        {
+            var previous = _lastStatus;
+            ReadSession();
+            if (previous != _lastStatus) Reload();
+            Revision++;
+        });
+    }
+
+    private void ReadSession()
+    {
+        if (Service is not { } service || Turn is not { } turn) return;
+        _session = service.ReadMemberSession(GroupId, ThreadId, turn.BotId, turn.ChatId);
+        _position = -1;
+        for (var i = 0; i < _session.Count; i++)
+        {
+            if (_session[i].Turn.OperationId != turn.OperationId) continue;
+            _position = i;
+            _lastStatus = _session[i].Turn.Status;
+            break;
+        }
+    }
+
+    private void Navigate(int delta)
+    {
+        var next = _position + delta;
+        if (next < 0 || next >= _session.Count) return;
+        var entry = _session[next];
+        PanelActions.Select(new GroupInspection(GroupId, ThreadId, entry.Message, entry.Turn));
+    }
+
+    private void Reload()
+    {
+        if (Service is not { } service || Turn is not { } turn) return;
+        _read?.Cancel();
+        _read?.Dispose();
+        _read = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        Loading = true;
+        _ = ReadAsync(service, turn.OperationId, _read.Token);
+    }
+
+    private async Task ReadAsync(IBotGroupService service, string operationId, CancellationToken cancellationToken)
+    {
+        BotGroupTurnTrace? trace = null;
+        var failed = false;
+        try
+        {
+            trace = await service.ReadTurnTraceAsync(GroupId, ThreadId, operationId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            failed = true;
+            global::System.Diagnostics.Trace.TraceWarning("Group inspection unavailable: {0}", ex.GetType().Name);
+        }
+        Post(() =>
+        {
+            if (_read?.Token != cancellationToken) return;
+            _trace = trace;
+            _failed = failed;
+            Loading = false;
+            Revision++;
+        });
+    }
+
+    private void Post(Action action)
+    {
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() =>
+            {
+                if (!_unmounted) action();
+            });
+        }
+        else if (!_unmounted)
+        {
+            action();
+        }
+    }
+}

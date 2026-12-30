@@ -62,6 +62,7 @@ public sealed class AwSteppedPillSlider : Component
     private double _displayFraction;
     private float _lastTrackWidth = 240.0f;
     private bool _isDragging;
+    private long? _activePointerId;
     private bool _isPointerHovering;
     private int _hoveredLabelIndex = -1;
 
@@ -142,6 +143,7 @@ public sealed class AwSteppedPillSlider : Component
         ReleaseAfterburnerResources(keepStaticMaxState: false);
         DisposeMotionValue();
         _isDragging = false;
+        _activePointerId = null;
         _isPointerHovering = false;
         _hoveredLabelIndex = -1;
     }
@@ -250,7 +252,7 @@ public sealed class AwSteppedPillSlider : Component
             AlwaysRepaint = isAnimatedAfterburner,
             ClipToBounds = false,
             Class = "aw-stepped-slider-surface",
-            Style = "width:100%;height:28px;cursor:" + (Disabled ? "default" : "pointer") + ";",
+            Style = "width:100%;height:28px;touch-action:none;cursor:" + (Disabled ? "default" : "pointer") + ";",
             TabIndex = Disabled ? null : 0,
             OnContentBoxChanged = (box, _) =>
             {
@@ -541,6 +543,7 @@ public sealed class AwSteppedPillSlider : Component
         var fraction = Math.Clamp(rawFraction, 0.0, 1.0);
 
         _isDragging = true;
+        _activePointerId = e.PointerId;
         _overdrag = EnableMaxAfterburner && rawFraction > 1.0
             ? Math.Clamp((rawFraction - 1.0) * 3.2, 0.0, 1.0)
             : 0.0;
@@ -564,12 +567,13 @@ public sealed class AwSteppedPillSlider : Component
         }
 
         UpdateAfterburnerLifecycle();
+        e.PreventDefault();
         e.StopPropagation();
     }
 
     private void HandlePointerMove(PointerEvent e)
     {
-        if (!_isDragging || Disabled || StepCount <= 1)
+        if (!_isDragging || (_activePointerId is not null && _activePointerId != e.PointerId) || Disabled || StepCount <= 1)
         {
             return;
         }
@@ -615,17 +619,19 @@ public sealed class AwSteppedPillSlider : Component
         }
 
         UpdateAfterburnerLifecycle();
+        e.PreventDefault();
         e.StopPropagation();
     }
 
     private void HandlePointerUp(PointerEvent e)
     {
-        if (!_isDragging)
+        if (!_isDragging || (_activePointerId is not null && _activePointerId != e.PointerId))
         {
             return;
         }
 
         _isDragging = false;
+        _activePointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
 
         if (_overdrag > 0.15 && CanDisplayAfterburner() && !IsReduceMotionActive())
@@ -637,17 +643,19 @@ public sealed class AwSteppedPillSlider : Component
         var (localX, width) = ResolvePointerLocalX(e);
         var snapped = IndexForFraction(FractionFromX(localX, width));
         CommitStep(snapped, animate: true);
+        e.PreventDefault();
         e.StopPropagation();
     }
 
     private void HandlePointerCancel(PointerEvent e)
     {
-        if (!_isDragging)
+        if (!_isDragging || (_activePointerId is not null && _activePointerId != e.PointerId))
         {
             return;
         }
 
         _isDragging = false;
+        _activePointerId = null;
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
         AnimateFractionTo(FractionForIndex(ClampedIndex));
         UpdateAfterburnerLifecycle();
@@ -1610,7 +1618,7 @@ public sealed class AwSteppedPillSlider : Component
         var thumbRr = new RoundRect(new Rect(-thumbRadius, -thumbRadius, thumbRadius * 2f, thumbRadius * 2f), thumbRadius);
         if (intensity > 0.2f)
         {
-            var rimSpin = hasDynamicJet ? (float)((_flameTime * 165.0 + dragBoost * 50.0) % 360.0) : 15f;
+            var rimSpin = ComputeRimSpinRadians(_flameTime, dragBoost, hasDynamicJet);
             var rimAlpha = Math.Clamp(0.72 * intensity + ignitionKick * 0.18 + overdrag * 0.15, 0.0, 0.96);
             var c0 = HslToColor(0.0, 98, 60, rimAlpha);
             ReadOnlySpan<GradientStop> rimStops =
@@ -1637,6 +1645,9 @@ public sealed class AwSteppedPillSlider : Component
 
         dc.Restore();
     }
+
+    internal static float ComputeRimSpinRadians(double flameTime, double dragBoost, bool hasDynamicJet) =>
+        float.DegreesToRadians(hasDynamicJet ? (float)((flameTime * 165.0 + dragBoost * 50.0) % 360.0) : 15f);
 
     private static Color HslToColor(double hueDeg, double satPct, double lightPct, double alpha)
     {

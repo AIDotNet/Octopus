@@ -1,4 +1,6 @@
 using System.Text;
+using Octopus.Agents.Providers;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -54,6 +56,7 @@ public sealed partial class HeadlessHostWorkspace
 
         item.Launch ??= new AgentLaunchOptions();
         // Host-managed TeamGatewayLoopbackProxy always overrides any controller tunnel or local personal backend.
+        item.Launch.GatewayDeviceId = null;
         item.Launch.TunnelProvider = null;
         item.Launch.TunnelLoopbackBaseUrl = null;
         item.Launch.BackendPinned = true;
@@ -223,6 +226,65 @@ public sealed partial class HeadlessHostWorkspace
         _ => unknownAsMax ? 5 : 1,
     };
 
+    private void BindDispatchGateway(
+        Project? project, ProjectItem item, AgentDefinition agent, string? dispatcher, LlmTunnelProviderMessage? tunnel)
+    {
+        if (tunnel is { GatewayAgentId: null })
+        {
+            SelectGatewaySurface();
+            ApplyTunnelProvider(item, tunnel);
+            return;
+        }
+
+        var profile = _settings.Current.Agents.ProfileOf(agent.Id);
+        if (_gateways is null || item.Launch is not { } launch
+            || AgentGatewayService.HasExplicitBackend(agent, profile, project, launch)
+            || _takeovers?.Find(agent.Id) is not null)
+        {
+            return;
+        }
+
+        var preference = _gateways.Preference;
+        if (preference == "native") return;
+        if (preference == "local" || preference == "auto" && _gateways.Find(agent.Id) is { Enabled: true })
+        {
+            SelectGatewaySurface();
+            return;
+        }
+
+        // Only the receiving host decides whether to inherit. A configured third device wins over the sender.
+        var owner = preference == "auto" ? dispatcher : preference;
+        if (owner is null || !agent.SupportsManagedProviders) return;
+        if (tunnel is null || owner != dispatcher)
+        {
+            if (preference != "auto")
+            {
+                SelectGatewaySurface();
+                launch.GatewayDeviceId = owner;
+            }
+            return;
+        }
+        if (tunnel.GatewayAgentId != agent.Id || tunnel.GatewayDeviceId != owner || tunnel.Models.Count == 0
+            || !ProviderProtocolNames.TryParseConfigName(tunnel.Protocol, out var protocol)
+            || !ManagedClientConfiguration.Supports(agent, protocol) || string.IsNullOrWhiteSpace(tunnel.LoopbackBaseUrl))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "Incompatible gateway for this agent.");
+        }
+        SelectGatewaySurface();
+        launch.GatewayDeviceId = owner;
+        ApplyTunnelProvider(item, tunnel);
+
+        void SelectGatewaySurface()
+        {
+            if (agent.ProviderSupport?.TerminalOnly != true || item.Launch is not { } session) return;
+            if (session.Surface == AgentSurface.Gui)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "This agent only supports gateway routing in terminal sessions.");
+            }
+            item.Surface = session.Surface = AgentSurface.Terminal;
+        }
+    }
+
     private static bool ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
     {
         if (item.Kind != ProjectItemKind.Agent
@@ -231,6 +293,12 @@ public sealed partial class HeadlessHostWorkspace
         {
             return false;
         }
+        if (item.Launch?.GatewayDeviceId is { } owner
+            && (owner != tunnel.GatewayDeviceId || item.AgentId != tunnel.GatewayAgentId))
+        {
+            return false;
+        }
+        if (tunnel.GatewayAgentId is not null && item.Launch?.GatewayDeviceId is null) return false;
         var previousLoopback = item.Launch?.TunnelLoopbackBaseUrl;
         var previousGrant = item.Launch?.TunnelProvider?.GrantToken;
         var changed = item.Launch?.TunnelProvider is null
@@ -246,17 +314,7 @@ public sealed partial class HeadlessHostWorkspace
             AuthEnvPreference = tunnel.AuthEnvPreference,
             IsolateConfigDir = tunnel.IsolateConfigDir,
             EnableAutoModeServer = tunnel.EnableAutoModeServer,
-            Models =
-            [
-                .. tunnel.Models.Select(m => new ManagedModelSpec
-                {
-                    Id = m.Id,
-                    DisplayName = m.DisplayName,
-                    Enabled = true,
-                    Tier = Enum.TryParse<ModelSlotTier>(m.Tier, ignoreCase: true, out var tier) ? tier : ModelSlotTier.None,
-                    SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
-                }),
-            ],
+            Models = RemoteClientRuntime.ToGatewayModels(tunnel),
         };
         return changed;
     }
@@ -346,6 +404,42 @@ public sealed partial class HeadlessHostWorkspace
         }
         await SaveProjectsAsync().ConfigureAwait(false);
         Changed?.Invoke();
+    }
+
+    public async Task<ProjectMessage> UpdateProjectAppearanceAsync(UpdateProjectAppearanceMessage request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProjectId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Project id is required.");
+        }
+
+        ProjectMessage updated;
+        lock (_projectsGate)
+        {
+            var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == request.ProjectId && ProjectLocation.IsOnThisComputer(p))
+                ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
+            var nextColor = request.Color is null
+                ? project.Color
+                : (string.IsNullOrWhiteSpace(request.Color) ? null : request.Color.Trim());
+            var nextIcon = request.Icon is null
+                ? project.Icon
+                : (string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim());
+            var nextImage = request.ClearImage == true ? null : project.Image;
+            if (_projectService is not null)
+            {
+                _projectService.SetProjectAppearance(project.Id, nextColor, nextIcon, nextImage);
+            }
+            else
+            {
+                project.Color = nextColor;
+                project.Icon = nextIcon;
+                project.Image = nextImage;
+            }
+            updated = ToProjectMessage(project);
+        }
+        await SaveProjectsAsync().ConfigureAwait(false);
+        Changed?.Invoke();
+        return updated;
     }
 
     private static ProjectGroupMessage ToGroupMessage(ProjectGroup group) => new()

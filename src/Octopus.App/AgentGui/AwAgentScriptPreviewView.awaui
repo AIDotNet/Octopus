@@ -23,9 +23,11 @@
                 <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
                     <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@State.LineCountText</text>
                     <CopyButton Text="@State.FullScript" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClose">
-                        <Icon Document="@ArcIcons.X" Size="13px" />
-                    </ArcButton>
+                    <span title="@AppLangResources.Get(AppLangResourceKind.CloseItem)">
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClose">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </ArcButton>
+                    </span>
                 </div>
             </div>
 

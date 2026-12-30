@@ -6,6 +6,7 @@
   "homepage": "https://github.com/google-gemini/gemini-cli",
   "modelVendor": "google",
   "verified": false,
+  "providerTakeover": { "protocols": ["gemini", "geminiOfficialKey"] },
   "detect": {
     "executables": ["gemini"],
     "versionArgs": ["--version"],
@@ -23,7 +24,11 @@
         { "id": "auto", "label": "Auto" },
         { "id": "pro", "label": "Pro" },
         { "id": "flash", "label": "Flash" },
-        { "id": "flash-lite", "label": "Flash Lite" }
+        { "id": "flash-lite", "label": "Flash Lite" },
+        { "id": "gemini-4-carbon", "label": "Gemini 4 Carbon" },
+        { "id": "gemini-4-neon", "label": "Gemini 4 Neon" },
+        { "id": "gemini-helium", "label": "Gemini Helium" },
+        { "id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash" }
       ],
       "discover": { "args": ["models", "-o", "json"], "parser": "json" }
     },
@@ -52,10 +57,11 @@
     "strategy": "env",
     "baseUrlEnv": "GOOGLE_GEMINI_BASE_URL",
     "apiKeyEnv": "GEMINI_API_KEY",
-    "unsetEnv": ["GOOGLE_API_KEY"]
+    "modelEnv": "GEMINI_MODEL",
+    "unsetEnv": ["GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"]
   },
   // No per-session MCP flag: mcpServers are read from ~/.gemini/settings.json or <project>/.gemini/settings.json.
-  // GEMINI_CLI_HOME relocates credentials too, and project settings still apply, so Octopus leaves both untouched.
+  // The managed auth overlay does not configure MCP; workspace settings still apply.
   "cliMcp": {
     "mode": "unsupported",
     "note": "No per-session MCP flag: mcpServers live in ~/.gemini/settings.json or <project>/.gemini/settings.json. GEMINI_CLI_HOME also relocates credentials, and project settings still apply."

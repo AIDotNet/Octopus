@@ -98,6 +98,9 @@ public interface IProjectService
     /// <summary>Persists the backend binding (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) on one session item.</summary>
     void SetItemBackendRef(string itemId, string? backendRef) { }
 
+    /// <summary>Persists the chosen model on one session item so reopening/reloading the session keeps it.</summary>
+    void SetItemModel(string itemId, string? model) { }
+
     /// <summary>Persists the chosen permission mode (<see cref="Octopus.Core.Agents.PermissionModes"/>) on an agent item.</summary>
     void SetItemPermission(string itemId, string? permission) { }
 

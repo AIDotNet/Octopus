@@ -43,6 +43,7 @@
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
         <PackageReference Include="AwAUI.Arc.QrCode" />
         <PackageReference Include="AwAUI.Arc.Video" />
+        <PackageReference Include="AwAUI.Bloub" />
 
         <PackageReference Include="CommunityToolkit.Mvvm" />
     </ItemGroup>
@@ -70,6 +71,9 @@
         <Compile Include="../Octopus.App/Common/Icons/*.cs" Exclude="../Octopus.App/Common/Icons/FileIcon*.cs" Link="Common/Icons/%(Filename)%(Extension)" />
         <Compile Include="../Octopus.App/AgentGui/AwSteppedPillSlider.cs" Link="Common/AwSteppedPillSlider.cs" />
         <Compile Include="../Octopus.App/AgentGui/AwTickerTargetText.cs" Link="Common/AwTickerTargetText.cs" />
+        <Compile Include="../Octopus.App/Common/AwAnimatedSurface.cs" Link="Common/AwAnimatedSurface.cs" />
+        <Compile Include="../Octopus.App/Common/AwScrollEndGlide.cs" Link="Common/AwScrollEndGlide.cs" />
+        <Compile Include="../Octopus.App/Bots/BotBloubMapper.cs" Link="Common/BotBloubMapper.cs" />
     </ItemGroup>
 
     <ItemGroup>

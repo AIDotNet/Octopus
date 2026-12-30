@@ -78,6 +78,11 @@ public sealed class RemoteDesktopSurface : Component
     private int _pendingResizeWidth;
     private int _pendingResizeHeight;
 
+    // Clipboard sync deduplication state
+    private string? _lastSyncedLocalClipboard;
+    private string? _lastReceivedServerClipboard;
+    private int _clipboardSyncInFlight;
+
     public RemoteDesktopSurface()
     {
         _imeClient = new DesktopImeClient(this);
@@ -103,6 +108,15 @@ public sealed class RemoteDesktopSurface : Component
 
     public Action<DesktopAudioPacket>? OnAudioPacket { get; set; }
 
+    /// <summary>Optional async reader for local clipboard text; falls back to <c>Root?.Input.Clipboard</c>.</summary>
+    public Func<Task<string?>>? ReadLocalClipboardTextAsync { get; set; }
+
+    /// <summary>Optional async reader for local clipboard PNG image bytes (for ODP v2 rich clipboard paste).</summary>
+    public Func<Task<byte[]?>>? ReadLocalClipboardImagePngAsync { get; set; }
+
+    /// <summary>When true (default on macOS), maps Cmd+C/V/X/A/Z/F/L/T/W/R/etc. to Linux Ctrl shortcuts.</summary>
+    public bool MapMetaShortcutsToControl { get; set; } = OperatingSystem.IsMacOS();
+
     protected override void OnMount()
     {
         BindClient(Client);
@@ -113,7 +127,7 @@ public sealed class RemoteDesktopSurface : Component
         UnbindClient();
         _pointerFlushTimer?.Dispose();
         _pointerFlushTimer = null;
-        Volatile.Write(ref _pointerFlushArmed, 0);
+        _pointerFlushArmed = 0;
         _resizeTimer?.Dispose();
         _resizeTimer = null;
         _bitmap?.Dispose();
@@ -134,6 +148,9 @@ public sealed class RemoteDesktopSurface : Component
         OnServerClipboard = o.OnServerClipboard;
         OnServerClipboardImage = o.OnServerClipboardImage;
         OnAudioPacket = o.OnAudioPacket;
+        ReadLocalClipboardTextAsync = o.ReadLocalClipboardTextAsync;
+        ReadLocalClipboardImagePngAsync = o.ReadLocalClipboardImagePngAsync;
+        MapMetaShortcutsToControl = o.MapMetaShortcutsToControl;
         BindClient(Client);
         InvalidateSurface();
     }
@@ -159,49 +176,67 @@ public sealed class RemoteDesktopSurface : Component
             OnPointerUp = OnSurfacePointerUp,
             OnPointerCancel = OnSurfacePointerCancel,
             OnWheel = OnSurfaceWheel,
+            OnFocus = OnSurfaceFocus,
             OnBlur = OnSurfaceBlur,
         };
     }
 
     /// <summary>Triggers a left click at the current virtual cursor (for mobile touchbars).</summary>
-    public void TapLeftClick() => _ = ClickAtCursorAsync(ButtonLeft);
+    public void TapLeftClick() => FireAndForgetInput(ClickAtCursorAsync(ButtonLeft));
 
     /// <summary>Triggers a right click at the current virtual cursor (for mobile touchbars).</summary>
-    public void TapRightClick() => _ = ClickAtCursorAsync(ButtonRight);
+    public void TapRightClick() => FireAndForgetInput(ClickAtCursorAsync(ButtonRight));
 
     /// <summary>Sends vertical wheel notches (+ up, - down) at the current virtual cursor.</summary>
     public void Scroll(int notches)
     {
         if (Client is null || notches == 0) return;
-        _ = SendWheelAtAsync((int)_cursorX, (int)_cursorY, notches > 0 ? ButtonWheelUp : ButtonWheelDown, Math.Min(8, Math.Abs(notches)));
+        FireAndForgetInput(SendWheelAtAsync((int)_cursorX, (int)_cursorY, notches > 0 ? ButtonWheelUp : ButtonWheelDown, Math.Min(8, Math.Abs(notches))));
     }
 
     /// <summary>Sends a key chord such as Ctrl+C / Ctrl+V / Esc / Tab.</summary>
     public void SendChord(params uint[] keySyms)
     {
         if (Client is not { } rfb || keySyms.Length == 0) return;
-        _ = SendChordAsync(rfb, keySyms);
+        FireAndForgetInput(SendChordAsync(rfb, keySyms));
     }
 
     /// <summary>Sends committed Unicode text (ASCII or CJK) into the remote desktop.</summary>
     public void SendText(string text)
     {
         if (Client is not { } rfb || string.IsNullOrEmpty(text)) return;
-        _ = rfb.SendTextAsync(text);
+        FireAndForgetInput(rfb.SendTextAsync(text));
     }
 
     /// <summary>Syncs clipboard text to the remote desktop and optionally pastes with Ctrl+V.</summary>
     public void SendClipboard(string text, bool andPaste = false)
     {
         if (Client is not { } client) return;
-        _ = SendClipboardAsync(client, text, andPaste);
+        FireAndForgetInput(SendClipboardAsync(client, text, andPaste));
     }
 
     /// <summary>Syncs a PNG image to the remote desktop clipboard (ODP v2 rich clipboard) and optionally pastes.</summary>
     public void SendClipboardImage(byte[] pngBytes, bool andPaste = false)
     {
         if (Client is not { } client || pngBytes is not { Length: > 0 }) return;
-        _ = SendClipboardImageAsync(client, pngBytes, andPaste);
+        FireAndForgetInput(SendClipboardImageAsync(client, pngBytes, andPaste));
+    }
+
+    private static void FireAndForgetInput(Task task)
+    {
+        if (task.IsCompletedSuccessfully) return;
+        _ = ObserveInputAsync(task);
+
+        static async Task ObserveInputAsync(Task pending)
+        {
+            try
+            {
+                await pending.ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException or OperationCanceledException)
+            {
+            }
+        }
     }
 
     private static async Task SendClipboardAsync(IDesktopClient client, string text, bool andPaste)
@@ -242,6 +277,7 @@ public sealed class RemoteDesktopSurface : Component
         if (Client is not { } rfb) return;
         var x = (int)_cursorX;
         var y = (int)_cursorY;
+        RememberPointerPosition(x, y);
         await rfb.SendPointerEventAsync(x, y, button).ConfigureAwait(false);
         await rfb.SendPointerEventAsync(x, y, 0).ConfigureAwait(false);
     }
@@ -279,6 +315,8 @@ public sealed class RemoteDesktopSurface : Component
         _subscribedClient.ServerClipboardImageReceived -= OnRfbClipboardImage;
         _subscribedClient.AudioPacketReceived -= OnRfbAudioPacket;
         _subscribedClient = null;
+        _pendingMoveX = _lastSentMoveX = _lastSentMoveY = -1;
+        _buttonMask = 0;
     }
 
     private void OnRfbFrameUpdated() => PostInvalidateSurface();
@@ -293,6 +331,8 @@ public sealed class RemoteDesktopSurface : Component
 
     private void OnRfbClipboard(string text)
     {
+        Volatile.Write(ref _lastReceivedServerClipboard, text);
+        Volatile.Write(ref _lastSyncedLocalClipboard, text);
         var handler = OnServerClipboard;
         if (handler is null) return;
         PostToUi(() => handler(text));
@@ -379,7 +419,7 @@ public sealed class RemoteDesktopSurface : Component
         if (rfb is null) return;
 
         var fb = rfb.Framebuffer;
-        if (fb.TryCopyDirtyRect(
+        if (fb.Version != _bitmapVersion && fb.TryCopyDirtyRect(
                 ref _bitmapVersion,
                 ref _bitmapSizeVersion,
                 _ensureBitmapSizeAction,
@@ -464,9 +504,9 @@ public sealed class RemoteDesktopSurface : Component
                 var rfb = self._subscribedClient;
                 if (rfb is not null)
                 {
-                    _ = rfb.RequestDesktopSizeAsync(
+                    FireAndForgetInput(rfb.RequestDesktopSizeAsync(
                         Volatile.Read(ref self._pendingResizeWidth),
-                        Volatile.Read(ref self._pendingResizeHeight));
+                        Volatile.Read(ref self._pendingResizeHeight)));
                 }
             }, this, 350, Timeout.Infinite);
         }
@@ -492,58 +532,62 @@ public sealed class RemoteDesktopSurface : Component
         return ((int)MathF.Round(nx * (fbW - 1)), (int)MathF.Round(ny * (fbH - 1)));
     }
 
+    private void RememberPointerPosition(int x, int y)
+    {
+        // Button and wheel events carry their own coordinates. A deferred hover must never move back after one.
+        _pendingMoveX = -1;
+        _lastSentMoveX = x;
+        _lastSentMoveY = y;
+        _lastPointerMoveSentMs = Environment.TickCount64;
+    }
+
     private void SendPointerMoveThrottled(IDesktopClient rfb, int rx, int ry)
     {
-        if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
-        var now = Environment.TickCount64;
-        var elapsed = now - _lastPointerMoveSentMs;
-        if (elapsed >= PointerMoveMinIntervalMs)
+        if (rx == _lastSentMoveX && ry == _lastSentMoveY)
         {
-            _lastPointerMoveSentMs = now;
-            _lastSentMoveX = rx;
-            _lastSentMoveY = ry;
-            Volatile.Write(ref _pendingMoveX, -1);
-            _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+            _pendingMoveX = -1;
             return;
         }
 
-        // Trailing-edge coalesce: remember the latest coordinates and flush once the 16ms window expires.
-        Volatile.Write(ref _pendingMoveX, rx);
-        Volatile.Write(ref _pendingMoveY, ry);
-        if (Interlocked.Exchange(ref _pointerFlushArmed, 1) == 0)
+        var elapsed = Environment.TickCount64 - _lastPointerMoveSentMs;
+        if (elapsed >= PointerMoveMinIntervalMs)
         {
-            var delay = (int)Math.Max(1, PointerMoveMinIntervalMs - elapsed);
-            if (_pointerFlushTimer is null)
-            {
-                _pointerFlushTimer = new Timer(static state => ((RemoteDesktopSurface)state!).FlushPendingPointerMove(), this, delay, Timeout.Infinite);
-            }
-            else
-            {
-                _pointerFlushTimer.Change(delay, Timeout.Infinite);
-            }
+            RememberPointerPosition(rx, ry);
+            FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
+            return;
+        }
+
+        // Read coordinates and button state together on the UI thread, even for the trailing edge.
+        _pendingMoveX = rx;
+        _pendingMoveY = ry;
+        if (_pointerFlushArmed != 0) return;
+        _pointerFlushArmed = 1;
+        var delay = (int)Math.Max(1, PointerMoveMinIntervalMs - elapsed);
+        if (_pointerFlushTimer is null)
+        {
+            var flush = FlushPendingPointerMove;
+            _pointerFlushTimer = new Timer(_ => PostToUi(flush), null, delay, Timeout.Infinite);
+        }
+        else
+        {
+            _pointerFlushTimer.Change(delay, Timeout.Infinite);
         }
     }
 
     private void FlushPendingPointerMove()
     {
-        Volatile.Write(ref _pointerFlushArmed, 0);
-        var rx = Volatile.Read(ref _pendingMoveX);
-        var ry = Volatile.Read(ref _pendingMoveY);
-        if (rx < 0 || ry < 0) return;
-        if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
-        if (_subscribedClient is not { } rfb) return;
-
-        _lastPointerMoveSentMs = Environment.TickCount64;
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
-        Volatile.Write(ref _pendingMoveX, -1);
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        _pointerFlushArmed = 0;
+        if (_pendingMoveX >= 0 && _subscribedClient is { } client)
+        {
+            SendPointerMoveThrottled(client, _pendingMoveX, _pendingMoveY);
+        }
     }
 
     private void OnSurfacePointerDown(PointerEvent e)
     {
         _surfaceRef.Current?.Focus();
         if (Client is not { } rfb) return;
+        TriggerOpportunisticClipboardSync(rfb);
 
         if (InputMode == RemoteDesktopInputMode.Trackpad)
         {
@@ -563,11 +607,9 @@ public sealed class RemoteDesktopSurface : Component
         _cursorY = ry;
         _cursorInitialized = true;
         _buttonMask |= ToRfbButtonBit(e.Button);
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
-        _lastPointerMoveSentMs = Environment.TickCount64;
+        RememberPointerPosition(rx, ry);
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -592,8 +634,8 @@ public sealed class RemoteDesktopSurface : Component
             _cursorX = Math.Clamp(_cursorX + (dx * 1.6f), 0f, fbW - 1);
             _cursorY = Math.Clamp(_cursorY + (dy * 1.6f), 0f, fbH - 1);
             _cursorInitialized = true;
-            SendPointerMoveThrottled(rfb, (int)_cursorX, (int)_cursorY);
             PostInvalidateSurface();
+            SendPointerMoveThrottled(rfb, (int)_cursorX, (int)_cursorY);
             e.PreventDefault();
             e.StopPropagation();
             return;
@@ -618,7 +660,7 @@ public sealed class RemoteDesktopSurface : Component
             var elapsed = Environment.TickCount64 - _trackpadDownTicks;
             if (!_trackpadMoved && elapsed < 320)
             {
-                _ = ClickAtCursorAsync(ButtonLeft);
+                FireAndForgetInput(ClickAtCursorAsync(ButtonLeft));
             }
 
             e.PreventDefault();
@@ -628,9 +670,10 @@ public sealed class RemoteDesktopSurface : Component
 
         var (rx, ry) = MapToRemote(e.Position);
         _buttonMask = (byte)(_buttonMask & ~ToRfbButtonBit(e.Button));
-        _lastSentMoveX = rx;
-        _lastSentMoveY = ry;
-        _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+        _cursorX = rx;
+        _cursorY = ry;
+        RememberPointerPosition(rx, ry);
+        FireAndForgetInput(rfb.SendPointerEventAsync(rx, ry, _buttonMask));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -639,10 +682,11 @@ public sealed class RemoteDesktopSurface : Component
     {
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
         _trackpadActive = false;
+        _pendingMoveX = -1;
         if (_buttonMask != 0 && Client is { } rfb)
         {
             _buttonMask = 0;
-            _ = rfb.SendPointerEventAsync((int)_cursorX, (int)_cursorY, 0);
+            FireAndForgetInput(rfb.SendPointerEventAsync((int)_cursorX, (int)_cursorY, 0));
         }
     }
 
@@ -657,14 +701,14 @@ public sealed class RemoteDesktopSurface : Component
         {
             var notches = Math.Clamp((int)MathF.Ceiling(MathF.Abs(e.DeltaY) / 40f), 1, 6);
             var btn = e.DeltaY < 0f ? ButtonWheelUp : ButtonWheelDown;
-            _ = SendWheelAtAsync(rx, ry, btn, notches);
+            FireAndForgetInput(SendWheelAtAsync(rx, ry, btn, notches));
         }
 
         if (e.DeltaX != 0f)
         {
             var notches = Math.Clamp((int)MathF.Ceiling(MathF.Abs(e.DeltaX) / 40f), 1, 6);
             var btn = e.DeltaX < 0f ? ButtonWheelLeft : ButtonWheelRight;
-            _ = SendWheelAtAsync(rx, ry, btn, notches);
+            FireAndForgetInput(SendWheelAtAsync(rx, ry, btn, notches));
         }
 
         e.PreventDefault();
@@ -674,6 +718,7 @@ public sealed class RemoteDesktopSurface : Component
     private async Task SendWheelAtAsync(int x, int y, byte wheelBit, int count)
     {
         if (Client is not { } rfb) return;
+        RememberPointerPosition(x, y);
         for (var i = 0; i < count; i++)
         {
             await rfb.SendPointerEventAsync(x, y, (byte)(_buttonMask | wheelBit)).ConfigureAwait(false);
@@ -685,15 +730,46 @@ public sealed class RemoteDesktopSurface : Component
     {
         if (Client is not { } rfb) return;
 
-        var hasCommandMod = e.Modifiers.HasFlag(KeyModifiers.Control)
-            || e.Modifiers.HasFlag(KeyModifiers.Alt)
-            || e.Modifiers.HasFlag(KeyModifiers.Meta);
+        var isCtrl = e.Modifiers.HasFlag(KeyModifiers.Control);
+        var isAlt = e.Modifiers.HasFlag(KeyModifiers.Alt);
+        var isMeta = e.Modifiers.HasFlag(KeyModifiers.Meta);
+        var isShift = e.Modifiers.HasFlag(KeyModifiers.Shift);
+        var hasCommandMod = isCtrl || isAlt || isMeta;
+
+        if (hasCommandMod)
+        {
+            var shortcutChar = ResolveAsciiShortcutChar(e);
+            var isMetaOnlyShortcut = MapMetaShortcutsToControl && isMeta && !isCtrl && !isAlt;
+            var isCtrlOnlyShortcut = isCtrl && !isAlt && !isMeta;
+
+            // Paste (Cmd+V on macOS, or Ctrl+V / Ctrl+Shift+V everywhere): sync local clipboard first, then inject Ctrl+(Shift)+V.
+            if (shortcutChar == 'v' && (isMetaOnlyShortcut || isCtrlOnlyShortcut))
+            {
+                var keySym = ResolveKeySym(e);
+                if (keySym != 0) _textHandledKeySyms.Add(keySym);
+                _ = SyncClipboardAndPasteAsync(rfb, withShift: isShift, releaseMeta: isMetaOnlyShortcut);
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
+            // Map common macOS Cmd+<key> editing/browser shortcuts to remote Linux Ctrl+<key>.
+            if (isMetaOnlyShortcut && IsMappedMetaShortcutChar(shortcutChar))
+            {
+                var keySym = ResolveKeySym(e);
+                if (keySym != 0) _textHandledKeySyms.Add(keySym);
+                _ = SendMappedControlShortcutAsync(rfb, shortcutChar, withShift: isShift);
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+        }
 
         if (!hasCommandMod && !string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]))
         {
             var keySym = ResolveKeySym(e);
             if (keySym != 0) _textHandledKeySyms.Add(keySym);
-            _ = rfb.SendTextAsync(e.Text);
+            FireAndForgetInput(rfb.SendTextAsync(e.Text));
             e.PreventDefault();
             e.StopPropagation();
             return;
@@ -702,11 +778,149 @@ public sealed class RemoteDesktopSurface : Component
         var sym = ResolveKeySym(e);
         if (sym != 0)
         {
-            _ = rfb.SendKeyEventAsync(sym, down: true);
+            FireAndForgetInput(rfb.SendKeyEventAsync(sym, down: true));
             e.PreventDefault();
             e.StopPropagation();
         }
     }
+
+    private void OnSurfaceFocus(FocusEvent e)
+    {
+        _ = e;
+        if (Client is { } rfb)
+        {
+            TriggerOpportunisticClipboardSync(rfb);
+        }
+    }
+
+    private void TriggerOpportunisticClipboardSync(IDesktopClient client)
+    {
+        if (Interlocked.Exchange(ref _clipboardSyncInFlight, 1) != 0) return;
+        _ = SyncLocalClipboardIfChangedAsync(client);
+    }
+
+    private async Task SyncLocalClipboardIfChangedAsync(IDesktopClient client)
+    {
+        try
+        {
+            var text = await ReadLocalClipboardTextSafeAsync().ConfigureAwait(false);
+            if (string.IsNullOrEmpty(text)) return;
+            if (string.Equals(text, Volatile.Read(ref _lastSyncedLocalClipboard), StringComparison.Ordinal)) return;
+            if (string.Equals(text, Volatile.Read(ref _lastReceivedServerClipboard), StringComparison.Ordinal)) return;
+
+            Volatile.Write(ref _lastSyncedLocalClipboard, text);
+            await client.SendClientCutTextAsync(text).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _clipboardSyncInFlight, 0);
+        }
+    }
+
+    private async Task SyncClipboardAndPasteAsync(IDesktopClient client, bool withShift, bool releaseMeta)
+    {
+        try
+        {
+            var isOdp = string.Equals(client.ProtocolName, "odp2", StringComparison.OrdinalIgnoreCase);
+            var pushedClipboard = false;
+            var text = await ReadLocalClipboardTextSafeAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(text))
+            {
+                Volatile.Write(ref _lastSyncedLocalClipboard, text);
+                await client.SendClientCutTextAsync(text).ConfigureAwait(false);
+                pushedClipboard = true;
+            }
+            else if (client.SupportsRichClipboard && ReadLocalClipboardImagePngAsync is { } readImage)
+            {
+                var png = await readImage().ConfigureAwait(false);
+                if (png is { Length: > 0 })
+                {
+                    await client.SendClientClipboardImageAsync(png).ConfigureAwait(false);
+                    pushedClipboard = true;
+                }
+            }
+
+            if (pushedClipboard && !isOdp)
+            {
+                await Task.Delay(35).ConfigureAwait(false);
+            }
+
+            if (releaseMeta)
+            {
+                await client.SendKeyEventAsync(RfbKeySyms.SuperL, down: false).ConfigureAwait(false);
+                await client.SendKeyEventAsync(RfbKeySyms.SuperR, down: false).ConfigureAwait(false);
+            }
+
+            uint[] chord = withShift
+                ? [RfbKeySyms.ControlL, RfbKeySyms.ShiftL, 'v']
+                : [RfbKeySyms.ControlL, 'v'];
+            await SendChordAsync(client, chord).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static async Task SendMappedControlShortcutAsync(IDesktopClient client, uint keySym, bool withShift)
+    {
+        try
+        {
+            await client.SendKeyEventAsync(RfbKeySyms.SuperL, down: false).ConfigureAwait(false);
+            await client.SendKeyEventAsync(RfbKeySyms.SuperR, down: false).ConfigureAwait(false);
+            uint[] chord = withShift
+                ? [RfbKeySyms.ControlL, RfbKeySyms.ShiftL, keySym]
+                : [RfbKeySyms.ControlL, keySym];
+            await SendChordAsync(client, chord).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task<string?> ReadLocalClipboardTextSafeAsync()
+    {
+        if (ReadLocalClipboardTextAsync is { } reader)
+        {
+            return await reader().ConfigureAwait(false);
+        }
+
+        if (Root?.Input.Clipboard is { } clipboard)
+        {
+            return await clipboard.GetTextAsync().ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private static char ResolveAsciiShortcutChar(KeyEvent e)
+    {
+        var keyName = e.Key.ToString();
+        if (keyName.Length == 1 && char.IsAsciiLetter(keyName[0]))
+        {
+            return char.ToLowerInvariant(keyName[0]);
+        }
+
+        var physical = e.PhysicalKey.ToString();
+        if (physical.Length == 4
+            && physical.StartsWith("Key", StringComparison.Ordinal)
+            && char.IsAsciiLetter(physical[3]))
+        {
+            return char.ToLowerInvariant(physical[3]);
+        }
+
+        if (!string.IsNullOrEmpty(e.Text) && e.Text.Length == 1 && char.IsAsciiLetter(e.Text[0]))
+        {
+            return char.ToLowerInvariant(e.Text[0]);
+        }
+
+        return '\0';
+    }
+
+    private static bool IsMappedMetaShortcutChar(char ch) =>
+        ch is 'a' or 'c' or 'f' or 'k' or 'l' or 'n' or 'o' or 'p' or 'r' or 's' or 't' or 'w' or 'x' or 'y' or 'z';
 
     private void OnSurfaceKeyUp(KeyEvent e)
     {
@@ -722,7 +936,7 @@ public sealed class RemoteDesktopSurface : Component
             return;
         }
 
-        _ = rfb.SendKeyEventAsync(sym, down: false);
+        FireAndForgetInput(rfb.SendKeyEventAsync(sym, down: false));
         e.PreventDefault();
         e.StopPropagation();
     }
@@ -732,7 +946,7 @@ public sealed class RemoteDesktopSurface : Component
         _ = e;
         _textHandledKeySyms.Clear();
         if (Client is not { } rfb) return;
-        _ = ReleaseModifiersAsync(rfb);
+        FireAndForgetInput(ReleaseModifiersAsync(rfb));
     }
 
     private static async Task ReleaseModifiersAsync(IDesktopClient rfb)

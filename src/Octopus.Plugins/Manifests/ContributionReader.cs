@@ -14,7 +14,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
     private static readonly string[] KnownKinds =
     [
         "themes", "iconThemes", "agents", "agentFeatures", "prompts", "agentPresets", "terminalProfiles", "terminalLinks",
-        "keybindings", "menus", "configuration", "languages", "layoutPresets", "skills", "binaries",
+        "keybindings", "menus", "configuration", "languages", "layoutPresets", "skills", "binaries", "fleetAssets",
         "commands", "views", "editors", "panels", "sidebarSections", "sidebarLayouts", "statusBar", "indicators",
         "usageProviders", "taskProviders", "statusProviders",
         "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks", "channels",
@@ -78,6 +78,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
                 "id", "title", "description", "showActivityBar", "sidebarMode", "showRightPanel", "showStatusBar", "sidebarSections", "localized"),
             Skills = Each(c, "skills", ReadSkill, "id", "name", "description", "path", "localized"),
             Binaries = ReadBinaries(c),
+            FleetAssets = Each(c, "fleetAssets", item => new FleetAssetContribution(File(item, "path")!), "path"),
             Commands = commands,
             Views = views,
             Editors = Each(c, "editors", ReadEditor, "id", "title", "icon", "selector", "priority", "access", "maxSize", "binary", "renderer", "entry", "localized"),

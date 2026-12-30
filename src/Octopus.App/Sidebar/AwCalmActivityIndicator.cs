@@ -3,6 +3,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
+using Octopus.App.Common;
 
 namespace Octopus.App.Sidebar;
 
@@ -116,7 +117,7 @@ internal sealed class AwCalmActivityIndicator : Component
             _currentTime = clock.Now;
         }
 
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        _surfaceRef.InvalidateIfRendered();
     }
 
     protected override Node Build()

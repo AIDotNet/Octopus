@@ -4,6 +4,7 @@ using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Remote.Client;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Runtime;
 using Octopus.Storage;
@@ -77,9 +78,10 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 /// phone app): this computer's key from the keystore, its paired hosts beside it, its name from the settings, the
 /// relay it is signed in to, and the controller-side encrypted LLM tunnel proxy handler.
 /// </summary>
-public sealed class RemoteClientRuntime : RemoteHostConnections
+public sealed partial class RemoteClientRuntime : RemoteHostConnections, IRemoteAgentGateway
 {
     private readonly RemoteIdentityProvider _localIdentity;
+    private readonly AgentGatewayService? _agentGateways;
     private readonly ISettingsStore _settings;
     private readonly Lock _networkMonitoringGate = new();
     private SystemConnectivityMonitor? _connectivityMonitor;
@@ -111,7 +113,9 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         ISettingsStore settings,
         RelayAccess? relay = null,
         IModelProviderService? providers = null,
-        ICoWorkProviderBridge? cowork = null)
+        ICoWorkProviderBridge? cowork = null,
+        ProviderGateway? gateway = null,
+        AgentGatewayService? agentGateways = null)
         : base(
             identity.GetAsync,
             () => new PairedPeerStore(Path.Combine(identity.Folder, "hosts.json")),
@@ -120,10 +124,52 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             relay)
     {
         _localIdentity = identity;
+        _agentGateways = agentGateways;
         _settings = settings;
         if (providers is not null)
         {
-            LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+            LlmProxy = new RemoteLlmProxyHandler(
+                new LocalProviderTunnelResolver(providers, cowork, gateway, agentGateways),
+                grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+            if (agentGateways is not null)
+            {
+                LlmProxy.GatewayCatalog = deviceId => SharedRoutes(agentGateways, deviceId);
+                LlmProxy.GatewayPreference = () => agentGateways.Preference;
+                StateChanged += OnGatewayPeerChanged;
+                LlmProxy.GatewaysChanged += OnGatewayCatalogChanged;
+                agentGateways.Changed += OnLocalGatewayChanged;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A paired desktop that connected to this computer says where it listens: remember it as a host of this one, so
+    /// the person here can use it too. The other computer has already decided to let this one in; its addresses are
+    /// merged with what is known, so a host paired both ways keeps the ways that worked before. Returns false when the
+    /// device is not one that can be a host (not a desktop, or its key is unreadable).
+    /// </summary>
+    internal bool AcceptReverseAccess(DevicePublicKey key, DeviceDescription description, IReadOnlyList<string> addresses)
+    {
+        if (description.Kind != DeviceKind.Desktop) return false;
+        var known = Hosts.Find(key);
+        // A host that came in through the account or an access password keeps its own way of being reached.
+        if (known is { Via: not null }) return true;
+        var merged = addresses.Concat(known?.Addresses ?? []).Distinct(StringComparer.Ordinal).Take(8).ToList();
+        // Rewriting an entry that already knows these addresses would drop what was learned about it (LAN preference).
+        if (known is null || !merged.SequenceEqual(known.Addresses, StringComparer.Ordinal)) Hosts.Add(key, description, merged);
+        _ = ConnectInBackgroundAsync(key.DeviceId);
+        return true;
+    }
+
+    private async Task ConnectInBackgroundAsync(string hostId)
+    {
+        try
+        {
+            await ConnectAsync(hostId).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or HandshakeException or ObjectDisposedException)
+        {
+            // The host may be off or asleep; the retry loop and the person's own click try again.
         }
     }
 
@@ -261,6 +307,13 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
     protected override void OnDisposing()
     {
         Interlocked.Exchange(ref _networkMonitoringDisposed, 1);
+        StateChanged -= OnGatewayPeerChanged;
+        _agentGateways?.Changed -= OnLocalGatewayChanged;
+        if (LlmProxy is not null)
+        {
+            LlmProxy.GatewaysChanged -= OnGatewayCatalogChanged;
+            LlmProxy.Dispose();
+        }
         SystemConnectivityMonitor? monitor;
         Action<string>? connectivityHandler;
         Action<string>? stateHandler;
@@ -293,10 +346,25 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
 
     private sealed class LocalProviderTunnelResolver(
         IModelProviderService providers,
-        ICoWorkProviderBridge? cowork) : ILlmTunnelProviderResolver
+        ICoWorkProviderBridge? cowork,
+        ProviderGateway? gateway = null,
+        AgentGatewayService? agentGateways = null) : ILlmTunnelProviderResolver
     {
         public async Task<ResolvedTunnelUpstream?> ResolveUpstreamAsync(string providerId, CancellationToken cancellationToken = default)
         {
+            if (providerId.StartsWith("gateway:", StringComparison.Ordinal))
+            {
+                if (providerId.Split(':') is not [_, { Length: > 0 } deviceId, { Length: > 0 } agentId]
+                    || agentGateways?.OpenRemote(agentId, deviceId) is not { } endpoint)
+                {
+                    return null;
+                }
+                return new ResolvedTunnelUpstream(
+                    ProviderProtocolNames.ToConfigName(endpoint.Protocol), endpoint.BaseUrl, endpoint.LocalToken)
+                {
+                    Lease = endpoint.Lease,
+                };
+            }
             var provider = providers.Find(providerId);
             if (provider is null || !provider.Enabled || !provider.AllowRemoteTunnel)
             {
@@ -305,7 +373,18 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
 
             string baseUrl;
             string secret;
-            if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
+            if (provider.IsOAuthSubscription)
+            {
+                if (gateway is null)
+                {
+                    return null;
+                }
+
+                // Route OAuth subscriptions through the local ProviderGateway so remote hosts benefit from
+                // multi-account scheduling, token refresh, and failover while real OAuth tokens never leave this device.
+                (baseUrl, secret) = gateway.EnsureTunnelEndpoint(provider);
+            }
+            else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
             {
                 if (cowork is null)
                 {

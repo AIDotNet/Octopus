@@ -8,6 +8,7 @@ using Octopus.App.Plugins.Live;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
 using Octopus.Core.Settings;
+using Octopus.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Storage;
 
@@ -23,12 +24,19 @@ public sealed class AwAgentAttentionNotifier : IDisposable
 {
     public const int DefaultToastDurationMs = 12_000;
 
+    /// <summary>
+    /// How long to wait after the last background task ended before announcing a held completion. An agent usually
+    /// answers the result of its task with a turn of its own, whose end is then the completion to announce.
+    /// </summary>
+    public static readonly TimeSpan BackgroundFollowUpGrace = TimeSpan.FromSeconds(10);
+
     private readonly AwToastService _toasts;
     private readonly IItemActivityService? _activity;
     private readonly IProjectService? _projects;
     private readonly IBotService? _bots;
     private readonly ISettingsStore? _settings;
     private readonly AwPlatformServices? _platformServices;
+    private readonly ISystemNotificationService? _systemNotifications;
     private readonly AwPluginWorkbenchApiModule? _pluginWorkbenchApi;
     private readonly Func<string, PluginHost?>? _resolvePluginHost;
     private readonly Func<bool>? _isWindowFocused;
@@ -38,10 +46,13 @@ public sealed class AwAgentAttentionNotifier : IDisposable
     private readonly Action<string, string?>? _onNavigateToBotGroup;
     private readonly Action? _onBringWindowToFront;
     private readonly Action<Action>? _dispatchUi;
+    private readonly TimeProvider _timeProvider;
 
     private readonly Lock _gate = new();
     private readonly Dictionary<string, ItemActivity> _lastActivity = new(StringComparer.Ordinal);
     private readonly HashSet<string> _cancelledTransitions = new(StringComparer.Ordinal);
+    /// <summary>Items whose turn ended while background tasks ran; the timer is set once those tasks ended.</summary>
+    private readonly Dictionary<string, ITimer?> _heldCompletions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _notifiedNeedsYouItems = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset?> _notifiedFailedSchedules = new(StringComparer.Ordinal);
 
@@ -55,6 +66,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         IBotService? bots = null,
         ISettingsStore? settings = null,
         AwPlatformServices? platformServices = null,
+        ISystemNotificationService? systemNotifications = null,
         AwPluginWorkbenchApiModule? pluginWorkbenchApi = null,
         Func<string, PluginHost?>? resolvePluginHost = null,
         Func<bool>? isWindowFocused = null,
@@ -63,7 +75,8 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         Action<string, string?>? onNavigateToBotChat = null,
         Action<string, string?>? onNavigateToBotGroup = null,
         Action? onBringWindowToFront = null,
-        Action<Action>? dispatchUi = null)
+        Action<Action>? dispatchUi = null,
+        TimeProvider? timeProvider = null)
     {
         _toasts = toasts ?? throw new ArgumentNullException(nameof(toasts));
         _activity = activity;
@@ -71,6 +84,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         _bots = bots;
         _settings = settings;
         _platformServices = platformServices;
+        _systemNotifications = systemNotifications is NoSystemNotificationService ? null : systemNotifications;
         _pluginWorkbenchApi = pluginWorkbenchApi;
         _resolvePluginHost = resolvePluginHost;
         _isWindowFocused = isWindowFocused;
@@ -80,6 +94,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         _onNavigateToBotGroup = onNavigateToBotGroup;
         _onBringWindowToFront = onBringWindowToFront;
         _dispatchUi = dispatchUi;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public void Start()
@@ -99,6 +114,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _activity.TurnCancelled += OnTurnCancelled;
             _activity.ActivityReset += OnActivityReset;
             _activity.Changed += OnActivityChanged;
+            _activity.BackgroundWorkFinished += OnBackgroundWorkFinished;
         }
 
         if (_bots is not null)
@@ -113,7 +129,15 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _pluginWorkbenchApi.NotificationShown += OnPluginNotificationShown;
         }
 
-        _platformServices?.Notifications.Activated += OnSystemNotificationActivated;
+        if (_systemNotifications is not null)
+        {
+            _systemNotifications.Initialize();
+            _systemNotifications.Activated += OnPlatformSystemNotificationActivated;
+        }
+        else
+        {
+            _platformServices?.Notifications.Activated += OnSystemNotificationActivated;
+        }
     }
 
     public void Dispose()
@@ -131,6 +155,12 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _started = false;
             _lastActivity.Clear();
             _cancelledTransitions.Clear();
+            foreach (var timer in _heldCompletions.Values)
+            {
+                timer?.Dispose();
+            }
+
+            _heldCompletions.Clear();
             _notifiedNeedsYouItems.Clear();
             _notifiedFailedSchedules.Clear();
         }
@@ -145,6 +175,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _activity.TurnCancelled -= OnTurnCancelled;
             _activity.ActivityReset -= OnActivityReset;
             _activity.Changed -= OnActivityChanged;
+            _activity.BackgroundWorkFinished -= OnBackgroundWorkFinished;
         }
 
         _bots?.Changed -= OnBotsChanged;
@@ -155,7 +186,14 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             _pluginWorkbenchApi.NotificationShown -= OnPluginNotificationShown;
         }
 
-        _platformServices?.Notifications.Activated -= OnSystemNotificationActivated;
+        if (_systemNotifications is not null)
+        {
+            _systemNotifications.Activated -= OnPlatformSystemNotificationActivated;
+        }
+        else
+        {
+            _platformServices?.Notifications.Activated -= OnSystemNotificationActivated;
+        }
     }
 
     private void SeedExistingBotState()
@@ -253,6 +291,10 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             }
 
             wasCancelled = _cancelledTransitions.Remove(itemId);
+            if (current is not (ItemActivity.Idle or ItemActivity.Done))
+            {
+                DropHeldCompletionLocked(itemId);
+            }
         }
 
         if (_bots is not null
@@ -311,36 +353,11 @@ public sealed class AwAgentAttentionNotifier : IDisposable
 
         if (!wasCancelled && (current == ItemActivity.Done || (previous == ItemActivity.Working && current == ItemActivity.Idle)))
         {
-            if (!prefs.NotifyOnTaskComplete)
+            if (!HoldCompletion(itemId))
             {
-                return;
+                NotifyItemCompleted(itemId, prefs);
             }
 
-            if (_projects is null || _projects.FindItem(itemId) is not { } doneItem || _projects.FindProjectOf(itemId) is not { } doneProject)
-            {
-                return;
-            }
-
-            var message = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
-            var lookingAt = IsWindowFocused()
-                && !IsInBotMode()
-                && string.Equals(_projects.Current?.Id, doneProject.Id, StringComparison.Ordinal)
-                && string.Equals(doneProject.ActiveItemId, itemId, StringComparison.Ordinal);
-            if (!lookingAt)
-            {
-                var capturedProjectId = doneProject.Id;
-                var capturedItemId = itemId;
-                _toasts.Show(
-                    message: message,
-                    title: doneProject.Name,
-                    severity: AwToastSeverity.Success,
-                    actionLabel: AppLangResources.Get(AppLangResourceKind.AgentWaitingView),
-                    actionCallback: () => NavigateToItem(capturedProjectId, capturedItemId),
-                    autoDismissMs: DefaultToastDurationMs,
-                    id: AgentDoneToastId(itemId));
-            }
-
-            TrySendSystemNotification(doneProject.Name, message, prefs, ItemActionId(doneProject.Id, itemId), AgentDoneToastId(itemId));
             return;
         }
 
@@ -348,6 +365,131 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         {
             _toasts.Dismiss(AgentDoneToastId(itemId));
         }
+    }
+
+    /// <summary>
+    /// A turn that ends while its agent still runs background tasks is not the end of the work: keeps the reminder back
+    /// until those tasks end. Returns false when nothing runs and the reminder is due now.
+    /// </summary>
+    private bool HoldCompletion(string itemId)
+    {
+        if (_activity?.HasBackgroundWork(itemId) != true)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (!_disposed)
+            {
+                DropHeldCompletionLocked(itemId);
+                _heldCompletions[itemId] = null;
+            }
+        }
+
+        return true;
+    }
+
+    private void DropHeldCompletionLocked(string itemId)
+    {
+        if (_heldCompletions.Remove(itemId, out var timer))
+        {
+            timer?.Dispose();
+        }
+    }
+
+    private void OnBackgroundWorkFinished(object? sender, string itemId)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_heldCompletions.TryGetValue(itemId, out var pending))
+            {
+                return;
+            }
+
+            pending?.Dispose();
+            _heldCompletions[itemId] = _timeProvider.CreateTimer(
+                _ => InvokeOnUi(() => ReleaseHeldCompletion(itemId)),
+                state: null,
+                BackgroundFollowUpGrace,
+                Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void ReleaseHeldCompletion(string itemId)
+    {
+        lock (_gate)
+        {
+            // A turn or a task that started meanwhile brings its own completion.
+            if (_disposed || !_heldCompletions.ContainsKey(itemId) || _activity?.HasBackgroundWork(itemId) == true)
+            {
+                return;
+            }
+
+            DropHeldCompletionLocked(itemId);
+        }
+
+        var prefs = GetNotificationSettings();
+        if (_bots?.FindBotByChatId(itemId) is { } bot
+            && bot.Chats.FirstOrDefault(c => string.Equals(c.Id, itemId, StringComparison.Ordinal)) is { } chat)
+        {
+            NotifyBotChatCompleted(itemId, bot, chat, prefs);
+        }
+        else
+        {
+            NotifyItemCompleted(itemId, prefs);
+        }
+    }
+
+    private void NotifyItemCompleted(string itemId, NotificationSettings prefs)
+    {
+        if (!prefs.NotifyOnTaskComplete)
+        {
+            return;
+        }
+
+        if (_projects is null || _projects.FindItem(itemId) is not { } doneItem || _projects.FindProjectOf(itemId) is not { } doneProject)
+        {
+            return;
+        }
+
+        var message = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
+        var lookingAt = IsWindowFocused()
+            && !IsInBotMode()
+            && string.Equals(_projects.Current?.Id, doneProject.Id, StringComparison.Ordinal)
+            && string.Equals(doneProject.ActiveItemId, itemId, StringComparison.Ordinal);
+        if (!lookingAt)
+        {
+            var capturedProjectId = doneProject.Id;
+            var capturedItemId = itemId;
+            _toasts.Show(
+                message: message,
+                title: doneProject.Name,
+                severity: AwToastSeverity.Success,
+                actionLabel: AppLangResources.Get(AppLangResourceKind.AgentWaitingView),
+                actionCallback: () => NavigateToItem(capturedProjectId, capturedItemId),
+                autoDismissMs: DefaultToastDurationMs,
+                id: AgentDoneToastId(itemId));
+        }
+
+        TrySendSystemNotification(doneProject.Name, message, prefs, ItemActionId(doneProject.Id, itemId), AgentDoneToastId(itemId));
+    }
+
+    private void NotifyBotChatCompleted(string itemId, BotDefinition bot, BotChat chat, NotificationSettings prefs)
+    {
+        if (!bot.NotifyTaskCompleted)
+        {
+            _toasts.Dismiss(BotDoneToastId(itemId));
+            return;
+        }
+
+        if (IsLookingAtBotChat(bot, chat))
+        {
+            return;
+        }
+
+        var message = AppLangResources.Format(AppLangResourceKind.BotNotifyDoneToast, bot.Name, chat.DisplayTitle);
+        ShowBotToast(BotDoneToastId(itemId), message, AwToastSeverity.Success, bot, chat, prefs);
     }
 
     private void HandleBotChatActivity(
@@ -407,19 +549,11 @@ public sealed class AwAgentAttentionNotifier : IDisposable
 
         if (!wasCancelled && (current == ItemActivity.Done || (previous == ItemActivity.Working && current == ItemActivity.Idle)))
         {
-            if (!bot.NotifyTaskCompleted)
+            if (!HoldCompletion(itemId))
             {
-                _toasts.Dismiss(BotDoneToastId(itemId));
-                return;
+                NotifyBotChatCompleted(itemId, bot, chat, prefs);
             }
 
-            if (IsLookingAtBotChat(bot, chat))
-            {
-                return;
-            }
-
-            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyDoneToast, bot.Name, chat.DisplayTitle);
-            ShowBotToast(BotDoneToastId(itemId), message, AwToastSeverity.Success, bot, chat, prefs);
             return;
         }
 
@@ -655,17 +789,33 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         string? actionId,
         string? notificationId)
     {
-        if (_platformServices?.Notifications is not { IsSupported: true } notifications)
-        {
-            return;
-        }
-
         if (!prefs.SystemNotificationsEnabled)
         {
             return;
         }
 
         if (prefs.OnlyWhenUnfocused && IsWindowFocused())
+        {
+            return;
+        }
+
+        if (_systemNotifications is not null)
+        {
+            try
+            {
+                _systemNotifications.Send(title, body, prefs.PlaySound, actionId);
+            }
+            catch (Exception e) when (e is InvalidOperationException
+                or NotSupportedException
+                or IOException
+                or UnauthorizedAccessException)
+            {
+            }
+
+            return;
+        }
+
+        if (_platformServices?.Notifications is not { IsSupported: true } notifications)
         {
             return;
         }
@@ -695,6 +845,16 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             or UnauthorizedAccessException)
         {
         }
+    }
+
+    private void OnPlatformSystemNotificationActivated(object? sender, string? payload)
+    {
+        if (IsDisposed())
+        {
+            return;
+        }
+
+        InvokeOnUi(() => HandleSystemNotificationActivated(payload));
     }
 
     private void OnSystemNotificationActivated(NotificationActivatedEventArgs args)

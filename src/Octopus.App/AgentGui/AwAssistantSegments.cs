@@ -362,6 +362,11 @@ public abstract class AwAssistantSegment
     public required string Id { get; init; }
 }
 
+public sealed class AwNoticeSegment : AwAssistantSegment
+{
+    public required string Text { get; set; }
+}
+
 /// <summary>
 /// A run of consecutive work steps rendered as one collapsible work area. While it is the active cluster of a
 /// streaming turn it shows the 5-line live ticker; once prose starts below it, it seals to a one-line summary.

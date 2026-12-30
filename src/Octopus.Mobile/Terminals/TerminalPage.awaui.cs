@@ -142,7 +142,17 @@ public partial class TerminalPage : ITerminalSurface
     // What fits this phone, not what the terminal has: while only looking the two differ.
     public (int Columns, int Rows)? GridSize => _terminal.ViewGridSize ?? _terminal.GridSize;
 
-    public void FocusTerminal() => _terminal.FocusTerminal();
+    public void FocusTerminal()
+    {
+        if (Vm.IsDirect && Root?.FocusManager.FocusedElement is { CustomTextInputClient: not null } focused
+            && _surface.Current?.IsInclusiveAncestorOf(focused) == true)
+        {
+            Root.Input.TextInputMethod?.Show();
+            return;
+        }
+
+        _terminal.FocusTerminal();
+    }
 
     public Task<PickedImage?> PickImageAsync() => MobileHost.PickImage(Root?.Platform.Files);
 
@@ -300,7 +310,15 @@ public partial class TerminalPage : ITerminalSurface
     private void OnTerminalReleased(PointerEvent e)
     {
         if (_touch != e.PointerId) return;
-        if (_touchScrolls) e.PreventDefault();
+        if (_touchScrolls)
+        {
+            e.PreventDefault();
+        }
+        else if (Vm.IsDirect && !_isSelectTextOpen && Math.Abs(e.Position.X - _touchStart.X) < TouchScrollSlop
+            && Math.Abs(e.Position.Y - _touchStart.Y) < TouchScrollSlop)
+        {
+            FocusTerminal();
+        }
         ResetTouch();
     }
 

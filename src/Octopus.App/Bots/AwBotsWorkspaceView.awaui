@@ -4,6 +4,7 @@
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Bots.Remote
 @using global::Octopus.Core.Bots
+@using global::Octopus.Runtime
 
 @{
     var bots = EffectiveBots;
@@ -20,9 +21,11 @@
                     ActiveMode="@ActiveMode"
                     SelectedBotId="@EffectiveSelectedBotId"
                     SelectedGroupId="@EffectiveSelectedGroupId"
+                    SelectedGroupThreadId="@EffectiveSelectedGroupThreadId"
                     SelectedChatId="@EffectiveSelectedChatId"
                     OnSelectBot="SelectBot"
                     OnSelectGroup="SelectGroup"
+                    OnSelectGroupThread="SelectGroupThread"
                     OnSelectChat="SelectChat"
                     OnNewChat="CreateNewChat"
                     OnCloseChat="CloseChat"
@@ -30,7 +33,8 @@
                     OnOpenCalendar="OpenCalendar"
                     OnOpenConnectors="@(() => ActiveMode = "connectors")"
                     OnOpenAuthorizedRoots="@(() => ActiveMode = "roots")"
-                    OnNewBotRequested="@(() => ActiveModal = "new-bot")"
+                    OnNewBotRequested="@(() => OpenNewBot(null))"
+                    OnSelectTemplate="OpenNewBot"
                     OnNewGroupRequested="@(() => ActiveModal = "new-group")"
                     OnNewCategoryRequested="@(() => ActiveModal = "category")"
                     OnImportBotRequested="@(() => ActiveModal = "import-bot")"
@@ -47,7 +51,7 @@
         else if (ActiveMode == "connectors")
         {
             <div style="padding: 18px 20px; flex: 1; min-height: 0; overflow-y: auto;">
-                <AwConnectorCatalogView ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
+                <AwConnectorCatalogView Bot="@selectedBot" Bridge="@Bridge" TemplateId="@selectedBot?.TemplateId" ConnectedAppIds="@GetSelectedBotConnectorAppIds(selectedBot)"
                                         OnConnectorToggled="HandleConnectorToggled" />
             </div>
         }
@@ -71,11 +75,13 @@
         {
             @if (selectedGroup is { } grp)
             {
-                <AwBotGroupRoomView Bridge="@Bridge"
+                <AwBotGroupRoomView @key="@grp.Id"
+                                    Bridge="@Bridge"
                                     Group="@grp"
                                     Members="@ResolveGroupMembers(bots, grp)"
                                     AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)"
-                                    OnGroupDeleted="@(_ => { SelectedGroupId = ""; ActiveMode = "bot"; Revision++; })" />
+                                    ThreadId="@EffectiveSelectedGroupThreadId"
+                                    OnGroupDeleted="@(_ => { SelectedGroupId = ""; SelectedGroupThreadId = ""; ActiveMode = "bot"; Revision++; })" />
             }
             else
             {
@@ -125,7 +131,7 @@
         }
         else
         {
-            <div class="octo-bots-workspace" style="flex: 1; min-height: 0;">
+            <div class="octo-bots-workspace octo-bots-split" style="flex: 1; min-height: 0;">
                 <div class="octo-bots-workspace-empty" data-slot="bots-workspace-empty">
                     <div class="octo-bots-empty-hero-icon">
                         <Icon Document="@AwBotIcons.Bot" Size="24px" />
@@ -138,7 +144,7 @@
                     </text>
                     <div class="octo-bot-primary-btn"
                          style="margin-top: 8px; height: 32px; padding: 0 16px;"
-                         @onclick="@(_ => ActiveModal = "new-bot")">
+                         @onclick="@(_ => OpenNewBot(null))">
                         <Icon Document="@ArcIcons.Plus" Size="14px" />
                         <text>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</text>
                     </div>
@@ -154,7 +160,7 @@
             @switch (ActiveModal)
             {
                 case "new-bot":
-                    <AwNewBotDialogView OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwNewBotDialogView InitialTemplateId="@_newBotTemplateId" OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "new-group":
                     <AwBotGroupDialogView Bridge="@Bridge" AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
@@ -200,10 +206,21 @@
     private string _selectedGroupId = "";
 
     [State]
+    private string _selectedGroupThreadId = "";
+
+    [State]
     private string _selectedChatId = "";
 
     [State]
     private string _activeModal = "";
+
+    private string? _newBotTemplateId;
+
+    private void OpenNewBot(BotTemplateDefinition? template)
+    {
+        _newBotTemplateId = template?.Id;
+        ActiveModal = "new-bot";
+    }
 
     [State]
     private bool _channelWizardIsRemote;
@@ -225,9 +242,20 @@
 
     private IReadOnlyList<BotDefinition> EffectiveBots => Bridge is not null ? Bridge.Bots : _bots;
     private IReadOnlyList<AwBotGroupEntry> EffectiveGroups => Bridge is not null ? Bridge.Groups : _groups;
-    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels => Bridge is not null ? Bridge.Channels : _channels;
+    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels =>
+        Bridge is not null
+            ? (SelectedBot is { } bot ? Bridge.GetChannelsForBot(bot) : [])
+            : (SelectedBot is { } localBot
+                ? [.. _channels.Where(c => string.IsNullOrEmpty(c.BotId) || string.Equals(c.BotId, localBot.Id, StringComparison.Ordinal))]
+                : []);
     private string EffectiveSelectedBotId => !string.IsNullOrEmpty(SelectedBotId) ? SelectedBotId : Bridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? "";
     private string EffectiveSelectedGroupId => !string.IsNullOrEmpty(SelectedGroupId) ? SelectedGroupId : Bridge?.SelectedGroupId ?? EffectiveGroups.FirstOrDefault()?.Id ?? "";
+    private string EffectiveSelectedGroupThreadId =>
+        Bridge is not null
+            ? (string.Equals(Bridge.SelectedGroupId, EffectiveSelectedGroupId, StringComparison.Ordinal)
+                ? (Bridge.SelectedGroupThreadId ?? "")
+                : "")
+            : SelectedGroupThreadId;
     private string EffectiveSelectedChatId => !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? SelectedBot?.ActiveChatId ?? "";
 
     private BotDefinition? SelectedBot
@@ -359,7 +387,16 @@
     private void SelectGroup(string groupId)
     {
         SelectedGroupId = groupId;
+        SelectedGroupThreadId = "";
         Bridge?.SelectGroup(groupId);
+        ActiveMode = "group";
+    }
+
+    private void SelectGroupThread(string groupId, string? threadId)
+    {
+        SelectedGroupId = groupId;
+        SelectedGroupThreadId = threadId ?? "";
+        Bridge?.SelectGroup(groupId, threadId);
         ActiveMode = "group";
     }
 
@@ -518,6 +555,12 @@
     {
         if (Bridge is not null)
         {
+            if (Bridge.IsRemoteBot(botId))
+            {
+                _ = DeleteRemoteBotAsync(Bridge, botId);
+                return;
+            }
+
             Bridge.DeleteBot(botId);
             SelectedBotId = Bridge.SelectedBotId ?? "";
         }
@@ -530,28 +573,33 @@
         Revision++;
     }
 
-    private void OnBotCreated(BotDefinition bot)
+    private async Task DeleteRemoteBotAsync(AwBotRuntimeBridge bridge, string botId)
     {
-        if (Bridge is not null)
+        try
         {
-            var created = Bridge.CreateBot(new NewBotRequest(
-                Name: bot.Name,
-                AgentId: bot.AgentId,
-                Color: bot.Color,
-                TemplateId: bot.TemplateId,
-                Soul: bot.Soul,
-                HostDeviceKey: bot.HostDeviceKey,
-                Model: bot.Model,
-                WorkingDirectory: bot.WorkingDirectory,
-                BackendRef: bot.BackendRef));
-            SelectedBotId = created.Id;
+            var deleted = await bridge.DeleteBotAsync(botId).ConfigureAwait(false);
+            if (!deleted)
+            {
+                return;
+            }
+
+            await HostDispatcher.InvokeAsync(() =>
+            {
+                SelectedBotId = bridge.SelectedBotId ?? "";
+                Revision++;
+            }).ConfigureAwait(false);
         }
-        else
+        catch (ObjectDisposedException)
         {
-            _bots.Add(bot);
-            SelectedBotId = bot.Id;
-            SelectedChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id ?? "";
         }
+    }
+
+    private void OnBotCreated(NewBotRequest request)
+    {
+        var bot = Bridge?.CreateBot(request) ?? AwBotTemplateDraft.CreatePreview(request, TimeProvider.System);
+        if (Bridge is null) _bots.Add(bot);
+        SelectedBotId = bot.Id;
+        SelectedChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id ?? "";
 
         ActiveMode = "bot";
         ActiveModal = "";
@@ -592,6 +640,7 @@
             SelectedGroupId = grp.Id;
         }
 
+        SelectedGroupThreadId = "";
         ActiveMode = "group";
         ActiveModal = "";
         Revision++;

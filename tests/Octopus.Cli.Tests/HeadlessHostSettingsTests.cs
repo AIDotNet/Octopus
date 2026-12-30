@@ -6,7 +6,6 @@ using Octopus.Acp;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Cli.Runtime;
-using Octopus.Runtime.Headless;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
@@ -21,6 +20,7 @@ using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
+using Octopus.Runtime.Headless;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Xunit;
@@ -30,6 +30,28 @@ namespace Octopus.Cli.Tests;
 public sealed class HeadlessHostSettingsTests
 {
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(15);
+
+    [Fact]
+    public async Task RenameItem_persists_manual_title_independently_of_agent_updates()
+    {
+        await using var fixture = await HostFixture.CreateAsync();
+        var item = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-agent",
+            Surface = ItemSurfaces.Terminal,
+        });
+        await fixture.Workspace.RenameItemAsync(item.Id, " Custom name ");
+        var saved = await fixture.ProjectStore.LoadAsync(TestContext.Current.CancellationToken);
+        var restored = Assert.Single(Assert.Single(saved.Projects).Items);
+        Assert.Equal(item.Title, restored.Title);
+        restored.Title = "Agent title";
+        Assert.Equal("Custom name", restored.DisplayTitle);
+
+        await fixture.Workspace.RenameItemAsync(item.Id, null);
+        Assert.Equal(item.Title, Assert.Single(await fixture.Workspace.ListItemsAsync(fixture.Project.Id)).Title);
+    }
 
     [Fact]
     public void BuildHello_advertises_host_settings_and_config_sync_capabilities()
@@ -779,6 +801,7 @@ public sealed class HeadlessHostSettingsTests
         public IAppPaths Paths { get; }
         public ISettingsStore Settings { get; }
         public IModelProviderService Providers { get; }
+        public IProjectStore ProjectStore => _services.GetRequiredService<IProjectStore>();
         public Project Project { get; }
         public RecordingTerminalFactory TerminalFactory { get; }
         public HeadlessHostWorkspace Workspace { get; }

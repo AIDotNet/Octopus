@@ -36,6 +36,8 @@ public sealed partial class HeadlessCollabHandler
         return value is null || isolation is not null;
     }
 
+    internal static string DescribeWorktree(ProjectWorkspace worktree) => DescribeIsolation(CollabIsolationMode.Worktree, worktree);
+
     private static string DescribeIsolation(CollabIsolationMode isolation, ProjectWorkspace? worktree) => isolation switch
     {
         CollabIsolationMode.Worktree when worktree is not null =>
@@ -52,22 +54,31 @@ public sealed partial class HeadlessCollabHandler
             : !string.IsNullOrWhiteSpace(caller?.WorkingDirectory) ? caller.WorkingDirectory
             : project.Path;
 
+    /// <summary>The worktree of a task the user starts, made the same way as the ones of delegated tasks.</summary>
+    public Task<(ProjectWorkspace? Workspace, string? Error)> CreateTaskWorktreeAsync(Project project, string branch, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentException.ThrowIfNullOrWhiteSpace(branch);
+        return CreateLocalWorktreeAsync(project, caller: null, branch, cancellationToken);
+    }
+
     private async Task<(ProjectWorkspace? Workspace, string? Error)> CreateLocalWorktreeAsync(
-        Project project, ProjectItem? caller, string agentId, CancellationToken ct)
+        Project project, ProjectItem? caller, string branch, CancellationToken ct, string? baseRefOverride = null)
     {
         if (_git is null || _paths is null) return (null, "git is not available here");
         if (!ProjectLocation.IsOnThisComputer(project)) return (null, "the project is on another computer");
 
         var repoRoot = await _git.FindRepositoryRootAsync(project.Path, ct).ConfigureAwait(false);
         if (repoRoot is null) return (null, "the project is not inside a git repository");
-        var head = await _git.GetHeadHashAsync(BaseDirectoryOf(project, caller), ct).ConfigureAwait(false);
+        var head = !string.IsNullOrWhiteSpace(baseRefOverride)
+            ? baseRefOverride
+            : await _git.GetHeadHashAsync(BaseDirectoryOf(project, caller), ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(head)) return (null, "the repository has no commit yet");
 
         var root = !string.IsNullOrWhiteSpace(_settings.Current.Workspaces.RootDirectory)
             && WorkspacePaths.TryResolveRootDirectory(_settings.Current.Workspaces.RootDirectory, null, out var custom)
                 ? custom
                 : Path.Combine(_paths.DataDirectory, "workspaces");
-        var branch = BranchFor(agentId);
         try
         {
             var path = WorkspacePaths.BuildWorkspacePath(project.Name, project.Path, branch, rootDirectory: root);
@@ -92,15 +103,19 @@ public sealed partial class HeadlessCollabHandler
         }
     }
 
-    /// <summary>Takes back a worktree whose session never got its task. Git keeps it if there are files in it after all.</summary>
-    private async Task DiscardUnusedWorktreeAsync(Project project, ProjectItem item, ProjectWorkspace worktree)
+    /// <summary>Takes back a worktree whose session never got its task. Git keeps it if there are files in it after all unless <paramref name="force"/> is true for pre-admission host cleanup.</summary>
+    public async Task<bool> DiscardUnusedWorktreeAsync(Project project, ProjectItem item, ProjectWorkspace worktree, bool force = false)
     {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(worktree);
         await ReleaseSessionAsync(item.Id).ConfigureAwait(false);
         var repoRoot = await _git!.FindRepositoryRootAsync(project.Path, CancellationToken.None).ConfigureAwait(false) ?? project.Path;
-        var removed = await _git.RemoveWorktreeAsync(repoRoot, worktree.Path, force: false, CancellationToken.None).ConfigureAwait(false);
-        if (!removed.Succeeded) return;
-        _ = await _git.DeleteBranchAsync(repoRoot, worktree.Branch, force: false, CancellationToken.None).ConfigureAwait(false);
+        var removed = await _git.RemoveWorktreeAsync(repoRoot, worktree.Path, force: force, CancellationToken.None).ConfigureAwait(false);
+        if (!removed.Succeeded) return false;
+        _ = await _git.DeleteBranchAsync(repoRoot, worktree.Branch, force: force, CancellationToken.None).ConfigureAwait(false);
         await DropWorkspaceAsync(project, worktree.Id, [item.Id]).ConfigureAwait(false);
+        return true;
     }
 
     private Task DropWorkspaceAsync(Project project, string workspaceId, IReadOnlyList<string> itemIds) => HostDispatcher.InvokeAsync(

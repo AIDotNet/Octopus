@@ -329,9 +329,12 @@ public class AcpV2RegressionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await prompt);
 
         Assert.True(harness.Runtime.IsAwaitingIdle);
+        var waitForIdle = harness.Runtime.WaitForIdleAsync(ct);
+        Assert.False(waitForIdle.IsCompleted);
 
         await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}""");
-        await WaitUntilAsync(() => !harness.Runtime.IsAwaitingIdle, ct);
+        await waitForIdle.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(harness.Runtime.IsAwaitingIdle);
     }
 
     [Fact]
@@ -831,6 +834,33 @@ public class AcpV2RegressionTests
         Assert.Equal("error", notices[2].Severity);
         Assert.Equal("systemError", notices[2].Code);
         Assert.Contains("system error", notices[2].Title, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Clearing the transient error emits AcpSessionNoticeClearedEvent once.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": null,
+                  "threadStatus": { "type": "active" }
+                }
+              }
+            }
+            """);
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": null
+                }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeClearedEvent>().Any(), ct);
+        var clearedEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeClearedEvent>());
+        Assert.Equal("codex.error", clearedEvt.Key);
     }
 
     [Fact]

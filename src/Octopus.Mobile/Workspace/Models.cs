@@ -373,6 +373,19 @@ public sealed partial class RemoteSession : ObservableObject
     public bool IsExecutedRemotely =>
         !string.IsNullOrWhiteSpace(ExecutionHostId)
         && !string.Equals(ExecutionHostId, Project.Host.Id, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Compares two sessions by stable host + session identity and surface (<see cref="IsGui"/>),
+    /// so refreshed or re-wrapped <see cref="RemoteSession"/> instances for the same chat are recognized as the same session.
+    /// </summary>
+    public static bool HasSameIdentity(RemoteSession? left, RemoteSession? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null) return false;
+        return left.IsGui == right.IsGui
+            && string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+            && string.Equals(left.Project.Host.Id, right.Project.Host.Id, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>What to start in a project.</summary>

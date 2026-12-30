@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Octopus.Remote.Client;
+using Octopus.Remote.Host;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Xunit;
@@ -493,5 +496,168 @@ public class RelayTests
         await RelayAccountClient.RevokeAsync(url!, refreshed!.RefreshToken).WaitAsync(Limit);
         Assert.Null(await RelayAccountClient.RefreshAsync(url!, refreshed.RefreshToken).WaitAsync(Limit));
         await Until(() => link.State == RelayLinkState.Failed, "host link closes after revoke");
+    }
+
+    [Fact]
+    public async Task Relayed_acp_session_delivers_live_and_snapshot_telemetry_through_relay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var relay = new FakeRelay();
+        using var host = DeviceIdentity.Create();
+        using var device = DeviceIdentity.Create();
+        var tempDir = Directory.CreateTempSubdirectory("octopus-relay-telemetry-");
+        try
+        {
+            var peers = new PairedPeerStore(Path.Combine(tempDir.FullName, "peers.json"));
+            peers.Add(device.PublicKey, Laptop);
+
+            var workspace = new TelemetryRelayWorkspace();
+            var hello = new HelloMessage
+            {
+                Protocol = RemoteProtocol.Version,
+                MinProtocol = RemoteProtocol.Version,
+                MaxProtocol = RemoteProtocol.LatestVersion,
+                AppVersion = "2.0.1-test",
+                Capabilities =
+                [
+                    RemoteMethods.CapabilityWorkspace,
+                    RemoteMethods.CapabilityAcpGui,
+                    RemoteMethods.CapabilityAcpV2,
+                ],
+            };
+            await using var service = new RemoteHostService(host, () => new DeviceDescription("Win-Host", DeviceKind.Desktop), peers, workspace, hello);
+            await using var link = new RelayHostLink(relay.Endpoint, host, () => "Win-Host", transport => service.ServeAsync(transport, cancellationToken: ct))
+            {
+                RetryPause = TimeSpan.FromMilliseconds(50),
+            };
+            link.Start();
+            await Until(() => link.State == RelayLinkState.Online, "host registers at relay");
+
+            var tunnel1 = await RelayDialer.ConnectAsync(relay.Endpoint, host.Id, ct).WaitAsync(Limit, ct);
+            await using var client1 = await RemoteHostClient.ConnectAsync(tunnel1, device, Laptop, PeerExpectation.Paired(host.PublicKey), hello, cancellationToken: ct).WaitAsync(Limit, ct);
+
+            var received = new ConcurrentQueue<AcpUpdateMessage>();
+            client1.AcpUpdated += received.Enqueue;
+
+            var initial = await client1.AttachConversationAsync("item-win-1", ct).WaitAsync(Limit, ct);
+            Assert.NotNull(initial.Telemetry);
+            Assert.Equal(0, initial.Telemetry!.TurnCount);
+
+            workspace.PublishTelemetry("item-win-1", new AcpTelemetryMessage
+            {
+                IsStreaming = true,
+                CurrentTps = 52.3,
+                IsTpsEstimated = true,
+                ModelId = "claude-sonnet-4-6",
+                AgentName = "Claude Code",
+            });
+            await Until(() => received.Any(static u => u.Telemetry is { IsStreaming: true, CurrentTps: 52.3 }), "streaming telemetry arrives via relay");
+
+            workspace.PublishTelemetry("item-win-1", new AcpTelemetryMessage
+            {
+                IsStreaming = false,
+                TurnCount = 1,
+                CurrentTps = 64.0,
+                AverageTps = 64.0,
+                CacheHitRate = 0.8,
+                SessionCacheHitRate = 0.8,
+                InputTokens = 1_000,
+                CachedTokens = 4_000,
+                OutputTokens = 320,
+                ThoughtTokens = 40,
+                TotalTokens = 5_360,
+                LastTurnDurationSeconds = 5.0,
+                ContextUsed = 48_000,
+                ContextSize = 200_000,
+                CostAmount = 0.18m,
+                CostCurrency = "USD",
+                ModelId = "claude-sonnet-4-6",
+                AgentName = "Claude Code",
+            });
+            await Until(() => received.Any(static u => u.Telemetry is { IsStreaming: false, TurnCount: 1, TotalTokens: 5_360 }), "completed telemetry arrives via relay");
+
+            // Re-attaching over a new relayed tunnel receives the full telemetry snapshot.
+            var tunnel2 = await RelayDialer.ConnectAsync(relay.Endpoint, host.Id, ct).WaitAsync(Limit, ct);
+            await using var client2 = await RemoteHostClient.ConnectAsync(tunnel2, device, Laptop, PeerExpectation.Paired(host.PublicKey), hello, cancellationToken: ct).WaitAsync(Limit, ct);
+            var reattached = await client2.AttachConversationAsync("item-win-1", ct).WaitAsync(Limit, ct);
+            Assert.NotNull(reattached.Telemetry);
+            Assert.Equal(1, reattached.Telemetry!.TurnCount);
+            Assert.Equal(5_360, reattached.Telemetry.TotalTokens);
+            Assert.Equal(0.8, reattached.Telemetry.CacheHitRate);
+            Assert.Equal(48_000, reattached.Telemetry.ContextUsed);
+            Assert.Equal(200_000, reattached.Telemetry.ContextSize);
+            Assert.Equal(0.18m, reattached.Telemetry.CostAmount);
+        }
+        finally
+        {
+            try { tempDir.Delete(recursive: true); } catch { }
+        }
+    }
+
+    private sealed class TelemetryRelayWorkspace : IHostWorkspace
+    {
+        private readonly ConcurrentDictionary<string, Action<AcpUpdateMessage>> _listeners = new(StringComparer.Ordinal);
+        private AcpTelemetryMessage _latest = new() { AgentName = "Claude Code", ModelId = "claude-sonnet-4-6" };
+
+        public HostInfoMessage Info { get; } = new() { Name = "Win-Host", Os = "windows", AppVersion = "2.0.1-test", Home = @"C:\Users\dev" };
+        public event Action? Changed { add { } remove { } }
+        public event Action<ItemMessage>? ItemChanged { add { } remove { } }
+
+        public void PublishTelemetry(string itemId, AcpTelemetryMessage telemetry)
+        {
+            _latest = telemetry;
+            if (_listeners.TryGetValue(itemId, out var listener))
+            {
+                listener(new AcpUpdateMessage { ItemId = itemId, Telemetry = telemetry });
+            }
+        }
+
+        public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => Task.FromResult<IReadOnlyList<ProjectMessage>>([]);
+        public Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId) => Task.FromResult<IReadOnlyList<ItemMessage>>([]);
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) => throw new NotSupportedException();
+        public Task RemoveItemAsync(string itemId) => Task.CompletedTask;
+        public Task RenameItemAsync(string itemId, string? title) => Task.CompletedTask;
+        public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => Task.FromResult<IReadOnlyList<AgentMessage>>([]);
+        public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) => throw new NotSupportedException();
+        public Task RestartAsync(string itemId) => Task.CompletedTask;
+        public Task<string> ResolveAsync(string path) => Task.FromResult(path);
+        public Task<IReadOnlyList<FileEntryMessage>> ListAsync(string directory) => Task.FromResult<IReadOnlyList<FileEntryMessage>>([]);
+        public Task<bool> ExistsAsync(string path) => Task.FromResult(true);
+        public Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length) => Task.FromResult((Array.Empty<byte>(), 0L));
+        public Task WriteAsync(string path, string upload, byte[] data, bool last) => Task.CompletedTask;
+        public Task CreateFileAsync(string path) => Task.CompletedTask;
+        public Task CreateDirectoryAsync(string path) => Task.CompletedTask;
+        public Task RenameAsync(string path, string newPath) => Task.CompletedTask;
+        public Task DeleteAsync(string path, bool isDirectory) => Task.CompletedTask;
+        public Task<IDisposable> WatchAsync(string folder, Action changed) => Task.FromResult<IDisposable>(new NoopDisposable());
+        public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request) => Task.FromResult(new BrowseFolderResultMessage());
+        public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => Task.FromResult(@"C:\Users\dev");
+        public Task<string> GitAsync(string method, string arguments) => Task.FromResult("{}");
+
+        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+        {
+            _listeners[itemId] = updated;
+            var snapshot = new AcpSnapshotMessage
+            {
+                ItemId = itemId,
+                AgentId = "claude",
+                AgentName = "Claude Code",
+                State = AcpStates.Ready,
+                Telemetry = _latest,
+            };
+            return Task.FromResult<IAcpAttachment>(new Attachment(snapshot, () => _listeners.TryRemove(itemId, out _)));
+        }
+
+        private sealed class Attachment(AcpSnapshotMessage snapshot, Action onDispose) : IAcpAttachment
+        {
+            public AcpSnapshotMessage Snapshot { get; } = snapshot;
+            public void Dispose() => onDispose();
+        }
+
+        private sealed class NoopDisposable : IDisposable
+        {
+            public void Dispose() { }
+        }
     }
 }

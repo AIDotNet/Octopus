@@ -5,6 +5,7 @@
   "icon": "rpi",
   "homepage": "https://github.com/bigfish1913/pi-rust",
   "verified": false,
+  "providerTakeover": { "protocols": ["openaiChat", "openaiResponses", "anthropic"] },
   "detect": {
     "executables": ["rpi"],
     "versionArgs": ["--version"],
@@ -14,7 +15,8 @@
       { "kind": "npm", "command": "npm install -g --foreground-scripts @bigfishnpm/rpi" },
       { "kind": "script", "command": "curl -fsSL https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh | sh" },
       { "kind": "script", "command": "irm https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.ps1 | iex" }
-    ]
+    ],
+    "latest": { "kind": "github", "package": "bigfish1913/pi-rust" }
   },
   "capabilities": {
     "model": {
@@ -57,11 +59,16 @@
   "acp": {
     "mode": "native",
     "args": ["--acp"],
+    // rpi has no native permission modes; approvals come from the rpi-permission-gate extension (rpi-acp enables it by default).
+    // --bypass skips that gate process-wide, which is what Full means here.
+    "fullAccessArgs": ["--bypass"],
     "env": {
       "RPI_ACP_NO_AUTO_REGISTER_ZED": "1"
     },
     "dialect": "generic",
-    "minVersion": "1.4.0"
+    "minVersion": "1.4.0",
+    // rpi keeps one Host process per area and serves independent ACP sessions from it (`rpi --host <area>`).
+    "hostMode": true
   },
   "providerSupport": {
     "protocols": [

@@ -352,6 +352,7 @@ public sealed class AwPluginLiveSurface : IAwPluginLiveSurfaceReceiver, IAsyncDi
             Title = Title,
             Tree = Tree,
             EventSink = EventSink,
+            Surface = this,
             IsLoading = IsLoading,
             ErrorMessage = ErrorMessage,
             OnRefresh = () => _ = RefreshAsync(),
@@ -369,6 +370,8 @@ public sealed class AwPluginLiveSurface : IAwPluginLiveSurfaceReceiver, IAsyncDi
         panelHost.EventSink = EventSink;
         panelHost.IsLoading = IsLoading;
         panelHost.ErrorMessage = ErrorMessage;
+        panelHost.OnRefresh ??= () => _ = RefreshAsync();
+        panelHost.BindSurface(this);
     }
 
     /// <summary>Renders the current declarative JSON tree directly with <see cref="AwPluginUiRenderer"/>.</summary>

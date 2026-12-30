@@ -478,6 +478,10 @@
     <unit id="ExplorerBranchGraph"><segment><source>Branch graph</source><target state="translated">分支图</target></segment></unit>
     <unit id="ExplorerLoadingBranchGraph"><segment><source>Loading branch graph…</source><target state="translated">正在加载分支图…</target></segment></unit>
     <unit id="ExplorerBranchGraphSummary"><segment><source>{0} commits · {1} branches</source><target state="translated">{0} 次提交 · {1} 个分支</target></segment></unit>
+    <unit id="ExplorerNoChangedFiles"><segment><source>No changed files</source><target state="translated">无变更文件</target></segment></unit>
+    <unit id="ExplorerMoreCommitFiles"><segment><source>{0} more files</source><target state="translated">还有 {0} 个文件</target></segment></unit>
+    <unit id="ExplorerCommitParents"><segment><source>Parents</source><target state="translated">父提交</target></segment></unit>
+    <unit id="ExplorerCopyCommitHash"><segment><source>Copy commit hash</source><target state="translated">复制提交哈希</target></segment></unit>
     <unit id="ExplorerCommitMessage"><segment><source>Message (⌘Enter to commit)</source><target state="translated">提交信息（⌘Enter 提交）</target></segment></unit>
     <unit id="ExplorerCommitMessageOther"><segment><source>Message (Ctrl+Enter to commit)</source><target state="translated">提交信息（Ctrl+Enter 提交）</target></segment></unit>
     <unit id="ExplorerCommit"><segment><source>Commit</source><target state="translated">提交</target></segment></unit>
@@ -563,6 +567,7 @@
     <unit id="UpdatePublished"><segment><source>released {0}</source><target state="translated">{0} 发布</target></segment></unit>
     <unit id="UpdateNotes"><segment><source>Release notes</source><target state="translated">更新说明</target></segment></unit>
     <unit id="UpdateNotesTitle"><segment><source>What's new in {0}</source><target state="translated">{0} 更新内容</target></segment></unit>
+    <unit id="UpdateNotesHeading"><segment><source>What's new</source><target state="translated">更新内容</target></segment></unit>
     <unit id="AgentWaitingToast"><segment><source>{0} is waiting for you</source><target state="translated">{0} 在等你回复</target></segment></unit>
     <unit id="AgentWaitingView"><segment><source>View</source><target state="translated">查看</target></segment></unit>
     <unit id="ItemWaitingTip"><segment><source>Waiting for your reply</source><target state="translated">等待你的回复</target></segment></unit>
@@ -581,6 +586,14 @@
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source><target state="translated">登录系统后自动启动 Octopus。</target></segment></unit>
     <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source><target state="translated">启动时静默到托盘</target></segment></unit>
     <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source><target state="translated">启动时不创建主窗口，仅在系统托盘常驻后台服务，待点击托盘图标时再加载界面，显著降低后台内存占用。</target></segment></unit>
+    <unit id="SettingsAgentRecoveryGroup"><segment><source>Agent sessions after restart</source><target state="translated">重启后的智能体会话</target></segment></unit>
+    <unit id="SettingsBackgroundGroup"><segment><source>Memory and sleep</source><target state="translated">内存与休眠</target></segment></unit>
+    <unit id="SettingsResumeAgentsDescription"><segment><source>Restored tabs resume the last conversation instead of starting a new one.</source><target state="translated">恢复标签页时继续上次的对话，而不是新建对话。</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsDescription"><segment><source>Free up memory without losing chat history. Reopen a tab to reconnect.</source><target state="translated">释放内存并保留对话记录，重新打开标签页即可连接。</target></segment></unit>
+    <unit id="SettingsPreventSleepDescription"><segment><source>Choose “Agent” to keep the computer awake only while an agent is working.</source><target state="translated">选择“智能体”可仅在智能体工作时阻止电脑自动休眠。</target></segment></unit>
+    <unit id="SettingsRemotePortDescription"><segment><source>Keep the default unless another app uses this port.</source><target state="translated">如果没有其他应用占用此端口，保留默认值即可。</target></segment></unit>
+    <unit id="SettingsAcpAdapterPolicyDescription"><segment><source>Choose local binaries only to prevent automatic adapter downloads.</source><target state="translated">如果不希望自动下载适配器，请选择仅使用本地程序。</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounceDescription"><segment><source>Increase the delay to request fewer suggestions as you type.</source><target state="translated">调长等待时间可减少输入时发出的补全请求。</target></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source><target state="translated">启动时恢复智能体</target></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
@@ -661,10 +674,16 @@
     <unit id="SettingsUpdateStatusReady"><segment><source>{0} is ready and installs when you quit</source><target state="translated">{0} 已就绪，退出时安装</target></segment></unit>
     <unit id="SettingsUpdateDisabled"><segment><source>Development builds do not check for updates.</source><target state="translated">开发版不检查更新。</target></segment></unit>
     <unit id="MoveToGroup"><segment><source>Move to group</source><target state="translated">移到分组</target></segment></unit>
+    <unit id="MoveToGroupMenu"><segment><source>Move to group…</source><target state="translated">移到分组…</target></segment></unit>
+    <unit id="MoveToGroupCurrent"><segment><source>Current</source><target state="translated">当前分组</target></segment></unit>
     <unit id="NoGroup"><segment><source>No group</source><target state="translated">未分组</target></segment></unit>
     <unit id="NewGroupMenu"><segment><source>New group…</source><target state="translated">新建分组…</target></segment></unit>
     <unit id="NewGroupTitle"><segment><source>New group</source><target state="translated">新建分组</target></segment></unit>
     <unit id="NewGroupDefaultName"><segment><source>New group</source><target state="translated">新分组</target></segment></unit>
+    <unit id="NewGroupMemberDescription"><segment><source>Moves "{0}" into the new group.</source><target state="translated">将把“{0}”移入此新分组。</target></segment></unit>
+    <unit id="NewGroupMembersDescription"><segment><source>Moves all {0} ungrouped projects into the new group.</source><target state="translated">将把全部 {0} 个未分组项目移入此新分组。</target></segment></unit>
+    <unit id="UngroupedNewGroupOne"><segment><source>New group with this project…</source><target state="translated">新建分组并移入此项目…</target></segment></unit>
+    <unit id="UngroupedNewGroupMany"><segment><source>New group with all {0} projects…</source><target state="translated">新建分组并移入全部 {0} 个项目…</target></segment></unit>
     <unit id="GroupNameLabel"><segment><source>Group name</source><target state="translated">分组名称</target></segment></unit>
     <unit id="CreateGroup"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
     <unit id="RenameGroup"><segment><source>Rename group…</source><target state="translated">重命名分组…</target></segment></unit>
@@ -733,6 +752,7 @@
     <unit id="SettingsModifiedAgent"><segment><source>Modified</source><target state="translated">已修改</target></segment></unit>
     <unit id="SettingsPluginAgent"><segment><source>From {0}</source><target state="translated">来自 {0}</target></segment></unit>
     <unit id="IconCategoryLine"><segment><source>Line</source><target state="translated">线条</target></segment></unit>
+    <unit id="IconCategoryBloub"><segment><source>Bloub</source><target state="translated">Bloub</target></segment></unit>
     <unit id="IconCategoryFun"><segment><source>Fun</source><target state="translated">趣味</target></segment></unit>
     <unit id="IconCategoryNature"><segment><source>Nature</source><target state="translated">自然</target></segment></unit>
     <unit id="IconCategoryLife"><segment><source>Life</source><target state="translated">生活</target></segment></unit>
@@ -872,7 +892,7 @@
     <unit id="SettingsRemoteAddressesHint"><segment><source>Type one of these on the other device.</source><target state="translated">在另一台设备上输入其中一个。</target></segment></unit>
     <unit id="SettingsRemoteNotListening"><segment><source>Not listening</source><target state="translated">没有监听</target></segment></unit>
     <unit id="SettingsRemoteListenFailed"><segment><source>Could not listen on port {0}: {1}</source><target state="translated">无法监听端口 {0}：{1}</target></segment></unit>
-    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window quits Octopus, and other devices can then no longer connect. To keep it running, turn on "Keep in the tray when the window is closed" in General.</source><target state="translated">关闭窗口会退出 Octopus，其他设备就连不上了。要保持运行，在“通用”里打开“关闭窗口时保留在托盘”。</target></segment></unit>
+    <unit id="SettingsRemoteTrayHint"><segment><source>Closing the window may quit Octopus, and other devices can then no longer connect. To keep it running, enable the tray icon and set "When closing the window" to "Minimize to tray" in General.</source><target state="translated">关闭窗口可能会退出 Octopus，其他设备将无法连接。要保持后台运行，请在“通用”里开启“显示托盘图标”并将“关闭窗口时”设为“最小化到托盘”。</target></segment></unit>
     <unit id="SettingsRemotePairing"><segment><source>Pair a new device</source><target state="translated">配对新设备</target></segment></unit>
     <unit id="SettingsRemotePairingHint"><segment><source>For five minutes, a device may ask to be paired. Compare the number it shows with the one here before you allow it.</source><target state="translated">在五分钟内，设备可以请求配对。允许之前，核对它显示的数字和这里的是否相同。</target></segment></unit>
     <unit id="SettingsRemotePairingStart"><segment><source>Start pairing</source><target state="translated">开始配对</target></segment></unit>
@@ -949,6 +969,10 @@
     <unit id="SettingsRemoteHostsViaRelay"><segment><source>Through the relay</source><target state="translated">经中转</target></segment></unit>
     <unit id="SettingsRemoteHostsPreferLan"><segment><source>Prefer direct LAN connections</source><target state="translated">优先局域网直连</target></segment></unit>
     <unit id="SettingsRemoteHostsPreferLanHint"><segment><source>Try a verified local connection over Wi-Fi or Ethernet. If unavailable, use the configured route. Turn off to use only configured routes on the next connection.</source><target state="translated">在 Wi-Fi 或有线局域网中优先直连已验证的主机。直连不可用时自动回退。关闭后，下次连接只使用原有线路。</target></segment></unit>
+    <unit id="SettingsRemoteHostsAllowReverse"><segment><source>Also let that computer use this one</source><target state="translated">同时允许对方使用这台电脑</target></segment></unit>
+    <unit id="SettingsRemoteHostsAllowReverseHint"><segment><source>Turns on this computer's local network access and lets the computer you pair with open terminals, files and agents here, the same way you can there. You can remove it later under Remote access.</source><target state="translated">会开启本机的局域网访问，让配对的那台电脑也能在这里打开终端、文件和智能体，和你在那台电脑上一样。之后可以在“远程访问”里移除。</target></segment></unit>
+    <unit id="SettingsRemoteHostsReverseOldHost"><segment><source>Paired, but that computer's Octopus is too old to connect back. Update it, then pair again.</source><target state="translated">已配对，但对方的 Octopus 版本过旧，无法反向连接。请先升级对方，再重新配对。</target></segment></unit>
+    <unit id="SettingsRemoteHostsReverseFailed"><segment><source>Paired, but that computer did not accept connecting back to this one.</source><target state="translated">已配对，但对方没有接受反向连接到这台电脑。</target></segment></unit>
     <unit id="NewProjectRemoteDescription"><segment><source>Add a folder on {0} as a project. Terminals and agents of the project start on that computer.</source><target state="translated">把 {0} 上的一个目录添加为项目，项目下的终端和智能体都在那台电脑上启动。</target></segment></unit>
     <unit id="NewProjectSshDescription"><segment><source>Add a folder on {0} as a project. Terminals of the project open there over SSH.</source><target state="translated">把 {0} 上的一个目录添加为项目，项目下的终端会通过 SSH 在那个目录里打开。</target></segment></unit>
     <unit id="FolderBrowserTitle"><segment><source>Choose folder</source><target state="translated">选择文件夹</target></segment></unit>
@@ -1142,7 +1166,7 @@
     <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source><target state="translated">继续执行</target></segment></unit>
     <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source><target state="translated">上一轮执行因客户端重启而中断，请从刚才中断的地方继续完成。</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
-    <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
+    <unit id="AgentGuiEmptyHint"><segment><source>Choose a suggestion to edit before sending.</source><target state="translated">选一条建议，发送前可以修改。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>
     <unit id="AgentGuiPlanTitle"><segment><source>Plan</source><target state="translated">执行计划</target></segment></unit>
     <unit id="AgentGuiPermissionTitle"><segment><source>Approval required</source><target state="translated">需要你的确认</target></segment></unit>
@@ -1296,9 +1320,9 @@
     <unit id="AgentGuiStopping"><segment><source>Stopping…</source><target state="translated">停止中…</target></segment></unit>
     <unit id="AgentGuiQueueAttachmentCount"><segment><source>{0} attachment(s)</source><target state="translated">{0} 个附件</target></segment></unit>
     <unit id="AgentGuiComposerHint"><segment><source>Enter send · ⇧Enter newline · ↑↓ history</source><target state="translated">Enter 发送 · ⇧Enter 换行 · ↑↓ 历史</target></segment></unit>
-    <unit id="AgentGuiQuickPromptOverview"><segment><source>Summarize this repository</source><target state="translated">概览当前仓库结构</target></segment></unit>
-    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent git changes</source><target state="translated">检查最近 Git 改动</target></segment></unit>
-    <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并排查失败</target></segment></unit>
+    <unit id="AgentGuiQuickPromptOverview"><segment><source>Summarize this repository</source><target state="translated">梳理仓库结构</target></segment></unit>
+    <unit id="AgentGuiQuickPromptDiff"><segment><source>Review recent Git changes</source><target state="translated">检查最近的 Git 改动</target></segment></unit>
+    <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并定位失败原因</target></segment></unit>
     <unit id="AgentGuiOpenDiff"><segment><source>View diff tab</source><target state="translated">在 Diff 标签查看</target></segment></unit>
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source><target state="translated">编辑重发</target></segment></unit>
     <unit id="AgentGuiEditingMessage"><segment><source>Editing message — sending replaces it and later turns</source><target state="translated">正在编辑消息 — 发送后将替换原消息及后续回复</target></segment></unit>
@@ -1703,8 +1727,39 @@
     <unit id="BotTemplatePr"><segment><source>PR Reviewer</source><target state="translated">PR 审查员</target></segment></unit>
     <unit id="BotTemplateCi"><segment><source>On-call Watcher</source><target state="translated">巡检值班</target></segment></unit>
     <unit id="BotTemplateDaily"><segment><source>Daily Digest</source><target state="translated">日报助手</target></segment></unit>
+    <unit id="BotTemplateBlankHint"><segment><source>Define your own role and output</source><target state="translated">自定义职责和汇报方式</target></segment></unit>
+    <unit id="BotTemplatePrHint"><segment><source>Risks and verification steps</source><target state="translated">按风险列出问题和验证方法</target></segment></unit>
+    <unit id="BotTemplateCiHint"><segment><source>Failure cause and next steps</source><target state="translated">定位失败步骤，给出排查建议</target></segment></unit>
+    <unit id="BotTemplateDailyHint"><segment><source>Progress, reviews and blockers</source><target state="translated">整理进展、待审项和阻塞点</target></segment></unit>
+    <unit id="BotTemplateProduct"><segment><source>Product</source><target state="translated">产品经理</target></segment></unit>
+    <unit id="BotTemplateArchitecture"><segment><source>Architect</source><target state="translated">技术架构师</target></segment></unit>
+    <unit id="BotTemplateQa"><segment><source>Testing</source><target state="translated">测试工程师</target></segment></unit>
+    <unit id="BotTemplateResearch"><segment><source>Research</source><target state="translated">研究助手</target></segment></unit>
+    <unit id="BotTemplateProductHint"><segment><source>Priorities and acceptance tests</source><target state="translated">梳理优先级与验收条件</target></segment></unit>
+    <unit id="BotTemplateArchitectureHint"><segment><source>Trade-offs and migration plan</source><target state="translated">比较方案，规划迁移与回滚</target></segment></unit>
+    <unit id="BotTemplateQaHint"><segment><source>Regression cases and repro steps</source><target state="translated">设计回归用例与复现步骤</target></segment></unit>
+    <unit id="BotTemplateResearchHint"><segment><source>Evidence and open questions</source><target state="translated">核对来源、证据与待解问题</target></segment></unit>
+    <unit id="BotStarterConnectors"><segment><source>Suggested connectors</source><target state="translated">推荐连接器</target></segment></unit>
+    <unit id="BotStarterConnectorHelp"><segment><source>Finish sign-in or add a token under Connectors after creation.</source><target state="translated">仅添加已勾选的应用。创建后可在「连接器」中登录或填写令牌。</target></segment></unit>
+    <unit id="BotConnectorStoreUnavailable"><segment><source>Credential storage is unavailable.</source><target state="translated">凭据存储不可用，暂时无法授权。</target></segment></unit>
+    <unit id="BotConnectorSetupFailed"><segment><source>Could not set up this connector. Check the account and try again.</source><target state="translated">未能完成连接器配置，请检查账号或凭据后重试。</target></segment></unit>
+    <unit id="BotStarterTask"><segment><source>Scheduled task</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="BotStarterPreviewTask"><segment><source>Preview suggested task</source><target state="translated">预览推荐任务</target></segment></unit>
+    <unit id="BotStarterSuggested"><segment><source>Suggested</source><target state="translated">模板推荐</target></segment></unit>
+    <unit id="BotStarterTaskTitle"><segment><source>Task name</source><target state="translated">任务名称</target></segment></unit>
+    <unit id="BotStarterPrompt"><segment><source>Instructions for each run</source><target state="translated">每次执行的指令</target></segment></unit>
+    <unit id="BotStarterCron"><segment><source>Local time · 5-field cron</source><target state="translated">本地时间 · 五段式 Cron</target></segment></unit>
+    <unit id="BotStarterDelivery"><segment><source>Runs in Home while Octopus is open. No external delivery.</source><target state="translated">Octopus 运行时在主页会话执行，不推送到外部。</target></segment></unit>
+    <unit id="BotStarterInvalidCron"><segment><source>Enter a valid five-field cron with a future run.</source><target state="translated">请填写有下次执行时间的五段式 Cron。</target></segment></unit>
+    <unit id="BotStarterMissingPrompt"><segment><source>Enter instructions for the scheduled task.</source><target state="translated">请填写定时任务的执行指令。</target></segment></unit>
+    <unit id="BotStarterCount"><segment><source>Connectors {0} · Scheduled tasks {1}</source><target state="translated">{0} 个连接器 · {1} 个定时任务</target></segment></unit>
+    <unit id="BotStarterRecurring"><segment><source>Recurring</source><target state="translated">周期执行</target></segment></unit>
+    <unit id="BotStarterInterval"><segment><source>Every {0} h</source><target state="translated">每 {0} 小时</target></segment></unit>
+    <unit id="BotStarterWeekdays"><segment><source>Weekdays</source><target state="translated">工作日</target></segment></unit>
+    <unit id="BotStarterWeekly"><segment><source>Every {0}</source><target state="translated">每{0}</target></segment></unit>
+    <unit id="BotStarterModeHint"><segment><source>Permissions also apply to scheduled work. Review before enabling.</source><target state="translated">定时任务使用 Bot 的权限，请在启用前确认权限范围。</target></segment></unit>
     <unit id="BotDialogTitle"><segment><source>New Bot</source><target state="translated">新建 Bot</target></segment></unit>
-    <unit id="BotDialogDescription"><segment><source>A Bot is a long-lived agent with its own name, memory, and responsibilities.</source><target state="translated">Bot 是一个长期在线的智能体，有自己的名字、记忆和职责。</target></segment></unit>
+    <unit id="BotDialogDescription"><segment><source>Choose a role and edit its instructions. Connectors and scheduled tasks are optional.</source><target state="translated">先选角色，再调整职责。可按需添加连接器和定时任务。</target></segment></unit>
     <unit id="BotDialogNameLabel"><segment><source>Name</source><target state="translated">名字</target></segment></unit>
     <unit id="BotDialogNamePlaceholder"><segment><source>e.g. Watermelon, PR Reviewer</source><target state="translated">例如：西瓜、PR 审查员</target></segment></unit>
     <unit id="BotDialogAgentLabel"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
@@ -1714,6 +1769,12 @@
     <unit id="BotDialogSoulPlaceholder"><segment><source>Describe what it watches, does, and how it reports back</source><target state="translated">一两句话说清楚它盯什么、做什么、怎么向你汇报</target></segment></unit>
     <unit id="BotDialogSafetyNote"><segment><source>Read-only by default: asks before making external changes</source><target state="translated">默认只读：没得到你同意前不改任何东西</target></segment></unit>
     <unit id="BotDialogCreate"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
+    <unit id="BotBarMenu"><segment><source>Bot menu</source><target state="translated">Bot 菜单</target></segment></unit>
+    <unit id="BotBarDetails"><segment><source>Bot details</source><target state="translated">Bot 详情</target></segment></unit>
+    <unit id="BotBarSwitchBot"><segment><source>Switch Bot</source><target state="translated">切换 Bot</target></segment></unit>
+    <unit id="BotBarSwitchChat"><segment><source>Switch chat</source><target state="translated">切换会话</target></segment></unit>
+    <unit id="BotBarMoreTools"><segment><source>Show chat tools</source><target state="translated">展开会话工具</target></segment></unit>
+    <unit id="BotBarFewerTools"><segment><source>Hide chat tools</source><target state="translated">收起会话工具</target></segment></unit>
     <unit id="BotMenuNewChat"><segment><source>New chat</source><target state="translated">新会话</target></segment></unit>
     <unit id="BotMenuEditSoul"><segment><source>Edit SOUL.md</source><target state="translated">编辑 SOUL.md</target></segment></unit>
     <unit id="BotMenuEditMemory"><segment><source>Edit MEMORY.md</source><target state="translated">编辑 MEMORY.md</target></segment></unit>
@@ -1814,6 +1875,13 @@
     <unit id="BotAvatarResetImage"><segment><source>Use icon instead</source><target state="translated">改用图标</target></segment></unit>
     <unit id="BotDialogUploadAvatar"><segment><source>Upload image</source><target state="translated">上传图片</target></segment></unit>
     <unit id="BotDialogRemoveAvatar"><segment><source>Remove image</source><target state="translated">移除图片</target></segment></unit>
+    <unit id="BotAvatarShapeLabel"><segment><source>Shape</source><target state="translated">造型</target></segment></unit>
+    <unit id="BotAvatarMaterialLabel"><segment><source>Material</source><target state="translated">材质</target></segment></unit>
+    <unit id="BotAvatarExpressionLabel"><segment><source>Expression</source><target state="translated">表情</target></segment></unit>
+    <unit id="BotAvatarColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="BotAvatarCustomColorPlaceholder"><segment><source>#RRGGBB</source><target state="translated">#RRGGBB</target></segment></unit>
+    <unit id="BotAvatarRandomize"><segment><source>Randomize</source><target state="translated">随机</target></segment></unit>
+    <unit id="BotAvatarInteractiveHint"><segment><source>Click to react · Drag to comb plush</source><target state="translated">点击互动 · 毛绒可拖动抚摸</target></segment></unit>
     <unit id="BotConnectorTransportLabel"><segment><source>Transport</source><target state="translated">传输协议</target></segment></unit>
     <unit id="BotConnectorTokenLabel"><segment><source>Bearer Token (optional)</source><target state="translated">Bearer Token（可选）</target></segment></unit>
     <unit id="BotConnectorTokenPlaceholder"><segment><source>Saved securely in OS keychain</source><target state="translated">安全存入系统钥匙串，不写入配置文件</target></segment></unit>
@@ -1834,6 +1902,14 @@
     <unit id="BotConnectorConfigureTip"><segment><source>Configure endpoint &amp; credentials</source><target state="translated">配置端点与凭据</target></segment></unit>
     <unit id="BotConnectorClearToken"><segment><source>Clear token</source><target state="translated">清除 Token</target></segment></unit>
     <unit id="BotConnectorClearCredentials"><segment><source>Clear credentials</source><target state="translated">清除凭据</target></segment></unit>
+    <unit id="BotGoogleOffline"><segment><source>Reconnect the Bot host before signing in.</source><target state="translated">请先连接 Bot 所在的主机再登录。</target></segment></unit>
+    <unit id="BotGoogleHost"><segment><source>The host for {0} will store the Google grant and desktop client credentials for automatic renewal.</source><target state="translated">授权凭据和桌面客户端密钥将保存到 {0} 所在的主机，用于自动续期。</target></segment></unit>
+    <unit id="BotGooglePermissions"><segment><source>Allow read access to Gmail, Calendar and Drive, then try again.</source><target state="translated">请允许读取 Gmail、日历和云端硬盘后重试。</target></segment></unit>
+    <unit id="BotGoogleSecret"><segment><source>Client secret</source><target state="translated">客户端密钥</target></segment></unit>
+    <unit id="BotGoogleClientId"><segment><source>Client ID</source><target state="translated">客户端 ID</target></segment></unit>
+    <unit id="BotGoogleCreate"><segment><source>Create a Google desktop client</source><target state="translated">创建 Google 桌面客户端</target></segment></unit>
+    <unit id="BotGoogleSetup"><segment><source>One-time setup: create a Google Desktop client for an AI agent. Enter its ID and secret below.</source><target state="translated">首次使用请创建 Google 桌面客户端，勾选「用于 AI 智能体」，再填写 ID 和密钥。</target></segment></unit>
+    <unit id="BotGoogleLogin"><segment><source>Sign in with Google</source><target state="translated">使用 Google 登录</target></segment></unit>
     <unit id="BotConnectorOAuthSignIn"><segment><source>Sign in with OAuth</source><target state="translated">使用 OAuth 登录</target></segment></unit>
     <unit id="BotConnectorOAuthReconnect"><segment><source>Reconnect OAuth</source><target state="translated">重新授权</target></segment></unit>
     <unit id="BotConnectorOAuthSigningIn"><segment><source>Waiting for browser...</source><target state="translated">等待浏览器授权...</target></segment></unit>
@@ -1959,18 +2035,18 @@
     <unit id="BotGroupDialogMembersLabel"><segment><source>Members ({0} selected)</source><target state="translated">成员（已选 {0} 个）</target></segment></unit>
     <unit id="BotGroupDialogMembersRequired"><segment><source>Select at least one bot.</source><target state="translated">请至少选择一个 Bot。</target></segment></unit>
     <unit id="BotGroupDialogReplyModeLabel"><segment><source>Default reply mode</source><target state="translated">默认回复模式</target></segment></unit>
-    <unit id="BotGroupReplyModeMentions"><segment><source>Only when mentioned</source><target state="translated">仅被 @提及时回复</target></segment></unit>
+    <unit id="BotGroupReplyModeMentions"><segment><source>Mentions only</source><target state="translated">仅在被 @ 时回复</target></segment></unit>
     <unit id="BotGroupReplyModeAll"><segment><source>All bots</source><target state="translated">所有 Bot 回复</target></segment></unit>
     <unit id="BotGroupReplyModeBot"><segment><source>Specific bot</source><target state="translated">指定 Bot 回复</target></segment></unit>
     <unit id="BotGroupDialogDefaultBotLabel"><segment><source>Default replier</source><target state="translated">默认回复 Bot</target></segment></unit>
-    <unit id="BotGroupDialogMaxHopsLabel"><segment><source>Max @mention handoff hops</source><target state="translated">自动 @接力上限（跳）</target></segment></unit>
+    <unit id="BotGroupDialogMaxHopsLabel"><segment><source>Handoff limit</source><target state="translated">接力次数上限</target></segment></unit>
     <unit id="BotGroupDialogMaxHopsHint"><segment><source>Maximum automatic bot-to-bot @mention handoffs before pausing for confirmation.</source><target state="translated">单次请求中 Bot 之间自动 @接力的最大次数，超出后暂停等待确认。</target></segment></unit>
     <unit id="BotGroupDialogCreate"><segment><source>Create Group</source><target state="translated">创建群组</target></segment></unit>
     <unit id="BotGroupRoomMembersButton"><segment><source>Members</source><target state="translated">成员</target></segment></unit>
-    <unit id="BotGroupRoomStopAll"><segment><source>Stop All</source><target state="translated">全部停止</target></segment></unit>
+    <unit id="BotGroupRoomStopAll"><segment><source>Stop this topic</source><target state="translated">停止当前话题</target></segment></unit>
     <unit id="BotGroupRoomLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">加载更早消息</target></segment></unit>
     <unit id="BotGroupRoomEmptyTitle"><segment><source>Start collaborating</source><target state="translated">开始群组协作</target></segment></unit>
-    <unit id="BotGroupRoomEmptyDescription"><segment><source>Post a message or @mention specific bots to ask them to work together.</source><target state="translated">发送消息或 @提及 指定 Bot，让它们在同一房间内协同完成任务。</target></segment></unit>
+    <unit id="BotGroupRoomEmptyDescription"><segment><source>Use @ to choose who replies, or @everyone to involve the whole team.</source><target state="translated">输入 @ 选择回复的 Bot，或用 @everyone 提及全员。</target></segment></unit>
     <unit id="BotGroupHandoffLine"><segment><source>{0} asked {1}</source><target state="translated">{0} @了 {1}</target></segment></unit>
     <unit id="BotGroupHopLimitNotice"><segment><source>Automatic @mention handoff paused after reaching the hop limit.</source><target state="translated">自动 @接力已达到上限并暂停。</target></segment></unit>
     <unit id="BotGroupHopLimitContinue"><segment><source>Continue (+3 hops)</source><target state="translated">继续（+3 跳）</target></segment></unit>
@@ -1986,24 +2062,63 @@
     <unit id="BotScheduleRunCoalesced"><segment><source>Coalesced</source><target state="translated">已合并</target></segment></unit>
     <unit id="BotGroupTurnStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
     <unit id="BotGroupTurnFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
-    <unit id="BotGroupTurnStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="BotGroupTurnStop"><segment><source>Stop this run</source><target state="translated">停止本次执行</target></segment></unit>
     <unit id="BotGroupTurnReply"><segment><source>@Reply</source><target state="translated">@回复</target></segment></unit>
+    <unit id="BotGroupYou"><segment><source>You</source><target state="translated">你</target></segment></unit>
+    <unit id="BotGroupDetails"><segment><source>Details</source><target state="translated">详情</target></segment></unit>
+    <unit id="BotGroupReview"><segment><source>Review</source><target state="translated">复核</target></segment></unit>
+    <unit id="BotGroupSummary"><segment><source>Team summary</source><target state="translated">协作汇总</target></segment></unit>
+    <unit id="BotGroupPrevious"><segment><source>Previous</source><target state="translated">上一轮</target></segment></unit>
+    <unit id="BotGroupNext"><segment><source>Next</source><target state="translated">下一轮</target></segment></unit>
+    <unit id="BotGroupDelegated"><segment><source>Work assigned</source><target state="translated">已分配任务</target></segment></unit>
+    <unit id="BotGroupExecution"><segment><source>Execution details</source><target state="translated">执行详情</target></segment></unit>
+    <unit id="BotGroupAssignedBy"><segment><source>Assigned by {0}</source><target state="translated">由 {0} 派发</target></segment></unit>
+    <unit id="BotGroupMentionMember"><segment><source>@ Mention</source><target state="translated">@ 提及</target></segment></unit>
+    <unit id="BotGroupNoSession"><segment><source>No messages from {0} in this topic yet.</source><target state="translated">{0} 在当前话题中还没有会话记录。</target></segment></unit>
+    <unit id="BotGroupCollaboration"><segment><source>Collaboration</source><target state="translated">协作方式</target></segment></unit>
+    <unit id="BotGroupCoordinate"><segment><source>Coordinator-led</source><target state="translated">协调者复核</target></segment></unit>
+    <unit id="BotGroupParallel"><segment><source>Parallel as needed</source><target state="translated">按需并行</target></segment></unit>
+    <unit id="BotGroupIndependent"><segment><source>Independent review</source><target state="translated">独立评审</target></segment></unit>
+    <unit id="BotGroupCoordinateHelp"><segment><source>With one initial recipient, the coordinator reviews each successful batch and assigns the next task or summarizes the results.</source><target state="translated">只由一位成员接收初始消息时，每轮子任务全部成功后，协调者会复核结果，派发下一项任务或汇总结束。</target></segment></unit>
+    <unit id="BotGroupParallelHelp"><segment><source>Members can delegate work. Each reports its own result without an extra summary.</source><target state="translated">成员可以互相派发任务，各自报告结果，不额外运行汇总。</target></segment></unit>
+    <unit id="BotGroupIndependentHelp"><segment><source>Only the bots you address or the default recipients reply. Bots cannot invite other members.</source><target state="translated">仅由你点名的成员或默认回复者独立作答，Bot 之间不会派发任务。</target></segment></unit>
+    <unit id="BotGroupAutoHandoff"><segment><source>Automatically invite mentioned bots</source><target state="translated">Bot 提及时自动接力</target></segment></unit>
+    <unit id="BotGroupHandoffHelp"><segment><source>Bots can use /handoff @Name task or directly ask a member to start a numbered task. Turn this on to also invite new participants through ordinary mentions.</source><target state="translated">Bot 可用 /handoff @成员 任务内容 派发，也可直接点名并明确要求执行带编号的任务。开启后，普通提及还会邀请尚未参与本次请求的成员。</target></segment></unit>
+    <unit id="BotGroupLocal"><segment><source>Local</source><target state="translated">本机</target></segment></unit>
+    <unit id="BotGroupRemote"><segment><source>Remote</source><target state="translated">远程主机</target></segment></unit>
+    <unit id="BotGroupRequest"><segment><source>Request</source><target state="translated">本次请求</target></segment></unit>
+    <unit id="BotGroupResponse"><segment><source>Response</source><target state="translated">成员回复</target></segment></unit>
+    <unit id="BotGroupChangedFiles"><segment><source>Changed files</source><target state="translated">变更文件</target></segment></unit>
+    <unit id="BotGroupTools"><segment><source>Tool calls</source><target state="translated">工具调用</target></segment></unit>
+    <unit id="BotGroupTraceFailed"><segment><source>Could not read this session. Refresh to try again without resending the task.</source><target state="translated">暂时无法读取会话。刷新只会重新读取记录，不会重新派发。</target></segment></unit>
+    <unit id="BotGroupTraceWaiting"><segment><source>Waiting for the session to start.</source><target state="translated">正在等待会话启动。</target></segment></unit>
+    <unit id="BotGroupTraceMissing"><segment><source>Only the saved room record is available for this turn.</source><target state="translated">本次执行暂时只能查看群里已保存的记录。</target></segment></unit>
+    <unit id="BotGroupNoTools"><segment><source>No tool calls in this turn.</source><target state="translated">本次执行没有工具调用。</target></segment></unit>
+    <unit id="BotGroupPausedMembers"><segment><source>Paused: {0}</source><target state="translated">已暂停：{0}</target></segment></unit>
     <unit id="BotGroupTurnInspect"><segment><source>Inspect Session</source><target state="translated">查看会话</target></segment></unit>
     <unit id="BotGroupApprovalNeedsYou"><segment><source>{0} · Needs you</source><target state="translated">{0} · 等待确认</target></segment></unit>
     <unit id="BotGroupApprovalCount"><segment><source>{0} pending approvals</source><target state="translated">{0} 个待确认操作</target></segment></unit>
     <unit id="BotGroupApprovalDismiss"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
-    <unit id="BotGroupComposerPlaceholder"><segment><source>Message the group… Use @BotName or @everyone</source><target state="translated">在群组中发消息… 可使用 @Bot名称 或 @everyone</target></segment></unit>
+    <unit id="BotGroupComposerPlaceholder"><segment><source>Message the group or type @ to mention a bot</source><target state="translated">发送群消息，输入 @ 提及成员</target></segment></unit>
+    <unit id="GroupModeAsk"><segment><source>Ask</source><target state="translated">Ask</target></segment></unit>
+    <unit id="GroupModeAskTip"><segment><source>Ask for approval before each tool action.</source><target state="translated">每次使用工具前询问。</target></segment></unit>
+    <unit id="GroupModePlan"><segment><source>Plan</source><target state="translated">Plan</target></segment></unit>
+    <unit id="GroupModePlanTip"><segment><source>Analyze the task and propose a plan without changing files.</source><target state="translated">只读分析并提出方案，不修改文件。</target></segment></unit>
+    <unit id="GroupModeMultitask"><segment><source>Multitask</source><target state="translated">Multitask</target></segment></unit>
+    <unit id="GroupModeMultitaskTip"><segment><source>Automatically approve tool calls and file edits for group members.</source><target state="translated">自动批准群成员调用工具和修改文件。</target></segment></unit>
+    <unit id="GroupModeDebug"><segment><source>Debug</source><target state="translated">Debug</target></segment></unit>
+    <unit id="GroupModeDebugTip"><segment><source>Accept file edits and ask before running commands.</source><target state="translated">自动接受文件修改，执行命令前询问。</target></segment></unit>
     <unit id="BotGroupComposerRepliesPrefix"><segment><source>Replies:</source><target state="translated">回复：</target></segment></unit>
-    <unit id="BotGroupComposerRepliesNone"><segment><source>No one (use @mention)</source><target state="translated">无人回复（请使用 @提及）</target></segment></unit>
-    <unit id="BotGroupComposerRepliesAll"><segment><source>All bots ({0})</source><target state="translated">所有 Bot（{0}）</target></segment></unit>
-    <unit id="BotGroupComposerRepliesMentions"><segment><source>Mentioned: {0}</source><target state="translated">已提及：{0}</target></segment></unit>
-    <unit id="BotGroupComposerErrorAmbiguous"><segment><source>Ambiguous @mention matches multiple bots.</source><target state="translated">@提及 匹配到多个同名 Bot。</target></segment></unit>
-    <unit id="BotGroupComposerErrorUnknown"><segment><source>Unknown @mention at the start of the message.</source><target state="translated">消息开头的 @提及 未匹配任何成员。</target></segment></unit>
+    <unit id="BotGroupComposerRepliesNone"><segment><source>Mention a bot to get a reply</source><target state="translated">@ 成员才会收到回复</target></segment></unit>
+    <unit id="BotGroupComposerRepliesAll"><segment><source>Sending to all {0} bots</source><target state="translated">发送给全员 · {0} 位成员</target></segment></unit>
+    <unit id="BotGroupComposerRepliesMentions"><segment><source>Sending to {0}</source><target state="translated">发送给 {0}</target></segment></unit>
+    <unit id="BotGroupComposerErrorAmbiguous"><segment><source>Ambiguous @mention matches multiple bots.</source><target state="translated">群里有多个同名 Bot，无法确定要提及谁。</target></segment></unit>
+    <unit id="BotGroupComposerErrorUnknown"><segment><source>Unknown @mention at the start of the message.</source><target state="translated">找不到消息开头提及的成员。</target></segment></unit>
     <unit id="BotGroupComposerErrorDefaultMissing"><segment><source>Default replier is no longer in this group.</source><target state="translated">默认回复 Bot 已不在本群中。</target></segment></unit>
     <unit id="BotGroupComposerEveryone"><segment><source>@everyone</source><target state="translated">@everyone（全部）</target></segment></unit>
     <unit id="BotGroupComposerMentionTip"><segment><source>Insert @mention</source><target state="translated">插入 @提及</target></segment></unit>
     <unit id="BotGroupComposerReplyModeHeading"><segment><source>Who replies by default</source><target state="translated">默认回复对象</target></segment></unit>
-    <unit id="BotGroupRightTabOverview"><segment><source>Overview</source><target state="translated">概览</target></segment></unit>
+    <unit id="BotGroupRightTabOverview"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
     <unit id="BotGroupRightTabItems"><segment><source>Work Items</source><target state="translated">事项</target></segment></unit>
     <unit id="BotGroupRightEmptyTitle"><segment><source>No group selected</source><target state="translated">未选择群组</target></segment></unit>
     <unit id="BotGroupRightEmptyDescription"><segment><source>Select a Bot Group from the sidebar to inspect its members and settings.</source><target state="translated">从左侧选择一个 Bot 群组以查看成员与设置。</target></segment></unit>
@@ -2016,6 +2131,57 @@
     <unit id="BotGroupRightItemsEmptyDescription"><segment><source>Work items created by member bots will appear here.</source><target state="translated">群内成员 Bot 创建的工作事项会汇总显示在这里。</target></segment></unit>
     <unit id="BotGroupHopsOption"><segment><source>{0} hops</source><target state="translated">{0} 跳</target></segment></unit>
     <unit id="SettingsNavProviders"><segment><source>Model Providers</source><target state="translated">模型提供商</target></segment></unit>
+    <unit id="ProvidersImportBatch"><segment><source>Batch Import</source><target state="translated">批量导入</target></segment></unit>
+    <unit id="ProvidersImportLocal"><segment><source>Import Local Codex</source><target state="translated">从本机 Codex 导入</target></segment></unit>
+    <unit id="ProvidersImportBatchTitle"><segment><source>Import Codex accounts</source><target state="translated">批量导入 Codex 账号</target></segment></unit>
+    <unit id="ProvidersImportLocalTitle"><segment><source>Import local Codex accounts</source><target state="translated">导入本机 Codex 账号</target></segment></unit>
+    <unit id="ProvidersImportBatchHint"><segment><source>Paste one or more auth.json files or enter one refresh_token per line. Lines starting with # are ignored.</source><target state="translated">可粘贴多份 auth.json 内容，或每行填写一个 refresh_token。忽略以 # 开头的行。</target></segment></unit>
+    <unit id="ProvidersImportLocalHint"><segment><source>Choose which local Codex accounts to import. Selecting an existing account updates its credentials.</source><target state="translated">选择要导入的本机 Codex 账号。勾选已存在的账号会更新其登录凭据。</target></segment></unit>
+    <unit id="ProvidersImportCredentials"><segment><source>Credentials</source><target state="translated">登录凭据</target></segment></unit>
+    <unit id="ProvidersImportPlaceholder"><segment><source>Paste auth.json contents or refresh tokens…</source><target state="translated">粘贴 auth.json 内容或 refresh_token…</target></segment></unit>
+    <unit id="ProvidersImportProxy"><segment><source>Account proxy (optional)</source><target state="translated">账号代理（可选）</target></segment></unit>
+    <unit id="ProvidersImportProxyHint"><segment><source>e.g. http://127.0.0.1:7890</source><target state="translated">例如 http://127.0.0.1:7890</target></segment></unit>
+    <unit id="ProvidersImportCheck"><segment><source>Preview</source><target state="translated">预览校验</target></segment></unit>
+    <unit id="ProvidersImportSubmit"><segment><source>Import</source><target state="translated">开始导入</target></segment></unit>
+    <unit id="ProvidersImportScan"><segment><source>Rescan</source><target state="translated">重新扫描</target></segment></unit>
+    <unit id="ProvidersImportEmpty"><segment><source>No local Codex accounts found. Run codex login and scan again.</source><target state="translated">未找到本机 Codex 账号。请在终端运行 codex login 后重新扫描。</target></segment></unit>
+    <unit id="ProvidersImportSelected"><segment><source>{0} of {1} selected</source><target state="translated">已选 {0} / {1} 个账号</target></segment></unit>
+    <unit id="ProvidersImportConfirmSelection"><segment><source>Import selected</source><target state="translated">导入所选账号</target></segment></unit>
+    <unit id="ProvidersImportExists"><segment><source>Existing · {0}</source><target state="translated">已存在 · {0}</target></segment></unit>
+    <unit id="ProvidersImportExpired"><segment><source>Expired · will refresh</source><target state="translated">已过期 · 将自动刷新</target></segment></unit>
+    <unit id="ProvidersImportPreviewResult"><segment><source>{0} ready · {1} duplicate · {2} failed</source><target state="translated">可导入 {0} · 重复 {1} · 失败 {2}</target></segment></unit>
+    <unit id="ProvidersImportResult"><segment><source>{0} imported or updated · {1} duplicate · {2} failed</source><target state="translated">已导入或更新 {0} · 重复 {1} · 失败 {2}</target></segment></unit>
+    <unit id="ProvidersImportNoEntries"><segment><source>No credentials found. Check your input.</source><target state="translated">未找到凭据，请检查输入内容。</target></segment></unit>
+    <unit id="ProvidersImportReady"><segment><source>Ready</source><target state="translated">可导入</target></segment></unit>
+    <unit id="ProvidersImportDuplicate"><segment><source>Duplicate</source><target state="translated">重复</target></segment></unit>
+    <unit id="ProvidersImportInvalid"><segment><source>Invalid format</source><target state="translated">格式错误</target></segment></unit>
+    <unit id="ProvidersImportFailed"><segment><source>Failed</source><target state="translated">导入失败</target></segment></unit>
+    <unit id="ProvidersImportImported"><segment><source>Imported</source><target state="translated">已导入</target></segment></unit>
+    <unit id="ProvidersImportUpdated"><segment><source>Updated</source><target state="translated">已更新</target></segment></unit>
+    <unit id="ProvidersAccountCurrent"><segment><source>Current account</source><target state="translated">当前账号</target></segment></unit>
+    <unit id="ProvidersAccountUse"><segment><source>Use now</source><target state="translated">设为当前</target></segment></unit>
+    <unit id="ProvidersAccountEnable"><segment><source>Enable {0}</source><target state="translated">启用 {0}</target></segment></unit>
+    <unit id="ProvidersAccountActive"><segment><source>Active</source><target state="translated">可用</target></segment></unit>
+    <unit id="ProvidersAccountExpired"><segment><source>Expired</source><target state="translated">已过期</target></segment></unit>
+    <unit id="ProvidersAccountRevoked"><segment><source>Revoked</source><target state="translated">授权失效</target></segment></unit>
+    <unit id="ProvidersAccountDisabled"><segment><source>Disabled</source><target state="translated">已停用</target></segment></unit>
+    <unit id="ProvidersAccountCooling"><segment><source>Cooling · {0}</source><target state="translated">冷却中 · {0}</target></segment></unit>
+    <unit id="ProvidersAccountClearCooldown"><segment><source>Clear cooldown</source><target state="translated">解除冷却</target></segment></unit>
+    <unit id="ProvidersAccountProxy"><segment><source>Proxy</source><target state="translated">独立代理</target></segment></unit>
+    <unit id="ProvidersQuotaRefresh"><segment><source>Refresh quota</source><target state="translated">刷新额度</target></segment></unit>
+    <unit id="ProvidersQuotaUnavailable"><segment><source>No quota data yet</source><target state="translated">暂无额度数据</target></segment></unit>
+    <unit id="ProvidersTimeUnderMinute"><segment><source>&lt;1m</source><target state="translated">不足 1 分钟</target></segment></unit>
+    <unit id="ProvidersTimeMinutes"><segment><source>{0}m</source><target state="translated">{0} 分钟</target></segment></unit>
+    <unit id="ProvidersTimeHours"><segment><source>{0}h {1}m</source><target state="translated">{0} 小时 {1} 分钟</target></segment></unit>
+    <unit id="ProvidersTimeDays"><segment><source>{0}d {1}h</source><target state="translated">{0} 天 {1} 小时</target></segment></unit>
+    <unit id="ProvidersQuotaMore"><segment><source>More actions</source><target state="translated">更多操作</target></segment></unit>
+    <unit id="ProvidersQuotaLeft"><segment><source>{0:0.#}% left</source><target state="translated">剩余 {0:0.#}%</target></segment></unit>
+    <unit id="ProvidersQuotaReset"><segment><source>Resets in {0}</source><target state="translated">{0}后重置</target></segment></unit>
+    <unit id="ProvidersQuotaPrimary"><segment><source>Primary quota</source><target state="translated">主额度</target></segment></unit>
+    <unit id="ProvidersQuotaSecondary"><segment><source>Secondary quota</source><target state="translated">次额度</target></segment></unit>
+    <unit id="ProvidersQuotaDays"><segment><source>{0}d quota</source><target state="translated">{0} 天额度</target></segment></unit>
+    <unit id="ProvidersQuotaHours"><segment><source>{0}h quota</source><target state="translated">{0} 小时额度</target></segment></unit>
+    <unit id="ProvidersQuotaMinutes"><segment><source>{0}m quota</source><target state="translated">{0} 分钟额度</target></segment></unit>
     <unit id="ProvidersTitle"><segment><source>Model Providers</source><target state="translated">模型提供商</target></segment></unit>
     <unit id="ProvidersSubtitle"><segment><source>Manage shared API providers, keychain secrets, and model catalogs across agents. Supports direct isolation and encrypted remote-host tunneling.</source><target state="translated">统一托管跨智能体共享的 API 提供商、系统密钥库凭据与模型目录；支持本地隔离物化及远程主机加密隧道转发。</target></segment></unit>
     <unit id="ProvidersAddButton"><segment><source>Add Provider</source><target state="translated">新增提供商</target></segment></unit>
@@ -2050,6 +2216,8 @@
     <unit id="BackendAccountsGroup"><segment><source>Subscription Accounts</source><target state="translated">官方订阅账户</target></segment></unit>
     <unit id="BackendProvidersGroup"><segment><source>Managed Model Providers</source><target state="translated">托管模型提供商</target></segment></unit>
     <unit id="BackendOtherProvidersGroup"><segment><source>From other providers</source><target state="translated">来自其他兼容提供商</target></segment></unit>
+    <unit id="BotModelMakeDefault"><segment><source>Set as default for new chats</source><target state="translated">设为新会话默认模型</target></segment></unit>
+    <unit id="BotModelPickerHint"><segment><source>Select a model for this chat. Star the default for new chats.</source><target state="translated">点击切换当前模型，星标设为新会话默认</target></segment></unit>
     <unit id="BotSettingsDefaultModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
     <unit id="BotSettingsProvider"><segment><source>Model provider</source><target state="translated">模型供应商</target></segment></unit>
     <unit id="BotSettingsProviderFollowAgent"><segment><source>Follow agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
@@ -2243,13 +2411,13 @@
     <unit id="OnboardingWelcomeHeadline"><segment><source>Welcome to Octopus</source><target state="translated">欢迎使用 Octopus</target></segment></unit>
     <unit id="OnboardingWelcomeSubtitle"><segment><source>Orchestrate 60+ AI coding agents like Claude Code, Codex, and Gemini in one native desktop workbench. Switch seamlessly between ACP GUI and real terminal.</source><target state="translated">在一个原生工作台里统一编排 Claude Code、Codex、Gemini 等 60+ AI 智能体。自由切换图形对话与真终端，几步即可完成专属初始化。</target></segment></unit>
     <unit id="OnboardingWelcomeStart"><segment><source>Start Personal Setup</source><target state="translated">开始初始化配置</target></segment></unit>
-    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip &amp; Use Classic Layout</source><target state="translated">跳过，直接使用经典布局</target></segment></unit>
+    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip Setup</source><target state="translated">跳过引导</target></segment></unit>
     <unit id="OnboardingWelcomeTrust"><segment><source>Fully transparent: nothing is downloaded, installed, signed in, or saved without your confirmation.</source><target state="translated">完全透明可控：任何下载、安装、登录或配置写入都会先征得你的明确确认。</target></segment></unit>
     <unit id="OnboardingTutorialHeader"><segment><source>30-Second Quick Tour · Getting Started Highlights</source><target state="translated">30 秒快速了解 Octopus · 初始化入门导览</target></segment></unit>
     <unit id="OnboardingTutorialHint"><segment><source>Takes ~1 minute · Skip or resume anytime</source><target state="translated">约 1 分钟完成全部配置，随时可跳过或稍后继续</target></segment></unit>
     <unit id="OnboardingTutorialCard1Title"><segment><source>ACP GUI ⇄ Real Terminal Dual Mode</source><target state="translated">ACP 图形界面 ⇄ 真终端双模式</target></segment></unit>
     <unit id="OnboardingTutorialCard1Body"><segment><source>Auto-detects installed agent CLIs. Enjoy structured conversations and diff tracking via ACP, or jump straight back to the native CLI anytime.</source><target state="translated">自动发现本机已安装的 Agent CLI。支持 ACP 的智能体可享结构化图形对话与 Diff 追踪，也能一键切回原生终端继续。</target></segment></unit>
-    <unit id="OnboardingTutorialCard2Title"><segment><source>Classic Rail or Codex Tree Layout</source><target state="translated">经典双栏 &amp; Codex 双布局自由选</target></segment></unit>
+    <unit id="OnboardingTutorialCard2Title"><segment><source>Pick a Workbench Layout</source><target state="translated">多种工作台布局自由选</target></segment></unit>
     <unit id="OnboardingTutorialCard2Body"><segment><source>Work in parallel across projects and Git Worktrees with split panes and file/Git explorers. Pick your preferred layout in the next step.</source><target state="translated">按项目与 Git Worktree 分支并行开发，内置自由分屏与代码/Git 侧栏。下一步即可挑选顺手的工作台布局。</target></segment></unit>
     <unit id="OnboardingTutorialCard3Title"><segment><source>Essential Shortcuts from Day One</source><target state="translated">高频效率快捷键先掌握</target></segment></unit>
     <unit id="OnboardingShortcutTerminal"><segment><source>New Terminal</source><target state="translated">新建终端</target></segment></unit>
@@ -2258,9 +2426,9 @@
     <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source><target state="translated">命令面板</target></segment></unit>
     <unit id="OnboardingStepLayout"><segment><source>Layout</source><target state="translated">布局</target></segment></unit>
     <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source><target state="translated">选择你喜欢的工作台布局</target></segment></unit>
-    <unit id="OnboardingLayoutBody"><segment><source>Classic layout is selected by default, or switch to the minimalist Codex single-column tree. You can change anytime in the layout menu.</source><target state="translated">默认使用经典双栏布局，也可以选择更极简的 Codex 单栏树布局。随时可在布局菜单中一键切换。</target></segment></unit>
-    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Default Layout</source><target state="translated">经典默认布局</target></segment></unit>
-    <unit id="OnboardingLayoutClassicBadge"><segment><source>Default</source><target state="translated">默认推荐</target></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>Choose how to navigate your projects. You can switch layouts anytime in Settings → Appearance.</source><target state="translated">选择适合你的项目导航方式。随时可在「设置 → 外观」中切换布局。</target></segment></unit>
+    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Layout</source><target state="translated">经典布局</target></segment></unit>
+    <unit id="OnboardingLayoutClassicBadge"><segment><source>Icon Rail</source><target state="translated">图标轨</target></segment></unit>
     <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source><target state="translated">左侧保留 54px 项目图标轨（设备切换、Bots、多项目快速切换）+ 独立会话列表栏，多项目高频切换更高效。</target></segment></unit>
     <unit id="OnboardingLayoutClassicTag1"><segment><source>54px Icon Rail</source><target state="translated">54px 项目图标轨</target></segment></unit>
     <unit id="OnboardingLayoutClassicTag2"><segment><source>1-Click Project Switch</source><target state="translated">多项目一键直达</target></segment></unit>
@@ -2273,17 +2441,17 @@
     <unit id="OnboardingLayoutCodexTag3"><segment><source>Wider Focus Canvas</source><target state="translated">更大专注视野</target></segment></unit>
     <unit id="OnboardingLayoutTip"><segment><source>Layout preferences never touch your files and can be switched anytime in Layout Customizer.</source><target state="translated">此设置不会影响你的项目文件，完成向导后也可随时在「布局自定义」中切换。</target></segment></unit>
     <unit id="OnboardingAgentFoundCount"><segment><source>Found {0} ready-to-use AI coding agents on this computer</source><target state="translated">已在本机探测到 {0} 款可用的 AI 编码智能体</target></segment></unit>
-    <unit id="OnboardingBackendOwnBadge"><segment><source>Default · Zero Setup</source><target state="translated">默认 · 免配置</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkTitle"><segment><source>Use NextCoWork Provider</source><target state="translated">使用 NextCoWork 提供商</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkPriceBadge"><segment><source>Lower-Cost Models</source><target state="translated">更便宜的模型提供商</target></segment></unit>
+    <unit id="OnboardingBackendOwnBadge"><segment><source>No setup required</source><target state="translated">免配置</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkTitle"><segment><source>Sign in with Octopus</source><target state="translated">使用 Octopus 账号登录</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkPriceBadge"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundBadge"><segment><source>No Key Needed · Shared Quota</source><target state="translated">免配 Key · 共享额度</target></segment></unit>
     <unit id="OnboardingBackendCoWorkBoundBadge"><segment><source>Linked · Auto-Synced</source><target state="translated">已绑定 · 自动同步</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkHint"><segment><source>Access Claude, OpenAI, and Gemini coding models at lower rates. Link once to share balance automatically across all agents.</source><target state="translated">更低成本调用 Claude / OpenAI / Gemini 等主流编程模型，绑定一次即可在全部智能体间自动共享余额。</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit1"><segment><source>Lower pay-as-you-go rates than direct official billing</source><target state="translated">对比官方 API 成本更低，按量透明计费</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit2"><segment><source>Auto-matches Anthropic &amp; OpenAI protocols with zero manual keys</source><target state="translated">自动适配 Anthropic / OpenAI 协议，免填 API Key</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkBenefit3"><segment><source>Local loopback proxy rotates short-lived tokens safely</source><target state="translated">本机安全代理自动续签令牌，不暴露主凭据</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkSignInTitle"><segment><source>Sign in to your Octopus account first</source><target state="translated">请先登录 Octopus 账号</target></segment></unit>
-    <unit id="OnboardingBackendCoWorkSignInSub"><segment><source>Sign in once to link NextCoWork and share model balance across all your agents.</source><target state="translated">登录后即可一对一绑定 NextCoWork，并在全部编码智能体间自动共享模型额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkHint"><segment><source>Use the models included in your Octopus subscription across supported agents.</source><target state="translated">通过 Octopus 订阅使用编程模型，在支持的 Agent 之间共享额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit1"><segment><source>Models vary by plan</source><target state="translated">可用模型由订阅套餐决定</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit2"><segment><source>No API key required</source><target state="translated">无需填写 API Key</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit3"><segment><source>One account for multiple agents</source><target state="translated">一个账号即可连接多个 Agent</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInTitle"><segment><source>Octopus subscription</source><target state="translated">Octopus 订阅</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInSub"><segment><source>Already subscribed? Sign in with the account you used to subscribe.</source><target state="translated">已有订阅？请使用开通订阅的 Octopus 账号登录。</target></segment></unit>
     <unit id="OnboardingBackendCoWorkSignInAction"><segment><source>Sign in to Octopus</source><target state="translated">登录 Octopus 账号</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundTitle"><segment><source>NextCoWork account not linked yet</source><target state="translated">尚未绑定 NextCoWork 账号</target></segment></unit>
     <unit id="OnboardingBackendCoWorkUnboundSub"><segment><source>Authorize in your browser to automatically sync compatible endpoints for this agent.</source><target state="translated">点击右侧按钮跳转浏览器授权，完成后将自动为当前智能体同步最优模型端点。</target></segment></unit>
@@ -2366,6 +2534,11 @@
     <unit id="SettingsUiFontSize"><segment><source>Interface font size</source><target state="translated">界面字号</target></segment></unit>
     <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source><target state="translated">在 8–24 范围内调节界面基础字号，可随时恢复跟随当前界面风格与主题默认。</target></segment></unit>
     <unit id="SettingsTypographyReset"><segment><source>Reset</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="SettingsChatFont"><segment><source>Chat font</source><target state="translated">会话字体</target></segment></unit>
+    <unit id="SettingsChatFontHint"><segment><source>Font family for chat messages and the composer input. Interface, sidebar, terminal and code editor fonts stay independent.</source><target state="translated">用于会话消息与输入框的字体。界面、侧边栏、终端与代码编辑器字体保持独立不受影响。</target></segment></unit>
+    <unit id="SettingsChatFontDefault"><segment><source>Follow default</source><target state="translated">跟随默认</target></segment></unit>
+    <unit id="SettingsChatFontSize"><segment><source>Chat font size</source><target state="translated">会话字号</target></segment></unit>
+    <unit id="SettingsChatFontSizeHint"><segment><source>Adjust the chat message and composer input font size (8–24). Reset to follow the default.</source><target state="translated">在 8–24 范围内调节会话消息与输入框字号，可随时恢复跟随默认。</target></segment></unit>
     <unit id="BotWorkItemNewButton"><segment><source>New item</source><target state="translated">新建待办</target></segment></unit>
     <unit id="BotWorkItemEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
     <unit id="BotWorkItemDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
@@ -2610,6 +2783,7 @@
     <unit id="TabStripNoMatchingTabs"><segment><source>No matching tabs</source><target state="translated">没有匹配的标签</target></segment></unit>
     <unit id="OpenInNewWindow"><segment><source>Open in New Window</source><target state="translated">在独立窗口中打开</target></segment></unit>
     <unit id="FocusDetachedWindow"><segment><source>Focus Window</source><target state="translated">聚焦独立窗口</target></segment></unit>
+    <unit id="MoveBackToMainWindow"><segment><source>Move to Main Window</source><target state="translated">移回主窗口</target></segment></unit>
     <unit id="DetachedWindowBadge"><segment><source>Window</source><target state="translated">独立窗</target></segment></unit>
     <unit id="DetachedPlaceholderTitle"><segment><source>Open in a separate window</source><target state="translated">已在独立窗口中打开</target></segment></unit>
     <unit id="DetachedPlaceholderDescription"><segment><source>This session is running in its own window. Close that window to bring it back here.</source><target state="translated">此会话正在独立窗口中运行，关闭该窗口后将自动回到此处。</target></segment></unit>
@@ -2867,6 +3041,12 @@
     <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
     <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source><target state="translated">已恢复的预览标签页 — 点击加载以连接。</target></segment></unit>
     <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source><target state="translated">加载预览</target></segment></unit>
+    <unit id="WebPreviewInitFailedDetail"><segment><source>WebView initialization failed ({0}): {1}</source><target state="translated">内置浏览器初始化失败（{0}）：{1}</target></segment></unit>
+    <unit id="WebPreviewNavigationErrorWithCode"><segment><source>Navigation failed ({0}, code {1}).</source><target state="translated">页面加载失败（{0}，错误码 {1}）。</target></segment></unit>
+    <unit id="WebPreviewNavigationHttpError"><segment><source>HTTP error {0} while loading page.</source><target state="translated">页面返回 HTTP 错误 {0}。</target></segment></unit>
+    <unit id="WebPreviewProcessTerminated"><segment><source>The preview renderer process terminated unexpectedly ({0}).</source><target state="translated">预览渲染进程意外终止（{0}）。</target></segment></unit>
+    <unit id="WebPreviewLocalFileNotFound"><segment><source>Local HTML file not found: {0}</source><target state="translated">找不到本地 HTML 文件：{0}</target></segment></unit>
+    <unit id="WebPreviewLocalServerFailed"><segment><source>Failed to start local preview server for {0}: {1}</source><target state="translated">无法为 {0} 启动本地预览服务：{1}</target></segment></unit>
     <unit id="ExplorerUploadFilesMenu"><segment><source>Upload files…</source><target state="translated">上传文件…</target></segment></unit>
     <unit id="ExplorerUploadFoldersMenu"><segment><source>Upload folders…</source><target state="translated">上传文件夹…</target></segment></unit>
     <unit id="ExplorerUploadFilesTitle"><segment><source>Select files to upload</source><target state="translated">选择要上传的文件</target></segment></unit>
@@ -3071,7 +3251,7 @@
     <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source><target state="translated">自动批准文件修改，执行命令前询问。</target></segment></unit>
     <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source><target state="translated">只读分析与规划，不修改文件或执行命令。</target></segment></unit>
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
-    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>No interactive approval prompts; operations requiring approval are automatically declined.</source><target state="translated">不弹出交互式审批确认；需要审批的普通操作将自动拒绝。</target></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
     <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source><target state="translated">该视频文件为空。</target></segment></unit>
     <unit id="VideoLoopOn"><segment><source>Loop playback: on</source><target state="translated">循环播放：开启</target></segment></unit>
@@ -3274,10 +3454,17 @@
     <unit id="CloudDesktopWakeAction"><segment><source>Wake &amp; Connect</source><target state="translated">唤醒并连接</target></segment></unit>
     <unit id="CloudDesktopMaximize"><segment><source>Maximize</source><target state="translated">最大化</target></segment></unit>
     <unit id="CloudDesktopRestore"><segment><source>Split View</source><target state="translated">分栏视图</target></segment></unit>
+    <unit id="CloudDesktopRestoreWindow"><segment><source>Restore</source><target state="translated">还原窗口</target></segment></unit>
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopOpenFloating"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
+    <unit id="CloudDesktopFloatingOpenBadge"><segment><source>Open</source><target state="translated">已打开</target></segment></unit>
+    <unit id="CloudDesktopFloatingHint"><segment><source>Open in floating window</source><target state="translated">悬浮小窗查看云端桌面与浏览器</target></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
     <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
+    <unit id="CloudDesktopReconnecting"><segment><source>Reconnecting remote desktop…</source><target state="translated">正在重新连接远程桌面…</target></segment></unit>
+    <unit id="CloudDesktopConnectionLost"><segment><source>Remote desktop connection was interrupted. Click Connect Desktop to reconnect.</source><target state="translated">远程桌面连接已中断，点击「连接桌面」可重新连接。</target></segment></unit>
+    <unit id="CloudDesktopStreamEnded"><segment><source>Remote desktop session ended on the cloud host. Click Connect Desktop to reconnect.</source><target state="translated">云端远程桌面会话已结束，点击「连接桌面」可重新连接。</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically. Below one day, visible tabs and agents that started background commands or scheduled wakeups are kept for 7 days.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。时长短于一天时，正在显示的标签，以及启动过后台命令或定时唤醒的智能体，仍保留 7 天。</target></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source><target state="translated">空闲断开时长</target></segment></unit>
@@ -3395,6 +3582,22 @@
     <unit id="AgentInstallMethodsTitle"><segment><source>Install methods</source><target state="translated">安装方式</target></segment></unit>
     <unit id="AgentInstallMethodMissingTool"><segment><source>{0} is not installed on this computer</source><target state="translated">这台电脑没有 {0}</target></segment></unit>
     <unit id="AgentInstallMethodFullCaps"><segment><source>Supports update checks and switching versions</source><target state="translated">能检测新版本，也能换回旧版本</target></segment></unit>
+    <unit id="AgentInstallMethodManagedNodeCaps"><segment><source>One click: Octopus prepares its own Node.js; nothing on this computer changes</source><target state="translated">一键安装：自动准备专用的 Node.js，不改动电脑上已有的环境</target></segment></unit>
+    <unit id="AgentKeySetupTitle"><segment><source>Set up {0}</source><target state="translated">配置 {0}</target></segment></unit>
+    <unit id="AgentKeySetupNewDesc"><segment><source>{0} is installed. Enter your {1} API key to start using it right away. The key is stored securely in your system keychain and shared with other compatible agents.</source><target state="translated">{0} 已安装完成。填入 {1} 的 API Key 即可直接使用；密钥会安全保存在系统钥匙串中，其他支持的智能体也可共用。</target></segment></unit>
+    <unit id="AgentKeySetupExistingDesc"><segment><source>{0} is installed. You already have "{1}" configured. Use it as {0}'s default model provider?</source><target state="translated">{0} 已安装完成。检测到你已配置「{1}」，是否直接设为 {0} 的默认模型提供商？</target></segment></unit>
+    <unit id="AgentKeySetupExistingHint"><segment><source>You can change the provider anytime in Settings → Agents.</source><target state="translated">之后随时可以在「设置 → 智能体」中更换。</target></segment></unit>
+    <unit id="AgentKeySetupGetKey"><segment><source>Get API key ↗</source><target state="translated">获取 API Key ↗</target></segment></unit>
+    <unit id="AgentKeySetupUseAnotherKey"><segment><source>Enter a different API key</source><target state="translated">改用新的 API Key</target></segment></unit>
+    <unit id="AgentKeySetupBackToExisting"><segment><source>Use existing "{0}" instead</source><target state="translated">改用已有的「{0}」</target></segment></unit>
+    <unit id="AgentKeySetupUseExisting"><segment><source>Use "{0}"</source><target state="translated">使用「{0}」</target></segment></unit>
+    <unit id="AgentKeySetupSave"><segment><source>Verify &amp; Save</source><target state="translated">验证并保存</target></segment></unit>
+    <unit id="AgentKeySetupVerifying"><segment><source>Verifying…</source><target state="translated">正在验证…</target></segment></unit>
+    <unit id="AgentKeySetupLater"><segment><source>Later</source><target state="translated">稍后再说</target></segment></unit>
+    <unit id="AgentKeySetupBannerAction"><segment><source>Configure API Key</source><target state="translated">配置 API Key</target></segment></unit>
+    <unit id="AgentKeySetupErrorRejected"><segment><source>This API key was rejected. Check it and try again.</source><target state="translated">API Key 无效或被拒绝，请检查后重试。</target></segment></unit>
+    <unit id="AgentKeySetupErrorUnreachable"><segment><source>Could not reach {0} to verify the key. Check your network or proxy settings and try again.</source><target state="translated">无法连接到 {0} 验证密钥，请检查网络或代理设置后重试。</target></segment></unit>
+    <unit id="AgentKeySetupErrorNotStored"><segment><source>Could not save the key to the system keychain. Please configure it in Model Providers.</source><target state="translated">无法访问系统钥匙串保存密钥，请前往「模型提供商」页面配置。</target></segment></unit>
     <unit id="AgentInstallMethodBrewCaps"><segment><source>Supports update checks; cannot install older versions</source><target state="translated">能检测新版本，装不了旧版本</target></segment></unit>
     <unit id="AgentInstallMethodScriptCaps"><segment><source>Runs vendor script; reinstall only if versions are unavailable</source><target state="translated">会运行官网脚本，查不到新版本时只能重装</target></segment></unit>
     <unit id="AgentInstallNoCliTitle"><segment><source>No CLI install command</source><target state="translated">没有命令行安装方式</target></segment></unit>
@@ -3474,6 +3677,15 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source><target state="translated">暂无有效授权（默认拒绝）。</target></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
+    <unit id="BotCrossHostThisDeviceTag"><segment><source>This device</source><target state="translated">本机</target></segment></unit>
+    <unit id="BotCrossHostEnforcedOnHost"><segment><source>Outbound from {0} ({1}) · Enforced on {1}</source><target state="translated">从 {0}（{1}）对外委派 · 由 {1} 执行授权校验</target></segment></unit>
+    <unit id="BotCrossHostRemoteOffline"><segment><source>Host is offline. Reconnect to manage cross-host delegation for this Bot.</source><target state="translated">主机当前离线，请重新连接后再管理该 Bot 的跨主机委派。</target></segment></unit>
+    <unit id="BotCrossHostRemoteUnsupported"><segment><source>Update Octopus on this remote host to manage its cross-host delegation.</source><target state="translated">当前远程主机版本暂不支持远程管理跨主机委派，请先升级主机。</target></segment></unit>
+    <unit id="BotCrossHostReversePendingHint"><segment><source>Not yet connected back from {0}. Enable remote access on this device to allow delegation.</source><target state="translated">尚未建立从 {0} 回到本机的连接。请在本机启用远程访问以允许委派执行。</target></segment></unit>
+    <unit id="BotCrossHostLoadFailed"><segment><source>Failed to load cross-host delegation state: {0}</source><target state="translated">加载跨主机委派配置失败：{0}</target></segment></unit>
+    <unit id="BotCrossHostActionFailed"><segment><source>Failed to update cross-host delegation: {0}</source><target state="translated">更新跨主机委派授权失败：{0}</target></segment></unit>
+    <unit id="BotRemoteDeleteOfflineError"><segment><source>The host is currently offline. Reconnect to delete this Bot.</source><target state="translated">主机当前离线，请重新连接后再删除此 Bot。</target></segment></unit>
+    <unit id="BotRemoteDeleteUnsupportedError"><segment><source>This remote host version does not support deleting Bots remotely. Update the host and try again.</source><target state="translated">当前远程主机版本暂不支持远程删除 Bot，请先升级主机后再试。</target></segment></unit>
     <unit id="AgentGuiRemoteNotConnected"><segment><source>Not connected to the remote device. The message was not sent.</source><target state="translated">未连接到远程设备，消息没有发送。</target></segment></unit>
     <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法接收附件。请先在那台设备上更新 Octopus。</target></segment></unit>
     <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法重新生成回复。请先在那台设备上更新 Octopus。</target></segment></unit>
@@ -3507,5 +3719,548 @@
     <unit id="SessionDeviceFetchRunning"><segment><source>Fetching…</source><target state="translated">正在取回…</target></segment></unit>
     <unit id="SessionDeviceFetchDone"><segment><source>Fetched into {0}. Nothing was merged.</source><target state="translated">已取回到分支 {0}，尚未合并。</target></segment></unit>
     <unit id="SessionDeviceFetchFailed"><segment><source>Fetch failed: {0}</source><target state="translated">取回失败：{0}</target></segment></unit>
+    <unit id="Fleet"><segment><source>Device workbench</source><target state="translated">设备工作台</target></segment></unit>
+    <unit id="FleetClosePage"><segment><source>Close the device workbench</source><target state="translated">关闭设备工作台</target></segment></unit>
+    <unit id="FleetTasks"><segment><source>Tasks</source><target state="translated">任务</target></segment></unit>
+    <unit id="FleetLibrary"><segment><source>Looks</source><target state="translated">资源</target></segment></unit>
+    <unit id="FleetLibraryHint"><segment><source>Device looks</source><target state="translated">设备外观</target></segment></unit>
+    <unit id="FleetTidy"><segment><source>Tidy up</source><target state="translated">整理</target></segment></unit>
+    <unit id="FleetTidyTip"><segment><source>Arrange all machines automatically. Zones stay as they are.</source><target state="translated">重新自动排列所有机器，所在区域不变</target></segment></unit>
+    <unit id="FleetLock"><segment><source>Lock layout</source><target state="translated">锁定布局</target></segment></unit>
+    <unit id="FleetLocked"><segment><source>Layout locked</source><target state="translated">布局已锁定</target></segment></unit>
+    <unit id="FleetLockTip"><segment><source>When locked, machines cannot be moved by accident.</source><target state="translated">锁定后不会误拖机器</target></segment></unit>
+    <unit id="FleetZoomIn"><segment><source>Zoom in</source><target state="translated">放大</target></segment></unit>
+    <unit id="FleetZoomOut"><segment><source>Zoom out</source><target state="translated">缩小</target></segment></unit>
+    <unit id="FleetZoomFit"><segment><source>Fit</source><target state="translated">适应窗口</target></segment></unit>
+    <unit id="FleetBack"><segment><source>Back</source><target state="translated">返回</target></segment></unit>
+    <unit id="FleetOnline"><segment><source>Online</source><target state="translated">在线</target></segment></unit>
+    <unit id="FleetOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="FleetNotConnected"><segment><source>Not connected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="FleetIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
+    <unit id="FleetThisComputer"><segment><source>This computer</source><target state="translated">本机</target></segment></unit>
+    <unit id="FleetMoreTasks"><segment><source>{0} more</source><target state="translated">还有 {0} 个</target></segment></unit>
+    <unit id="FleetNewTask"><segment><source>New task</source><target state="translated">新任务</target></segment></unit>
+    <unit id="FleetNewTaskHint"><segment><source>Click, or drag onto a machine</source><target state="translated">点击或拖到机器上</target></segment></unit>
+    <unit id="FleetNewTaskTip"><segment><source>Drag onto a machine, or click to choose one</source><target state="translated">拖到机器上，或点一下选择机器</target></segment></unit>
+    <unit id="FleetDragSessionTip"><segment><source>Drag onto a machine to hand over work</source><target state="translated">拖到机器上，把工作交给它</target></segment></unit>
+    <unit id="FleetRecommended"><segment><source>Recommended</source><target state="translated">推荐</target></segment></unit>
+    <unit id="FleetCanTake"><segment><source>Can take it</source><target state="translated">可以接</target></segment></unit>
+    <unit id="FleetTaskFrom"><segment><source>from {0}</source><target state="translated">来自 {0}</target></segment></unit>
+    <unit id="FleetStateNeedsApproval"><segment><source>Needs approval</source><target state="translated">等你批准</target></segment></unit>
+    <unit id="FleetStateFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="FleetStateToFetch"><segment><source>To fetch</source><target state="translated">待取回</target></segment></unit>
+    <unit id="FleetStateToMerge"><segment><source>To merge</source><target state="translated">待合并</target></segment></unit>
+    <unit id="FleetStateFetching"><segment><source>Fetching</source><target state="translated">取回中</target></segment></unit>
+    <unit id="FleetStateRunning"><segment><source>Running</source><target state="translated">执行中</target></segment></unit>
+    <unit id="FleetStateDone"><segment><source>Can be cleaned</source><target state="translated">可清理</target></segment></unit>
+    <unit id="FleetActionView"><segment><source>View</source><target state="translated">查看</target></segment></unit>
+    <unit id="FleetActionHandle"><segment><source>Handle</source><target state="translated">处理</target></segment></unit>
+    <unit id="FleetActionFetch"><segment><source>Fetch</source><target state="translated">取回</target></segment></unit>
+    <unit id="FleetActionReview"><segment><source>Review</source><target state="translated">看改动</target></segment></unit>
+    <unit id="FleetActionClean"><segment><source>Clean up</source><target state="translated">清理</target></segment></unit>
+    <unit id="FleetGroupNeedsYou"><segment><source>Waiting for you</source><target state="translated">等你处理</target></segment></unit>
+    <unit id="FleetGroupRunning"><segment><source>In progress</source><target state="translated">正在进行</target></segment></unit>
+    <unit id="FleetGroupDone"><segment><source>Can be cleaned</source><target state="translated">可清理</target></segment></unit>
+    <unit id="FleetNoTasks"><segment><source>No tasks right now.</source><target state="translated">现在没有任务。</target></segment></unit>
+    <unit id="FleetZoneStandard"><segment><source>No zone</source><target state="translated">不分区</target></segment></unit>
+    <unit id="FleetZoneProduction"><segment><source>Production</source><target state="translated">生产区</target></segment></unit>
+    <unit id="FleetZoneLab"><segment><source>Lab</source><target state="translated">实验区</target></segment></unit>
+    <unit id="FleetZoneProductionShort"><segment><source>Every run is confirmed</source><target state="translated">每次执行都要确认</target></segment></unit>
+    <unit id="FleetZoneLabShort"><segment><source>Runs without asking</source><target state="translated">执行时不再询问</target></segment></unit>
+    <unit id="FleetZoneStandardRule"><segment><source>uses the permission chosen for each task</source><target state="translated">按派发时选的权限执行</target></segment></unit>
+    <unit id="FleetZoneProductionRule"><segment><source>every task sent there needs your confirmation</source><target state="translated">每次派任务都要你确认</target></segment></unit>
+    <unit id="FleetZoneLabRule"><segment><source>tasks sent there run without asking</source><target state="translated">派过去的任务不再询问</target></segment></unit>
+    <unit id="FleetZoneChanged"><segment><source>{0}: {1}</source><target state="translated">{0}：{1}</target></segment></unit>
+    <unit id="FleetCellTaken"><segment><source>A machine cannot stand there.</source><target state="translated">这里放不下机器。</target></segment></unit>
+    <unit id="FleetReasonNoOctopus"><segment><source>Octopus is not running there, so it cannot run agents</source><target state="translated">没有运行 Octopus，不能运行智能体</target></segment></unit>
+    <unit id="FleetReasonAgentMissing"><segment><source>This agent is not installed there</source><target state="translated">没装这个智能体</target></segment></unit>
+    <unit id="FleetReasonQuota"><segment><source>The agent's quota is used up</source><target state="translated">智能体额度用完了</target></segment></unit>
+    <unit id="FleetReasonNotAllowed"><segment><source>Agents may not send tasks there</source><target state="translated">没有允许智能体派任务过去</target></segment></unit>
+    <unit id="FleetReasonSameMachine"><segment><source>It is already there</source><target state="translated">已经在这台机器上</target></segment></unit>
+    <unit id="FleetReasonOffline"><segment><source>Not connected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="FleetGateTitle"><segment><source>Send this task to {0}?</source><target state="translated">把任务发到 {0}？</target></segment></unit>
+    <unit id="FleetGateFollowUpTitle"><segment><source>Send this follow-up to {0}?</source><target state="translated">把追加的要求发到 {0}？</target></segment></unit>
+    <unit id="FleetGateBody"><segment><source>{0} wants to run this in the production zone:
+
+{1}</source><target state="translated">{0} 要在生产区执行：
+
+{1}</target></segment></unit>
+    <unit id="FleetGateConfirm"><segment><source>Send</source><target state="translated">确认发送</target></segment></unit>
+    <unit id="FleetGateDeclined"><segment><source>The user did not allow this task on a production machine.</source><target state="translated">用户没有同意在生产机器上执行这个任务。</target></segment></unit>
+    <unit id="FleetFactDevice"><segment><source>Machine</source><target state="translated">机器</target></segment></unit>
+    <unit id="FleetFactProject"><segment><source>Project</source><target state="translated">项目</target></segment></unit>
+    <unit id="FleetFactBranch"><segment><source>Branch</source><target state="translated">分支</target></segment></unit>
+    <unit id="FleetAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="FleetPermission"><segment><source>Permission</source><target state="translated">权限</target></segment></unit>
+    <unit id="FleetPermissionAsk"><segment><source>Ask when needed</source><target state="translated">需要时问我</target></segment></unit>
+    <unit id="FleetPermissionEdits"><segment><source>Edit files without asking</source><target state="translated">改文件不问</target></segment></unit>
+    <unit id="FleetPermissionFull"><segment><source>Never ask</source><target state="translated">全部不问</target></segment></unit>
+    <unit id="FleetApprovalHeading"><segment><source>Waiting for your answer</source><target state="translated">等你回答</target></segment></unit>
+    <unit id="FleetApprovalLoading"><segment><source>Loading…</source><target state="translated">正在读取…</target></segment></unit>
+    <unit id="FleetApprovalInSession"><segment><source>Open the session to answer.</source><target state="translated">请打开会话回答。</target></segment></unit>
+    <unit id="FleetAllowOnce"><segment><source>Allow once</source><target state="translated">允许一次</target></segment></unit>
+    <unit id="FleetReject"><segment><source>Reject</source><target state="translated">拒绝</target></segment></unit>
+    <unit id="FleetExplainToFetch"><segment><source>The work is finished on that machine. Fetching copies the branch here; nothing is merged.</source><target state="translated">那台机器已经做完。取回只把分支复制到本机，不会合并。</target></segment></unit>
+    <unit id="FleetExplainToMerge"><segment><source>The branch is on this computer. Review it, then merge it into the current branch.</source><target state="translated">分支已在本机。看过改动后再合并到当前分支。</target></segment></unit>
+    <unit id="FleetExplainFailed"><segment><source>Open the session to see what went wrong.</source><target state="translated">打开会话查看出错原因。</target></segment></unit>
+    <unit id="FleetExplainDone"><segment><source>Nothing is left to fetch. The worktree on that machine can be removed.</source><target state="translated">没有要取回的内容，可以删除那台机器上的工作区。</target></segment></unit>
+    <unit id="FleetFetchHere"><segment><source>Fetch to this computer</source><target state="translated">取回到本机</target></segment></unit>
+    <unit id="FleetOpenSession"><segment><source>Open session</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="FleetCleanWorktree"><segment><source>Remove worktree</source><target state="translated">删除工作区</target></segment></unit>
+    <unit id="FleetMerge"><segment><source>Merge</source><target state="translated">合并</target></segment></unit>
+    <unit id="FleetMergeTitle"><segment><source>Merge This Branch?</source><target state="translated">合并这个分支？</target></segment></unit>
+    <unit id="FleetMergeBody"><segment><source>Merge "{0}" into "{1}" in {2}.</source><target state="translated">在 {2} 中把“{0}”合并到“{1}”。</target></segment></unit>
+    <unit id="FleetMergeFailed"><segment><source>Merge failed: {0}</source><target state="translated">合并失败：{0}</target></segment></unit>
+    <unit id="FleetDispatchTitle"><segment><source>Send a task</source><target state="translated">派任务</target></segment></unit>
+    <unit id="FleetDispatchTo"><segment><source>Send a task to {0}</source><target state="translated">派任务到 {0}</target></segment></unit>
+    <unit id="FleetDispatchFromSession"><segment><source>From session: {0}</source><target state="translated">来自会话：{0}</target></segment></unit>
+    <unit id="FleetNoMachines"><segment><source>Pair another device first; it then shows up here.</source><target state="translated">先配对一台设备，它会出现在这里。</target></segment></unit>
+    <unit id="FleetDispatchWhat"><segment><source>Task</source><target state="translated">任务内容</target></segment></unit>
+    <unit id="FleetDispatchPlaceholder"><segment><source>What should be done?</source><target state="translated">要做什么？</target></segment></unit>
+    <unit id="FleetDispatchSessionPlaceholder"><segment><source>What should be done there? Include what the other agent needs to know.</source><target state="translated">要在那边做什么？写清对方需要知道的信息。</target></segment></unit>
+    <unit id="FleetDispatchSend"><segment><source>Send</source><target state="translated">派过去</target></segment></unit>
+    <unit id="FleetDispatchConfirmTo"><segment><source>Confirm and send to {0}</source><target state="translated">确认，发到 {0}</target></segment></unit>
+    <unit id="FleetDispatchNote"><segment><source>It works in a new worktree of the last commit. Your files here are not changed.</source><target state="translated">从最近一次提交新建工作区来做，不会改动本机文件。</target></segment></unit>
+    <unit id="FleetDispatchSessionNote"><segment><source>The session gets the answer when the work is done.</source><target state="translated">做完后，结果会回到这个会话。</target></segment></unit>
+    <unit id="FleetDispatched"><segment><source>Sent to {0}</source><target state="translated">已派到 {0}</target></segment></unit>
+    <unit id="FleetProductionWarning"><segment><source>{0} is in the production zone. Check the task before you send it.</source><target state="translated">{0} 在生产区。发送前请核对任务内容。</target></segment></unit>
+    <unit id="FleetTabOverview"><segment><source>Overview</source><target state="translated">概览</target></segment></unit>
+    <unit id="FleetTabAgents"><segment><source>Agents</source><target state="translated">智能体</target></segment></unit>
+    <unit id="FleetTabProjects"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
+    <unit id="FleetTabLook"><segment><source>Look</source><target state="translated">外观</target></segment></unit>
+    <unit id="FleetDispatchHere"><segment><source>Send a task here</source><target state="translated">派任务到这台</target></segment></unit>
+    <unit id="FleetDispatchTask"><segment><source>Send a task</source><target state="translated">派任务</target></segment></unit>
+    <unit id="FleetReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="FleetOpenTerminal"><segment><source>Open terminal</source><target state="translated">打开终端</target></segment></unit>
+    <unit id="FleetLoad"><segment><source>Load</source><target state="translated">占用</target></segment></unit>
+    <unit id="FleetMemory"><segment><source>Memory</source><target state="translated">内存</target></segment></unit>
+    <unit id="FleetRules"><segment><source>Rule for tasks</source><target state="translated">执行规则</target></segment></unit>
+    <unit id="FleetRulesNote"><segment><source>The same as dragging the machine into a zone.</source><target state="translated">和把机器拖进对应区域是一回事。</target></segment></unit>
+    <unit id="FleetAllowAgents"><segment><source>Agents may send tasks here</source><target state="translated">允许智能体派任务到这台</target></segment></unit>
+    <unit id="FleetSshTitle"><segment><source>Octopus is not running on this machine</source><target state="translated">这台机器没有运行 Octopus</target></segment></unit>
+    <unit id="FleetSshNote"><segment><source>SSH can only open terminals and files. Install Octopus there and pair it to run agents.</source><target state="translated">通过 SSH 只能打开终端和文件。在那台机器上装好 Octopus 并配对后，才能运行智能体。</target></segment></unit>
+    <unit id="FleetNoAgents"><segment><source>No agents found.</source><target state="translated">没有找到智能体。</target></segment></unit>
+    <unit id="FleetDefaultAgent"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="FleetMakeDefaultAgent"><segment><source>Make default</source><target state="translated">设为默认</target></segment></unit>
+    <unit id="FleetDefaultAgentNote"><segment><source>The default agent is preselected for new tasks on this machine.</source><target state="translated">派新任务到这台时，预选默认的智能体。</target></segment></unit>
+    <unit id="FleetQuotaLeft"><segment><source>{0}% quota left</source><target state="translated">额度剩 {0}%</target></segment></unit>
+    <unit id="FleetStartWith"><segment><source>Send a task to {0}</source><target state="translated">让 {0} 来做</target></segment></unit>
+    <unit id="FleetNoProjects"><segment><source>No projects are open on this machine.</source><target state="translated">这台机器上没有打开的项目。</target></segment></unit>
+    <unit id="FleetProjectCounts"><segment><source>{0} worktrees · {1} sessions</source><target state="translated">{0} 个工作区 · {1} 个会话</target></segment></unit>
+    <unit id="FleetOpenProject"><segment><source>Open project</source><target state="translated">打开项目</target></segment></unit>
+    <unit id="FleetMissingProjects"><segment><source>On this computer, but not there</source><target state="translated">本机有，这台没有</target></segment></unit>
+    <unit id="FleetSendProject"><segment><source>Send</source><target state="translated">传过去</target></segment></unit>
+    <unit id="FleetSendProjectNote"><segment><source>Sends the committed history. Uncommitted changes stay here.</source><target state="translated">只传已提交的内容，未提交的改动留在本机。</target></segment></unit>
+    <unit id="FleetProjectSent"><segment><source>{0} is now on {1}</source><target state="translated">{0} 已传到 {1}</target></segment></unit>
+    <unit id="FleetLookName"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="FleetLookSize"><segment><source>Size</source><target state="translated">大小</target></segment></unit>
+    <unit id="FleetLookScreen"><segment><source>Screen</source><target state="translated">屏幕</target></segment></unit>
+    <unit id="FleetScreenCode"><segment><source>Code</source><target state="translated">代码</target></segment></unit>
+    <unit id="FleetScreenChart"><segment><source>Chart</source><target state="translated">图表</target></segment></unit>
+    <unit id="FleetScreenStatus"><segment><source>Task state</source><target state="translated">任务状态</target></segment></unit>
+    <unit id="FleetScreenOff"><segment><source>Off</source><target state="translated">关闭</target></segment></unit>
+    <unit id="FleetColors"><segment><source>Colors</source><target state="translated">颜色</target></segment></unit>
+    <unit id="FleetColorDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="FleetColorOwn"><segment><source>Own color</source><target state="translated">自选颜色</target></segment></unit>
+    <unit id="FleetKeepLook"><segment><source>Save as my look</source><target state="translated">存为我的资源</target></segment></unit>
+    <unit id="FleetResetLook"><segment><source>Restore default</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="FleetBuiltIn"><segment><source>Built-in</source><target state="translated">内置</target></segment></unit>
+    <unit id="FleetBuiltInLooks"><segment><source>Built-in looks</source><target state="translated">内置外观</target></segment></unit>
+    <unit id="FleetMine"><segment><source>My looks</source><target state="translated">我的资源</target></segment></unit>
+    <unit id="FleetMineEmpty"><segment><source>None yet.</source><target state="translated">还没有。</target></segment></unit>
+    <unit id="FleetLookNote"><segment><source>Changes apply to this machine only. The name is used in the workbench only.</source><target state="translated">改动只影响这一台。名称只在工作台里显示。</target></segment></unit>
+    <unit id="FleetUseOnDevice"><segment><source>Use on this machine</source><target state="translated">用到这台</target></segment></unit>
+    <unit id="FleetLookApplied"><segment><source>{0} now looks like "{1}"</source><target state="translated">{0} 换成了“{1}”</target></segment></unit>
+    <unit id="FleetCopyToEdit"><segment><source>Copy and edit the file</source><target state="translated">复制一份来改文件</target></segment></unit>
+    <unit id="FleetCopyName"><segment><source>{0} copy</source><target state="translated">{0} 副本</target></segment></unit>
+    <unit id="FleetEditFile"><segment><source>Edit file</source><target state="translated">改文件</target></segment></unit>
+    <unit id="FleetDeleteConfirm"><segment><source>Click again to delete</source><target state="translated">再点一次删除</target></segment></unit>
+    <unit id="FleetExport"><segment><source>Export</source><target state="translated">导出</target></segment></unit>
+    <unit id="FleetAssetBroken"><segment><source>This file has errors and cannot be used.</source><target state="translated">这个文件有错误，不能使用。</target></segment></unit>
+    <unit id="FleetMoreErrors"><segment><source>{0} more errors</source><target state="translated">还有 {0} 处错误</target></segment></unit>
+    <unit id="FleetMakeWithAi"><segment><source>Make one with AI</source><target state="translated">用 AI 做一个</target></segment></unit>
+    <unit id="FleetMakeNeedsProject"><segment><source>Open a project on this computer first. The new files are saved in Octopus's own folder, not in the project.</source><target state="translated">请先在本机打开一个项目。新文件存在 Octopus 自己的目录里，不会写进项目。</target></segment></unit>
+    <unit id="FleetMakeTabTitle"><segment><source>New look</source><target state="translated">制作资源</target></segment></unit>
+    <unit id="FleetMakeDeviceDraft"><segment><source>Make a new device look for the device workbench. It should look like: </source><target state="translated">给设备工作台做一个新的设备外观，样子是：</target></segment></unit>
+    <unit id="FleetMakeDeviceDraftFor"><segment><source>Make a new device look for "{0}". It should look like: </source><target state="translated">给“{0}”做一个新的设备外观，样子是：</target></segment></unit>
+    <unit id="SkillFleetAssetsDescription"><segment><source>Make device looks for the device workbench</source><target state="translated">制作设备工作台的设备外观</target></segment></unit>
+    <unit id="SkillPluginDescription"><segment><source>Make an Octopus plugin</source><target state="translated">制作 Octopus 插件</target></segment></unit>
+    <unit id="SkillRemove"><segment><source>Remove {0}</source><target state="translated">移除 {0}</target></segment></unit>
+    <unit id="FleetClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="FleetDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="FleetDropFetch"><segment><source>Drop to fetch the result</source><target state="translated">松手取回结果</target></segment></unit>
+    <unit id="FleetDropFetchFirst"><segment><source>Fetch it to this computer first. Results are passed on from here.</source><target state="translated">先取回到本机，再从本机派给别的设备。</target></segment></unit>
+    <unit id="FleetDropStillWorking"><segment><source>It is still working. Fetch it when it is done.</source><target state="translated">还在运行，完成后才能取回。</target></segment></unit>
+    <unit id="FleetDropNothing"><segment><source>There is nothing to fetch.</source><target state="translated">没有可以取回的内容。</target></segment></unit>
+    <unit id="FleetCommand"><segment><source>Run a command</source><target state="translated">运行命令</target></segment></unit>
+    <unit id="FleetCommandPlaceholder"><segment><source>For example: df -h</source><target state="translated">例如：df -h</target></segment></unit>
+    <unit id="FleetCommandRun"><segment><source>Run</source><target state="translated">运行</target></segment></unit>
+    <unit id="FleetCommandConfirm"><segment><source>Run on {0}</source><target state="translated">确认在 {0} 上运行</target></segment></unit>
+    <unit id="FleetCommandStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="FleetCommandStopped"><segment><source>Stopped. What had already started on the host may go on.</source><target state="translated">已停止等待。主机上已经启动的程序可能还在继续运行。</target></segment></unit>
+    <unit id="FleetCommandTimedOut"><segment><source>Stopped after 10 minutes.</source><target state="translated">超过 10 分钟，已停止。</target></segment></unit>
+    <unit id="FleetCommandExit"><segment><source>Exit code {0}</source><target state="translated">退出码 {0}</target></segment></unit>
+    <unit id="FleetCommandNoOutput"><segment><source>No output</source><target state="translated">没有输出</target></segment></unit>
+    <unit id="FleetCommandNote"><segment><source>Runs over SSH as the user in your SSH configuration. Commands that ask for input or a password fail.</source><target state="translated">通过 SSH 以你配置的用户身份运行。需要输入内容或密码的命令会失败。</target></segment></unit>
+    <unit id="FleetSshInstall"><segment><source>Install Octopus on this host</source><target state="translated">在这台主机上安装 Octopus</target></segment></unit>
+    <unit id="FleetSshInstallNote"><segment><source>For Linux and macOS. Afterwards run "octopus login" on the host; it then appears here as a machine that can run agents.</source><target state="translated">适用于 Linux 和 macOS。装好后在主机上运行 octopus login，它就会作为可运行智能体的设备出现在这里。</target></segment></unit>
+    <unit id="FleetInstallAgent"><segment><source>Add an agent</source><target state="translated">添加智能体</target></segment></unit>
+    <unit id="FleetInstall"><segment><source>Install</source><target state="translated">安装</target></segment></unit>
+    <unit id="FleetInstallNone"><segment><source>All supported agents are installed.</source><target state="translated">支持的智能体都已安装。</target></segment></unit>
+    <unit id="FleetInstallNote"><segment><source>Progress is shown in Settings → Agents.</source><target state="translated">进度在“设置 → 智能体”里查看。</target></segment></unit>
+    <unit id="FleetInstallRemoteNote"><segment><source>Octopus cannot install on another machine by itself. Run the command there, then reconnect.</source><target state="translated">Octopus 还不能替你在另一台设备上安装。请在那台设备上运行这条命令，然后重新连接。</target></segment></unit>
+    <unit id="FleetInstallNoCommand"><segment><source>There is no install command for this agent here. See its website.</source><target state="translated">这个智能体在这里没有可用的安装命令，请到它的官网下载。</target></segment></unit>
+    <unit id="FleetInstallNotStarted"><segment><source>The installation was not started.</source><target state="translated">没有开始安装。</target></segment></unit>
+    <unit id="FleetInstallStarted"><segment><source>Installing {0}</source><target state="translated">正在安装 {0}</target></segment></unit>
+    <unit id="FleetCopyCommand"><segment><source>Copy command</source><target state="translated">复制命令</target></segment></unit>
+    <unit id="FleetCommandCopied"><segment><source>Command copied. Run it on {0}.</source><target state="translated">命令已复制，请到 {0} 上运行。</target></segment></unit>
+    <unit id="FleetMenuDetails"><segment><source>Details</source><target state="translated">查看详情</target></segment></unit>
+    <unit id="FleetMenuRename"><segment><source>Rename…</source><target state="translated">重命名…</target></segment></unit>
+    <unit id="FleetMenuLook"><segment><source>Change look…</source><target state="translated">更换外观…</target></segment></unit>
+    <unit id="FleetMenuMoveToZone"><segment><source>Move to {0}</source><target state="translated">移到{0}</target></segment></unit>
+    <unit id="FleetMenuLeaveZone"><segment><source>Take out of {0}</source><target state="translated">移出{0}</target></segment></unit>
+    <unit id="FleetMenuDisallowAgents"><segment><source>Stop agents from sending tasks here</source><target state="translated">不再允许智能体派任务到这台</target></segment></unit>
+    <unit id="FleetMenuDisconnect"><segment><source>Disconnect</source><target state="translated">断开连接</target></segment></unit>
+    <unit id="FleetMenuSettings"><segment><source>Device settings…</source><target state="translated">设备设置…</target></segment></unit>
+    <unit id="FleetMenuSshSettings"><segment><source>Manage SSH hosts…</source><target state="translated">管理 SSH 主机…</target></segment></unit>
+    <unit id="FleetMenuRemove"><segment><source>Remove device…</source><target state="translated">移除设备…</target></segment></unit>
+    <unit id="FleetConnectFailed"><segment><source>{0}: could not connect</source><target state="translated">{0}：连接失败</target></segment></unit>
+    <unit id="FleetRenameTitle"><segment><source>Rename device</source><target state="translated">重命名设备</target></segment></unit>
+    <unit id="FleetRenameNote"><segment><source>Only changes the name shown on the workbench. Leave it empty to use the original name.</source><target state="translated">只改变工作台上显示的名称。留空则恢复原来的名称。</target></segment></unit>
+    <unit id="FleetRemoveTitle"><segment><source>Remove “{0}”?</source><target state="translated">移除“{0}”？</target></segment></unit>
+    <unit id="FleetRemovePairedBody"><segment><source>This computer forgets the pairing. Files and sessions on that device stay. Pair it again to use it from here.</source><target state="translated">这台电脑会忘记与它的配对，那台设备上的文件和会话不受影响。以后要用，需要重新配对。</target></segment></unit>
+    <unit id="FleetRemoveSshBody"><segment><source>The entry “{0}” is deleted from ~/.ssh/config, so other programs lose it too. Nothing on the host changes.</source><target state="translated">会从 ~/.ssh/config 中删除“{0}”这一条，其他程序也将无法再用这个名称连接。主机上的内容不受影响。</target></segment></unit>
+    <unit id="FleetRemoveProjects"><segment><source>Projects here that use this device: {0}. They can no longer be opened.</source><target state="translated">这里有 {0} 个项目使用这台设备，移除后将无法打开。</target></segment></unit>
+    <unit id="FleetNewProjectTaskTip"><segment><source>Send a task for {0}</source><target state="translated">给 {0} 派任务</target></segment></unit>
+    <unit id="FleetDispatchOtherMachine"><segment><source>Other machine</source><target state="translated">换一台</target></segment></unit>
+    <unit id="FleetWorkIn"><segment><source>Work in</source><target state="translated">位置</target></segment></unit>
+    <unit id="FleetWorkInBranch"><segment><source>New branch</source><target state="translated">新分支</target></segment></unit>
+    <unit id="FleetWorkInFolder"><segment><source>Project folder</source><target state="translated">项目目录</target></segment></unit>
+    <unit id="FleetWorkInFolderNote"><segment><source>It changes the files of the project folder directly, next to your own changes.</source><target state="translated">直接改动项目目录里的文件，会和你自己的改动混在一起。</target></segment></unit>
+    <unit id="FleetDispatchHereNote"><segment><source>It works on a new branch of the last commit. Your files stay as they are until you merge.</source><target state="translated">从最近一次提交新建分支来做，合并之前不会动你的文件。</target></segment></unit>
+    <unit id="FleetDispatchNoGit"><segment><source>{0} is not a git repository with a commit, so there can be no new branch. Choose the project folder instead.</source><target state="translated">{0} 不是有提交记录的 Git 仓库，无法新建分支。请改选“项目目录”。</target></segment></unit>
+    <unit id="FleetDispatchOldHost"><segment><source>Octopus on that machine is too old to make a branch. Update it, or choose the project folder.</source><target state="translated">那台机器上的 Octopus 版本太旧，无法新建分支。请先更新，或改选“项目目录”。</target></segment></unit>
+    <unit id="FleetDispatchNotStarted"><segment><source>The agent could not be started.</source><target state="translated">智能体未能启动。</target></segment></unit>
+    <unit id="FleetStateFinished"><segment><source>Finished</source><target state="translated">已完成</target></segment></unit>
+    <unit id="FleetActionDismiss"><segment><source>Dismiss</source><target state="translated">收起</target></segment></unit>
+    <unit id="FleetExplainFinished"><segment><source>The agent is done. Dismissing only takes the task off this page; the session stays.</source><target state="translated">智能体已经做完。收起只是不再显示在这里，会话仍会保留。</target></segment></unit>
+    <unit id="FleetExplainDoneHere"><segment><source>Nothing is left to merge. The worktree can be removed.</source><target state="translated">没有要合并的内容，可以删除工作区。</target></segment></unit>
+    <unit id="FleetMergeUncommitted"><segment><source>{0} changed files are not committed yet. They are committed to the branch first.</source><target state="translated">还有 {0} 个改动的文件没有提交，会先提交到该分支。</target></segment></unit>
+    <unit id="FleetMergeNothing"><segment><source>The branch has no new commits.</source><target state="translated">该分支没有新的提交。</target></segment></unit>
+    <unit id="FleetOutput"><segment><source>Latest answer</source><target state="translated">最近的输出</target></segment></unit>
+    <unit id="FleetOutputNone"><segment><source>No answer yet.</source><target state="translated">还没有输出。</target></segment></unit>
+    <unit id="FleetFollowUp"><segment><source>Follow-up</source><target state="translated">追加指令</target></segment></unit>
+    <unit id="FleetFollowUpPlaceholder"><segment><source>Tell the agent what to do next</source><target state="translated">告诉智能体接下来做什么</target></segment></unit>
+    <unit id="FleetFollowUpSent"><segment><source>Sent</source><target state="translated">已发送</target></segment></unit>
+    <unit id="FleetFollowUpFailed"><segment><source>The session did not take the message. Open it to see why.</source><target state="translated">会话没有接收这条消息，请打开会话查看原因。</target></segment></unit>
+    <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
+    <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source><target state="translated">过滤提问…</target></segment></unit>
+    <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source><target state="translated">没有匹配的提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocEntryLabel"><segment><source>Prompt {0}</source><target state="translated">第 {0} 条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source><target state="translated">上一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="AppearanceLayoutPresetSplit"><segment><source>Split navigation</source><target state="translated">分栏导航</target></segment></unit>
+    <unit id="AppearanceLayoutPresetSplitDesc"><segment><source>Keep projects and sessions together with a customizable icon rail on the left.</source><target state="translated">在项目和会话左侧显示图标栏，可固定常用功能并拖动排序。</target></segment></unit>
+    <unit id="NavigationActivityBar"><segment><source>Activity Bar</source><target state="translated">左侧图标栏 (Activity Bar)</target></segment></unit>
+    <unit id="NavigationProjects"><segment><source>Projects and sessions</source><target state="translated">项目与会话</target></segment></unit>
+    <unit id="NavigationMore"><segment><source>More features</source><target state="translated">更多功能</target></segment></unit>
+    <unit id="NavigationSearch"><segment><source>Search pages…</source><target state="translated">搜索页面…</target></segment></unit>
+    <unit id="NavigationCompactSearch"><segment><source>Search sidebar…</source><target state="translated">搜索项目和会话…</target></segment></unit>
+    <unit id="NavigationPin"><segment><source>Pin to navigation</source><target state="translated">固定到导航栏</target></segment></unit>
+    <unit id="NavigationUnpin"><segment><source>Unpin from navigation</source><target state="translated">取消固定</target></segment></unit>
+    <unit id="NavigationReset"><segment><source>Reset navigation</source><target state="translated">恢复默认导航</target></segment></unit>
+    <unit id="NavigationSingle"><segment><source>Switch to single sidebar</source><target state="translated">切回单栏</target></segment></unit>
+    <unit id="NavigationSplit"><segment><source>Switch to split navigation</source><target state="translated">切换到分栏导航</target></segment></unit>
+    <unit id="NavigationNoMatches"><segment><source>No matching pages</source><target state="translated">没有匹配的页面</target></segment></unit>
+    <unit id="NavigationDropUnpin"><segment><source>Drop to unpin</source><target state="translated">松开取消固定</target></segment></unit>
+    <unit id="NavigationResetConfirm"><segment><source>Reset pins and order?</source><target state="translated">恢复默认固定项和顺序？</target></segment></unit>
+    <unit id="NavigationPickerHint"><segment><source>Pin pages or drag to reorder</source><target state="translated">点图钉固定，拖动图标排序</target></segment></unit>
+    <unit id="NavigationCalendarNoBots"><segment><source>Create a Bot to schedule and track its tasks here.</source><target state="translated">新建一个 Bot，就可以在这里为它安排任务、跟踪进度。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetInset"><segment><source>Single sidebar</source><target state="translated">单栏</target></segment></unit>
+    <unit id="AppearanceLayoutPresetInsetDesc"><segment><source>Show Devices, Bots and Plugins above the project list.</source><target state="translated">把设备工作台、Bots 和插件市场放在项目列表上方。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetClassic"><segment><source>Classic dual sidebar</source><target state="translated">经典双栏</target></segment></unit>
+    <unit id="AppearanceLayoutPresetClassicDesc"><segment><source>Switch projects in the icon rail and see sessions for one project at a time.</source><target state="translated">通过左侧图标切换项目，旁边只列出当前项目的会话。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetCodex"><segment><source>Codex tree</source><target state="translated">Codex 单栏树</target></segment></unit>
+    <unit id="AppearanceLayoutPresetCodexDesc"><segment><source>Expand projects and chats in a single tree with floating menus.</source><target state="translated">用可折叠的项目树查看对话，通过浮层菜单操作。</target></segment></unit>
+    <unit id="AppearanceLayoutPresetFocus"><segment><source>Focus mode</source><target state="translated">专注模式</target></segment></unit>
+    <unit id="AppearanceLayoutPresetFocusDesc"><segment><source>Hide both sidebars to give the workspace more room.</source><target state="translated">隐藏图标栏和两侧边栏，给主工作区留出更多空间。</target></segment></unit>
+    <unit id="AppearanceSidebarStyleInset"><segment><source>Project groups</source><target state="translated">项目分组</target></segment></unit>
+    <unit id="OnboardingLayoutInsetName"><segment><source>Single Sidebar</source><target state="translated">单栏布局</target></segment></unit>
+    <unit id="OnboardingLayoutInsetDesc"><segment><source>Projects are collapsible groups with their sessions inside, and the workspace is a rounded card next to them.</source><target state="translated">项目按分组折叠，会话直接列在项目下面，右侧工作区是一张圆角卡片。</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag1"><segment><source>One Column</source><target state="translated">项目会话合一</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag2"><segment><source>Collapsible Projects</source><target state="translated">项目可折叠</target></segment></unit>
+    <unit id="OnboardingLayoutInsetTag3"><segment><source>Inset Card</source><target state="translated">内嵌工作区</target></segment></unit>
+    <unit id="OnboardingLayoutInsetBadge"><segment><source>Default</source><target state="translated">默认推荐</target></segment></unit>
+    <unit id="QuickJumpButton"><segment><source>Quick jump</source><target state="translated">快速跳转</target></segment></unit>
+    <unit id="InsetSidebarSearch"><segment><source>Search projects and sessions…</source><target state="translated">搜索项目和会话…</target></segment></unit>
+    <unit id="InsetSidebarProjects"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
+    <unit id="InsetSidebarHidden"><segment><source>Hidden projects ({0})</source><target state="translated">已隐藏的项目（{0}）</target></segment></unit>
+    <unit id="InsetSidebarProjectMenu"><segment><source>Project actions</source><target state="translated">项目操作</target></segment></unit>
+    <unit id="InsetSidebarNoMatch"><segment><source>Nothing matches</source><target state="translated">没有匹配的项目或会话</target></segment></unit>
+    <unit id="InsetSidebarDeviceSwitch"><segment><source>Switch device</source><target state="translated">切换设备</target></segment></unit>
+    <unit id="InsetSidebarRunConfigs"><segment><source>Run / Test configurations</source><target state="translated">运行 / 测试配置</target></segment></unit>
+    <unit id="AgentHeaderMore"><segment><source>More session actions</source><target state="translated">更多会话操作</target></segment></unit>
+    <unit id="AgentHeaderMcp"><segment><source>MCP servers</source><target state="translated">MCP 服务</target></segment></unit>
+    <unit id="AgentHeaderCopyConversation"><segment><source>Copy conversation</source><target state="translated">复制对话</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusActive"><segment><source>Active</source><target state="translated">有效</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusExpired"><segment><source>Expired</source><target state="translated">已过期</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusLoading"><segment><source>Generating…</source><target state="translated">生成中…</target></segment></unit>
+    <unit id="SettingsRemotePairingQrStatusScanned"><segment><source>Scanned</source><target state="translated">已扫码</target></segment></unit>
+    <unit id="SettingsRemotePairingQrExpiredTitle"><segment><source>QR code expired</source><target state="translated">二维码已过期</target></segment></unit>
+    <unit id="SettingsRemotePairingQrLoadingTitle"><segment><source>Generating QR code…</source><target state="translated">正在生成二维码…</target></segment></unit>
+    <unit id="SettingsRemotePairingQrRefreshAction"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
+    <unit id="FleetGateBodyZone"><segment><source>{0} wants to run this in zone "{1}":
+
+{2}</source><target state="translated">{0} 要在「{1}」执行：
+
+{2}</target></segment></unit>
+    <unit id="FleetReasonZonePaused"><segment><source>Dispatches to this zone are paused</source><target state="translated">该区域已暂停派发</target></segment></unit>
+    <unit id="FleetZones"><segment><source>Zones</source><target state="translated">区域</target></segment></unit>
+    <unit id="FleetZonesTip"><segment><source>Create, organize and configure canvas zones</source><target state="translated">新建、管理并配置画布区域与规则</target></segment></unit>
+    <unit id="FleetZonesTitle"><segment><source>Zones</source><target state="translated">区域管理</target></segment></unit>
+    <unit id="FleetZonesSubtitle"><segment><source>Group machines and set dispatch rules</source><target state="translated">对设备分组并配置安全与派发规则</target></segment></unit>
+    <unit id="FleetZonesManage"><segment><source>Manage zones…</source><target state="translated">管理全部区域…</target></segment></unit>
+    <unit id="FleetZonesAll"><segment><source>All zones</source><target state="translated">全部区域</target></segment></unit>
+    <unit id="FleetZonesEmpty"><segment><source>No zones yet. Pick a template above or right-click the canvas.</source><target state="translated">还没有区域。点上方模板新建，或在画布空白处右键新建。</target></segment></unit>
+    <unit id="FleetZoneNewHeading"><segment><source>New zone</source><target state="translated">新建区域</target></segment></unit>
+    <unit id="FleetZoneNewHerePreset"><segment><source>New "{0}" zone here</source><target state="translated">在此新建「{0}」区域</target></segment></unit>
+    <unit id="FleetZoneMarqueeHint"><segment><source>Tip: Hold Shift and drag on the canvas to box-select machines into a new zone.</source><target state="translated">提示：按住 Shift 在画布空白处框选，可直接将多台设备打包为新区域。</target></segment></unit>
+    <unit id="FleetZonePresets"><segment><source>Quick presets</source><target state="translated">策略预设</target></segment></unit>
+    <unit id="FleetZonePresetGroup"><segment><source>Group</source><target state="translated">普通分组</target></segment></unit>
+    <unit id="FleetZonePresetReadOnly"><segment><source>Read-only</source><target state="translated">只读排查区</target></segment></unit>
+    <unit id="FleetZonePresetMaintenance"><segment><source>Maintenance</source><target state="translated">维护冻结区</target></segment></unit>
+    <unit id="FleetZoneAppearance"><segment><source>Appearance</source><target state="translated">外观</target></segment></unit>
+    <unit id="FleetZoneNameLabel"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="FleetZoneDescLabel"><segment><source>Note</source><target state="translated">说明</target></segment></unit>
+    <unit id="FleetZoneDescPlaceholder"><segment><source>Auto-summarized from rules</source><target state="translated">留空则自动展示策略摘要</target></segment></unit>
+    <unit id="FleetZoneBorderLabel"><segment><source>Border</source><target state="translated">边框</target></segment></unit>
+    <unit id="FleetZoneBorderSolid"><segment><source>Solid</source><target state="translated">实线</target></segment></unit>
+    <unit id="FleetZoneBorderDashed"><segment><source>Dashed</source><target state="translated">虚线</target></segment></unit>
+    <unit id="FleetZoneBorderHazard"><segment><source>Hazard</source><target state="translated">警示</target></segment></unit>
+    <unit id="FleetZoneColorLabel"><segment><source>Color</source><target state="translated">配色</target></segment></unit>
+    <unit id="FleetZoneDefaultAgent"><segment><source>Agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="FleetZoneAgentInherit"><segment><source>Use machine default</source><target state="translated">沿用设备默认</target></segment></unit>
+    <unit id="FleetZoneAgentEachDefault"><segment><source>Each machine's default</source><target state="translated">各自默认智能体</target></segment></unit>
+    <unit id="FleetZonePermInherit"><segment><source>Chosen per task</source><target state="translated">按派发时选择</target></segment></unit>
+    <unit id="FleetZonePermPlan"><segment><source>Read-only (Plan)</source><target state="translated">强制只读（Plan）</target></segment></unit>
+    <unit id="FleetZoneRuleConfirm"><segment><source>Confirm every run and command</source><target state="translated">每次执行任务和命令都需要确认</target></segment></unit>
+    <unit id="FleetZoneRuleAllowAgents"><segment><source>Allow AI agents to delegate here</source><target state="translated">允许 AI 智能体自动委派到此区</target></segment></unit>
+    <unit id="FleetZoneRuleExcludeRec"><segment><source>Exclude from automatic recommendations</source><target state="translated">不参与任务自动推荐</target></segment></unit>
+    <unit id="FleetZoneRulePaused"><segment><source>Pause dispatches (maintenance)</source><target state="translated">暂停派发（维护冻结）</target></segment></unit>
+    <unit id="FleetZoneLayoutHeading"><segment><source>Canvas layout</source><target state="translated">画布布局</target></segment></unit>
+    <unit id="FleetZoneAutoArrange"><segment><source>Auto-arrange machines in grid</source><target state="translated">区内设备自动网格对齐</target></segment></unit>
+    <unit id="FleetZoneLock"><segment><source>Lock zone position and size</source><target state="translated">锁定此区域位置与大小</target></segment></unit>
+    <unit id="FleetZoneUnlock"><segment><source>Unlock zone</source><target state="translated">解锁此区域</target></segment></unit>
+    <unit id="FleetZoneCollapse"><segment><source>Collapse zone</source><target state="translated">折叠区域</target></segment></unit>
+    <unit id="FleetZoneExpand"><segment><source>Expand zone</source><target state="translated">展开区域</target></segment></unit>
+    <unit id="FleetZoneHide"><segment><source>Hide zone</source><target state="translated">隐藏区域</target></segment></unit>
+    <unit id="FleetZoneShow"><segment><source>Show zone</source><target state="translated">显示区域</target></segment></unit>
+    <unit id="FleetZoneDelete"><segment><source>Delete zone</source><target state="translated">删除区域</target></segment></unit>
+    <unit id="FleetZoneDeleted"><segment><source>Deleted zone "{0}"</source><target state="translated">已删除区域「{0}」</target></segment></unit>
+    <unit id="FleetZoneDuplicate"><segment><source>Duplicate</source><target state="translated">复制区域</target></segment></unit>
+    <unit id="FleetZoneTidy"><segment><source>Tidy machines</source><target state="translated">整理区内设备</target></segment></unit>
+    <unit id="FleetZoneFitSize"><segment><source>Auto-fit size</source><target state="translated">自适应大小</target></segment></unit>
+    <unit id="FleetZoneCols1"><segment><source>1 column</source><target state="translated">单列</target></segment></unit>
+    <unit id="FleetZoneCols2"><segment><source>2 columns</source><target state="translated">双列</target></segment></unit>
+    <unit id="FleetZoneMoveUp"><segment><source>Move up</source><target state="translated">上移</target></segment></unit>
+    <unit id="FleetZoneMoveDown"><segment><source>Move down</source><target state="translated">下移</target></segment></unit>
+    <unit id="FleetZoneResetDefaults"><segment><source>Restore default zones</source><target state="translated">恢复默认区域</target></segment></unit>
+    <unit id="FleetZoneDefaultsRestored"><segment><source>Restored default Lab and Production zones</source><target state="translated">已恢复默认的实验区和生产区</target></segment></unit>
+    <unit id="FleetZoneMenuEdit"><segment><source>Edit zone…</source><target state="translated">编辑区域…</target></segment></unit>
+    <unit id="FleetZoneMenuDevices"><segment><source>Machines &amp; batch ({0})</source><target state="translated">设备与批量操作（{0}）</target></segment></unit>
+    <unit id="FleetZoneTabSettings"><segment><source>Settings</source><target state="translated">规则与外观</target></segment></unit>
+    <unit id="FleetZoneTabDevices"><segment><source>Machines &amp; batch</source><target state="translated">设备与批量</target></segment></unit>
+    <unit id="FleetZonePauseDispatch"><segment><source>Pause dispatches</source><target state="translated">暂停派发</target></segment></unit>
+    <unit id="FleetZoneResumeDispatch"><segment><source>Resume dispatches</source><target state="translated">恢复派发</target></segment></unit>
+    <unit id="FleetZonePausedShort"><segment><source>Dispatches paused</source><target state="translated">已暂停派发</target></segment></unit>
+    <unit id="FleetZonePausedTag"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="FleetZoneReadOnlyShort"><segment><source>Read-only plan</source><target state="translated">强制只读</target></segment></unit>
+    <unit id="FleetZoneReadOnlyRule"><segment><source>forced read-only plan mode</source><target state="translated">强制只读计划模式，不修改文件</target></segment></unit>
+    <unit id="FleetZoneNoAgentsShort"><segment><source>No AI delegation</source><target state="translated">禁止 AI 委派</target></segment></unit>
+    <unit id="FleetZoneGroupShort"><segment><source>Visual group</source><target state="translated">普通分组</target></segment></unit>
+    <unit id="FleetZoneConfirmWarning"><segment><source>{0} is in "{1}". Check the task before you send it.</source><target state="translated">{0} 在「{1}」。发送前请核对任务内容。</target></segment></unit>
+    <unit id="FleetZoneResizeTip"><segment><source>Drag to resize; double-click to auto-fit</source><target state="translated">拖动调整大小，双击恢复自适应</target></segment></unit>
+    <unit id="FleetZoneCollapsedRunning"><segment><source>{0} running</source><target state="translated">{0} 执行中</target></segment></unit>
+    <unit id="FleetZoneCollapsedFailed"><segment><source>{0} failed</source><target state="translated">{0} 失败</target></segment></unit>
+    <unit id="FleetZoneMembersHeading"><segment><source>Machines in this zone</source><target state="translated">区域内设备</target></segment></unit>
+    <unit id="FleetZoneBatchActions"><segment><source>Batch actions</source><target state="translated">批量操作</target></segment></unit>
+    <unit id="FleetZoneBatchReconnect"><segment><source>Reconnect offline ({0})</source><target state="translated">重连离线设备（{0}）</target></segment></unit>
+    <unit id="FleetZoneBatchNoneOffline"><segment><source>No offline machines in this zone.</source><target state="translated">该区域内没有离线设备。</target></segment></unit>
+    <unit id="FleetZoneBatchReconnected"><segment><source>Reconnected {0} machine(s) in "{1}"</source><target state="translated">已重连「{1}」中的 {0} 台设备</target></segment></unit>
+    <unit id="FleetZoneBatchAllowBtn"><segment><source>Allow AI for all</source><target state="translated">全部允许 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDisallowBtn"><segment><source>Disallow AI for all</source><target state="translated">全部禁止 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchAllowed"><segment><source>Enabled AI delegation for {0} machine(s) in "{1}"</source><target state="translated">已为「{1}」中的 {0} 台设备开启 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDisallowed"><segment><source>Disabled AI delegation for {0} machine(s) in "{1}"</source><target state="translated">已为「{1}」中的 {0} 台设备关闭 AI 委派</target></segment></unit>
+    <unit id="FleetZoneBatchDispatchHeading"><segment><source>Batch dispatch ({0} online)</source><target state="translated">批量派发任务（{0} 台在线）</target></segment></unit>
+    <unit id="FleetZoneBatchDispatchBtn"><segment><source>Send to {0} machine(s)</source><target state="translated">派发到 {0} 台设备</target></segment></unit>
+    <unit id="FleetZoneBatchDispatched"><segment><source>Sent task to {0} machine(s) in "{1}"</source><target state="translated">已向「{1}」中的 {0} 台设备派发任务</target></segment></unit>
+    <unit id="FleetZoneBatchNoTargets"><segment><source>No eligible online machines in this zone.</source><target state="translated">该区域内没有可派发的在线设备。</target></segment></unit>
+    <unit id="FleetZoneBatchSshHeading"><segment><source>Broadcast SSH command ({0} online)</source><target state="translated">批量执行 SSH 命令（{0} 台在线）</target></segment></unit>
+    <unit id="FleetZoneBatchRunCmdBtn"><segment><source>Run on {0} SSH host(s)</source><target state="translated">在 {0} 台 SSH 主机执行</target></segment></unit>
+    <unit id="FleetZoneBatchCommandSent"><segment><source>Running command on {0} SSH host(s) in "{1}"</source><target state="translated">正在「{1}」的 {0} 台 SSH 主机执行命令</target></segment></unit>
+    <unit id="FleetZoneBatchNoSsh"><segment><source>No idle online SSH hosts in this zone.</source><target state="translated">该区域内没有空闲的在线 SSH 主机。</target></segment></unit>
+    <unit id="GatewayTitle"><segment><source>Octopus Unified Gateway</source><target state="translated">Octopus 统一网关</target></segment></unit>
+    <unit id="GatewayHint"><segment><source>Configure each agent once. New sessions use the selected gateway unless a provider or account is pinned.</source><target state="translated">按智能体设置提供商顺序。新会话使用默认网关，已指定的提供商和账号优先。</target></segment></unit>
+    <unit id="GatewayDefault"><segment><source>Default gateway for this computer</source><target state="translated">本机默认网关</target></segment></unit>
+    <unit id="GatewayAuto"><segment><source>Automatic</source><target state="translated">自动</target></segment></unit>
+    <unit id="GatewayLocal"><segment><source>This computer</source><target state="translated">本机</target></segment></unit>
+    <unit id="GatewayNative"><segment><source>Keep agent settings</source><target state="translated">沿用智能体配置</target></segment></unit>
+    <unit id="GatewayOffline"><segment><source>{0} · Offline</source><target state="translated">{0} · 离线</target></segment></unit>
+    <unit id="GatewayUnavailable"><segment><source>Selected gateway unavailable</source><target state="translated">指定网关不可用</target></segment></unit>
+    <unit id="GatewayNoRoute"><segment><source>No available gateway for this agent</source><target state="translated">此智能体暂无可用网关</target></segment></unit>
+    <unit id="GatewaySources"><segment><source>Available through {0}</source><target state="translated">可用网关 · {0}</target></segment></unit>
+    <unit id="GatewayManage"><segment><source>Manage gateway</source><target state="translated">管理网关</target></segment></unit>
+    <unit id="GatewayAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="GatewayUnsupported"><segment><source>This agent has no compatible gateway adapter yet.</source><target state="translated">此智能体尚未适配网关。</target></segment></unit>
+    <unit id="GatewaySession"><segment><source>Use for Octopus sessions</source><target state="translated">接管 Octopus 会话</target></segment></unit>
+    <unit id="GatewayTerminalSession"><segment><source>Use for Octopus terminal sessions only</source><target state="translated">仅接管 Octopus 终端会话</target></segment></unit>
+    <unit id="GatewayDevinSession"><segment><source>Use for Devin Air-Gapped sessions only</source><target state="translated">仅接管 Devin Air-Gapped 版会话</target></segment></unit>
+    <unit id="GatewayTerminalOnly"><segment><source>External terminals only</source><target state="translated">仅支持外部终端接管</target></segment></unit>
+    <unit id="GatewayOrder"><segment><source>Provider order</source><target state="translated">提供商接管顺序</target></segment></unit>
+    <unit id="GatewayOrderHint"><segment><source>Use the first available provider that supports the requested model and protocol.</source><target state="translated">按顺序使用首个可提供所请求模型和协议的提供商。</target></segment></unit>
+    <unit id="GatewayEmpty"><segment><source>Enable a compatible provider and model to add a route.</source><target state="translated">请先启用支持该协议的提供商和模型。</target></segment></unit>
+    <unit id="GatewayAdd"><segment><source>Add provider</source><target state="translated">添加提供商</target></segment></unit>
+    <unit id="GatewayFirst"><segment><source>Preferred</source><target state="translated">首选</target></segment></unit>
+    <unit id="GatewayCount"><segment><source>{0} models</source><target state="translated">{0} 个模型</target></segment></unit>
+    <unit id="GatewayDisabled"><segment><source>Unavailable</source><target state="translated">不可用</target></segment></unit>
+    <unit id="GatewayLocalOnly"><segment><source>Local only</source><target state="translated">仅本机</target></segment></unit>
+    <unit id="GatewayMoveUp"><segment><source>Move up</source><target state="translated">上移</target></segment></unit>
+    <unit id="GatewayMoveDown"><segment><source>Move down</source><target state="translated">下移</target></segment></unit>
+    <unit id="GatewayRemove"><segment><source>Remove</source><target state="translated">移除</target></segment></unit>
+    <unit id="GatewayShare"><segment><source>Share this route with paired devices</source><target state="translated">向已配对设备共享此路由</target></segment></unit>
+    <unit id="GatewayShareHint"><segment><source>Only providers with encrypted tunnel sharing enabled are available to other devices. Credentials stay here.</source><target state="translated">仅共享已允许加密隧道访问的提供商。凭据保留在本机。</target></segment></unit>
+    <unit id="GatewayShareAll"><segment><source>Allow all paired devices, including future pairings</source><target state="translated">允许所有已配对设备，包括以后配对的设备</target></segment></unit>
+    <unit id="GatewaySelectDevice"><segment><source>Select the devices allowed to use this route.</source><target state="translated">请选择可以使用此路由的设备。</target></segment></unit>
+    <unit id="GatewayDevices"><segment><source>Paired devices</source><target state="translated">已配对设备</target></segment></unit>
+    <unit id="GatewayDeviceHint"><segment><source>Set this computer as the default gateway for new sessions on other devices. Sharing permissions still apply.</source><target state="translated">将本机设为其他设备新会话的默认网关。各智能体仍受共享权限限制。</target></segment></unit>
+    <unit id="GatewayUseHere"><segment><source>Set as default</source><target state="translated">设为默认</target></segment></unit>
+    <unit id="GatewayClearHere"><segment><source>Clear default</source><target state="translated">取消默认</target></segment></unit>
+    <unit id="GatewayAllHere"><segment><source>Set for all eligible devices</source><target state="translated">批量设为默认</target></segment></unit>
+    <unit id="GatewayNoDevices"><segment><source>No paired devices found.</source><target state="translated">暂无已配对的设备。</target></segment></unit>
+    <unit id="GatewayDeviceFailed"><segment><source>Some device settings could not be updated. Refresh and try again.</source><target state="translated">部分设备设置更新失败，请刷新后重试。</target></segment></unit>
+    <unit id="GatewayNativeConfig"><segment><source>External terminals</source><target state="translated">外部终端</target></segment></unit>
+    <unit id="GatewayNativeApply"><segment><source>Write native settings</source><target state="translated">写入原生配置</target></segment></unit>
+    <unit id="GatewayNativeHint"><segment><source>Native settings take precedence over the session gateway. Reapply them after changing the route.</source><target state="translated">原生配置优先于会话网关。修改提供商顺序后需重新写入。</target></segment></unit>
+    <unit id="GatewayLegacy"><segment><source>This agent already has a pinned provider or account. It takes priority over the default gateway.</source><target state="translated">此智能体已指定提供商或账号，优先于默认网关。</target></segment></unit>
+    <unit id="GatewayUnpin"><segment><source>Clear agent source preference</source><target state="translated">清除智能体来源偏好</target></segment></unit>
+    <unit id="GatewayFailed"><segment><source>Could not save gateway settings.</source><target state="translated">无法保存网关设置。</target></segment></unit>
+    <unit id="GatewaySlotDefault"><segment><source>Automatic</source><target state="translated">自动选择</target></segment></unit>
+    <unit id="GatewaySlotFast"><segment><source>Fast</source><target state="translated">快速</target></segment></unit>
+    <unit id="GatewaySlotBalanced"><segment><source>Balanced</source><target state="translated">均衡</target></segment></unit>
+    <unit id="GatewaySlotFlagship"><segment><source>Flagship</source><target state="translated">旗舰</target></segment></unit>
+    <unit id="GatewayRouteActive"><segment><source>Gateway enabled</source><target state="translated">已启用网关</target></segment></unit>
+    <unit id="GatewayProtocolHint"><segment><source>Turn off takeover before changing the protocol. A new protocol starts with an empty route.</source><target state="translated">如需切换协议，请先关闭接管。切换后需重新添加提供商。</target></segment></unit>
+    <unit id="TakeoverHeading"><segment><source>Agent takeover</source><target state="translated">智能体接管</target></segment></unit>
+    <unit id="TakeoverHint"><segment><source>Changes the agent’s own settings, including for launches outside Octopus. Keep Octopus running in the tray.</source><target state="translated">直接修改智能体原生配置，外部终端启动时也会生效。请保持 Octopus 在托盘运行。</target></segment></unit>
+    <unit id="TakeoverEnable"><segment><source>Take over</source><target state="translated">一键接管</target></segment></unit>
+    <unit id="TakeoverRestore"><segment><source>Restore</source><target state="translated">解除接管</target></segment></unit>
+    <unit id="TakeoverSwitch"><segment><source>Switch here</source><target state="translated">切换到此提供商</target></segment></unit>
+    <unit id="TakeoverRestoreAll"><segment><source>Restore all agents</source><target state="translated">解除全部接管</target></segment></unit>
+    <unit id="TakeoverFollow"><segment><source>Follow default · {0} (managed)</source><target state="translated">跟随默认 · {0}（已接管）</target></segment></unit>
+    <unit id="TakeoverCurrent"><segment><source>Managed by {0} · {1}</source><target state="translated">已由「{0}」接管 · {1}</target></segment></unit>
+    <unit id="TakeoverApplied"><segment><source>Agent configuration updated. Restart the agent to load its new defaults.</source><target state="translated">已更新智能体配置。重启智能体即可使用新的默认配置。</target></segment></unit>
+    <unit id="TakeoverRestored"><segment><source>Restored native configuration. Restart the agent to apply it.</source><target state="translated">已恢复原生配置，重启智能体后生效。</target></segment></unit>
+    <unit id="TakeoverReconnect"><segment><source>This provider route has ended. Reconnect the session to load the current settings.</source><target state="translated">此会话的接管已失效，请重新连接以加载当前配置。</target></segment></unit>
+    <unit id="TakeoverDrift"><segment><source>Restored managed fields except those changed outside Octopus. Check the agent settings.</source><target state="translated">已解除接管，跳过了外部修改的字段。请检查智能体配置。</target></segment></unit>
+    <unit id="TakeoverConflict"><segment><source>Native settings changed outside Octopus. Restore them before switching.</source><target state="translated">原生配置已被外部修改，请先解除接管再切换。</target></segment></unit>
+    <unit id="TakeoverEndpointConflict"><segment><source>The agent’s API address changed. Octopus kept the encrypted backup without restoring credentials. Revert the address change and try again.</source><target state="translated">智能体的 API 地址已被修改。为保护原有密钥，Octopus 已保留加密备份，未写回密钥。请撤销地址修改后重试。</target></segment></unit>
+    <unit id="ProviderSandboxUnavailable"><segment><source>Sandboxed agents cannot reach the local provider gateway. Start the agent outside the sandbox.</source><target state="translated">沙盒内的智能体无法访问本机提供商网关。请在沙盒外启动智能体。</target></segment></unit>
+    <unit id="TakeoverNoModel"><segment><source>Enable a compatible model before taking over this agent.</source><target state="translated">请先启用一个兼容模型，再接管该智能体。</target></segment></unit>
+    <unit id="TakeoverMissingKey"><segment><source>Save the provider API key first.</source><target state="translated">请先保存提供商的 API Key。</target></segment></unit>
+    <unit id="TakeoverUnavailable"><segment><source>Check the local gateway port, keychain and native configuration permissions. No direct connection was attempted.</source><target state="translated">请检查本地网关端口、密钥库及原生配置文件权限。未尝试直连。</target></segment></unit>
+    <unit id="TakeoverUnsupported"><segment><source>This agent version or protocol cannot be managed. Check the agent configuration or upgrade it.</source><target state="translated">当前版本或协议无法接管，请检查智能体配置或升级智能体。</target></segment></unit>
+    <unit id="TakeoverRemoveBlocked"><segment><source>Restore this provider’s agents before deleting it.</source><target state="translated">请先解除该提供商接管的智能体，再删除提供商。</target></segment></unit>
+    <unit id="TakeoverQuitTitle"><segment><source>Quit and stop the model gateway?</source><target state="translated">退出并停止模型网关？</target></segment></unit>
+    <unit id="TakeoverQuitMessage"><segment><source>Managed agents ({0}) will be unable to make model requests until Octopus starts again. You can keep Octopus running in the tray or restore their original settings.</source><target state="translated">已接管的智能体（{0}）将暂时无法发起模型请求，直到再次启动 Octopus。你可以保留后台运行，或先恢复原生配置。</target></segment></unit>
+    <unit id="TakeoverStay"><segment><source>Keep running in tray</source><target state="translated">留在托盘运行</target></segment></unit>
+    <unit id="TakeoverRestoreQuit"><segment><source>Restore agents and quit</source><target state="translated">解除接管并退出</target></segment></unit>
+    <unit id="TakeoverQuit"><segment><source>Quit anyway</source><target state="translated">仍然退出</target></segment></unit>
+    <unit id="TakeoverRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="TakeoverTerminalOnly"><segment><source>This agent’s ACP mode does not use the managed provider. Start it in the terminal.</source><target state="translated">此智能体的 ACP 模式不使用接管配置，请在终端中启动。</target></segment></unit>
+    <unit id="AgentSourcePnpm"><segment><source>pnpm</source><target state="translated">pnpm</target></segment></unit>
+    <unit id="AgentSourceYarn"><segment><source>yarn</source><target state="translated">yarn</target></segment></unit>
+    <unit id="AgentSourceScoop"><segment><source>Scoop</source><target state="translated">Scoop</target></segment></unit>
+    <unit id="AgentSourceWinget"><segment><source>winget</source><target state="translated">winget</target></segment></unit>
+    <unit id="AgentManualUninstallTitle"><segment><source>Uninstall {0}</source><target state="translated">卸载 {0}</target></segment></unit>
+    <unit id="AgentManualUninstallScriptBody"><segment><source>{0} was installed via an official script or standalone binary, so Octopus cannot run an automatic package manager uninstall. Open its folder to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">{0} 是通过官方脚本或独立二进制安装的，无法由包管理器自动卸载。你可以在文件管理器中打开安装位置手动删除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
+    <unit id="AgentManualUninstallUnknownBody"><segment><source>Octopus could not determine which package manager owns this copy of {0}. Open its folder in your file manager to remove it manually.&#10;&#10;Path:&#10;{1}</source><target state="translated">未能识别管理这份 {0} 的包管理器，无法自动卸载。你可以在文件管理器中打开所在位置手动移除。&#10;&#10;安装路径：&#10;{1}</target></segment></unit>
+    <unit id="AgentGuiCodexCuaPipeChanged"><segment><source>Codex Computer Use (node_repl) pipe is unavailable or changed. Click Reconnect to reload the MCP child process without restarting Octopus.</source><target state="translated">Codex Computer Use (node_repl) 管道不可用或已轮换，请点击“重新连接”以重载 MCP 子进程（无需重启 Octopus）。</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerLookAround"><segment><source>Look-around</source><target state="translated">定期巡视</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerMemoryMaintenance"><segment><source>Memory maintenance</source><target state="translated">记忆维护</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduled"><segment><source>Scheduled run</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerScheduledNamed"><segment><source>Scheduled · {0}</source><target state="translated">定时任务 · {0}</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerEscalationBadge"><segment><source>Needs attention</source><target state="translated">需关注</target></segment></unit>
+    <unit id="AgentGuiSystemTriggerWorkItemLabel"><segment><source>Work item</source><target state="translated">关联任务</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitle"><segment><source>Edited {0} files</source><target state="translated">已编辑 {0} 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayTitleSingular"><segment><source>Edited 1 file</source><target state="translated">已编辑 1 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayReview"><segment><source>Review</source><target state="translated">审阅</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMore"><segment><source>Show {0} more files</source><target state="translated">再显示 {0} 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowMoreSingular"><segment><source>Show 1 more file</source><target state="translated">再显示 1 个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayShowLess"><segment><source>Show fewer files</source><target state="translated">收起文件列表</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayOpenDiffTooltip"><segment><source>Expand or collapse changes</source><target state="translated">展开或收起改动</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayUnavailable"><segment><source>No change details were recorded for this file.</source><target state="translated">未记录这个文件的具体改动。</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayPrevious"><segment><source>Previous file</source><target state="translated">上一个文件</target></segment></unit>
+    <unit id="AgentGuiImpactedTrayNext"><segment><source>Next file</source><target state="translated">下一个文件</target></segment></unit>
+    <unit id="DevicePopoverWallet"><segment><source>Wallet</source><target state="translated">钱包</target></segment></unit>
+    <unit id="DevicePopoverWalletView"><segment><source>View billing</source><target state="translated">查看账单</target></segment></unit>
+    <unit id="BotRemoveAuthorizedFolder"><segment><source>Remove folder access</source><target state="translated">移除目录授权</target></segment></unit>
+    <unit id="BotManageAuthorizedFolders"><segment><source>Manage folder access</source><target state="translated">管理目录授权</target></segment></unit>
+    <unit id="BotRemoveUser"><segment><source>Remove user</source><target state="translated">移除用户</target></segment></unit>
+    <unit id="ComposerRemoveAttachment"><segment><source>Remove attachment</source><target state="translated">移除附件</target></segment></unit>
+    <unit id="ComposerStopRecording"><segment><source>Stop recording</source><target state="translated">停止录音</target></segment></unit>
+    <unit id="OnboardingProjectInvalidFolder"><segment><source>Choose an accessible local folder or enter its full path and try again.</source><target state="translated">请选择可访问的本地文件夹，或输入完整路径后重试。</target></segment></unit>
+    <unit id="ComposerStartRecording"><segment><source>Start recording</source><target state="translated">开始录音</target></segment></unit>
+    <unit id="PluginMarketplaceRefresh"><segment><source>Refresh plugin catalog</source><target state="translated">刷新插件目录</target></segment></unit>
+    <unit id="PluginMarketplaceInstallLocal"><segment><source>Install plugin from file</source><target state="translated">从文件安装插件</target></segment></unit>
+    <unit id="FleetZoneSetIcon"><segment><source>Set zone icon</source><target state="translated">设为区域图标</target></segment></unit>
+    <unit id="FleetZoneRemoveIcon"><segment><source>Remove zone icon</source><target state="translated">移除区域图标</target></segment></unit>
+    <unit id="TipCollapseDetails"><segment><source>Collapse details</source><target state="translated">收起详情</target></segment></unit>
+    <unit id="TipExpandDetails"><segment><source>Expand details</source><target state="translated">展开详情</target></segment></unit>
+    <unit id="TipOpenAgentRegistry"><segment><source>Open agent registry</source><target state="translated">打开智能体注册表</target></segment></unit>
+    <unit id="TipRemoveProvider"><segment><source>Remove provider</source><target state="translated">移除供应商</target></segment></unit>
+    <unit id="TipRemoveRow"><segment><source>Remove row</source><target state="translated">移除此行</target></segment></unit>
+    <unit id="TipOpenPluginsFolder"><segment><source>Open plugins folder</source><target state="translated">打开插件目录</target></segment></unit>
+    <unit id="TipRemoveEndpoint"><segment><source>Remove endpoint</source><target state="translated">移除端点</target></segment></unit>
+    <unit id="TipRemoveSandboxProfile"><segment><source>Remove sandbox profile</source><target state="translated">移除沙箱配置</target></segment></unit>
+    <unit id="TipClearShortcut"><segment><source>Clear shortcut</source><target state="translated">清除快捷键</target></segment></unit>
+    <unit id="TipResetShortcut"><segment><source>Reset shortcut</source><target state="translated">重置快捷键</target></segment></unit>
+    <unit id="TipRemoveLocation"><segment><source>Remove location</source><target state="translated">移除目录</target></segment></unit>
+    <unit id="TipDeleteSkill"><segment><source>Delete skill</source><target state="translated">删除技能</target></segment></unit>
+    <unit id="TipSwitchTheme"><segment><source>Switch theme</source><target state="translated">切换主题</target></segment></unit>
+    <unit id="TipSelectPath"><segment><source>Select path</source><target state="translated">选择路径</target></segment></unit>
+    <unit id="TipPluginAction"><segment><source>Plugin action</source><target state="translated">插件操作</target></segment></unit>
+    <unit id="BotAddAllowedUser"><segment><source>Add user to allowlist</source><target state="translated">将用户加入白名单</target></segment></unit>
+    <unit id="BotAddAuthorizedFolder"><segment><source>Grant folder access</source><target state="translated">授权访问文件夹</target></segment></unit>
+    <unit id="SidebarExpandProject"><segment><source>Expand project</source><target state="translated">展开项目</target></segment></unit>
+    <unit id="SidebarCollapseProject"><segment><source>Collapse project</source><target state="translated">折叠项目</target></segment></unit>
+    <unit id="TipEnterFolder"><segment><source>Open folder</source><target state="translated">进入文件夹</target></segment></unit>
+    <unit id="TipGoToLine"><segment><source>Go to line</source><target state="translated">跳转到行</target></segment></unit>
+    <unit id="TipDismissCompletion"><segment><source>Dismiss suggestion</source><target state="translated">关闭补全建议</target></segment></unit>
+    <unit id="TipRemoveReviewComment"><segment><source>Remove review comment</source><target state="translated">移除审阅评论</target></segment></unit>
+    <unit id="TipStartRun"><segment><source>Start configuration</source><target state="translated">启动运行配置</target></segment></unit>
+    <unit id="TipStopRun"><segment><source>Stop running</source><target state="translated">停止运行</target></segment></unit>
+    <unit id="TipMarkSecret"><segment><source>Mark as secret</source><target state="translated">标记为机密</target></segment></unit>
+    <unit id="TipUnmarkSecret"><segment><source>Remove secret flag</source><target state="translated">取消机密标记</target></segment></unit>
+    <unit id="TipChooseIcon"><segment><source>Choose icon {0}</source><target state="translated">选择图标 {0}</target></segment></unit>
+    <unit id="SettingsBudgetDailyCap"><segment><source>Daily Budget Cap (USD)</source><target state="translated">每日预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetDailyCapHint"><segment><source>Set the daily spending limit in US dollars. Leave it blank to skip the daily limit.</source><target state="translated">按美元设置每天的消费上限。留空则不限制每天的消费。</target></segment></unit>
+    <unit id="SettingsBudgetWeeklyCap"><segment><source>Weekly Budget Cap (USD)</source><target state="translated">每周预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetWeeklyCapHint"><segment><source>Leave this blank to skip the weekly limit. Daily and monthly limits still apply.</source><target state="translated">留空则不限制每周消费，已设置的每日和每月上限仍生效。</target></segment></unit>
+    <unit id="SettingsBudgetMonthlyCap"><segment><source>Monthly Budget Cap (USD)</source><target state="translated">每月预算上限 (USD)</target></segment></unit>
+    <unit id="SettingsBudgetMonthlyCapHint"><segment><source>Leave this blank to skip the monthly limit. Daily and weekly limits still apply.</source><target state="translated">留空则不限制每月消费，已设置的每日和每周上限仍生效。</target></segment></unit>
+    <unit id="SettingsBudgetLimitAction"><segment><source>Action When Limit Reached</source><target state="translated">到达上限时的动作</target></segment></unit>
+    <unit id="SettingsBudgetLimitActionHint"><segment><source>Choose what happens when any active limit is reached. Warn only lets work continue.</source><target state="translated">任一限额用尽时执行所选动作。选择“仅发出提醒”可让任务继续运行。</target></segment></unit>
+    <unit id="SettingsBudgetFallbackModel"><segment><source>Fallback Model ID</source><target state="translated">降级备选模型</target></segment></unit>
+    <unit id="SettingsBudgetFallbackModelHint"><segment><source>First select the fallback model action. Enter a model ID the agent supports. A blank ID blocks new requests at the limit.</source><target state="translated">先选择“降级到备选模型”，再填写智能体支持的模型 ID。留空时，达到上限会阻止新请求。</target></segment></unit>
+    <unit id="SettingsSandboxBaseImage"><segment><source>Default Base Image</source><target state="translated">默认基础镜像</target></segment></unit>
+    <unit id="SettingsSandboxBaseImageHint"><segment><source>New containers using the default profile start from this image. Clear the field to use the built-in default.</source><target state="translated">使用默认配置新建容器时，以此镜像为基础。留空使用内置默认镜像。</target></segment></unit>
+    <unit id="SettingsSandboxNetworkPolicy"><segment><source>Network Policy</source><target state="translated">网络访问策略</target></segment></unit>
+    <unit id="SettingsSandboxNetworkPolicyHint"><segment><source>Choose whether containers using the default profile can access the network. Outbound access depends on the container runtime.</source><target state="translated">控制默认配置下的容器能否联网。仅出站模式的支持情况取决于容器运行时。</target></segment></unit>
+    <unit id="SettingsSandboxMemoryLimit"><segment><source>Memory Limit (GB)</source><target state="translated">内存上限 (GB)</target></segment></unit>
+    <unit id="SettingsSandboxMemoryLimitHint"><segment><source>Set the memory limit for a container using the default profile, from 1 to 64 GB. A low limit may interrupt large builds.</source><target state="translated">限制使用默认配置的单个容器可用的内存，范围为 1 到 64 GB。上限太低可能导致大型构建中断。</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounce"><segment><source>Inline completion debounce (ms)</source><target state="translated">触发防抖延迟 (ms)</target></segment></unit>
+    <unit id="SettingsInlineCompletionDebounceHint"><segment><source>Enable the code editor and inline completion first. A longer delay after typing sends fewer completion requests.</source><target state="translated">先启用代码编辑器和行内补全。这里设置停止输入后等待多久才请求补全，延迟越长，请求越少。</target></segment></unit>
   </file>
 </xliff>

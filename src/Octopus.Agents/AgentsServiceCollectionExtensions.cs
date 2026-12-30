@@ -4,6 +4,7 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Mcp;
 using Octopus.Agents.Probes;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Providers.Subscription;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
 using Octopus.Core.Usage;
@@ -37,6 +38,12 @@ public static class AgentsServiceCollectionExtensions
                 preferredPath: id => settings?.Current.Agents.ProfileOf(id).PreferredPath);
         });
         services.TryAddSingleton(sp => new AgentReleaseClient(clock: sp.GetService<TimeProvider>()));
+        services.TryAddSingleton(sp =>
+        {
+            var settings = sp.GetService<ISettingsStore>();
+            return new ManagedNodeRuntime(
+                sp.GetRequiredService<IAppPaths>(), () => settings?.Current.Agents.NpmRegistry, sp.GetService<TimeProvider>());
+        });
         services.AddSingleton<IAgentInstaller>(sp =>
         {
             var settings = sp.GetService<ISettingsStore>();
@@ -46,7 +53,8 @@ public static class AgentsServiceCollectionExtensions
                 sp.GetRequiredService<ILoginEnvironment>(),
                 sp.GetRequiredService<IAppPaths>(),
                 sp.GetRequiredService<AgentReleaseClient>(),
-                () => settings?.Current.Agents.NpmRegistry);
+                () => settings?.Current.Agents.NpmRegistry,
+                sp.GetRequiredService<ManagedNodeRuntime>());
         });
         services.AddSingleton<IAgentCommandCompiler, AgentCommandCompiler>();
         services.AddSingleton<IModelDiscovery, ModelDiscovery>();
@@ -54,29 +62,65 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ISignalHub, SignalHub>();
         services.AddSingleton<ISignalAttachPlanner, SignalAttachPlanner>();
         services.AddSingleton<IMcpClient, McpJsonRpcClient>();
-        services.AddSingleton<McpConfigInjector>();
+        services.AddSingleton<CodexBrowserAccessHost>(sp => new CodexBrowserAccessHost(sp.GetService<IAppPaths>()));
+        services.AddSingleton<McpConfigInjector>(sp =>
+        {
+            var materializer = sp.GetRequiredService<ProviderMaterializer>();
+            return new McpConfigInjector(
+                CodexNativeConfigSync.NativeConfigPath(materializer.NativeHome),
+                codexBrowserAccessHost: sp.GetRequiredService<CodexBrowserAccessHost>());
+        });
         services.AddSingleton<Memory.IProjectMemoryService, Memory.ProjectMemoryService>();
         services.AddSingleton<IProbeRunner, ProbeRunner>();
         services.TryAddSingleton<IAccountStore, InMemoryAccountStore>();
         services.TryAddSingleton<IProviderStore, InMemoryProviderStore>();
         services.TryAddSingleton<ISecretStore, NoSecretStore>();
         services.AddSingleton<ProviderMaterializer>(sp => new ProviderMaterializer(sp.GetRequiredService<IAppPaths>()));
+        services.AddSingleton<CodexNativeConfigWatcher>(sp => new CodexNativeConfigWatcher(sp.GetRequiredService<ProviderMaterializer>()));
+        services.AddSingleton<IProviderSubscriptionService>(sp => new ProviderSubscriptionService(
+            sp.GetRequiredService<IProviderStore>(),
+            sp.GetRequiredService<ISecretStore>(),
+            scanner: sp.GetService<IAgentScanner>(),
+            catalog: sp.GetService<IAgentCatalog>(),
+            agentAccounts: sp.GetService<IAgentAccountService>(),
+            timeProvider: sp.GetService<TimeProvider>()));
         services.AddSingleton<IModelProviderService>(sp => new ModelProviderService(
             sp.GetRequiredService<IProviderStore>(),
             sp.GetRequiredService<ISecretStore>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
-            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>()));
+        services.AddSingleton<ILocalInferenceScanner, LocalInferenceScanner>();
+        services.AddSingleton<IProviderDiagnosticsService>(sp => new ProviderDiagnosticsService(
+            sp.GetRequiredService<IModelProviderService>(),
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>()));
         services.AddSingleton<IInlineAiClient>(sp => new InlineAiClient(
             sp.GetRequiredService<IModelProviderService>(),
             budgetGuard: sp.GetService<IUsageBudgetGuard>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
+        services.AddSingleton<ProviderGateway>(sp => new ProviderGateway(
+            sp.GetRequiredService<IModelProviderService>(),
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>(),
+            subscriptionFactory: () => sp.GetService<IProviderSubscriptionService>(),
+            timeProvider: sp.GetService<TimeProvider>()));
+        services.AddSingleton<AgentTakeoverService>();
+        services.AddSingleton<AgentGatewayService>();
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),
             sp.GetRequiredService<ProviderMaterializer>(),
             sp.GetService<IAgentAccountService>(),
             sp.GetService<ICoWorkProviderBridge>(),
             sp.GetService<ITeamProviderBridge>(),
-            sp.GetService<Octopus.Core.Projects.ITeamConfigService>()));
+            sp.GetService<Octopus.Core.Projects.ITeamConfigService>(),
+            sp.GetRequiredService<ProviderGateway>(),
+            sp.GetRequiredService<AgentTakeoverService>(),
+            sp.GetRequiredService<AgentGatewayService>(),
+            () => sp.GetService<IRemoteAgentGateway>(),
+            new DevinModelValidator(sp.GetRequiredService<IProcessRunner>(), sp.GetService<IAgentScanner>())));
+        services.AddSingleton<AgentKeySetupService>();
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),
             sp.GetRequiredService<IAgentCatalog>(),

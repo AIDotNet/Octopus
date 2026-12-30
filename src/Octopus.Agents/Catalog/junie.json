@@ -18,6 +18,11 @@
     },
     "extraArgs": true
   },
+  "providerSupport": {
+    "protocols": ["openaiResponses", "openaiChat", "anthropic"],
+    "strategy": "junieHomeOverlay",
+    "unsetEnv": ["JUNIE_LLM_PROVIDER", "JUNIE_PROXY_CONFIG", "JUNIE_CONFIG_LOCATION"]
+  },
   "acp": {
     "mode": "native",
     "args": [

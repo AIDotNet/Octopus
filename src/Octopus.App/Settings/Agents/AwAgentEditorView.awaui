@@ -168,7 +168,8 @@
                                 }
                                 @if (!string.IsNullOrWhiteSpace(captured.ConfigDir))
                                 {
-                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealAccountFolder(captured.ConfigDir))">
+                                    <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AccountRevealFolder) })"
+                                                    Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealAccountFolder(captured.ConfigDir))">
                                         <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                                     </AwA.Arc.Button>
                                 }
@@ -176,10 +177,12 @@
 
                             @if (!captured.IsDefault)
                             {
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BeginRenameAccount(captured.Id, captured.Label))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AccountRenameTitle) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BeginRenameAccount(captured.Id, captured.Label))">
                                     <Icon Document="@ArcIcons.Pencil" Size="12px" />
                                 </AwA.Arc.Button>
-                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveAccount(captured.Id))">
+                                <AwA.Arc.Button Rest="@(new AttributeDictionary { ["title"] = AppLangResources.Get(AppLangResourceKind.AccountRemove) })"
+                                                Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveAccount(captured.Id))">
                                     <Icon Document="@ArcIcons.Trash2" Size="12px" />
                                 </AwA.Arc.Button>
                             }

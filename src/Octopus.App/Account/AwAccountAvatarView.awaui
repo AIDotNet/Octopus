@@ -1,9 +1,11 @@
+@using global::Octopus.Runtime
+
 <div class="octo-row-inline" data-slot="account-avatar-view" data-lang="@LangVersion">
     <AwA.Arc.Avatar Name="@(string.IsNullOrWhiteSpace(DisplayName) ? "Octopus" : DisplayName)"
                     Initials="@Initials"
-                    Src="@AvatarUrl"
+                    Src="@ResolveSource()"
                     Size="@Size"
-                    Status="@(IsOnline ? PresenceStatus.Online : PresenceStatus.Offline)" />
+                    Status="@(!ShowPresence ? PresenceStatus.None : IsOnline ? PresenceStatus.Online : PresenceStatus.Offline)" />
     @if (AllowUpload)
     {
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnUploadAvatarRequested?.Invoke())">
@@ -18,6 +20,7 @@
     public string? Initials { get; set; }
     public string? AvatarUrl { get; set; }
     public ControlSize Size { get; set; } = ControlSize.Medium;
+    public bool ShowPresence { get; set; } = true;
     public bool IsOnline { get; set; }
     public bool AllowUpload { get; set; }
     public Action? OnUploadAvatarRequested { get; set; }
@@ -31,7 +34,59 @@
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    private string? _requestedUrl;
+    private string? _source;
+    private CancellationTokenSource? _request;
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        CancelRequest();
+        _requestedUrl = null;
+    }
+
+    private void CancelRequest()
+    {
+        _request?.Cancel();
+        _request?.Dispose();
+        _request = null;
+    }
+
+    private string? ResolveSource()
+    {
+        if (_requestedUrl == AvatarUrl) return _source;
+
+        CancelRequest();
+        _requestedUrl = AvatarUrl;
+        _source = null;
+        if (AvatarUrl is not { Length: > 0 } url) return null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            return _source = url;
+        }
+
+        _source = AccountAvatarLoader.Shared.Find(url);
+        if (_source is null)
+        {
+            _request = new CancellationTokenSource();
+            _ = LoadAvatarAsync(url, _request.Token);
+        }
+
+        return _source;
+    }
+
+    private async Task LoadAvatarAsync(string url, CancellationToken cancellationToken)
+    {
+        var source = await AccountAvatarLoader.Shared.LoadAsync(url, cancellationToken).ConfigureAwait(false);
+        if (source is null) return;
+
+        HostDispatcher.Post(() =>
+        {
+            if (cancellationToken.IsCancellationRequested || AvatarUrl != url) return;
+            _source = source;
+            Invalidate();
+        });
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 }

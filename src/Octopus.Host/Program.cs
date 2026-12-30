@@ -167,6 +167,17 @@ internal static class Program
         services.AddSingleton<Octopus.Runtime.Remote.ICloudDesktopHostService, CloudDesktopManager>();
     }
 
+    private static CloudDesktopIngress? OpenDesktopIngress(CloudHostOptions options)
+    {
+        if (!options.DesktopDirect || string.IsNullOrWhiteSpace(options.MachineId)) return null;
+        try { return new CloudDesktopIngress(System.Net.IPAddress.Any); }
+        catch (System.Net.Sockets.SocketException ex)
+        {
+            Console.Error.WriteLine($"[octopus-host] desktop ingress unavailable ({ex.SocketErrorCode}); using relay.");
+            return null;
+        }
+    }
+
     private static async Task StartHostAsync(
         IServiceProvider services,
         CloudHostOptions options,
@@ -182,6 +193,8 @@ internal static class Program
         var providers = services.GetRequiredService<IModelProviderService>();
         var workspace = services.GetRequiredService<HeadlessHostWorkspace>();
         var hostRuntime = services.GetRequiredService<RemoteHostRuntime>();
+        await using var desktopIngress = OpenDesktopIngress(options);
+        hostRuntime.DesktopIngress = desktopIngress;
         var projects = services.GetRequiredService<IProjectService>();
         var bootstrapper = services.GetRequiredService<HeadlessRuntimeBootstrapper>();
         using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);

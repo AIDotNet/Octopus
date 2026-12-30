@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Bots;
 using Octopus.Mobile.Common.Ui;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
@@ -129,10 +130,22 @@ public sealed partial class BotAccordionCardViewModel : ObservableObject
     private void NewChat() => _openNewChat(Bot);
 }
 
-public sealed class BotGroupAvatarViewModel(string initial, UiBrush background)
+public sealed class BotGroupAvatarViewModel(
+    string initial,
+    UiBrush background,
+    string? botId = null,
+    string? botName = null,
+    string? botColor = null,
+    string? botIcon = null,
+    RemoteBot? bot = null)
 {
     public string Initial { get; } = initial;
     public UiBrush Background { get; } = background;
+    public string? BotId { get; } = botId;
+    public string? BotName { get; } = botName;
+    public string? BotColor { get; } = botColor;
+    public string? BotIcon { get; } = botIcon;
+    public RemoteBot? Bot { get; } = bot;
 }
 
 /// <summary>One Bot Group summary card shown above single Bots inside the root Bots tab.</summary>
@@ -151,9 +164,18 @@ public sealed partial class BotGroupCardViewModel : ObservableObject
         var shown = group.Members.Take(4).ToList();
         MemberAvatars =
         [
-            .. shown.Select(m => new BotGroupAvatarViewModel(
-                m.BotName.Length > 0 ? m.BotName[..1].ToUpperInvariant() : "B",
-                BotUiHelpers.ParseBrush(m.BotColor, "#5B5BD6"))),
+            .. shown.Select(m =>
+            {
+                var matchedBot = group.Host.Bots.FirstOrDefault(b => string.Equals(b.Id, m.BotId, StringComparison.Ordinal));
+                return new BotGroupAvatarViewModel(
+                    m.BotName.Length > 0 ? m.BotName[..1].ToUpperInvariant() : "B",
+                    BotUiHelpers.ParseBrush(m.BotColor, "#5B5BD6"),
+                    botId: m.BotId,
+                    botName: m.BotName,
+                    botColor: matchedBot?.Color ?? m.BotColor,
+                    botIcon: matchedBot?.Icon ?? m.BotIcon,
+                    bot: matchedBot);
+            }),
         ];
         var overflow = group.Members.Count - shown.Count;
         HasOverflow = overflow > 0;
@@ -288,6 +310,7 @@ public sealed partial class BotUnifiedListItemViewModel : ObservableObject
     }
 
     public BotAccordionCardViewModel? BotCard { get; }
+    public RemoteBot? Bot => BotCard?.Bot;
     public BotGroupCardViewModel? GroupCard { get; }
     public bool IsBot { get; }
     public bool IsGroup { get; }
@@ -406,6 +429,21 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial int SelectedAgentIndex { get; set; }
     [ObservableProperty] public partial int SelectedTemplateIndex { get; set; }
     [ObservableProperty] public partial string NewBotSoul { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewBotAvatarSummary))]
+    public partial string NewBotAvatarColor { get; set; } = BotAvatarSpec.DefaultColorHex;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewBotAvatarSummary))]
+    public partial string NewBotAvatarIcon { get; set; } = BotAvatarSpec.ForTemplate("blank").FormatIcon();
+
+    public string NewBotAvatarSummary
+    {
+        get
+        {
+            var isZh = MobileLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            return BotAvatarSpec.Resolve(NewBotAvatarIcon, NewBotAvatarColor).FormatSummary(isZh);
+        }
+    }
 
     // Import Bot Sheet
     [ObservableProperty] public partial bool IsImportOpen { get; set; }
@@ -543,8 +581,19 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         NewBotName = "";
         NewBotSoul = "";
         SelectedTemplateIndex = 0;
+        var initialAvatar = BotAvatarSpec.Randomize();
+        NewBotAvatarColor = initialAvatar.ColorHex;
+        NewBotAvatarIcon = initialAvatar.FormatIcon();
         RebuildHostChoices();
         IsNewBotOpen = true;
+    }
+
+    [RelayCommand]
+    private void RandomizeNewBotAvatar()
+    {
+        var next = BotAvatarSpec.Randomize();
+        NewBotAvatarColor = next.ColorHex;
+        NewBotAvatarIcon = next.FormatIcon();
     }
 
     [RelayCommand]
@@ -571,7 +620,13 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         var name = string.IsNullOrWhiteSpace(NewBotName) ? MobileLangResources.Get(tpl.Label) : NewBotName.Trim();
         await RunAsync(async () =>
         {
-            var created = await _workspace.CreateBotAsync(host, new CreateRemoteBotRequest(name, agentId, tpl.Color, tpl.Id, string.IsNullOrWhiteSpace(NewBotSoul) ? null : NewBotSoul.Trim()));
+            var created = await _workspace.CreateBotAsync(host, new CreateRemoteBotRequest(
+                name,
+                agentId,
+                string.IsNullOrWhiteSpace(NewBotAvatarColor) ? tpl.Color : NewBotAvatarColor,
+                tpl.Id,
+                string.IsNullOrWhiteSpace(NewBotSoul) ? null : NewBotSoul.Trim(),
+                Icon: NewBotAvatarIcon));
             IsNewBotOpen = false;
             _expandedMemory[created.Id] = true;
             Rebuild();
@@ -858,7 +913,9 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
                     bot.Name,
                     bot.Color,
                     BotUiHelpers.ResolveAgentDisplayName(host, bot.AgentId),
-                    isSelected: true));
+                    isSelected: true,
+                    botIcon: bot.Icon,
+                    bot: bot));
             }
         }
         OnPropertyChanged(nameof(HasNewGroupMemberChoices));

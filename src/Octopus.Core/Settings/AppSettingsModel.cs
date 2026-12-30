@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Mcp;
 using Octopus.Core.Usage;
 
@@ -30,6 +32,8 @@ public sealed class AppSettingsModel
     /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Layout, looks and zones of the fleet workbench.</summary>
+    public FleetSettings Fleet { get; set; } = new();
     /// <summary>Preferred provider and model for in-editor Cmd/Ctrl+K inline AI edit and ask (Issue #73).</summary>
     public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
@@ -105,7 +109,7 @@ public sealed class OnboardingSettings
 {
     public OnboardingStatus Status { get; set; }
     public OnboardingStep Step { get; set; }
-    /// <summary>Chosen workbench layout preset (<see cref="WorkbenchLayoutPresets.Classic"/> or <see cref="WorkbenchLayoutPresets.Codex"/>).</summary>
+    /// <summary>Chosen workbench layout preset from <see cref="WorkbenchLayoutPresets"/>.</summary>
     public string? LayoutPreset { get; set; }
     public string? ProjectId { get; set; }
     public string? AgentId { get; set; }
@@ -373,6 +377,8 @@ public sealed class UpdateSettings
     public bool AllowRemoteUpdate { get; set; }
     /// <summary>Allow a remote update command with action=install to automatically restart Octopus once downloaded. Disabled by default.</summary>
     public bool AllowRemoteRestart { get; set; }
+    /// <summary>Automatically upgrade an installed official Octopus CLI to match the desktop channel after the desktop client updates (#491).</summary>
+    public bool AutoUpdateCliWithApp { get; set; } = true;
 }
 
 /// <summary>The layout style (density) of the desktop interface.</summary>
@@ -448,6 +454,10 @@ public sealed class AppearanceSettings
     public string? FontFamily { get; set; }
     /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
     public double? FontSize { get; set; }
+    /// <summary>Custom font family for agent chat messages and composer input; null follows the UI font.</summary>
+    public string? AgentChatFontFamily { get; set; }
+    /// <summary>Custom font size for agent chat messages and composer input (8–24); null follows the default.</summary>
+    public double? AgentChatFontSize { get; set; }
     /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
     public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
     /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>
@@ -487,15 +497,24 @@ public sealed class SidebarSettings
 {
     public bool IsCollapsed { get; set; }
     public double Width { get; set; } = 260;
+    /// <summary>Width of the panel next to the navigation rail, excluding the rail itself.</summary>
+    public double SplitWidth { get; set; } = 268;
     /// <summary>When true, the Plugin Marketplace icon is pinned permanently above Settings on the left rail instead of tucked into the overflow drawer.</summary>
     public bool IsPluginMarketplacePinned { get; set; }
     /// <summary>Saved sidebar status filter per project id; entries with <see cref="SessionStatusFilter.All"/> are omitted.</summary>
     public Dictionary<string, SessionStatusFilter> ProjectStatusFilters { get; set; } = [];
+    /// <summary>Projects the user opened (true) or folded (false) in the inset sidebar, by id. Others are open while they are current.</summary>
+    public Dictionary<string, bool> ProjectFolding { get; set; } = [];
 }
 
 /// <summary>Well-known built-in workbench layout preset ids.</summary>
 public static class WorkbenchLayoutPresets
 {
+    /// <summary>Feature navigation beside the project tree and inset workspace.</summary>
+    public const string Split = "split";
+    /// <summary>One sidebar with projects as collapsible groups, and the workspace as a bordered card inset in the window.</summary>
+    public const string Inset = "inset";
+    /// <summary>The project icon rail with the session panel next to it.</summary>
     public const string Classic = "classic";
     public const string Codex = "codex";
     public const string Focus = "focus";
@@ -505,9 +524,14 @@ public static class WorkbenchLayoutPresets
 /// <summary>Well-known primary sidebar rendering modes (<c>plugin:&lt;layoutId&gt;</c> delegates to a plugin).</summary>
 public static class SidebarLayoutModes
 {
+    public const string Split = "split";
+    public const string Inset = "inset";
     public const string Classic = "classic";
     public const string CodexTree = "codex-tree";
     public const string PluginPrefix = "plugin:";
+
+    public static bool UsesInsetCard(string? mode) =>
+        string.Equals(mode, Inset, StringComparison.OrdinalIgnoreCase) || string.Equals(mode, Split, StringComparison.OrdinalIgnoreCase);
 
     public static string ForPlugin(string layoutId) => PluginPrefix + layoutId;
 
@@ -526,17 +550,24 @@ public static class SidebarLayoutModes
 /// <summary>Slot-based workbench layout, sidebar sections, custom project menus, and status bar preferences.</summary>
 public sealed class WorkbenchLayoutSettings
 {
-    public string Preset { get; set; } = WorkbenchLayoutPresets.Classic;
-    /// <summary>Whether the 54 px leftmost activity rail is shown (false enters single-column Codex-style mode).</summary>
-    public bool ShowActivityBar { get; set; } = true;
+    public string Preset { get; set; } = WorkbenchLayoutPresets.Inset;
+    /// <summary>Whether the leftmost rail is shown (feature navigation in split mode, project icons otherwise).</summary>
+    public bool ShowActivityBar { get; set; }
+    /// <summary>Ordered feature ids in split mode. An empty list uses the built-in defaults.</summary>
+    public List<string> NavigationItems { get; set; } = [];
     /// <summary>Whether the primary sidebar (session list or a plugin sidebar layout) is shown next to the activity rail.</summary>
     public bool ShowPrimarySidebar { get; set; } = true;
-    /// <summary>Primary sidebar mode: <c>classic</c>, <c>codex-tree</c>, or <c>plugin:&lt;layoutId&gt;</c>.</summary>
-    public string SidebarMode { get; set; } = SidebarLayoutModes.Classic;
+    /// <summary>Primary sidebar style from <see cref="SidebarLayoutModes"/>.</summary>
+    public string SidebarMode { get; set; } = SidebarLayoutModes.Inset;
     /// <summary>Whether the optional bottom status bar is visible (hidden by default in favor of the minimal composer footer).</summary>
     public bool ShowStatusBar { get; set; }
     /// <summary>Marks whether legacy default <c>ShowStatusBar = true</c> settings have been migrated to the new hidden default.</summary>
     public bool StatusBarDefaultMigrated { get; set; }
+    /// <summary>Marks whether the former default layout (<c>classic</c>) has been moved to <c>inset</c> once; a later choice of classic is kept.</summary>
+    public bool InsetLayoutMigrated { get; set; }
+    /// <summary>Whether the window uses the inset card look, which follows the sidebar mode.</summary>
+    [JsonIgnore]
+    public bool IsInset => SidebarLayoutModes.UsesInsetCard(SidebarMode);
     /// <summary>Ordered sidebar section ids (built-in: <c>projects</c>, <c>recent</c>, <c>bots</c>, plus plugin section ids).</summary>
     public List<string> SidebarSectionOrder { get; set; } = [];
     /// <summary>Sidebar section ids hidden by the user.</summary>
@@ -732,6 +763,9 @@ public sealed class AgentSettings
     /// <summary>The npm registry for installs Octopus starts; null follows the user's own npm configuration.</summary>
     public string? NpmRegistry { get; set; }
     public Dictionary<string, AgentProfile> Profiles { get; set; } = [];
+
+    /// <summary>Agent ids in the order the user dragged them in the agents settings list; agents not named here follow in catalog order.</summary>
+    public List<string> ListOrder { get; set; } = [];
 
     /// <summary>
     /// Favorite (pinned) models in the engine picker, keyed by <see cref="PinnedModelKey"/> so the same model id

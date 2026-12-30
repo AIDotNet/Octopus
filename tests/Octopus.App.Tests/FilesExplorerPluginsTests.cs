@@ -337,6 +337,96 @@ public sealed class FilesExplorerPluginsTests
     }
 
     [Fact]
+    public void AwExplorerPanelView_pinned_plugin_tab_stays_inline_with_horizontal_scroll_when_narrow()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var explorerState = new AwExplorerPanelState("/workspace/demo")
+        {
+            AvailableTabBarWidth = 240.0,
+            ShowTunnelsTab = true,
+        };
+        explorerState.GitRepositories.Add(new AwGitRepositoryGroup("r1", "demo", "/workspace/demo", "main"));
+        explorerState.PluginPanels.Add(new AwPluginPanelTabDescriptor("p-todo", "待办", "list"));
+        explorerState.PluginPanels.Add(new AwPluginPanelTabDescriptor("p-monitor", "监控", "activity"));
+        explorerState.SetSavedPluginOrder(["p-todo", "p-monitor"]);
+
+        using var handle = session.MountNode(new AwExplorerPanelView { State = explorerState }, new Size(300, 540));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+
+        var tabBar = FindByAttribute(root, "data-slot", "explorer-tab-bar");
+        Assert.NotNull(tabBar);
+        Assert.True(int.Parse(tabBar!.GetAttribute("data-inline-plugin-count")!, System.Globalization.CultureInfo.InvariantCulture) >= 1);
+
+        var strip = FindByAttribute(root, "data-slot", "explorer-tab-strip");
+        Assert.NotNull(strip);
+        Assert.True(strip!.ScrollController.MaxOffset.X > 0.5, "The explorer tab strip must scroll horizontally when tabs exceed the available width.");
+
+        // Pin the overflowed monitor plugin first: it must move into the inline strip, not disappear.
+        explorerState.MovePluginPanel("p-monitor", 0);
+        session.PumpFrames(2);
+        var monitorTab = FindByAttribute(root, "data-plugin-panel-id", "p-monitor");
+        Assert.NotNull(monitorTab);
+
+        // Selecting it reveals the active tab inside the scrollable viewport.
+        explorerState.SelectPluginPanel("p-monitor");
+        session.PumpFrames(4);
+        var viewportRect = FindByAttribute(root, "data-slot", "explorer-tab-strip")!.GetBoundingRect();
+        var tabRect = FindByAttribute(root, "data-plugin-panel-id", "p-monitor")!.GetBoundingRect();
+        Assert.InRange(tabRect.X + tabRect.Width, viewportRect.X, viewportRect.X + viewportRect.Width + 1.0);
+    }
+
+    [Fact]
+    public void AwExplorerPanelView_tab_shows_plugin_name_tooltip_on_hover()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var explorerState = new AwExplorerPanelState("/workspace/demo")
+        {
+            AvailableTabBarWidth = 420.0,
+        };
+        explorerState.PluginPanels.Add(new AwPluginPanelTabDescriptor("p-todo", "待办", "list"));
+        using var handle = session.MountNode(new AwExplorerPanelView { State = explorerState }, new Size(420, 540));
+        session.PumpFrames(3);
+        var root = handle.Root.RootElement;
+
+        var pluginTab = FindByAttribute(root, "data-plugin-panel-id", "p-todo");
+        Assert.NotNull(pluginTab);
+        var rect = pluginTab!.GetBoundingRect();
+        var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        var move = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        handle.Window.SendPointer(in move);
+        session.PumpFrames(2);
+
+        var deadline = Environment.TickCount64 + 3000;
+        Element? tooltip = null;
+        while (Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(16);
+            session.PumpFrames(2);
+            tooltip = FindAllByAttribute(root, "data-slot", "arc-tooltip-content")
+                .FirstOrDefault(static el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal));
+            if (tooltip is not null)
+            {
+                break;
+            }
+        }
+
+        Assert.NotNull(tooltip);
+        Assert.Equal("bottom", tooltip!.GetAttribute("data-side"));
+        Assert.Contains("待办", CollectText(tooltip), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AwRunConfigsView_lists_runs_and_edits_configurations()
     {
         using var session = AwTestApp.Fresh();
@@ -736,6 +826,33 @@ public sealed class FilesExplorerPluginsTests
         }
 
         return null;
+    }
+
+    private static string CollectText(Element element)
+    {
+        var builder = new System.Text.StringBuilder();
+        CollectTextCore(element, builder);
+        return builder.ToString();
+
+        static void CollectTextCore(Element node, System.Text.StringBuilder output)
+        {
+            if (node is TextElement text && !string.IsNullOrEmpty(text.Content))
+            {
+                output.Append(text.Content);
+            }
+            else if (node.Children.Count == 0 && !string.IsNullOrEmpty(node.TextContent))
+            {
+                output.Append(node.TextContent);
+            }
+
+            foreach (var child in node.Children)
+            {
+                if (child is Element childEl)
+                {
+                    CollectTextCore(childEl, output);
+                }
+            }
+        }
     }
 
     private static List<Element> FindAllByAttribute(Element root, string name, string expectedValue)

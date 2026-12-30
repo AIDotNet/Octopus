@@ -13,6 +13,40 @@ namespace Octopus.App.Tests;
 public sealed class AgentGuiWorkAreaParityTests
 {
     [Fact]
+    public void Streaming_notice_separates_work_clusters_in_the_rendered_row()
+    {
+        using var session = AwTestApp.Fresh();
+        var item = new AwTimelineMessageItem { Id = "row", Kind = AwTimelineItemKind.Assistant, IsStreaming = true };
+        item.EnableSegments(startPreparing: true);
+        item.AppendThought("First");
+        item.AppendNotice("Transport fallback");
+        item.AppendThought("Second");
+
+        using var mounted = session.MountNode(new AwAgentTimelineMessageRow { Item = item }, new Size(760, 480));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var slots = new List<string>();
+        CollectSlots(root);
+        Assert.Equal(["timeline-work-group", "timeline-system-message", "timeline-work-group"], slots);
+
+        void CollectSlots(Element element)
+        {
+            var slot = element.GetAttribute("data-slot");
+            if (slot is "timeline-work-group" or "timeline-system-message")
+            {
+                slots.Add(slot);
+                return;
+            }
+
+            foreach (var child in element.Children)
+            {
+                CollectSlots(child);
+            }
+        }
+    }
+
+    [Fact]
     public void Streaming_turn_starts_with_preparing_cluster_and_drops_it_for_pure_text_reply()
     {
         var item = new AwTimelineMessageItem { Id = "a", Kind = AwTimelineItemKind.Assistant, IsStreaming = true };

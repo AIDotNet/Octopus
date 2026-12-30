@@ -266,6 +266,7 @@
                                                 : "aw-inline-effort-bar";
                                             <span @key="@barIndex"
                                                   class="aw-inline-effort-hit"
+                                                  title="@(State.EffortLabels[barIndex])"
                                                   @onpointerenter="@(_ => SetInlineEffortHover(capturedModel.Id, barIndex))"
                                                   @onclick="@(e => HandleInlineEffortPicked(e, capturedModel, barIndex))">
                                                 <span class="@barClass" style="@($"height:{barHeight}px;")"></span>

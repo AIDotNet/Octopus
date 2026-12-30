@@ -81,6 +81,9 @@ public interface IDeviceWorkspaces
 
     Task<DeviceWorkspaceStatus> GetStatusAsync(ProjectWorkspace workspace, CancellationToken cancellationToken);
 
+    /// <summary>Makes sure the other computer has the project's repository. Returns the reason when it cannot.</summary>
+    Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken);
+
     /// <summary>Brings the commits into <c>octopus/device/&lt;device&gt;/&lt;branch&gt;</c> here. Never merges.</summary>
     Task<DeviceFetchResult> FetchBackAsync(Project project, ProjectWorkspace workspace, bool commitDirty, CancellationToken cancellationToken);
 
@@ -210,6 +213,26 @@ public sealed class DeviceWorkspaces(IProjectService projects, RemoteClientRunti
         catch (Exception e) when (IsDeviceFailure(e))
         {
             return new DeviceWorkspaceCreation(null, e.Message);
+        }
+    }
+
+    public async Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await git.FindRepositoryRootAsync(project.Path, cancellationToken).ConfigureAwait(false) is not { } repoRoot)
+            {
+                return "The project is not inside a git repository.";
+            }
+
+            var client = await ConnectAsync(hostId, cancellationToken).ConfigureAwait(false);
+            if (!client.SupportsWorkspacesV2) return OutdatedText(runtime.HostName(hostId));
+            _ = await EnsureRepositoryAsync(project, hostId, client, repoRoot, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception e) when (IsDeviceFailure(e))
+        {
+            return e.Message;
         }
     }
 

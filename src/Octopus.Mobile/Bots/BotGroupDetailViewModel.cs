@@ -30,10 +30,15 @@ public sealed partial class BotGroupTargetChipViewModel(
     string botName,
     string botColor,
     bool isSelected,
-    Func<string, Task> select) : ObservableObject
+    Func<string, Task> select,
+    string? botIcon = null,
+    RemoteBot? bot = null) : ObservableObject
 {
     public string BotId { get; } = botId;
     public string BotName { get; } = botName;
+    public string BotColor { get; } = botColor;
+    public string? BotIcon { get; } = botIcon;
+    public RemoteBot? Bot { get; } = bot;
     public string Initial { get; } = botName.Length > 0 ? botName[..1].ToUpperInvariant() : "B";
     public UiBrush AvatarBrush { get; } = BotUiHelpers.ParseBrush(botColor, "#5B5BD6");
     public bool IsSelected { get; } = isSelected;
@@ -46,10 +51,15 @@ public sealed partial class BotGroupMentionCandidateViewModel(
     string botId,
     string botName,
     string botColor,
-    Action<string> select) : ObservableObject
+    Action<string> select,
+    string? botIcon = null,
+    RemoteBot? bot = null) : ObservableObject
 {
     public string BotId { get; } = botId;
     public string BotName { get; } = botName;
+    public string BotColor { get; } = botColor;
+    public string? BotIcon { get; } = botIcon;
+    public RemoteBot? Bot { get; } = bot;
     public string Initial { get; } = botName.Length > 0 ? botName[..1].ToUpperInvariant() : "B";
     public UiBrush AvatarBrush { get; } = BotUiHelpers.ParseBrush(botColor, "#5B5BD6");
 
@@ -72,7 +82,10 @@ public sealed partial class BotGroupTurnCardViewModel : ObservableObject
     }
 
     public RemoteBotGroupTurn Turn { get; private set; }
+    [ObservableProperty] public partial string BotId { get; private set; } = "";
     [ObservableProperty] public partial string BotName { get; private set; } = "";
+    [ObservableProperty] public partial string BotColor { get; private set; } = "#5B5BD6";
+    [ObservableProperty] public partial string? BotIcon { get; private set; }
     [ObservableProperty] public partial string Initial { get; private set; } = "B";
     [ObservableProperty] public partial UiBrush AvatarBrush { get; private set; }
     [ObservableProperty] public partial bool IsQueued { get; private set; }
@@ -103,7 +116,10 @@ public sealed partial class BotGroupTurnCardViewModel : ObservableObject
     private void Apply(RemoteBotGroupTurn turn)
     {
         Turn = turn;
+        BotId = turn.BotId;
         BotName = turn.BotName;
+        BotColor = string.IsNullOrWhiteSpace(turn.BotColor) ? "#5B5BD6" : turn.BotColor;
+        BotIcon = turn.BotIcon;
         Initial = turn.BotName.Length > 0 ? turn.BotName[..1].ToUpperInvariant() : "B";
         if (!string.Equals(_botColor, turn.BotColor, StringComparison.Ordinal))
         {
@@ -320,10 +336,20 @@ public sealed class BotGroupApprovalCardViewModel
 
 public sealed partial class BotGroupMemberToggleViewModel : ObservableObject
 {
-    public BotGroupMemberToggleViewModel(string botId, string botName, string botColor, string agentId, bool isSelected)
+    public BotGroupMemberToggleViewModel(
+        string botId,
+        string botName,
+        string botColor,
+        string agentId,
+        bool isSelected,
+        string? botIcon = null,
+        RemoteBot? bot = null)
     {
         BotId = botId;
         BotName = botName;
+        BotColor = botColor;
+        BotIcon = botIcon;
+        Bot = bot;
         Initial = botName.Length > 0 ? botName[..1].ToUpperInvariant() : "B";
         AvatarBrush = BotUiHelpers.ParseBrush(botColor, "#5B5BD6");
         AgentLabel = agentId;
@@ -332,6 +358,9 @@ public sealed partial class BotGroupMemberToggleViewModel : ObservableObject
 
     public string BotId { get; }
     public string BotName { get; }
+    public string BotColor { get; }
+    public string? BotIcon { get; }
+    public RemoteBot? Bot { get; }
     public string Initial { get; }
     public UiBrush AvatarBrush { get; }
     public string AgentLabel { get; }
@@ -848,11 +877,14 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         MentionSuggestions.Clear();
         foreach (var member in matched)
         {
+            var matchedBot = _group.Host.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
             MentionSuggestions.Add(new BotGroupMentionCandidateViewModel(
                 member.BotId,
                 member.BotName,
-                member.BotColor,
-                ApplyMentionSuggestion));
+                matchedBot?.Color ?? member.BotColor,
+                ApplyMentionSuggestion,
+                botIcon: matchedBot?.Icon ?? member.BotIcon,
+                bot: matchedBot));
         }
         OnPropertyChanged(nameof(HasMentionSuggestions));
     }
@@ -1055,12 +1087,15 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         foreach (var member in _group.Members)
         {
             var isSelected = string.Equals(member.BotId, effectiveBotId, StringComparison.Ordinal);
+            var matchedBot = _group.Host.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
             TargetBotChoices.Add(new BotGroupTargetChipViewModel(
                 member.BotId,
                 member.BotName,
-                member.BotColor,
+                matchedBot?.Color ?? member.BotColor,
                 isSelected,
-                botId => SetReplyModeAsync("bot", botId)));
+                botId => SetReplyModeAsync("bot", botId),
+                botIcon: matchedBot?.Icon ?? member.BotIcon,
+                bot: matchedBot));
         }
         OnPropertyChanged(nameof(ShowTargetBotBar));
         UpdateMentionSuggestions();
@@ -1095,7 +1130,9 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
                 bot.Name,
                 bot.Color,
                 BotUiHelpers.ResolveAgentDisplayName(_group.Host, bot.AgentId),
-                activeIds.Contains(bot.Id)));
+                activeIds.Contains(bot.Id),
+                botIcon: bot.Icon,
+                bot: bot));
         }
 
         foreach (var member in _group.Members)
@@ -1107,7 +1144,8 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
                     member.BotName,
                     member.BotColor,
                     BotUiHelpers.ResolveAgentDisplayName(_group.Host, member.AgentId),
-                    isSelected: true));
+                    isSelected: true,
+                    botIcon: member.BotIcon));
             }
         }
     }

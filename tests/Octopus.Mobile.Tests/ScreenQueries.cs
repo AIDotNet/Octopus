@@ -130,11 +130,24 @@ internal static class ScreenQueries
         Screen.Walk(element).Select(static e => e.FirstChild?.GetScrollContainer()).OfType<ScrollController>().FirstOrDefault(c => c.Element is { } scrolled && element.IsInclusiveAncestorOf(scrolled))
         ?? throw new XunitException($"{element.ClassName} does not scroll.");
 
+    /// <summary>Brings the named list to its start under a finger, as a person would; a list that follows its end goes back there otherwise.</summary>
+    public static void DragToStart(this Screen screen, string name)
+    {
+        var area = screen.Get(name);
+        var center = area.Center();
+        screen.Touch(RawPointerEventType.Down, center);
+        Screen.Pump();
+        area.Scroller().JumpTo(0, 0);
+        Screen.Pump();
+        screen.Touch(RawPointerEventType.Up, center);
+        Screen.Pump();
+    }
+
     public static double LeftToScroll(this ScrollController scroll) => scroll.MaxOffset.Y - scroll.Offset.Y;
 }
 
 /// <summary>Shows what a test builds, and builds it again when the test has changed something.</summary>
-internal sealed class Stage(Func<Node?> build) : Component
+internal sealed partial class Stage(Func<Node?> build) : Component
 {
     protected override Node Build() => new Div { Style = "display: grid; width: 100%; height: 100%;", Children = build() is { } content ? [content] : [] };
 

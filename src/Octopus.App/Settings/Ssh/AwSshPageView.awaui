@@ -707,7 +707,7 @@
         TestingRowAlias = row.Alias;
         try
         {
-            var draft = row.SourceHost?.ToDraft() ?? new SshHostDraft(row.Alias);
+            var draft = row.SourceHost?.ToTestDraft() ?? new SshHostDraft(row.Alias);
             var tester = EffectiveTester ?? new SshHostTester(new ProcessRunner());
             var result = await tester.TestAsync(draft).ConfigureAwait(false);
             if (_mounted)

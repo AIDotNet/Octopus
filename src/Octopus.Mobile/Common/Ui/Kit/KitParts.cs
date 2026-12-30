@@ -33,4 +33,30 @@ internal static class KitParts
         for (var i = 0; i < children.Count; i++) list.Add(children[i]);
         return list;
     }
+
+    /// <summary>
+    /// Keeps focus on the active text input during <c>pointerdown</c> on a button. On mobile, moving focus off an
+    /// input on <c>pointerdown</c> dismisses the soft keyboard and shrinks <c>env(safe-area-inset-bottom)</c> before
+    /// <c>pointerup</c>, sliding buttons above the keyboard out from under the finger so <c>click</c> never fires.
+    /// </summary>
+    public static void PreserveFocusOnPointerDown(PointerEvent e)
+    {
+        if (e.CurrentTarget?.Root?.Input.ActiveTextInputElement is not null)
+        {
+            e.PreventDefault();
+        }
+    }
+
+    /// <summary>
+    /// Flushes any in-progress IME composition on the focused text input before a button's click handler runs,
+    /// so tapping Send or Submit never drops uncommitted composing text.
+    /// </summary>
+    public static void CommitActiveComposition(PointerEvent e)
+    {
+        if (e.CurrentTarget?.Root?.FocusManager.FocusedElement is InputElement { IsComposing: true } input)
+        {
+            var caret = input.CompositionStart + input.CompositionText.Length;
+            input.SetSelectionRange(caret, caret);
+        }
+    }
 }

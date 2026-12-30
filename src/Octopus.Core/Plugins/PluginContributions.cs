@@ -33,6 +33,8 @@ public sealed class PluginContributions
     public IReadOnlyList<SkillContribution> Skills { get; init; } = [];
     /// <summary>Host-managed external CLI/sidecar binaries downloaded on demand with mandatory SHA-256 verification.</summary>
     public IReadOnlyList<BinaryContribution> Binaries { get; init; } = [];
+    /// <summary>Device looks and rooms for the fleet workbench (<c>asset.json</c> files; pure data).</summary>
+    public IReadOnlyList<FleetAssetContribution> FleetAssets { get; init; } = [];
 
     // ---- need code
 
@@ -88,6 +90,9 @@ public enum ThemeAppearance
     Light,
     Dark,
 }
+
+/// <summary>One look or room of the fleet workbench; its id and name are in the file.</summary>
+public sealed record FleetAssetContribution(string Path);
 
 /// <summary>A color theme file (design/plugins/07-主题.md).</summary>
 public sealed record ThemeContribution(string Id, string Label, ThemeAppearance Appearance, string Path, PluginLocalized Localized);

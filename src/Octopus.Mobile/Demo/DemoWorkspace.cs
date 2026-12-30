@@ -437,6 +437,23 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
         return Task.CompletedTask;
     }
 
+    public Task<RemoteProject> UpdateProjectAppearanceAsync(
+        RemoteProject project,
+        string? color,
+        string? icon,
+        bool clearImage = false,
+        CancellationToken cancellationToken = default)
+    {
+        project.Color = string.IsNullOrWhiteSpace(color) ? null : color.Trim();
+        project.Icon = string.IsNullOrWhiteSpace(icon) ? null : icon.Trim();
+        if (clearImage)
+        {
+            project.ImageKey = null;
+            project.ImageBitmap = null;
+        }
+        return Task.FromResult(project);
+    }
+
     private static RemoteProject Add(RemoteHost host, string name, string path, string? color = null, string? groupId = null)
     {
         var project = new RemoteProject(host, host.Id + "/" + name, name, path)

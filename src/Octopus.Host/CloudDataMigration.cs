@@ -280,10 +280,12 @@ internal static class CloudDataMigration
                     Slug = slug,
                     AgentId = string.IsNullOrWhiteSpace(manifest.AgentId) ? "claude" : manifest.AgentId.Trim(),
                     Model = string.IsNullOrWhiteSpace(manifest.Model) ? null : manifest.Model.Trim(),
+                    BackendRef = string.IsNullOrWhiteSpace(manifest.BackendRef) ? null : manifest.BackendRef.Trim(),
                     HostDeviceKey = "local",
                     Color = string.IsNullOrWhiteSpace(manifest.Color) ? "#2563EB" : manifest.Color.Trim(),
                     IsPaused = manifest.IsPaused,
                     HomeChatId = string.IsNullOrWhiteSpace(manifest.HomeChatId) ? null : manifest.HomeChatId.Trim(),
+                    Channels = manifest.Channels is { Count: > 0 } channels ? [.. channels] : [],
                     CreatedAt = now,
                 };
                 doc.Bots.Add(bot);
