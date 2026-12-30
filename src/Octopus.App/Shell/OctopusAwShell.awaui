@@ -648,6 +648,8 @@
                                                      OnCollabApprovalDecision="@((row, approve) => explorerRuntime.HandleCollabApprovalDecision(row, approve))"
                                                      OnFocusCollabTask="@(task => explorerRuntime.FocusCollabTask(task))"
                                                      OnCancelCollabTask="@(task => explorerRuntime.CancelCollabTask(task))"
+                                                     OnVerifyCollabLane="@(task => HandleVerifyCollabLane(explorerRuntime, task))"
+                                                     OnVerifyCollabIntegration="@(batch => HandleVerifyCollabIntegration(explorerRuntime, batch))"
                                                      OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
                                                      OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
                                                      OnDeleteSchedule="@(row => _ = explorerRuntime.DeleteExplorerScheduleAsync(row))"
@@ -1596,6 +1598,30 @@
     private ObservableStateAdapter<bool>? _statusBarAdapter;
 
     private List<BotDefinition> LocalBots => _localBots ??= AwBotSampleData.CreateDefaultBots();
+
+    private static void HandleVerifyCollabLane(AwWorkbenchRuntime runtime, AwCollabTaskRow task) =>
+        ObserveCollabTask(runtime.VerifyCollabLaneAsync(task), "Collab.VerifyLane");
+
+    private static void HandleVerifyCollabIntegration(AwWorkbenchRuntime runtime, AwCollabBatchRow batch) =>
+        ObserveCollabTask(runtime.VerifyCollabIntegrationAsync(batch), "Collab.VerifyIntegration");
+
+    private static void ObserveCollabTask(Task task, string source)
+    {
+        _ = task.ContinueWith(
+            static (completed, state) =>
+            {
+                if (completed.Exception is { } aggregate)
+                {
+                    _ = Octopus.App.Services.AwCrashLog.WriteUnobserved(
+                        aggregate.Flatten(),
+                        source: state as string ?? "Collab");
+                }
+            },
+            source,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
 
     private List<AwBotGroupEntry> LocalBotGroups => _botGroups ??= AwBotSampleData.CreateDefaultGroups();
 

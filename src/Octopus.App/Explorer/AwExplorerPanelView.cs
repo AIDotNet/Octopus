@@ -216,6 +216,10 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwCollabTaskRow>? OnCancelCollabTask { get; set; }
 
+    public Action<AwCollabTaskRow>? OnVerifyCollabLane { get; set; }
+
+    public Action<AwCollabBatchRow>? OnVerifyCollabIntegration { get; set; }
+
     public Action? OnRefreshSchedules { get; set; }
 
     public Action<AwScheduleRow>? OnRunScheduleNow { get; set; }
@@ -420,6 +424,8 @@ public sealed class AwExplorerPanelView : Component
         OnCollabApprovalDecision = o.OnCollabApprovalDecision;
         OnFocusCollabTask = o.OnFocusCollabTask;
         OnCancelCollabTask = o.OnCancelCollabTask;
+        OnVerifyCollabLane = o.OnVerifyCollabLane;
+        OnVerifyCollabIntegration = o.OnVerifyCollabIntegration;
         OnRefreshSchedules = o.OnRefreshSchedules;
         OnRunScheduleNow = o.OnRunScheduleNow;
         OnDeleteSchedule = o.OnDeleteSchedule;
@@ -1097,6 +1103,8 @@ public sealed class AwExplorerPanelView : Component
                 OnApprovalDecision = OnCollabApprovalDecision,
                 OnFocusTask = OnFocusCollabTask,
                 OnCancelTask = OnCancelCollabTask,
+                OnVerifyLane = OnVerifyCollabLane,
+                OnVerifyIntegration = OnVerifyCollabIntegration,
             },
             AwExplorerTabKind.Schedules => new AwSchedulesPanelView
             {

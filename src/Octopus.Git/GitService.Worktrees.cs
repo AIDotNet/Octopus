@@ -166,6 +166,23 @@ public sealed partial class GitService
         return hash.Length >= 7 ? hash : null;
     }
 
+    public async Task<string?> ResolveCommitHashAsync(string repositoryRoot, string gitRef, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot) || string.IsNullOrWhiteSpace(gitRef))
+        {
+            return null;
+        }
+
+        var trimmedRef = gitRef.Trim();
+        var result = await RunAsync(
+            ["-C", repositoryRoot, "rev-parse", "--verify", "-q", $"{trimmedRef}^{{commit}}"],
+            null,
+            cancellationToken).ConfigureAwait(false);
+        if (result is not { Succeeded: true }) return null;
+        var hash = result.StandardOutput.Trim();
+        return hash.Length >= 7 ? hash : null;
+    }
+
     public async Task<GitWorkspaceCleanupProbe> ProbeWorkspaceCleanupAsync(
         string repositoryRoot,
         string worktreePath,

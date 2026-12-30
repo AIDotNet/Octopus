@@ -23,11 +23,11 @@ public sealed partial class GitService
             null,
             cancellationToken);
         var numstatTask = RunAsync(
-            ["-C", repositoryRoot, "diff", "--numstat", "-M", range],
+            ["-C", repositoryRoot, "-c", "core.quotePath=false", "diff", "--numstat", "-M", "-z", range],
             null,
             cancellationToken);
         var nameStatusTask = RunAsync(
-            ["-C", repositoryRoot, "diff", "--name-status", "-M", range],
+            ["-C", repositoryRoot, "-c", "core.quotePath=false", "diff", "--name-status", "-M", "-z", range],
             null,
             cancellationToken);
 
@@ -52,22 +52,35 @@ public sealed partial class GitService
         }
 
         Dictionary<string, (GitChangeKind Kind, string? OriginalPath)> kinds = [with(StringComparer.Ordinal)];
-        if (nameStatus is { Succeeded: true })
+        if (nameStatus is { Succeeded: true } && nameStatus.StandardOutput.Length > 0)
         {
-            foreach (var rawLine in nameStatus.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            var tokens = nameStatus.StandardOutput.Split('\0');
+            var i = 0;
+            while (i < tokens.Length)
             {
-                var line = rawLine.TrimEnd('\r');
-                var cols = line.Split('\t');
-                if (cols.Length < 2) continue;
-                var status = cols[0];
-                var kind = ParseDiffStatusKind(status);
-                if (kind == GitChangeKind.Renamed && cols.Length >= 3)
+                var status = tokens[i];
+                if (status.Length == 0)
                 {
-                    kinds[cols[2]] = (kind, cols[1]);
+                    i++;
+                    continue;
+                }
+
+                var kind = ParseDiffStatusKind(status);
+                if (status[0] is 'R' or 'C')
+                {
+                    if (i + 2 < tokens.Length)
+                    {
+                        kinds[tokens[i + 2]] = (kind, tokens[i + 1]);
+                    }
+                    i += 3;
                 }
                 else
                 {
-                    kinds[cols[1]] = (kind, null);
+                    if (i + 1 < tokens.Length)
+                    {
+                        kinds[tokens[i + 1]] = (kind, null);
+                    }
+                    i += 2;
                 }
             }
         }
@@ -77,21 +90,47 @@ public sealed partial class GitService
         var totalDeleted = 0;
         HashSet<string> seen = [with(StringComparer.Ordinal)];
 
-        if (numstat is { Succeeded: true })
+        if (numstat is { Succeeded: true } && numstat.StandardOutput.Length > 0)
         {
-            foreach (var rawLine in numstat.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            var tokens = numstat.StandardOutput.Split('\0');
+            var i = 0;
+            while (i < tokens.Length)
             {
-                var line = rawLine.TrimEnd('\r');
-                var cols = line.Split('\t');
-                if (cols.Length < 3) continue;
+                var entry = tokens[i];
+                if (entry.Length == 0)
+                {
+                    i++;
+                    continue;
+                }
+
+                var cols = entry.Split('\t');
+                if (cols.Length < 3)
+                {
+                    i++;
+                    continue;
+                }
 
                 var added = int.TryParse(cols[0], CultureInfo.InvariantCulture, out var a) ? a : 0;
                 var deleted = int.TryParse(cols[1], CultureInfo.InvariantCulture, out var d) ? d : 0;
-                var path = NormalizeNumstatPath(cols[2]);
+                string path;
+                string? numstatOriginalPath = null;
+                if (cols[2].Length == 0)
+                {
+                    // With -z, renames/copies emit "<added>\t<deleted>\t\0<old>\0<new>\0".
+                    if (i + 2 >= tokens.Length) break;
+                    numstatOriginalPath = tokens[i + 1];
+                    path = tokens[i + 2];
+                    i += 3;
+                }
+                else
+                {
+                    path = cols[2];
+                    i++;
+                }
 
                 var (kind, originalPath) = kinds.TryGetValue(path, out var info)
                     ? info
-                    : (GitChangeKind.Modified, null);
+                    : (numstatOriginalPath is not null ? GitChangeKind.Renamed : GitChangeKind.Modified, numstatOriginalPath);
 
                 seen.Add(path);
                 totalAdded += added;
@@ -202,27 +241,10 @@ public sealed partial class GitService
         ? GitChangeKind.Modified
         : status[0] switch
         {
-            'A' => GitChangeKind.Added,
+            'A' or 'C' => GitChangeKind.Added,
             'D' => GitChangeKind.Deleted,
             'R' => GitChangeKind.Renamed,
             'U' => GitChangeKind.Conflicted,
             _ => GitChangeKind.Modified,
         };
-
-    private static string NormalizeNumstatPath(string raw)
-    {
-        // git diff --numstat formats renames as "dir/{old => new}/file" or "old => new".
-        var arrow = raw.IndexOf(" => ", StringComparison.Ordinal);
-        if (arrow < 0) return raw;
-        var openBrace = raw.IndexOf('{');
-        var closeBrace = raw.IndexOf('}');
-        if (openBrace >= 0 && closeBrace > arrow)
-        {
-            var prefix = raw[..openBrace];
-            var newSegment = raw[(arrow + 4)..closeBrace];
-            var suffix = raw[(closeBrace + 1)..];
-            return (prefix + newSegment + suffix).Replace("//", "/", StringComparison.Ordinal);
-        }
-        return raw[(arrow + 4)..];
-    }
 }

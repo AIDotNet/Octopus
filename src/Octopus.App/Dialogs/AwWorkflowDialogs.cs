@@ -21,6 +21,10 @@ public sealed class AwFanOutDispatchDialogView : Component
     private readonly HashSet<string> _selectedAgentIds = new(StringComparer.OrdinalIgnoreCase);
     private string _prompt = string.Empty;
     private bool _createWorktrees = true;
+    private bool _guardrailsExpanded;
+    private string _allowedPathsText = string.Empty;
+    private string _forbiddenPathsText = string.Empty;
+    private string _checksText = string.Empty;
     private string? _error;
     private bool _initialized;
 
@@ -33,6 +37,8 @@ public sealed class AwFanOutDispatchDialogView : Component
     public string CurrentPrompt => _prompt;
 
     public bool CreateWorktrees => _createWorktrees;
+
+    public bool GuardrailsExpanded => _guardrailsExpanded;
 
     public string? ValidationError => _error;
 
@@ -97,6 +103,34 @@ public sealed class AwFanOutDispatchDialogView : Component
         Invalidate();
     }
 
+    public void SetGuardrailsExpanded(bool expanded)
+    {
+        EnsureInitialized();
+        _guardrailsExpanded = expanded;
+        Invalidate();
+    }
+
+    public void SetAllowedPaths(string text)
+    {
+        EnsureInitialized();
+        _allowedPathsText = text ?? string.Empty;
+        Invalidate();
+    }
+
+    public void SetForbiddenPaths(string text)
+    {
+        EnsureInitialized();
+        _forbiddenPathsText = text ?? string.Empty;
+        Invalidate();
+    }
+
+    public void SetChecks(string text)
+    {
+        EnsureInitialized();
+        _checksText = text ?? string.Empty;
+        Invalidate();
+    }
+
     public bool TrySubmit()
     {
         EnsureInitialized();
@@ -117,8 +151,34 @@ public sealed class AwFanOutDispatchDialogView : Component
         }
 
         _error = null;
-        OnSubmit?.Invoke(new AwFanOutDispatchResult(trimmedPrompt, selected, _createWorktrees));
+        OnSubmit?.Invoke(new AwFanOutDispatchResult(
+            trimmedPrompt,
+            selected,
+            _createWorktrees,
+            ParseNonEmptyLines(_allowedPathsText),
+            ParseNonEmptyLines(_forbiddenPathsText),
+            ParseNonEmptyLines(_checksText)));
         return true;
+    }
+
+    private static IReadOnlyList<string>? ParseNonEmptyLines(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var items = new List<string>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var trimmed = raw.Trim();
+            if (trimmed.Length > 0)
+            {
+                items.Add(trimmed);
+            }
+        }
+
+        return items.Count > 0 ? items : null;
     }
 
     public void HandleKeyDown(KeyEvent e)
@@ -311,6 +371,7 @@ public sealed class AwFanOutDispatchDialogView : Component
                 ],
             },
             worktreeToggle,
+            BuildGuardrailsSection(),
         };
 
         if (!string.IsNullOrWhiteSpace(_error))
@@ -325,30 +386,152 @@ public sealed class AwFanOutDispatchDialogView : Component
         var root = new Div
         {
             Class = "octo-dialog-body",
+            Style = "max-height: 100%; height: 100%; min-height: 0;",
             TabIndex = 0,
             OnKeyDown = HandleKeyDown,
             Children =
             [
-                AwDialogUiHelper.BuildHeader(
-                    AppLangResources.Get(AppLangResourceKind.CollabFanOutTitle),
-                    description,
-                    OnCancel),
                 new Div
                 {
-                    Class = "octo-dialog-content",
-                    Children = contentChildren,
+                    Style = "flex-shrink: 0;",
+                    Children =
+                    [
+                        AwDialogUiHelper.BuildHeader(
+                            AppLangResources.Get(AppLangResourceKind.CollabFanOutTitle),
+                            description,
+                            OnCancel),
+                    ],
                 },
-                AwDialogUiHelper.BuildFooter(
-                    AppLangResources.Get(AppLangResourceKind.Cancel),
-                    AppLangResources.Get(AppLangResourceKind.CollabFanOutLaunch),
-                    ButtonVariant.Primary,
-                    confirmDisabled: false,
-                    OnCancel,
-                    () => TrySubmit()),
+                new ScrollArea
+                {
+                    Orientation = ScrollOrientation.Vertical,
+                    ShowFadeMask = false,
+                    Class = "flex-1 min-h-0",
+                    Children = new NodeList
+                    {
+                        new Div
+                        {
+                            Class = "octo-dialog-content",
+                            Children = contentChildren,
+                        },
+                    },
+                },
+                new Div
+                {
+                    Style = "flex-shrink: 0; border-top: 1px solid var(--arc-border-subtle);",
+                    Children =
+                    [
+                        AwDialogUiHelper.BuildFooter(
+                            AppLangResources.Get(AppLangResourceKind.Cancel),
+                            AppLangResources.Get(AppLangResourceKind.CollabFanOutLaunch),
+                            ButtonVariant.Primary,
+                            confirmDisabled: false,
+                            OnCancel,
+                            () => TrySubmit()),
+                    ],
+                },
             ],
         };
         root.Attributes["data-slot"] = "fanout-dispatch-dialog-body";
         return root;
+    }
+
+    private Div BuildGuardrailsSection()
+    {
+        var toggle = new Div
+        {
+            Class = "octo-dialog-toggle",
+            OnClick = _ => SetGuardrailsExpanded(!_guardrailsExpanded),
+            Children =
+            [
+                new Svg(_guardrailsExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)
+                {
+                    Style = "width:14px;height:14px;color:var(--arc-text-muted);flex-shrink:0;",
+                },
+                new Text(AppLangResources.Get(AppLangResourceKind.CollabFanOutGuardrailsToggle))
+                {
+                    Class = "octo-wf-toggle-title",
+                },
+            ],
+        };
+        toggle.Attributes["data-dialog-toggle"] = "fanout-guardrails";
+        toggle.Attributes["data-expanded"] = _guardrailsExpanded ? "true" : "false";
+
+        if (!_guardrailsExpanded)
+        {
+            return toggle;
+        }
+
+        var fields = new NodeList
+        {
+            toggle,
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.CollabFanOutAllowedPathsLabel)) { Class = "octo-dialog-label" },
+                    new Textarea
+                    {
+                        Value = _allowedPathsText,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.CollabFanOutAllowedPathsPlaceholder),
+                        Rows = 2,
+                        ValueChanged = v =>
+                        {
+                            _allowedPathsText = v;
+                            Invalidate();
+                        },
+                        Rest = new AttributeDictionary { ["data-dialog-input"] = "fanout-allowed-paths" },
+                    },
+                ],
+            },
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.CollabFanOutForbiddenPathsLabel)) { Class = "octo-dialog-label" },
+                    new Textarea
+                    {
+                        Value = _forbiddenPathsText,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.CollabFanOutForbiddenPathsPlaceholder),
+                        Rows = 2,
+                        ValueChanged = v =>
+                        {
+                            _forbiddenPathsText = v;
+                            Invalidate();
+                        },
+                        Rest = new AttributeDictionary { ["data-dialog-input"] = "fanout-forbidden-paths" },
+                    },
+                ],
+            },
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.CollabFanOutChecksLabel)) { Class = "octo-dialog-label" },
+                    new Textarea
+                    {
+                        Value = _checksText,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.CollabFanOutChecksPlaceholder),
+                        Rows = 2,
+                        ValueChanged = v =>
+                        {
+                            _checksText = v;
+                            Invalidate();
+                        },
+                        Rest = new AttributeDictionary { ["data-dialog-input"] = "fanout-checks" },
+                    },
+                ],
+            },
+        };
+
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:8px;",
+            Children = fields,
+        };
     }
 
     private void EnsureInitialized()
@@ -360,9 +543,15 @@ public sealed class AwFanOutDispatchDialogView : Component
 
         _initialized = true;
         _selectedAgentIds.Clear();
+        _guardrailsExpanded = false;
+        _allowedPathsText = string.Empty;
+        _forbiddenPathsText = string.Empty;
+        _checksText = string.Empty;
         var req = Request;
         if (req is null)
         {
+            _prompt = string.Empty;
+            _createWorktrees = true;
             return;
         }
 

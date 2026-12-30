@@ -29,6 +29,10 @@ public sealed class AwCollabPanelView : Component
 
     public Action<AwCollabTaskRow>? OnCancelTask { get; set; }
 
+    public Action<AwCollabTaskRow>? OnVerifyLane { get; set; }
+
+    public Action<AwCollabBatchRow>? OnVerifyIntegration { get; set; }
+
     public Action<bool>? OnToggleDiagnostics { get; set; }
 
     protected override void OnMount()
@@ -47,7 +51,7 @@ public sealed class AwCollabPanelView : Component
             headerActions.Add(new Div
             {
                 Class = "octopus-explorer-tab-btn",
-                Style = "height: 22px; min-height: 22px; padding: 0 6px; font-size: 11px;",
+                Style = "height: 22px; min-height: 22px; padding: 0 7px; font-size: 11px; gap: 4px;",
                 OnClick = _ => OnOpenFanOut?.Invoke(),
                 Children =
                 {
@@ -228,6 +232,8 @@ public sealed class AwCollabPanelView : Component
         OnApprovalDecision = o.OnApprovalDecision;
         OnFocusTask = o.OnFocusTask;
         OnCancelTask = o.OnCancelTask;
+        OnVerifyLane = o.OnVerifyLane;
+        OnVerifyIntegration = o.OnVerifyIntegration;
         OnToggleDiagnostics = o.OnToggleDiagnostics;
     }
 
@@ -347,41 +353,67 @@ public sealed class AwCollabPanelView : Component
                 memberCards.Add(BuildTaskCard(member));
             }
 
+            var capturedBatch = batch;
+            var batchChildren = new NodeList
+            {
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                    Children =
+                    {
+                        new Span
+                        {
+                            Class = "octopus-tree-name",
+                            Style = "font-weight: 600;",
+                            Children = { new Text(batch.Title) },
+                        },
+                        new Span { Class = "octopus-ex-chip", Children = { new Text(batch.StateLabel) } },
+                    },
+                },
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;",
+                    Children = BuildBatchMetaChips(batch),
+                },
+            };
+
+            if (batch.CanVerifyIntegration && OnVerifyIntegration is not null)
+            {
+                batchChildren.Add(new Div
+                {
+                    Style = "display: flex; flex-direction: row; gap: 4px;",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Attributes = { ["data-slot"] = "collab-verify-integration-btn" },
+                            Children =
+                            {
+                                new ArcButton
+                                {
+                                    Key = $"integrate:{batch.BatchId}",
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => OnVerifyIntegration?.Invoke(capturedBatch),
+                                    Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyRunIntegration)) },
+                                },
+                            },
+                        },
+                    },
+                });
+            }
+
+            batchChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: column; gap: 4px;",
+                Children = memberCards,
+            });
+
             cards.Add(new Div
             {
                 Key = batch.BatchId,
                 Class = "octopus-collab-card",
-                Children =
-                {
-                    new Div
-                    {
-                        Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
-                        Children =
-                        {
-                            new Span
-                            {
-                                Class = "octopus-tree-name",
-                                Style = "font-weight: 600;",
-                                Children = { new Text(batch.Title) },
-                            },
-                            new Span { Class = "octopus-ex-chip", Children = { new Text(batch.StateLabel) } },
-                        },
-                    },
-                    new Div
-                    {
-                        Style = "display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;",
-                        Children =
-                        {
-                            new Span { Class = "octopus-ex-chip", Children = { new Text(batch.ProgressText) } },
-                            new Span { Class = "octopus-ex-chip", Children = { new Text(batch.JoinPolicyText) } },
-                        },
-                    },
-                    new Div
-                    {
-                        Style = "display: flex; flex-direction: column; gap: 4px;",
-                        Children = memberCards,
-                    },
-                },
+                Children = batchChildren,
             });
         }
 
@@ -423,6 +455,16 @@ public sealed class AwCollabPanelView : Component
             new Span { Class = "octopus-ex-chip", Children = { new Text(task.AgentId) } },
         };
 
+        if (task.VerificationStatusLabel is { Length: > 0 } verificationLabel && !string.IsNullOrWhiteSpace(verificationLabel))
+        {
+            metaChips.Add(new Span
+            {
+                Class = ResolveVerificationPillClass(task.VerificationBadgeKind),
+                Attributes = { ["data-slot"] = "collab-task-verification-badge" },
+                Children = { new Text(verificationLabel) },
+            });
+        }
+
         if (!string.IsNullOrWhiteSpace(task.DeliveryStatusLabel))
         {
             metaChips.Add(new Span
@@ -461,6 +503,16 @@ public sealed class AwCollabPanelView : Component
             },
         };
 
+        if (task.VerificationSummary is { Length: > 0 } verificationSummary && !string.IsNullOrWhiteSpace(verificationSummary))
+        {
+            children.Add(new Span
+            {
+                Class = "octopus-explorer-hint",
+                Attributes = { ["data-slot"] = "collab-task-verification-summary" },
+                Children = { new Text(verificationSummary) },
+            });
+        }
+
         if (!string.IsNullOrWhiteSpace(task.SummaryPreview))
         {
             children.Add(new Span
@@ -470,9 +522,27 @@ public sealed class AwCollabPanelView : Component
             });
         }
 
-        if (task.CanFocus || task.CanCancel)
+        if (task.CanFocus || task.CanCancel || (task.CanVerifyLane && OnVerifyLane is not null))
         {
             var actions = new NodeList();
+            if (task.CanVerifyLane && OnVerifyLane is not null)
+            {
+                actions.Add(new Div
+                {
+                    Attributes = { ["data-slot"] = "collab-verify-lane-btn" },
+                    Children =
+                    {
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            OnClick = _ => OnVerifyLane?.Invoke(captured),
+                            Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyRunLane)) },
+                        },
+                    },
+                });
+            }
+
             if (task.CanFocus)
             {
                 actions.Add(new ArcButton
@@ -497,7 +567,7 @@ public sealed class AwCollabPanelView : Component
 
             children.Add(new Div
             {
-                Style = "display: flex; flex-direction: row; gap: 4px;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; margin-top: 2px;",
                 Children = actions,
             });
         }
@@ -700,6 +770,35 @@ public sealed class AwCollabPanelView : Component
         OnToggleDiagnostics?.Invoke(next);
         Invalidate();
     }
+
+    private static NodeList BuildBatchMetaChips(AwCollabBatchRow batch)
+    {
+        var chips = new NodeList
+        {
+            new Span { Class = "octopus-ex-chip", Children = { new Text(batch.ProgressText) } },
+            new Span { Class = "octopus-ex-chip", Children = { new Text(batch.JoinPolicyText) } },
+        };
+
+        if (batch.VerificationStatusLabel is { Length: > 0 } batchVerificationLabel
+            && !string.IsNullOrWhiteSpace(batchVerificationLabel))
+        {
+            chips.Add(new Span
+            {
+                Class = ResolveVerificationPillClass(batch.VerificationBadgeKind),
+                Attributes = { ["data-slot"] = "collab-batch-verification-badge" },
+                Children = { new Text(batchVerificationLabel) },
+            });
+        }
+
+        return chips;
+    }
+
+    private static string ResolveVerificationPillClass(string? badgeKind) => badgeKind switch
+    {
+        Octopus.App.Collab.CoordinatorBadgeKinds.Ok => "octopus-collab-delivery-pill ok",
+        Octopus.App.Collab.CoordinatorBadgeKinds.Error => "octopus-collab-delivery-pill error",
+        _ => "octopus-collab-delivery-pill pending",
+    };
 
     private static string ResolveDeliveryPillClass(string statusLabel)
     {
