@@ -2286,7 +2286,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
-                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
+                    Attributes = { ["title"] = AppLangResources.Format(AppLangResourceKind.TipChooseIcon, captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2315,7 +2315,7 @@ public sealed class AwAppearanceDialogView : Component
                         _imagePath = null;
                         Invalidate();
                     },
-                    Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), captured) },
+                    Attributes = { ["title"] = AppLangResources.Format(AppLangResourceKind.TipChooseIcon, captured) },
                     Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
                 });
             }
@@ -2347,7 +2347,7 @@ public sealed class AwAppearanceDialogView : Component
                     _imagePath = null;
                     Invalidate();
                 },
-                Attributes = { ["title"] = string.Format(CultureInfo.CurrentCulture, AppLangResources.Get(AppLangResourceKind.TipChooseIcon), pixel.Name) },
+                Attributes = { ["title"] = AppLangResources.Format(AppLangResourceKind.TipChooseIcon, pixel.Name) },
                 Children = [new PixelIconView { Key = stored, Icon = pixel, Size = 18, Foreground = Color.White }],
             });
         }
