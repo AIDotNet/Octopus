@@ -577,7 +577,8 @@ public sealed record AwCollabTaskRow(
     string? VerificationSummary = null,
     string? CoordinatorRunId = null,
     string? CoordinatorLaneId = null,
-    bool CanVerifyLane = false);
+    bool CanVerifyLane = false,
+    bool CanViewDiff = false);
 
 /// <summary>One batch card in <see cref="AwCollabPanelView"/>.</summary>
 public sealed record AwCollabBatchRow(
@@ -592,7 +593,9 @@ public sealed record AwCollabBatchRow(
     string? VerificationBadgeKind = null,
     string? CoordinatorRunId = null,
     bool CanVerifyIntegration = false,
-    IReadOnlyList<string>? IntegrableLaneIds = null);
+    IReadOnlyList<string>? IntegrableLaneIds = null,
+    bool CanMergeVerified = false,
+    string? PreferredWorkspaceId = null);
 
 /// <summary>Maps lean Coordinator lane verification states onto localized badge text and pill severity.</summary>
 public static class AwCollabVerificationBadge

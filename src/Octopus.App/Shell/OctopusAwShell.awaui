@@ -649,7 +649,9 @@
                                                      OnFocusCollabTask="@(task => explorerRuntime.FocusCollabTask(task))"
                                                      OnCancelCollabTask="@(task => explorerRuntime.CancelCollabTask(task))"
                                                      OnVerifyCollabLane="@(task => HandleVerifyCollabLane(explorerRuntime, task))"
+                                                     OnViewCollabLaneDiff="@(task => HandleViewCollabLaneDiff(explorerRuntime, task))"
                                                      OnVerifyCollabIntegration="@(batch => HandleVerifyCollabIntegration(explorerRuntime, batch))"
+                                                     OnMergeVerifiedCollabBatch="@(batch => HandleMergeVerifiedCollabBatch(explorerRuntime, batch))"
                                                      OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
                                                      OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
                                                      OnDeleteSchedule="@(row => _ = explorerRuntime.DeleteExplorerScheduleAsync(row))"
@@ -1602,8 +1604,14 @@
     private static void HandleVerifyCollabLane(AwWorkbenchRuntime runtime, AwCollabTaskRow task) =>
         ObserveCollabTask(runtime.VerifyCollabLaneAsync(task), "Collab.VerifyLane");
 
+    private static void HandleViewCollabLaneDiff(AwWorkbenchRuntime runtime, AwCollabTaskRow task) =>
+        ObserveCollabTask(runtime.OpenCollabLaneDiffAsync(task), "Collab.ViewLaneDiff");
+
     private static void HandleVerifyCollabIntegration(AwWorkbenchRuntime runtime, AwCollabBatchRow batch) =>
         ObserveCollabTask(runtime.VerifyCollabIntegrationAsync(batch), "Collab.VerifyIntegration");
+
+    private static void HandleMergeVerifiedCollabBatch(AwWorkbenchRuntime runtime, AwCollabBatchRow batch) =>
+        ObserveCollabTask(runtime.OpenCollabBatchConvergenceAsync(batch), "Collab.MergeVerified");
 
     private static void ObserveCollabTask(Task task, string source)
     {

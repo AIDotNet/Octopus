@@ -822,6 +822,131 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.Equal("run-1", integratedBatch?.CoordinatorRunId);
     }
 
+    [Fact]
+    public void Collab_panel_hides_merge_until_verified_and_invokes_diff_and_merge_callbacks()
+    {
+        using var session = AwTestApp.Fresh();
+        AwCollabTaskRow? diffTask = null;
+        AwCollabBatchRow? mergeBatch = null;
+
+        var preVerifyState = new AwCollabPanelState { ActiveTaskCount = 1 };
+        preVerifyState.Batches.Add(new AwCollabBatchRow(
+            BatchId: "coord:run-1",
+            Title: "Feature Wave",
+            StateLabel: "main",
+            ProgressText: "1/1",
+            JoinPolicyText: "guardrails",
+            CoordinatorRunId: "run-1",
+            CanVerifyIntegration: true,
+            IntegrableLaneIds: ["lane-1"],
+            CanMergeVerified: false,
+            PreferredWorkspaceId: null,
+            Members:
+            [
+                new AwCollabTaskRow(
+                    TaskId: "t-1",
+                    Title: "Lane 1",
+                    AgentId: "codex",
+                    StatusLabel: "Passed",
+                    CanFocus: false,
+                    CoordinatorRunId: "run-1",
+                    CoordinatorLaneId: "lane-1",
+                    CanVerifyLane: true,
+                    CanViewDiff: true),
+            ]));
+
+        using (var preMounted = session.MountNode(
+            new AwCollabPanelView
+            {
+                State = preVerifyState,
+                OnVerifyIntegration = _ => { },
+                OnViewLaneDiff = row => diffTask = row,
+                OnMergeVerifiedBatch = batch => mergeBatch = batch,
+            },
+            new Size(360, 720)))
+        {
+            session.PumpFrames(2);
+            Assert.Null(FindBySlot(preMounted.Root.RootElement, "collab-merge-verified-btn"));
+            var diffBtn = FindBySlot(preMounted.Root.RootElement, "collab-view-lane-diff-btn");
+            Assert.NotNull(diffBtn);
+            Click(preMounted, diffBtn);
+            Assert.Equal("lane-1", diffTask?.CoordinatorLaneId);
+        }
+
+        var verifiedState = new AwCollabPanelState { ActiveTaskCount = 1 };
+        verifiedState.Batches.Add(preVerifyState.Batches[0] with
+        {
+            CanMergeVerified = true,
+            PreferredWorkspaceId = "ws-verified-42",
+        });
+
+        using var verifiedMounted = session.MountNode(
+            new AwCollabPanelView
+            {
+                State = verifiedState,
+                OnVerifyIntegration = _ => { },
+                OnViewLaneDiff = row => diffTask = row,
+                OnMergeVerifiedBatch = batch => mergeBatch = batch,
+            },
+            new Size(360, 720));
+        session.PumpFrames(2);
+
+        var mergeBtn = FindBySlot(verifiedMounted.Root.RootElement, "collab-merge-verified-btn");
+        Assert.NotNull(mergeBtn);
+        Click(verifiedMounted, mergeBtn);
+        Assert.Equal("ws-verified-42", mergeBatch?.PreferredWorkspaceId);
+    }
+
+    [Fact]
+    public async Task Verified_integration_enables_merge_with_preferred_workspace_and_opens_lane_diff()
+    {
+        var baseCommit = InitRepo();
+        var wt = AddWorktree("lane-diff-merge", "feat/diff-merge", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "app.txt"), "base\nupdated\n");
+        File.WriteAllText(Path.Combine(wt, "src", "added.txt"), "brand new\n");
+        CommitAll(wt, "modify and add");
+
+        using var host = await LiveRuntimeTestHost.StartAsync(Ct);
+        var project = host.Runtime.ProjectService.AddProject(_repo);
+        project.Workspaces.Add(new Octopus.Core.Projects.ProjectWorkspace
+        {
+            Id = "ws-lane-1",
+            Name = "feat/diff-merge",
+            Path = wt,
+            Branch = "feat/diff-merge",
+        });
+
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "Diff & Merge");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "lane-1", wt, "feat/diff-merge", new LaneBrief
+        {
+            Goal = "Modify app.txt and add added.txt",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "task-dm");
+
+        var verified = await host.Runtime.Coordinator.VerifyLaneAsync(run.RunId, "lane-1", Ct);
+        Assert.Equal(CoordinatorLaneState.Passed, verified.State);
+
+        host.Runtime.RefreshExplorerCollab();
+        var preBatch = Assert.Single(host.Runtime.ExplorerState.Collab.Batches, b => b.CoordinatorRunId == run.RunId);
+        Assert.True(preBatch.CanVerifyIntegration);
+        Assert.False(preBatch.CanMergeVerified);
+        Assert.Null(preBatch.PreferredWorkspaceId);
+        var member = Assert.Single(preBatch.Members);
+        Assert.True(member.CanViewDiff);
+
+        var integration = await host.Runtime.VerifyCollabIntegrationAsync(preBatch, Ct);
+        Assert.NotNull(integration);
+        Assert.True(integration.Succeeded);
+
+        var postBatch = Assert.Single(host.Runtime.ExplorerState.Collab.Batches, b => b.CoordinatorRunId == run.RunId);
+        Assert.True(postBatch.CanMergeVerified);
+        Assert.Equal("ws-lane-1", postBatch.PreferredWorkspaceId);
+
+        var opened = await host.Runtime.OpenCollabLaneDiffAsync(member, Ct);
+        Assert.Equal(2, opened);
+    }
+
     private GitService CreateGitService() =>
         new(new ProcessRunner(), _locator, new PathEnvironment());
 
