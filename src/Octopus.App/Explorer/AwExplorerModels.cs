@@ -577,7 +577,10 @@ public sealed record AwCollabTaskRow(
     string? VerificationSummary = null,
     string? CoordinatorRunId = null,
     string? CoordinatorLaneId = null,
-    bool CanVerifyLane = false);
+    bool CanVerifyLane = false,
+    bool CanRequestReview = false,
+    string? ReviewVerdictText = null,
+    bool? ReviewApproved = null);
 
 /// <summary>One batch card in <see cref="AwCollabPanelView"/>.</summary>
 public sealed record AwCollabBatchRow(

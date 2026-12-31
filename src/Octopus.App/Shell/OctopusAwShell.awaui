@@ -649,6 +649,7 @@
                                                      OnFocusCollabTask="@(task => explorerRuntime.FocusCollabTask(task))"
                                                      OnCancelCollabTask="@(task => explorerRuntime.CancelCollabTask(task))"
                                                      OnVerifyCollabLane="@(task => HandleVerifyCollabLane(explorerRuntime, task))"
+                                                     OnRequestCollabLaneReview="@(task => HandleRequestCollabLaneReview(explorerRuntime, task))"
                                                      OnVerifyCollabIntegration="@(batch => HandleVerifyCollabIntegration(explorerRuntime, batch))"
                                                      OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
                                                      OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
@@ -1601,6 +1602,9 @@
 
     private static void HandleVerifyCollabLane(AwWorkbenchRuntime runtime, AwCollabTaskRow task) =>
         ObserveCollabTask(runtime.VerifyCollabLaneAsync(task), "Collab.VerifyLane");
+
+    private static void HandleRequestCollabLaneReview(AwWorkbenchRuntime runtime, AwCollabTaskRow task) =>
+        ObserveCollabTask(runtime.RequestCollabLaneReviewAsync(task), "Collab.ReviewLane");
 
     private static void HandleVerifyCollabIntegration(AwWorkbenchRuntime runtime, AwCollabBatchRow batch) =>
         ObserveCollabTask(runtime.VerifyCollabIntegrationAsync(batch), "Collab.VerifyIntegration");

@@ -77,11 +77,32 @@ internal sealed class CoordinatorLaneDocument
     [JsonPropertyName("check_results")]
     public List<LaneCheckResultDocument> CheckResults { get; set; } = [];
 
+    [JsonPropertyName("review_verdict")]
+    public CoordinatorReviewVerdictDocument? ReviewVerdict { get; set; }
+
     [JsonPropertyName("summary")]
     public string? Summary { get; set; }
 
     [JsonPropertyName("updated_at")]
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+internal sealed class CoordinatorReviewVerdictDocument
+{
+    [JsonPropertyName("reviewer_agent_id")]
+    public string ReviewerAgentId { get; set; } = "";
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = "";
+
+    [JsonPropertyName("approved")]
+    public bool Approved { get; set; }
+
+    [JsonPropertyName("reviewed_at")]
+    public DateTimeOffset ReviewedAt { get; set; }
+
+    [JsonPropertyName("reviewer_item_id")]
+    public string? ReviewerItemId { get; set; }
 }
 
 internal sealed class LaneBriefDocument

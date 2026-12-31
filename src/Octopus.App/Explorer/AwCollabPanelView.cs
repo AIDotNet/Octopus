@@ -31,6 +31,8 @@ public sealed class AwCollabPanelView : Component
 
     public Action<AwCollabTaskRow>? OnVerifyLane { get; set; }
 
+    public Action<AwCollabTaskRow>? OnRequestLaneReview { get; set; }
+
     public Action<AwCollabBatchRow>? OnVerifyIntegration { get; set; }
 
     public Action<bool>? OnToggleDiagnostics { get; set; }
@@ -233,6 +235,7 @@ public sealed class AwCollabPanelView : Component
         OnFocusTask = o.OnFocusTask;
         OnCancelTask = o.OnCancelTask;
         OnVerifyLane = o.OnVerifyLane;
+        OnRequestLaneReview = o.OnRequestLaneReview;
         OnVerifyIntegration = o.OnVerifyIntegration;
         OnToggleDiagnostics = o.OnToggleDiagnostics;
     }
@@ -513,6 +516,38 @@ public sealed class AwCollabPanelView : Component
             });
         }
 
+        if (task.ReviewVerdictText is { Length: > 0 } reviewText && !string.IsNullOrWhiteSpace(reviewText))
+        {
+            var approved = task.ReviewApproved == true;
+            var badgeText = AppLangResources.Get(
+                approved ? AppLangResourceKind.CollabVerifyReviewApproved : AppLangResourceKind.CollabVerifyReviewChangesRequested);
+            var badgeKind = approved
+                ? Octopus.App.Collab.CoordinatorBadgeKinds.Ok
+                : Octopus.App.Collab.CoordinatorBadgeKinds.Error;
+            children.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 5px;",
+                Attributes =
+                {
+                    ["data-slot"] = "collab-task-review-verdict",
+                    ["data-approved"] = approved ? "true" : "false",
+                },
+                Children =
+                {
+                    new Span
+                    {
+                        Class = ResolveVerificationPillClass(badgeKind),
+                        Children = { new Text(badgeText) },
+                    },
+                    new Span
+                    {
+                        Class = "octopus-explorer-hint",
+                        Children = { new Text(reviewText) },
+                    },
+                },
+            });
+        }
+
         if (!string.IsNullOrWhiteSpace(task.SummaryPreview))
         {
             children.Add(new Span
@@ -522,7 +557,8 @@ public sealed class AwCollabPanelView : Component
             });
         }
 
-        if (task.CanFocus || task.CanCancel || (task.CanVerifyLane && OnVerifyLane is not null))
+        var showReview = task.CanRequestReview && OnRequestLaneReview is not null;
+        if (task.CanFocus || task.CanCancel || (task.CanVerifyLane && OnVerifyLane is not null) || showReview)
         {
             var actions = new NodeList();
             if (task.CanVerifyLane && OnVerifyLane is not null)
@@ -538,6 +574,24 @@ public sealed class AwCollabPanelView : Component
                             Size = ControlSize.Small,
                             OnClick = _ => OnVerifyLane?.Invoke(captured),
                             Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyRunLane)) },
+                        },
+                    },
+                });
+            }
+
+            if (showReview)
+            {
+                actions.Add(new Div
+                {
+                    Attributes = { ["data-slot"] = "collab-review-lane-btn" },
+                    Children =
+                    {
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = _ => OnRequestLaneReview?.Invoke(captured),
+                            Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyRequestReview)) },
                         },
                     },
                 });
