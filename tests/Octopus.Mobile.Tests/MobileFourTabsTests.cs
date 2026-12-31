@@ -292,6 +292,43 @@ public sealed class MobileFourTabsTests
     }
 
     [Fact]
+    public async Task Activity_disconnect_reconnect_shows_spinner_until_reconnect_finishes()
+    {
+        using var phone = new Phone(useMainTabsRoot: true);
+        phone.Workspace.ReconnectDelay = TimeSpan.FromMilliseconds(600);
+        var vm = phone.Top<MainTabsPage>().Vm;
+        var mac = phone.Workspace.Hosts.First(h => h.Id == "mac");
+
+        mac.Link = HostLink.Offline;
+        await vm.RefreshPendingApprovalsAsync();
+        Phone.Pump();
+
+        var alert = Assert.Single(vm.DisconnectedHostAlerts, a => a.Host.Id == mac.Id);
+        Assert.False(alert.IsReconnecting);
+        Assert.NotNull(phone.Screen.Find("InboxReconnectButton-mac"));
+        Assert.Null(phone.Screen.Find("InboxReconnectSpinner-mac"));
+        Assert.True(phone.Screen.Shows("重新连接"));
+
+        phone.Screen.Tap("InboxReconnectButton-mac");
+        Assert.True(Phone.Until(() => alert.IsReconnecting && phone.Screen.Find("InboxReconnectSpinner-mac") is not null));
+        Assert.False(alert.ReconnectCommand.CanExecute(null));
+        Assert.NotNull(phone.Screen.FindText("重新连接"));
+        Assert.False(phone.Screen.Shows("正在重新连接"));
+        var button = phone.Screen.Get("InboxReconnectButton-mac");
+        var spinner = phone.Screen.Get("InboxReconnectSpinner-mac");
+        Assert.Contains("busy", button.ClassName ?? "");
+        // Disabled buttons fade to 0.5. The busy rule keeps this one fully visible; the press release may still be easing back from 0.85.
+        Assert.True(button.ComputedStyle?.Opacity > 0.9f, $"Reconnect button looked disabled (opacity {button.ComputedStyle?.Opacity}).");
+        Assert.True(spinner.BoundingRect is { Width: > 0, Height: > 0 });
+
+        Assert.True(Phone.Until(() => !alert.IsReconnecting, milliseconds: 4000));
+        Phone.Pump();
+        Assert.True(alert.ReconnectCommand.CanExecute(null));
+        Assert.True(phone.Screen.Shows("重新连接"));
+        Assert.Null(phone.Screen.Find("InboxReconnectSpinner-mac"));
+    }
+
+    [Fact]
     public async Task Approval_deep_link_on_MainTabsPage_revalidates_lands_on_Activity_highlights_card_and_emits_telemetry()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"octopus-four-tabs-diag-{Guid.NewGuid():N}");

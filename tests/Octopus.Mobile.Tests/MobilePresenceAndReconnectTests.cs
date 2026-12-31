@@ -79,20 +79,49 @@ public sealed class MobilePresenceAndReconnectTests
         Assert.Equal(["host-3"], workspace.ReconnectedHostIds);
     }
 
+    [Fact]
+    public async Task DisconnectAlert_Reconnect_ShowsLoadingUntilHostReconnectFinishes()
+    {
+        var workspace = new ReconnectSpyWorkspace { ReconnectHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var host = new RemoteHost("host-4", "jie的mac", HostLink.Offline, isPaired: true);
+        var project = new RemoteProject(host, "p1", "Octopus", "~/code/Octopus");
+        project.Sessions.Add(new RemoteSession(project, "s1", SessionKind.Agent, "Build") { Activity = SessionActivity.Working });
+        host.Projects.Add(project);
+        workspace.Hosts.Add(host);
+
+        var vm = new HostsViewModel(workspace, new DemoAccount(), new NoOpNavigator());
+        var alert = Assert.Single(vm.DisconnectedHostAlerts);
+        Assert.False(alert.IsReconnecting);
+
+        var running = alert.ReconnectCommand.ExecuteAsync(null);
+        Assert.True(alert.IsReconnecting);
+        Assert.False(alert.ReconnectCommand.CanExecute(null));
+        Assert.Equal(["host-4"], workspace.ReconnectedHostIds);
+
+        workspace.ReconnectHold.SetResult();
+        await running;
+        Assert.False(alert.IsReconnecting);
+        Assert.True(alert.ReconnectCommand.CanExecute(null));
+    }
+
     private sealed class ReconnectSpyWorkspace : IRemoteWorkspace
     {
         private readonly DemoWorkspace _inner = new(localOnly: true);
 
         public List<string> ReconnectedHostIds { get; } = [];
+        public TaskCompletionSource? ReconnectHold { get; set; }
 
         public ObservableCollection<RemoteHost> Hosts { get; } = [];
         public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
         public bool MirrorsTerminals => false;
 
-        public Task ReconnectHostAsync(string hostId)
+        public async Task ReconnectHostAsync(string hostId)
         {
             ReconnectedHostIds.Add(hostId);
-            return Task.CompletedTask;
+            if (ReconnectHold is { } hold)
+            {
+                await hold.Task;
+            }
         }
 
         public Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default) =>

@@ -88,7 +88,21 @@
                                         <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
                                             <Glyph Icon="@ArcIcons.CircleAlert" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
                                             <text class="t wrap-text" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600;">@disconnectedHostAlert.Title</text>
-                                            <MButton Text="@L(MobileLangResourceKind.InboxReconnectAction)" Variant="MVariant.Tinted" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(disconnectedHostAlert.ReconnectCommand)" Disabled="@Off(disconnectedHostAlert.ReconnectCommand)" />
+                                            <MButton Name="@($"InboxReconnectButton-{disconnectedHostAlert.Host.Id}")"
+                                                     Variant="MVariant.Tinted"
+                                                     Class="@(disconnectedHostAlert.IsReconnecting ? "busy" : "")"
+                                                     Style="grid-column: 3; grid-row: 1;"
+                                                     Label="@L(MobileLangResourceKind.InboxReconnectAction)"
+                                                     OnClick="@Run(disconnectedHostAlert.ReconnectCommand)"
+                                                     Disabled="@(disconnectedHostAlert.IsReconnecting || Off(disconnectedHostAlert.ReconnectCommand))">
+                                                <div class="h inboxReconnectBtnBody">
+                                                    @if (disconnectedHostAlert.IsReconnecting)
+                                                    {
+                                                        <Spinner Size="14" Name="@($"InboxReconnectSpinner-{disconnectedHostAlert.Host.Id}")" Style="align-self: center;" />
+                                                    }
+                                                    <text class="t" style="align-self: center;">@L(MobileLangResourceKind.InboxReconnectAction)</text>
+                                                </div>
+                                            </MButton>
                                         </div>
                                     </div>
                                 }
