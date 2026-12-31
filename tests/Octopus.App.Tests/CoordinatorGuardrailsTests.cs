@@ -772,6 +772,120 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_lane_by_task_id_and_single_flight_verify_coalesce_concurrent_calls()
+    {
+        var baseCommit = InitRepo();
+        var git = CreateGitService();
+        var wt = AddWorktree("lane-sf", "feat/sf", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "sf.txt"), "ok\n");
+        CommitAll(wt, "sf");
+
+        var checkRuns = 0;
+        var enteredCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new CoordinatorService(git, _paths, checkRunner: new AsyncCheckRunner(async (_, spec, ct) =>
+        {
+            Interlocked.Increment(ref checkRuns);
+            enteredCheck.TrySetResult();
+            await releaseCheck.Task.WaitAsync(ct).ConfigureAwait(false);
+            return new LaneCheckResult(spec.Name, spec.Command, 0, 1, "ok", Passed: true);
+        }));
+
+        var olderRun = service.RegisterRun(_repo, "main", baseCommit, "Older", runId: "run-old");
+        service.RegisterLane(olderRun.RunId, "l-old", wt, "feat/sf", new LaneBrief
+        {
+            Goal = "Older",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            Checks = [new LaneCheckSpec("gate", "noop")],
+        }, taskId: "task-shared");
+
+        await Task.Delay(15, Ct);
+        var newerRun = service.RegisterRun(_repo, "main", baseCommit, "Newer", runId: "run-new");
+        service.RegisterLane(newerRun.RunId, "l-new", wt, "feat/sf", new LaneBrief
+        {
+            Goal = "Newer",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            Checks = [new LaneCheckSpec("gate", "noop")],
+        }, taskId: "task-shared");
+
+        Assert.Null(service.FindLaneByTaskId(null));
+        Assert.Null(service.FindLaneByTaskId("   "));
+        Assert.Null(service.FindLaneByTaskId("missing"));
+        Assert.Equal(("run-new", "l-new"), service.FindLaneByTaskId("task-shared"));
+
+        var first = service.VerifyLaneOrJoinAsync(newerRun.RunId, "l-new", Ct);
+        await enteredCheck.Task.WaitAsync(Ct);
+        var second = service.VerifyLaneOrJoinAsync(newerRun.RunId, "l-new", Ct);
+        releaseCheck.TrySetResult();
+
+        var results = await Task.WhenAll(first, second);
+        Assert.Equal(1, Volatile.Read(ref checkRuns));
+        Assert.Equal(CoordinatorLaneState.Passed, results[0].State);
+        Assert.Equal(CoordinatorLaneState.Passed, results[1].State);
+        Assert.Equal(results[0].VerifiedHeadCommit, results[1].VerifiedHeadCommit);
+    }
+
+    [Fact]
+    public async Task Turn_end_auto_verify_runs_only_for_succeeded_registered_lanes_and_raises_event()
+    {
+        var baseCommit = InitRepo();
+        var wtPass = AddWorktree("lane-auto-pass", "feat/auto-pass", baseCommit);
+        File.WriteAllText(Path.Combine(wtPass, "src", "auto.txt"), "ok\n");
+        CommitAll(wtPass, "auto ok");
+
+        var wtFail = AddWorktree("lane-auto-fail", "feat/auto-fail", baseCommit);
+        File.WriteAllText(Path.Combine(wtFail, "README.md"), "disallowed\n");
+        CommitAll(wtFail, "auto out of scope");
+
+        using var host = await LiveRuntimeTestHost.StartAsync(Ct);
+        var notified = new List<CoordinatorLaneRecord>();
+        host.Runtime.CoordinatorLaneAutoVerified += (_, lane) => notified.Add(lane);
+
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "Auto");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "pass-lane", wtPass, "feat/auto-pass", new LaneBrief
+        {
+            Goal = "Allowed change",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "pane-pass");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "fail-lane", wtFail, "feat/auto-fail", new LaneBrief
+        {
+            Goal = "Forbidden change",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "collab-task-fail");
+
+        // Failed turn must not trigger verification.
+        Assert.Null(await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("pane-pass", succeeded: false, turnRef: null, Ct));
+        Assert.Equal(CoordinatorLaneState.Planned, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.Empty(notified);
+
+        // Unregistered session/task must be a no-op.
+        Assert.Null(await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("ordinary-pane", succeeded: true, turnRef: null, Ct));
+        Assert.Empty(notified);
+
+        // Succeeded Fan-Out turn (matched by sessionItemId) auto-verifies to Passed and notifies.
+        var passed = await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("pane-pass", succeeded: true, turnRef: null, Ct);
+        Assert.NotNull(passed);
+        Assert.Equal(CoordinatorLaneState.Passed, passed.State);
+        Assert.Single(notified);
+        Assert.Equal("pass-lane", notified[0].LaneId);
+
+        // Succeeded Collab turn (matched by turnRef.TaskId) auto-verifies to ScopeViolated and notifies.
+        var violated = await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync(
+            "some-session-item",
+            succeeded: true,
+            new CollabTurnRef("thread-1", "collab-task-fail"),
+            Ct);
+        Assert.NotNull(violated);
+        Assert.Equal(CoordinatorLaneState.ScopeViolated, violated.State);
+        Assert.Equal(2, notified.Count);
+        Assert.Equal("fail-lane", notified[1].LaneId);
+    }
+
+    [Fact]
     public void Collab_panel_renders_verify_and_trial_merge_buttons_and_invokes_callbacks()
     {
         using var session = AwTestApp.Fresh();

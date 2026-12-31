@@ -417,6 +417,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Optional callback invoked whenever a collaboration turn finishes, regardless of queued prompts.</summary>
     public Action<string, CollabTurnRef, bool, string?, string?>? OnCollabTurnEnded { get; set; }
 
+    /// <summary>Optional callback invoked when an ACP turn finishes (used for opt-in Coordinator auto-verification).</summary>
+    public Action<string, bool, CollabTurnRef?>? OnTurnEnded { get; set; }
+
     /// <summary>Optional callback invoked once the session is truly idle (including after collab delivery release and ACP v2 settling).</summary>
     public Action<string>? OnCollabSessionIdle { get; set; }
 
@@ -3176,6 +3179,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 {
                     var hasReadyQueued = false;
                     RunOnUi(() => hasReadyQueued = !State.QueuedPrompts.IsQueuePaused && State.QueuedPrompts.QueuedPrompts.Count > 0);
+                    if (completedNormally && !hasReadyQueued)
+                    {
+                        OnTurnEnded?.Invoke(ItemId, true, collabTurnRef);
+                    }
+
                     if (hasReadyQueued)
                     {
                         ScheduleQueueDrainIfReady();
@@ -3191,9 +3199,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                         NotifyCollabIdleWhenReady();
                     }
                 }
-                else if (!_disposed && !IsBusy && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+                else if (!_disposed)
                 {
-                    NotifyCollabIdleWhenReady();
+                    OnTurnEnded?.Invoke(ItemId, false, collabTurnRef);
+                    if (!IsBusy && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+                    {
+                        NotifyCollabIdleWhenReady();
+                    }
                 }
             }
         }

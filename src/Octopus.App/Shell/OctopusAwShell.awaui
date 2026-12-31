@@ -2695,6 +2695,23 @@
 
     private void OnRuntimeNotice(object? sender, string message) => Toasts.Show(message, severity: AwToastSeverity.Info);
 
+    private void OnCoordinatorLaneAutoVerified(object? sender, Octopus.App.Collab.CoordinatorLaneRecord lane)
+    {
+        var (message, severity) = lane.State switch
+        {
+            Octopus.App.Collab.CoordinatorLaneState.Passed or Octopus.App.Collab.CoordinatorLaneState.Verified => (
+                AppLangResources.Format(AppLangResourceKind.CollabVerifyAutoPassedToast, lane.LaneId),
+                AwToastSeverity.Success),
+            Octopus.App.Collab.CoordinatorLaneState.ScopeViolated => (
+                AppLangResources.Format(AppLangResourceKind.CollabVerifyAutoScopeViolatedToast, lane.LaneId, lane.Summary),
+                AwToastSeverity.Warning),
+            _ => (
+                AppLangResources.Format(AppLangResourceKind.CollabVerifyAutoFailedToast, lane.LaneId, lane.Summary),
+                AwToastSeverity.Error),
+        };
+        Toasts.Show(message, title: lane.LaneId, severity: severity);
+    }
+
     private static string ToastSeverityKey(AwToastSeverity severity) => severity switch
     {
         AwToastSeverity.Success => "success",
@@ -3695,6 +3712,7 @@
         {
             Runtime.StateChanged += OnShellChildStateChanged;
             Runtime.NoticeRaised += OnRuntimeNotice;
+            Runtime.CoordinatorLaneAutoVerified += OnCoordinatorLaneAutoVerified;
             _subscribedBudgetGuard = Runtime.UsageBudget;
             _subscribedBudgetGuard?.Changed += OnUsageBudgetChanged;
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
@@ -3995,6 +4013,7 @@
         {
             Runtime.StateChanged -= OnShellChildStateChanged;
             Runtime.NoticeRaised -= OnRuntimeNotice;
+            Runtime.CoordinatorLaneAutoVerified -= OnCoordinatorLaneAutoVerified;
             _subscribedBudgetGuard?.Changed -= OnUsageBudgetChanged;
             _subscribedBudgetGuard = null;
             Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;

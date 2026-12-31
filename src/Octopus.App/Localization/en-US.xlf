@@ -3036,6 +3036,9 @@
     <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source></segment></unit>
+    <unit id="CollabVerifyAutoPassedToast"><segment><source>{0}: scope and checks passed.</source></segment></unit>
+    <unit id="CollabVerifyAutoScopeViolatedToast"><segment><source>{0}: scope violation ({1}).</source></segment></unit>
+    <unit id="CollabVerifyAutoFailedToast"><segment><source>{0}: verification failed ({1}).</source></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source></segment></unit>
     <unit id="CollabFanOutAllowedPathsLabel"><segment><source>Allowed paths (one glob per line)</source></segment></unit>
     <unit id="CollabFanOutAllowedPathsPlaceholder"><segment><source>src/feature/**&#10;tests/feature/*.cs</source></segment></unit>

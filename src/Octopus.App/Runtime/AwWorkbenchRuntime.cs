@@ -4295,6 +4295,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     internal CoordinatorService Coordinator => _coordinator;
 
+    /// <summary>Raised when an opt-in Coordinator lane finishes automatic verification after a turn completes.</summary>
+    public event EventHandler<CoordinatorLaneRecord>? CoordinatorLaneAutoVerified;
+
     /// <summary>Opt-in gate: only track a Fan-Out dispatch as a Coordinator run when worktrees and at least one guardrail or check are supplied.</summary>
     internal static bool ShouldRegisterCoordinatorRun(AwFanOutDispatchResult? result) =>
         result is { CreateWorktrees: true }
@@ -4303,16 +4306,55 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             || result.Checks is { Count: > 0 });
 
     /// <summary>Runs scope auditing and acceptance checks for one Coordinator lane card and refreshes the Collab panel.</summary>
-    public async Task<CoordinatorLaneRecord?> VerifyCollabLaneAsync(AwCollabTaskRow row, CancellationToken cancellationToken = default)
+    public Task<CoordinatorLaneRecord?> VerifyCollabLaneAsync(AwCollabTaskRow row, CancellationToken cancellationToken = default)
     {
         if (_disposed || row is null || string.IsNullOrWhiteSpace(row.CoordinatorRunId) || string.IsNullOrWhiteSpace(row.CoordinatorLaneId))
+        {
+            return Task.FromResult<CoordinatorLaneRecord?>(null);
+        }
+
+        return VerifyCoordinatorLaneCoreAsync(row.CoordinatorRunId, row.CoordinatorLaneId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Automatically verifies an opt-in Coordinator lane when its ACP turn finishes normally.
+    /// Failed or cancelled turns and non-Coordinator sessions are ignored.
+    /// </summary>
+    internal async Task<CoordinatorLaneRecord?> TryAutoVerifyLaneOnTurnEndedAsync(
+        string sessionItemId,
+        bool succeeded,
+        CollabTurnRef? turnRef = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || !succeeded)
         {
             return null;
         }
 
+        var target = (!string.IsNullOrWhiteSpace(turnRef?.TaskId) ? _coordinator.FindLaneByTaskId(turnRef.TaskId) : null)
+            ?? _coordinator.FindLaneByTaskId(sessionItemId);
+        if (target is null)
+        {
+            return null;
+        }
+
+        var record = await VerifyCoordinatorLaneCoreAsync(target.Value.RunId, target.Value.LaneId, cancellationToken).ConfigureAwait(false);
+        if (record is not null && !_disposed)
+        {
+            CoordinatorLaneAutoVerified?.Invoke(this, record);
+        }
+
+        return record;
+    }
+
+    private async Task<CoordinatorLaneRecord?> VerifyCoordinatorLaneCoreAsync(
+        string runId,
+        string laneId,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            return await _coordinator.VerifyLaneAsync(row.CoordinatorRunId, row.CoordinatorLaneId, cancellationToken).ConfigureAwait(false);
+            return await _coordinator.VerifyLaneOrJoinAsync(runId, laneId, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -8626,6 +8668,24 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     }
                     catch
                     {
+                    }
+                }, CancellationToken.None);
+            }
+        };
+        controller.OnTurnEnded = (sessionItemId, succeeded, turnRef) =>
+        {
+            if (!_disposed && succeeded)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await TryAutoVerifyLaneOnTurnEndedAsync(sessionItemId, succeeded, turnRef, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _ = Octopus.App.Services.AwCrashLog.WriteUnobserved(ex, source: "Coordinator.AutoVerify");
                     }
                 }, CancellationToken.None);
             }
