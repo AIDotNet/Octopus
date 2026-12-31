@@ -154,7 +154,8 @@ public sealed record AwSessionHistoryEntry(
     bool IsCurrent = false,
     string? WorkspaceLabel = null,
     DateTimeOffset? UpdatedAt = null,
-    string? ProjectPath = null)
+    string? ProjectPath = null,
+    bool InCurrentWorkspace = false)
 {
     public string EffectiveWorkspaceLabel =>
         !string.IsNullOrWhiteSpace(WorkspaceLabel)

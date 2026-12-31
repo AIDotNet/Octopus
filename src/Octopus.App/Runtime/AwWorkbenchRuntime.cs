@@ -2199,7 +2199,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var sessionService = AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentSessionService>() : null;
-        return await controller.ListHistorySessionsAsync(sessionService, cancellationToken).ConfigureAwait(false);
+        IReadOnlyCollection<string>? previousFolders = null;
+        if (_projects.FindProjectOf(itemId) is { PreviousPaths.Count: > 0 } project
+            && Paths.Equals(controller.State.WorkingDirectory, project.Path))
+        {
+            previousFolders = [.. project.PreviousPaths.Where(static p => !string.IsNullOrWhiteSpace(p)).Distinct(Paths)];
+        }
+
+        return await controller.ListHistorySessionsAsync(sessionService, previousFolders, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Loads a saved conversation <paramref name="sessionId"/> into the open agent tab <paramref name="itemId"/>.</summary>

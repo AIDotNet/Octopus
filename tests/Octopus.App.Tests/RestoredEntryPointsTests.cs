@@ -117,6 +117,48 @@ public sealed class RestoredEntryPointsTests
     }
 
     [Fact]
+    public async Task History_scope_workspace_includes_sessions_from_previous_project_paths()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var factory = new FakeTransportFactory();
+        using var host = await StartAsync(factory, ct);
+        var projectPath = await host.AddGitProjectAsync("moved-project", ct);
+        var previousPath = Path.Combine(host.Root, "old-moved-project");
+        var worktreePath = Path.Combine(host.Root, "wt-moved-project");
+        var otherPath = Path.Combine(host.Root, "unrelated");
+        var project = Assert.Single(host.Runtime.ProjectService.Projects, p => string.Equals(p.Path, projectPath, StringComparison.Ordinal));
+        project.PreviousPaths.Add(previousPath);
+
+        var pane = host.Runtime.OpenAgentTab("claude", projectPath);
+        Assert.NotNull(pane);
+        var controller = await ConnectAsync(host, pane.Id, ct);
+        var state = controller.State;
+        factory.Last.OnListSessions = (folder, _) => folder switch
+        {
+            null => Page(null, ("curr", projectPath), ("prev", previousPath), ("wt", worktreePath), ("other", otherPath)),
+            _ when string.Equals(folder, projectPath, StringComparison.Ordinal) => Page(null, ("curr", projectPath)),
+            _ when string.Equals(folder, previousPath, StringComparison.Ordinal) => Page(null, ("prev", previousPath)),
+            _ when string.Equals(folder, worktreePath, StringComparison.Ordinal) => Page(null, ("wt", worktreePath)),
+            _ => Page(null),
+        };
+
+        await host.Runtime.RefreshAgentSessionHistoryAsync(pane.Id, ct);
+        Assert.Equal(["curr", "prev"], state.SessionHistoryEntries.Select(static e => e.SessionId).Order());
+        Assert.All(state.SessionHistoryEntries, static e => Assert.True(e.InCurrentWorkspace));
+
+        var quickJump = await host.Runtime.ListAgentHistorySessionsAsync(pane.Id, ct);
+        Assert.Equal(["curr", "prev"], quickJump.Select(static e => e.SessionId).Order());
+
+        // A worktree tab is not the main project path, so it must stay scoped to its own directory.
+        state.WorkingDirectory = worktreePath;
+        await host.Runtime.RefreshAgentSessionHistoryAsync(pane.Id, ct);
+        Assert.Equal(["wt"], state.SessionHistoryEntries.Select(static e => e.SessionId));
+
+        var worktreeQuickJump = await host.Runtime.ListAgentHistorySessionsAsync(pane.Id, ct);
+        Assert.Equal(["wt"], worktreeQuickJump.Select(static e => e.SessionId));
+    }
+
+    [Fact]
     public async Task Logout_is_offered_only_when_supported_and_leaves_the_tab_signed_out()
     {
         var ct = TestContext.Current.CancellationToken;

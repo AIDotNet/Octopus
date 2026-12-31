@@ -4,6 +4,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Agents.Sessions;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.Core.Projects;
 
 namespace Octopus.App.Runtime;
 
@@ -49,6 +50,7 @@ public sealed partial class AwWorkbenchRuntime
         try
         {
             var paths = Paths;
+            var workspaceFolders = ResolveWorkspaceHistoryFolders(project, state.WorkingDirectory);
             List<string> projectFolders =
             [
                 .. new[] { state.WorkingDirectory, project.Path }
@@ -59,7 +61,7 @@ public sealed partial class AwWorkbenchRuntime
             ];
             IReadOnlyCollection<string>? folders = scope switch
             {
-                "workspace" when !string.IsNullOrWhiteSpace(state.WorkingDirectory) => [state.WorkingDirectory],
+                "workspace" when workspaceFolders.Count > 0 => workspaceFolders,
                 "project" => projectFolders,
                 _ => null,
             };
@@ -77,7 +79,9 @@ public sealed partial class AwWorkbenchRuntime
                 // A worktree can live outside the project folder, so its sessions name their project here.
                 projectPath: !string.IsNullOrWhiteSpace(info.Cwd) && projectFolders.Any(folder => paths.IsUnderOrEqual(folder, info.Cwd))
                     ? project.Path
-                    : null)).ToList();
+                    : null,
+                inCurrentWorkspace: !string.IsNullOrWhiteSpace(info.Cwd)
+                    && workspaceFolders.Any(folder => paths.IsUnderOrEqual(folder, info.Cwd)))).ToList();
             RunOnUi(() =>
             {
                 // The user picked another scope while this one loaded; its own load fills the list.
@@ -130,7 +134,35 @@ public sealed partial class AwWorkbenchRuntime
         }
     }
 
-    private static AwSessionHistoryEntry ToHistoryEntry(AcpSessionInfo info, bool isCurrent, string? projectPath) => new(
+    private List<string> ResolveWorkspaceHistoryFolders(Project project, string? workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            return [];
+        }
+
+        var paths = Paths;
+        List<string> folders = [workingDirectory];
+        // A moved main project keeps its old paths on PreviousPaths; worktree tabs stay scoped to their own folder.
+        if (paths.Equals(workingDirectory, project.Path) && project.PreviousPaths.Count > 0)
+        {
+            foreach (var previous in project.PreviousPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(previous) && !folders.Contains(previous, paths))
+                {
+                    folders.Add(previous);
+                }
+            }
+        }
+
+        return folders;
+    }
+
+    private static AwSessionHistoryEntry ToHistoryEntry(
+        AcpSessionInfo info,
+        bool isCurrent,
+        string? projectPath,
+        bool inCurrentWorkspace = false) => new(
         SessionId: info.SessionId,
         Title: !string.IsNullOrWhiteSpace(info.Title)
             ? info.Title.Trim()
@@ -141,7 +173,8 @@ public sealed partial class AwWorkbenchRuntime
         Cwd: info.Cwd,
         IsCurrent: isCurrent,
         UpdatedAt: info.UpdatedAt,
-        ProjectPath: projectPath);
+        ProjectPath: projectPath,
+        InCurrentWorkspace: inCurrentWorkspace);
 
     /// <summary>Brings the tab of a session to the front, switching projects when it belongs to another one.</summary>
     public void FocusSession(string itemId)
