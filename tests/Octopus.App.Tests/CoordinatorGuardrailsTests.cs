@@ -2,6 +2,11 @@ using System.Text.RegularExpressions;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp.Protocol;
+using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Collab;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
@@ -883,6 +888,78 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.Equal(CoordinatorLaneState.ScopeViolated, violated.State);
         Assert.Equal(2, notified.Count);
         Assert.Equal("fail-lane", notified[1].LaneId);
+    }
+
+    [Fact]
+    public async Task Real_acp_turn_completion_triggers_auto_verify_and_skips_failed_turns()
+    {
+        var baseCommit = InitRepo();
+        var wt = AddWorktree("lane-e2e-turn", "feat/e2e-turn", baseCommit);
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var transportFactory = new ScriptedTransportFactory(transport);
+        using var host = await LiveRuntimeTestHost.StartAsync(
+            Ct,
+            services =>
+            {
+                services.RemoveAll<IAwAgentTransportFactory>();
+                services.AddSingleton<IAwAgentTransportFactory>(transportFactory);
+            });
+
+        host.Runtime.ProjectService.AddProject(_repo);
+        var pane = host.Runtime.OpenAgentTab("claude", wt, title: "E2E auto verify");
+        Assert.NotNull(pane);
+        var controller = host.Runtime.FindAgentSession(pane.Id);
+        Assert.NotNull(controller);
+        await controller.EnsureStartedAsync(cancellationToken: Ct);
+
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "E2E");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "e2e-lane", wt, "feat/e2e-turn", new LaneBrief
+        {
+            Goal = "Update src file",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: pane.Id);
+
+        var verifiedTcs = new TaskCompletionSource<CoordinatorLaneRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Runtime.CoordinatorLaneAutoVerified += (_, lane) => verifiedTcs.TrySetResult(lane);
+
+        var payload = new AwComposerSendPayload(
+            Text: "Make change",
+            Attachments: [],
+            ModeId: string.Empty,
+            CustomAgentId: null,
+            ModelId: string.Empty,
+            PermissionId: "default",
+            EffortIndex: 1,
+            FastMode: false,
+            ThinkingEnabled: false);
+
+        // 1. A failed ACP turn must NOT trigger auto-verification.
+        transport.OnPrompt = (_, _, _, _) => Task.FromException<AcpPromptResult>(new InvalidOperationException("boom"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.SendPromptAsync(payload, cancellationToken: Ct));
+        await Task.Delay(80, Ct);
+        Assert.Equal(CoordinatorLaneState.Planned, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.False(verifiedTcs.Task.IsCompleted);
+
+        // 2. A normal ACP turn ending must automatically trigger scope check -> Passed -> event.
+        transport.OnPrompt = (_, _, written, _) =>
+        {
+            written?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        File.WriteAllText(Path.Combine(wt, "src", "e2e.txt"), "ok\n");
+        CommitAll(wt, "e2e allowed change");
+        await controller.SendPromptAsync(payload, cancellationToken: Ct);
+
+        var autoVerified = await verifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal("e2e-lane", autoVerified.LaneId);
+        Assert.Equal(CoordinatorLaneState.Passed, autoVerified.State);
+        Assert.Equal(CoordinatorLaneState.Passed, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+    }
+
+    private sealed class ScriptedTransportFactory(LiveAcpSessionTests.InMemoryFakeAgentTransport transport) : IAwAgentTransportFactory
+    {
+        public IAwAgentTransport Create(string agentId) => transport;
     }
 
     [Fact]

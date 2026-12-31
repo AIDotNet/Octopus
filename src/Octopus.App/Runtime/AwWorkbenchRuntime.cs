@@ -14028,6 +14028,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string? coordBaseCommit = null;
         string? coordBaseBranch = null;
         var createdLanes = new List<(string LaneId, string? TaskId, string WorktreePath, string Branch)>();
+        var pendingPrompts = new List<(string PaneId, AwComposerSendPayload Payload)>();
 
         if (canTrackCoordinator)
         {
@@ -14105,7 +14106,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     EffortIndex: 1,
                     FastMode: false,
                     ThinkingEnabled: false);
-                _ = SendAgentPromptAsync(pane.Id, payload, cancellationToken);
+                pendingPrompts.Add((pane.Id, payload));
             }
         }
 
@@ -14141,6 +14142,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             RefreshExplorerCollab();
+        }
+
+        // Send prompts after registering Coordinator lanes so fast turns cannot outrace OnTurnEnded lookup.
+        foreach (var (paneId, payload) in pendingPrompts)
+        {
+            _ = SendAgentPromptAsync(paneId, payload, cancellationToken);
         }
 
         return result;
