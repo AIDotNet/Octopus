@@ -220,6 +220,8 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwCollabTaskRow>? OnViewCollabLaneDiff { get; set; }
 
+    public Action<AwCollabTaskRow>? OnRequestCollabLaneReview { get; set; }
+
     public Action<AwCollabBatchRow>? OnVerifyCollabIntegration { get; set; }
 
     public Action<AwCollabBatchRow>? OnMergeVerifiedCollabBatch { get; set; }
@@ -430,6 +432,7 @@ public sealed class AwExplorerPanelView : Component
         OnCancelCollabTask = o.OnCancelCollabTask;
         OnVerifyCollabLane = o.OnVerifyCollabLane;
         OnViewCollabLaneDiff = o.OnViewCollabLaneDiff;
+        OnRequestCollabLaneReview = o.OnRequestCollabLaneReview;
         OnVerifyCollabIntegration = o.OnVerifyCollabIntegration;
         OnMergeVerifiedCollabBatch = o.OnMergeVerifiedCollabBatch;
         OnRefreshSchedules = o.OnRefreshSchedules;
@@ -1111,6 +1114,7 @@ public sealed class AwExplorerPanelView : Component
                 OnCancelTask = OnCancelCollabTask,
                 OnVerifyLane = OnVerifyCollabLane,
                 OnViewLaneDiff = OnViewCollabLaneDiff,
+                OnRequestLaneReview = OnRequestCollabLaneReview,
                 OnVerifyIntegration = OnVerifyCollabIntegration,
                 OnMergeVerifiedBatch = OnMergeVerifiedCollabBatch,
             },

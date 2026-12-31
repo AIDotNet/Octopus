@@ -2,11 +2,16 @@ using System.Text.RegularExpressions;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp.Protocol;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Collab;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
 using Octopus.App.Localization;
 using Octopus.App.Runtime;
+using Octopus.Core.Agents;
 using Octopus.Git;
 using Octopus.Platform;
 using Xunit;
@@ -945,6 +950,225 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
 
         var opened = await host.Runtime.OpenCollabLaneDiffAsync(member, Ct);
         Assert.Equal(2, opened);
+    }
+
+    [Fact]
+    public async Task Review_verdict_parser_prompt_builder_persistence_and_reverify_clear()
+    {
+        var now = DateTimeOffset.Parse("2026-12-31T06:00:00Z");
+
+        var approved = CoordinatorService.TryParseReviewVerdict(
+            "claude",
+            "VERDICT: APPROVE\nSUMMARY: Scoped change with matching tests.",
+            now,
+            "review-1");
+        Assert.True(approved.Approved);
+        Assert.Equal("Scoped change with matching tests.", approved.Summary);
+        Assert.Equal("claude", approved.ReviewerAgentId);
+
+        var changes = CoordinatorService.TryParseReviewVerdict(
+            "codex",
+            "**VERDICT:** CHANGES_REQUESTED\nSUMMARY: Missing edge case guard.",
+            now);
+        Assert.False(changes.Approved);
+
+        // Plain format with markdown line prefixes.
+        var markdownChanges = CoordinatorService.TryParseReviewVerdict(
+            "codex",
+            "VERDICT: CHANGES_REQUESTED\nSUMMARY: Missing edge case guard.",
+            now);
+        Assert.False(markdownChanges.Approved);
+        Assert.Equal("Missing edge case guard.", markdownChanges.Summary);
+
+        // Ambiguous or empty replies must fail closed (Approved = false).
+        Assert.False(CoordinatorService.TryParseReviewVerdict("claude", "", now).Approved);
+        Assert.False(CoordinatorService.TryParseReviewVerdict("claude", "Looks okay maybe?", now).Approved);
+
+        var longSummary = CoordinatorService.TryParseReviewVerdict(
+            "claude",
+            "VERDICT: APPROVE\nSUMMARY: " + new string('x', 400),
+            now);
+        Assert.True(longSummary.Approved);
+        Assert.True(longSummary.Summary.Length <= 240);
+
+        var baseCommit = InitRepo();
+        var wt = AddWorktree("lane-review-persist", "feat/review-persist", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "r.txt"), "ok\n");
+        CommitAll(wt, "review change");
+
+        var git = CreateGitService();
+        var service = new CoordinatorService(git, _paths, checkRunner: new FakeCheckRunner((_, s) =>
+            new LaneCheckResult(s.Name, s.Command, 0, 1, "ok", Passed: true)));
+        var run = service.RegisterRun(_repo, "main", baseCommit, "Review Persist");
+        var lane = service.RegisterLane(run.RunId, "l1", wt, "feat/review-persist", new LaneBrief
+        {
+            Goal = "Add r.txt",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            ForbiddenPaths = ["secret/**"],
+        });
+
+        var prompt = CoordinatorService.BuildReviewPrompt(
+            run,
+            lane,
+            new GitBranchDiffSummary(baseCommit, "feat/review-persist", 1, 0, 1, 0, [new GitBranchDiffFile("src/r.txt", GitChangeKind.Added, 1, 0)]),
+            new string('+', 8000));
+        Assert.Contains("VERDICT: APPROVE", prompt, StringComparison.Ordinal);
+        Assert.Contains("src/r.txt", prompt, StringComparison.Ordinal);
+        Assert.Contains("truncated", prompt, StringComparison.Ordinal);
+
+        Assert.Equal(CoordinatorLaneState.Passed, (await service.VerifyLaneAsync(run.RunId, "l1", Ct)).State);
+        service.RecordReviewVerdict(run.RunId, "l1", approved);
+
+        // Reload from disk to confirm source-generated JSON round-trip.
+        var reloaded = new CoordinatorService(git, _paths);
+        var loadedLane = Assert.Single(reloaded.GetRun(run.RunId)!.Lanes);
+        Assert.NotNull(loadedLane.ReviewVerdict);
+        Assert.True(loadedLane.ReviewVerdict.Approved);
+        Assert.Equal("Scoped change with matching tests.", loadedLane.ReviewVerdict.Summary);
+        Assert.Equal("review-1", loadedLane.ReviewVerdict.ReviewerItemId);
+
+        // Re-verifying a lane clears any stale review verdict.
+        Assert.Equal(CoordinatorLaneState.Passed, (await reloaded.VerifyLaneAsync(run.RunId, "l1", Ct)).State);
+        Assert.Null(reloaded.GetRun(run.RunId)!.Lanes[0].ReviewVerdict);
+    }
+
+    [Fact]
+    public void Collab_panel_renders_review_button_and_verdict_line_and_invokes_callback()
+    {
+        using var session = AwTestApp.Fresh();
+        AwCollabTaskRow? reviewedTask = null;
+
+        var state = new AwCollabPanelState { ActiveTaskCount = 1 };
+        state.Batches.Add(new AwCollabBatchRow(
+            BatchId: "coord:run-r",
+            Title: "Review Wave",
+            StateLabel: "main",
+            ProgressText: "1/1",
+            JoinPolicyText: "guardrails",
+            CoordinatorRunId: "run-r",
+            Members:
+            [
+                new AwCollabTaskRow(
+                    TaskId: "t-r1",
+                    Title: "Lane 1",
+                    AgentId: "claude",
+                    StatusLabel: "Passed",
+                    CanFocus: false,
+                    CoordinatorRunId: "run-r",
+                    CoordinatorLaneId: "lane-1",
+                    CanVerifyLane: true,
+                    CanRequestReview: true,
+                    ReviewVerdictText: "Clean and minimal.",
+                    ReviewApproved: true),
+            ]));
+
+        using var mounted = session.MountNode(
+            new AwCollabPanelView
+            {
+                State = state,
+                OnRequestLaneReview = row => reviewedTask = row,
+            },
+            new Size(360, 720));
+        session.PumpFrames(2);
+
+        var verdictEl = FindBySlot(mounted.Root.RootElement, "collab-task-review-verdict");
+        Assert.NotNull(verdictEl);
+        Assert.Equal("true", verdictEl.GetAttribute("data-approved"));
+
+        var reviewBtn = FindBySlot(mounted.Root.RootElement, "collab-review-lane-btn");
+        Assert.NotNull(reviewBtn);
+        Click(mounted, reviewBtn);
+        Assert.Equal("lane-1", reviewedTask?.CoordinatorLaneId);
+
+        // Non-integrable row with no review action hides button and shows rejected verdict color.
+        var rejectedState = new AwCollabPanelState { ActiveTaskCount = 1 };
+        rejectedState.Batches.Add(state.Batches[0] with
+        {
+            Members =
+            [
+                state.Batches[0].Members[0] with
+                {
+                    CanRequestReview = false,
+                    ReviewVerdictText = "Needs error handling.",
+                    ReviewApproved = false,
+                },
+            ],
+        });
+
+        using var rejectedMounted = session.MountNode(
+            new AwCollabPanelView
+            {
+                State = rejectedState,
+                OnRequestLaneReview = row => reviewedTask = row,
+            },
+            new Size(360, 720));
+        session.PumpFrames(2);
+
+        Assert.Null(FindBySlot(rejectedMounted.Root.RootElement, "collab-review-lane-btn"));
+        var rejectedEl = FindBySlot(rejectedMounted.Root.RootElement, "collab-task-review-verdict");
+        Assert.NotNull(rejectedEl);
+        Assert.Equal("false", rejectedEl.GetAttribute("data-approved"));
+    }
+
+    [Fact]
+    public async Task Request_collab_lane_review_runs_read_only_agent_and_persists_verdict()
+    {
+        var baseCommit = InitRepo();
+        var wt = AddWorktree("lane-review-e2e", "feat/review-e2e", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "app.txt"), "base\nreviewed\n");
+        CommitAll(wt, "reviewed change");
+
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        transport.OnPrompt = (_, _, written, _) =>
+        {
+            written?.Invoke();
+            transport.Emit(new AcpTextDeltaEvent("message", "VERDICT: APPROVE\nSUMMARY: Clean minimal change.", null));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        using var host = await LiveRuntimeTestHost.StartAsync(
+            Ct,
+            services =>
+            {
+                services.RemoveAll<IAwAgentTransportFactory>();
+                services.AddSingleton<IAwAgentTransportFactory>(new FixedTransportFactory(transport));
+            });
+
+        var project = host.Runtime.ProjectService.AddProject(_repo);
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "Review E2E");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "lane-rev", wt, "feat/review-e2e", new LaneBrief
+        {
+            Goal = "Update src/app.txt",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "task-rev");
+
+        var plannedRow = new AwCollabTaskRow("task-rev", "lane-rev", "claude", "Planned", CoordinatorRunId: run.RunId, CoordinatorLaneId: "lane-rev");
+        Assert.Null(await host.Runtime.RequestCollabLaneReviewAsync(plannedRow, "claude", Ct));
+
+        Assert.Equal(CoordinatorLaneState.Passed, (await host.Runtime.Coordinator.VerifyLaneAsync(run.RunId, "lane-rev", Ct)).State);
+        var verdict = await host.Runtime.RequestCollabLaneReviewAsync(plannedRow, "claude", Ct);
+        Assert.NotNull(verdict);
+        Assert.True(verdict.Approved);
+        Assert.Equal("Clean minimal change.", verdict.Summary);
+
+        // Verify the reviewer session was created strictly read-only.
+        var reviewerItem = project.Items.FirstOrDefault(i => i.Id == verdict.ReviewerItemId);
+        Assert.NotNull(reviewerItem);
+        Assert.Equal("read_only", reviewerItem.CollabIsolation);
+        Assert.Equal(PermissionModes.Plan, reviewerItem.Launch?.Permission);
+
+        // Verify Explorer batch row exposes the persisted verdict.
+        var batch = Assert.Single(host.Runtime.ExplorerState.Collab.Batches, b => b.CoordinatorRunId == run.RunId);
+        var member = Assert.Single(batch.Members);
+        Assert.True(member.ReviewApproved);
+        Assert.Equal("Clean minimal change.", member.ReviewVerdictText);
+    }
+
+    private sealed class FixedTransportFactory(LiveAcpSessionTests.InMemoryFakeAgentTransport transport) : IAwAgentTransportFactory
+    {
+        public IAwAgentTransport Create(string agentId) => transport;
     }
 
     private GitService CreateGitService() =>

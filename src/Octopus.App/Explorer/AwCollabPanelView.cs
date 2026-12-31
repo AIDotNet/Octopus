@@ -33,6 +33,8 @@ public sealed class AwCollabPanelView : Component
 
     public Action<AwCollabTaskRow>? OnViewLaneDiff { get; set; }
 
+    public Action<AwCollabTaskRow>? OnRequestLaneReview { get; set; }
+
     public Action<AwCollabBatchRow>? OnVerifyIntegration { get; set; }
 
     public Action<AwCollabBatchRow>? OnMergeVerifiedBatch { get; set; }
@@ -238,6 +240,7 @@ public sealed class AwCollabPanelView : Component
         OnCancelTask = o.OnCancelTask;
         OnVerifyLane = o.OnVerifyLane;
         OnViewLaneDiff = o.OnViewLaneDiff;
+        OnRequestLaneReview = o.OnRequestLaneReview;
         OnVerifyIntegration = o.OnVerifyIntegration;
         OnMergeVerifiedBatch = o.OnMergeVerifiedBatch;
         OnToggleDiagnostics = o.OnToggleDiagnostics;
@@ -543,6 +546,38 @@ public sealed class AwCollabPanelView : Component
             });
         }
 
+        if (task.ReviewVerdictText is { Length: > 0 } reviewText && !string.IsNullOrWhiteSpace(reviewText))
+        {
+            var approved = task.ReviewApproved == true;
+            var badgeText = AppLangResources.Get(
+                approved ? AppLangResourceKind.CollabVerifyReviewApproved : AppLangResourceKind.CollabVerifyReviewChangesRequested);
+            var badgeKind = approved
+                ? Octopus.App.Collab.CoordinatorBadgeKinds.Ok
+                : Octopus.App.Collab.CoordinatorBadgeKinds.Error;
+            children.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 5px;",
+                Attributes =
+                {
+                    ["data-slot"] = "collab-task-review-verdict",
+                    ["data-approved"] = approved ? "true" : "false",
+                },
+                Children =
+                {
+                    new Span
+                    {
+                        Class = ResolveVerificationPillClass(badgeKind),
+                        Children = { new Text(badgeText) },
+                    },
+                    new Span
+                    {
+                        Class = "octopus-explorer-hint",
+                        Children = { new Text(reviewText) },
+                    },
+                },
+            });
+        }
+
         if (!string.IsNullOrWhiteSpace(task.SummaryPreview))
         {
             children.Add(new Span
@@ -553,7 +588,8 @@ public sealed class AwCollabPanelView : Component
         }
 
         var showDiff = task.CanViewDiff && OnViewLaneDiff is not null;
-        if (task.CanFocus || task.CanCancel || (task.CanVerifyLane && OnVerifyLane is not null) || showDiff)
+        var showReview = task.CanRequestReview && OnRequestLaneReview is not null;
+        if (task.CanFocus || task.CanCancel || (task.CanVerifyLane && OnVerifyLane is not null) || showDiff || showReview)
         {
             var actions = new NodeList();
             if (task.CanVerifyLane && OnVerifyLane is not null)
@@ -587,6 +623,24 @@ public sealed class AwCollabPanelView : Component
                             Size = ControlSize.Small,
                             OnClick = _ => OnViewLaneDiff?.Invoke(captured),
                             Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyViewDiff)) },
+                        },
+                    },
+                });
+            }
+
+            if (showReview)
+            {
+                actions.Add(new Div
+                {
+                    Attributes = { ["data-slot"] = "collab-review-lane-btn" },
+                    Children =
+                    {
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = _ => OnRequestLaneReview?.Invoke(captured),
+                            Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CollabVerifyRequestReview)) },
                         },
                     },
                 });
