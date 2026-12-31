@@ -197,8 +197,9 @@
 .m-switch { width: 51px; height: 44px; align-items: center; justify-items: center; }
 .m-switch-track { width: 51px; height: 31px; padding: 2px; border-radius: var(--arc-radius-pill); background: var(--arc-control-track); transition: background-color 0.2s var(--ease); }
 .m-switch.on > .m-switch-track { background: var(--arc-control-on); }
-.m-switch-thumb { width: 27px; height: 27px; border-radius: var(--arc-radius-pill); background: var(--arc-control-thumb); box-shadow: var(--arc-shadow-thumb); transition: transform 0.3s var(--spring), background-color 0.2s var(--ease); }
-.m-switch.on .m-switch-thumb { background: var(--arc-control-thumb-on); transform: translateX(20px); }
+/* Margin, not transform: translateX makes the painted knob jump sideways while the sheet scrolls. */
+.m-switch-thumb { width: 27px; height: 27px; margin-left: 0; border-radius: var(--arc-radius-pill); background: var(--arc-control-thumb); box-shadow: var(--arc-shadow-thumb); transition: margin-left 0.3s var(--spring), background-color 0.2s var(--ease); }
+.m-switch.on .m-switch-thumb { background: var(--arc-control-thumb-on); margin-left: 20px; }
 .m-switch:disabled { opacity: 0.5; }
 .m-seg { padding: 2px; border-radius: 5px; background: var(--arc-surface-muted); min-width: 0; }
 .m-seg-row { position: relative; display: flex; flex-direction: row; }
