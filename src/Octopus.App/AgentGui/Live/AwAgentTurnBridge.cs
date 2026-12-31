@@ -3989,7 +3989,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     {
         if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
         {
-            if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0)
+            if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0 && !_v2AutonomousTurnActive)
             {
                 _v2AutonomousTurnActive = true;
                 _turnErrorMessage = null;

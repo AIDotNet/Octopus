@@ -1244,4 +1244,37 @@ public class AcpDialectsTests
         Assert.Equal("thread-child-2", AcpProtocolParser.TryExtractCodexSubagentThreadId("thread-child-2:generation:2"));
         Assert.Null(AcpProtocolParser.TryExtractCodexSubagentThreadId("plain-session-id"));
     }
+
+    [Fact]
+    public void Grok_wake_turn_notifications_translate_to_session_running_and_idle()
+    {
+        var dialect = new GrokAcpDialect();
+
+        using var wake = JsonDocument.Parse("""
+            {"sessionId":"s1","entries":[],"runningPromptId":"remote-turn-fdc2233f","runningKind":"prompt"}
+            """);
+        var running = Assert.IsType<AcpSessionStateEvent>(
+            dialect.TryTranslateNotification("_x.ai/queue/changed", wake.RootElement));
+        Assert.Equal("running", running.State);
+        Assert.Equal("s1", running.SessionId);
+
+        using var userPrompt = JsonDocument.Parse("""
+            {"sessionId":"s1","entries":[],"runningPromptId":"390ca62a-1d26-45b0-8e11-f203134a22f6","runningKind":"prompt"}
+            """);
+        Assert.Null(dialect.TryTranslateNotification("_x.ai/queue/changed", userPrompt.RootElement));
+
+        using var completed = JsonDocument.Parse("""
+            {"sessionId":"s1","update":{"sessionUpdate":"turn_completed","stop_reason":"end_turn"}}
+            """);
+        var idle = Assert.IsType<AcpSessionStateEvent>(
+            dialect.TryTranslateNotification("_x.ai/session_notification", completed.RootElement));
+        Assert.Equal("idle", idle.State);
+        Assert.Equal("end_turn", idle.StopReason);
+        Assert.Equal("s1", idle.SessionId);
+
+        using var hook = JsonDocument.Parse("""
+            {"sessionId":"s1","update":{"sessionUpdate":"hook_execution"}}
+            """);
+        Assert.Null(dialect.TryTranslateNotification("_x.ai/session_notification", hook.RootElement));
+    }
 }
