@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using Octopus.App.Localization;
 using StreamMark.AwAUI;
+using StreamMark.AwAUI.Extensions;
+using StreamMark.Core.Parsing;
 
 namespace Octopus.App.AgentGui;
 
@@ -456,6 +458,29 @@ public sealed class AwMarkdownSegment : AwAssistantSegment
     public bool IsSealed { get; set; }
 
     public bool HasContent => Stream is not null || !string.IsNullOrEmpty(Text);
+
+    private sealed record ImageLinkCache(string Text, MarkdownProfile Profile, IReadOnlyList<string> Roots, string Label, string? DisplayText);
+
+    private ImageLinkCache? _imageLinks;
+
+    // Keep the original segment and any retained stream intact for copy, replay and remote views.
+    internal string? GetImageLinkFallback(MarkdownServices services)
+    {
+        if (!Text.Contains("![", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var roots = services.Images.Policy.AllowedFileRoots;
+        var label = AppLangResources.Get(AppLangResourceKind.AgentGuiPreviewImage);
+        if (_imageLinks is not { } cache || !ReferenceEquals(cache.Text, Text) || !ReferenceEquals(cache.Roots, roots)
+            || !ReferenceEquals(cache.Profile, services.Profile) || cache.Label != label)
+        {
+            _imageLinks = new(Text, services.Profile, roots, label, AwLocalImageLinks.ForDisplay(Text, services.Profile, roots, label));
+        }
+
+        return _imageLinks.DisplayText;
+    }
 
     // Cached rendered height of the MarkdownView so ItemsRepeater recycling does not measure 0px on frame 1
     // before MarkdownView.OnMount populates its block views (which would cause large negative scroll jumps).

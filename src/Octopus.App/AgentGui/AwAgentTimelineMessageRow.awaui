@@ -645,14 +645,19 @@
                         }
 
                         var capturedMarkdownId = markdown.Id;
+                        var imageBase = MarkdownImageBase;
+                        var services = EffectiveServices;
+                        var imageLinks = !liveMarkdown && EffectiveLocalPathActionsEnabled && OnLinkClicked is not null
+                            ? markdown.GetImageLinkFallback(services)
+                            : null;
                         <div @key="@markdown.Id"
                              data-slot="timeline-markdown-body"
                              data-segment-id="@markdown.Id"
                              style="@GetMarkdownHostStyle(markdown)">
-                            <Markdown Stream="@markdown.Stream"
-                                      Text="@(markdown.Stream is null ? markdown.Text : null)"
-                                      Services="@EffectiveServices"
-                                      ImageBaseUri="@MarkdownImageBase"
+                            <Markdown Stream="@(imageLinks is null ? markdown.Stream : null)"
+                                      Text="@(imageLinks ?? (markdown.Stream is null ? markdown.Text : null))"
+                                      Services="@services"
+                                      ImageBaseUri="@imageBase"
                                       FontSize="@AgentChatMarkdownFontSize"
                                       FontFamily="@AgentChatMarkdownFontFamily"
                                       StreamReveal="@EffectiveReveal"

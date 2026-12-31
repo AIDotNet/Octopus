@@ -167,6 +167,9 @@ public static class AwMarkdownImages
         return path;
     }
 
+    internal static bool IsUnderAllowedRoot(string path, IReadOnlyList<string> roots) =>
+        roots.Any(root => IsPathWithinRoot(path, root, DefaultPathComparison));
+
     internal static bool IsPathWithinRoot(string candidatePath, string rootPath, StringComparison comparison)
     {
         if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(rootPath))

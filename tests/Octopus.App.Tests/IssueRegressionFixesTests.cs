@@ -391,6 +391,37 @@ public sealed class IssueRegressionFixesTests
         Assert.Equal(expectedLine, file.State.CursorLine);
     }
 
+    [Fact]
+    public async Task LocalAnswer_OutsideImageOpensInImageTabOnlyOnClick()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(ct);
+        var project = Directory.CreateDirectory(Path.Combine(host.Root, "project")).FullName;
+        await host.Runtime.AddProjectAsync(project, cancellationToken: ct);
+
+        // The system temp folder is already allowed. Use a separate folder outside both the project and temp.
+        var outside = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "outside-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(outside.FullName, "示例 1.png");
+            await File.WriteAllBytesAsync(path, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), ct);
+            var target = path.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
+            Assert.Empty(ClickTimelineLink(target, local: false, image: true));
+            var clicked = Assert.Single(ClickTimelineLink(target, image: true));
+            Assert.Null(AwMarkdownImages.TryResolveAllowedLocalPath(path, AwMarkdownImages.Local.Policy.AllowedFileRoots));
+
+            host.Runtime.HandleAgentLinkClicked(clicked, project);
+            var file = Assert.IsType<AwFileTabView>(host.Runtime.ActiveProjectDock?.ActivePane?.Content);
+            Assert.Equal(path, file.State.Location.FilePath);
+            Assert.Equal(AwFileKind.Image, file.State.Kind);
+        }
+        finally
+        {
+            outside.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("D:/Demo%20Files/sample.txt", false)]
     [InlineData("x://example.org/path", true)]
@@ -520,7 +551,7 @@ public sealed class IssueRegressionFixesTests
             collabNode.GetProperty("env").GetProperty(CollabMcpServer.TokenEnvVariable).GetString());
     }
 
-    private static List<string> ClickTimelineLink(string target, bool local = true, KeyModifiers modifiers = KeyModifiers.None)
+    private static List<string> ClickTimelineLink(string target, bool local = true, KeyModifiers modifiers = KeyModifiers.None, bool image = false)
     {
         // Mount each click separately to avoid double-click coalescing on the headless platform.
         using var session = AwTestApp.Fresh();
@@ -531,7 +562,7 @@ public sealed class IssueRegressionFixesTests
             {
                 Id = "msg-link-1",
                 Kind = AwTimelineItemKind.Assistant,
-                MarkdownText = $"[Open preview]({target})",
+                MarkdownText = image ? $"![Open preview]({target})" : $"[Open preview]({target})",
             },
             Services = AwMarkdownServicesFactory.Shared,
             LocalPathActionsEnabled = local,
