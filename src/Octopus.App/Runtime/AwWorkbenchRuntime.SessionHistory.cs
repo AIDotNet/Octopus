@@ -81,7 +81,7 @@ public sealed partial class AwWorkbenchRuntime
                     ? project.Path
                     : null,
                 inCurrentWorkspace: !string.IsNullOrWhiteSpace(info.Cwd)
-                    && workspaceFolders.Any(folder => paths.IsUnderOrEqual(folder, info.Cwd)))).ToList();
+                    && workspaceFolders.Any(folder => paths.Equals(folder, info.Cwd)))).ToList();
             RunOnUi(() =>
             {
                 // The user picked another scope while this one loaded; its own load fills the list.
