@@ -116,27 +116,27 @@
                         </div>
                     </div>
                 }
-                @* Cloud lifecycle & Port Preview action bar *@
-                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px;">
-                    <MButton Text="@Vm.CloudPrimaryButtonText" Name="CloudOpenWorkspaceButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenCloudWorkspaceCommand)" Disabled="@(!Vm.CanOpenCloudWorkspace || Off(Vm.OpenCloudWorkspaceCommand))" />
-                    @if (Vm.IsCloudRunning && Vm.CanOpenCloudDesktop)
-                    {
-                        <MButton Text="@L(MobileLangResourceKind.CloudDesktopTitle)" Variant="MVariant.Tinted" Name="CloudDesktopButton" Style="grid-column: 1 / span 3; grid-row: 2; margin: 2px 0 0;" OnClick="@Run(Vm.OpenCloudDesktopCommand)" Disabled="@Off(Vm.OpenCloudDesktopCommand)" />
-                    }
+                @* Cloud lifecycle & Port Preview action bar. The primary label needs the full card width. *@
+                <div class="v" style="gap: 8px;">
+                    <MButton Text="@Vm.CloudPrimaryButtonText" Name="CloudOpenWorkspaceButton" OnClick="@Run(Vm.OpenCloudWorkspaceCommand)" Disabled="@(!Vm.CanOpenCloudWorkspace || Off(Vm.OpenCloudWorkspaceCommand))" />
                     @if (Vm.IsCloudRunning)
                     {
-                        <MButton Text="@L(MobileLangResourceKind.CloudPortPreviewButton)" Variant="MVariant.Tinted" Name="CloudPortPreviewButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenCloudPreviewCommand)" Disabled="@Off(Vm.OpenCloudPreviewCommand)" />
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                            <MButton Text="@L(MobileLangResourceKind.CloudPortPreviewButton)" Variant="MVariant.Tinted" Name="CloudPortPreviewButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenCloudPreviewCommand)" Disabled="@Off(Vm.OpenCloudPreviewCommand)" />
+                            @if (Vm.CanStopCloud)
+                            {
+                                <MButton Text="@L(MobileLangResourceKind.CloudStopButton)" Variant="MVariant.Tinted" Name="CloudStopButton" Style="grid-column: 2; grid-row: 1; color: var(--arc-danger);" OnClick="@Run(Vm.RequestStopCloudCommand)" Disabled="@Off(Vm.RequestStopCloudCommand)" />
+                            }
+                        </div>
                     }
-                    <div class="p" style="grid-column: 3; grid-row: 1;">
-                        @if (Vm.CanStartCloud)
-                        {
-                            <MButton Text="@L(MobileLangResourceKind.CloudStartButton)" Variant="MVariant.Tinted" Name="CloudStartButton" OnClick="@Run(Vm.StartCloudCommand)" Disabled="@Off(Vm.StartCloudCommand)" />
-                        }
-                        @if (Vm.CanStopCloud)
-                        {
-                            <MButton Text="@L(MobileLangResourceKind.CloudStopButton)" Variant="MVariant.Tinted" Name="CloudStopButton" Style="color: var(--arc-danger);" OnClick="@Run(Vm.RequestStopCloudCommand)" Disabled="@Off(Vm.RequestStopCloudCommand)" />
-                        }
-                    </div>
+                    @if (Vm.CanStartCloud)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.CloudStartButton)" Variant="MVariant.Tinted" Name="CloudStartButton" OnClick="@Run(Vm.StartCloudCommand)" Disabled="@Off(Vm.StartCloudCommand)" />
+                    }
+                    @if (Vm.IsCloudRunning && Vm.CanOpenCloudDesktop)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.CloudDesktopTitle)" Variant="MVariant.Tinted" Name="CloudDesktopButton" OnClick="@Run(Vm.OpenCloudDesktopCommand)" Disabled="@Off(Vm.OpenCloudDesktopCommand)" />
+                    }
                 </div>
             </div>
         </div>
