@@ -113,6 +113,12 @@ internal static class AwAppRegistration
         // Automatic updater backed by Octopus.Updates.
         RegisterUpdates(services);
 
+        // Desktop-wide L1 memory + L2 disk Markdown & remote file cache (enforces ImageCacheMaxMb LRU cap).
+        services.AddSingleton(static sp => new MarkdownImageCacheService(
+            sp.GetRequiredService<IAppPaths>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetService<RemoteProjectAccess>()));
+
         // AwAUI platform services, dispatcher bridge, theme, and workbench state models.
         services.AddSingleton(sp =>
         {

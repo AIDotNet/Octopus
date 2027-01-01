@@ -29,14 +29,38 @@ public static class AwMarkdownServicesFactory
     /// Scoped per UI thread so StreamMark's internal <c>State&lt;T&gt;</c> observers never cross UI threads
     /// (AwAUI design/38) while keeping a single shared instance on the main desktop UI thread.
     /// </summary>
-    public static MarkdownServices Shared => s_sharedServices ??= Create();
+    public static MarkdownServices Shared
+    {
+        get
+        {
+            var currentImages = AwMarkdownImages.Local;
+            if (s_sharedServices is null || !ReferenceEquals(s_sharedServices.Images, currentImages))
+            {
+                s_sharedServices = Create();
+            }
+
+            return s_sharedServices;
+        }
+    }
 
     /// <summary>
     /// Thread-affine shared <see cref="MarkdownServices"/> for timeline rows where the outer
     /// <see cref="AwAgentTimelineMessageRow"/> <c>ContextMenu</c> handles right-clicks (including local file link
     /// reveal/copy/open actions from #409) instead of StreamMark's built-in generic overlay menu.
     /// </summary>
-    public static MarkdownServices SharedTimeline => s_sharedTimelineServices ??= CreateTimeline();
+    public static MarkdownServices SharedTimeline
+    {
+        get
+        {
+            var currentImages = AwMarkdownImages.Local;
+            if (s_sharedTimelineServices is null || !ReferenceEquals(s_sharedTimelineServices.Images, currentImages))
+            {
+                s_sharedTimelineServices = CreateTimeline();
+            }
+
+            return s_sharedTimelineServices;
+        }
+    }
 
     /// <summary>Creates a fresh <see cref="MarkdownServices"/> configured with Octopus's standard plugin suite.</summary>
     public static MarkdownServices Create()

@@ -2,6 +2,7 @@
 @using global::AwAUI.Platform
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Services
+@using global::Octopus.Core.Common
 @using global::Octopus.Core.Projects
 @using global::Octopus.Core.Settings
 @using global::Octopus.Core.Updates
@@ -144,8 +145,12 @@
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                 Size="ControlSize.Small"
+                                IsLoading="@IsClearingCache"
+                                Disabled="@IsClearingCache"
                                 OnClick="OnClearCache">
-                    @AppLangResources.Get(AppLangResourceKind.SettingsCacheClear)
+                    @(IsClearingCache
+                        ? AppLangResources.Get(AppLangResourceKind.SettingsCacheClearing)
+                        : AppLangResources.Get(AppLangResourceKind.SettingsCacheClear))
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                 Size="ControlSize.Small"
@@ -346,6 +351,10 @@
 
     public IProjectService? ProjectService { get; set; }
 
+    public MarkdownImageCacheService? ImageCache { get; set; }
+
+    public IAppPaths? AppPaths { get; set; }
+
     public string? ProjectRoot { get; set; }
 
     public Action<string>? OnLanguageChanged { get; set; }
@@ -421,7 +430,19 @@
     private string _imageCacheMaxMb = "512";
 
     [State]
-    private long _cacheBytes;
+    private long _imageCacheBytes;
+
+    [State]
+    private long _remoteFileCacheBytes;
+
+    [State]
+    private long _memoryCacheBytes;
+
+    [State]
+    private bool _isLoadingCacheUsage;
+
+    [State]
+    private bool _isClearingCache;
 
     [State]
     private string _statusBanner = "";
@@ -458,9 +479,30 @@
 
     private AwPlatformServices? EffectivePlatform => AwSettingsServices.Resolve<AwPlatformServices>(null);
 
-    private IAppPaths? EffectivePaths => AwSettingsServices.Resolve<IAppPaths>(null);
+    private IAppPaths? EffectivePaths => AwSettingsServices.Resolve(AppPaths);
+
+    private MarkdownImageCacheService? EffectiveImageCache => AwSettingsServices.Resolve(ImageCache);
 
     private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    public long CacheDiskBytes => ImageCacheBytes + RemoteFileCacheBytes;
+
+    public long CacheImageDiskBytes => ImageCacheBytes;
+
+    public long CacheRemoteFileDiskBytes => RemoteFileCacheBytes;
+
+    public long CacheMemoryBytes => MemoryCacheBytes;
+
+    private long EffectiveCacheLimitBytes
+    {
+        get
+        {
+            var mb = int.TryParse(ImageCacheMaxMb, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                ? MarkdownImageCacheService.ClampMaxMb(parsed)
+                : CacheSettings.DefaultImageCacheMaxMb;
+            return mb * 1024L * 1024;
+        }
+    }
 
     private IReadOnlyList<SegmentedOption> RestoreModeOptions =>
     [
@@ -469,14 +511,19 @@
     ];
 
     private string CacheSummary =>
-        AwSettingsText.Bi(
-            $"已用 {AwSettingsText.FormatBytes(CacheBytes)} / 上限 {ImageCacheMaxMb} MB",
-            $"{AwSettingsText.FormatBytes(CacheBytes)} used / {ImageCacheMaxMb} MB cap");
+        IsLoadingCacheUsage
+            ? AppLangResources.Get(AppLangResourceKind.SettingsCacheUsageLoading)
+            : AppLangResources.Format(
+                AppLangResourceKind.SettingsCacheUsageSummary,
+                RemoteMarkdownImageUri.FormatBytes(CacheDiskBytes),
+                RemoteMarkdownImageUri.FormatBytes(EffectiveCacheLimitBytes));
 
     private string CacheDetail =>
-        AwSettingsText.Bi(
-            $"图片 {AwSettingsText.FormatBytes(CacheBytes)} · 远程文件 0 B · 内存 0 B",
-            $"Images {AwSettingsText.FormatBytes(CacheBytes)} · Remote 0 B · Memory 0 B");
+        AppLangResources.Format(
+            AppLangResourceKind.SettingsCacheUsageDetail,
+            RemoteMarkdownImageUri.FormatBytes(ImageCacheBytes),
+            RemoteMarkdownImageUri.FormatBytes(RemoteFileCacheBytes),
+            RemoteMarkdownImageUri.FormatBytes(MemoryCacheBytes));
 
     private static readonly IReadOnlyList<SelectOption> LanguageOptions =
     [
@@ -555,6 +602,7 @@
 
             TrayEnabled = store.Current.Tray.Enabled;
             CloseAction = store.Current.Tray.EffectiveCloseAction();
+            ImageCacheMaxMb = MarkdownImageCacheService.ClampMaxMb(store.Current.Cache.ImageCacheMaxMb).ToString(CultureInfo.InvariantCulture);
         });
 
     public void SetLanguage(string language) => OnLanguageSelected(language);
@@ -564,6 +612,8 @@
     public void SetUpdateMode(string mode) => OnUpdateModeChanged(mode);
 
     public void SetUpdateChannel(string channel) => OnUpdateChannelChanged(channel);
+
+    public void SetImageCacheMaxMb(string value) => OnCacheLimitChanged(value);
 
     private void SyncFromStore()
     {
@@ -596,39 +646,73 @@
         NotifyOnWaiting = current.Notifications.NotifyOnWaiting;
         NotifyOnlyWhenUnfocused = current.Notifications.OnlyWhenUnfocused;
         NotifyPlaySound = current.Notifications.PlaySound;
-        ImageCacheMaxMb = current.Cache.ImageCacheMaxMb.ToString(CultureInfo.InvariantCulture);
+        ImageCacheMaxMb = MarkdownImageCacheService.ClampMaxMb(current.Cache.ImageCacheMaxMb).ToString(CultureInfo.InvariantCulture);
     }
 
     private void RefreshCacheUsage()
     {
-        var cacheDir = EffectivePaths?.CacheDirectory;
-        if (string.IsNullOrWhiteSpace(cacheDir) || !Directory.Exists(cacheDir))
+        if (EffectiveImageCache is not null)
         {
-            CacheBytes = 0;
+            _ = RefreshCacheUsageAsync();
             return;
         }
 
+        var maxMb = EffectiveSettings?.Current.Cache.ImageCacheMaxMb ?? CacheSettings.DefaultImageCacheMaxMb;
+        ApplyCacheUsage(MarkdownImageCacheService.MeasureManagedCacheUsage(EffectivePaths?.CacheDirectory, maxMb));
+    }
+
+    public async Task RefreshCacheUsageAsync(CancellationToken cancellationToken = default)
+    {
+        if (EffectiveImageCache is not { } imageCache)
+        {
+            var maxMb = EffectiveSettings?.Current.Cache.ImageCacheMaxMb ?? CacheSettings.DefaultImageCacheMaxMb;
+            ApplyCacheUsageOnUi(MarkdownImageCacheService.MeasureManagedCacheUsage(EffectivePaths?.CacheDirectory, maxMb));
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsLoadingCacheUsage = true;
+            }
+        });
+
         try
         {
-            long total = 0;
-            foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
-            {
-                try
-                {
-                    total += new FileInfo(file).Length;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-
-            CacheBytes = total;
+            var usage = await imageCache.GetUsageAsync(cancellationToken).ConfigureAwait(false);
+            ApplyCacheUsageOnUi(usage);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
-            CacheBytes = 0;
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsLoadingCacheUsage = false;
+                }
+            });
         }
     }
+
+    private void ApplyCacheUsage(DesktopCacheUsage usage)
+    {
+        ImageCacheBytes = usage.MarkdownImageDiskBytes;
+        RemoteFileCacheBytes = usage.RemoteFileDiskBytes;
+        MemoryCacheBytes = usage.MemoryBytes;
+    }
+
+    private void ApplyCacheUsageOnUi(DesktopCacheUsage usage) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ApplyCacheUsage(usage);
+            }
+        });
 
     private void HandleGlobalLanguageChanged(object? sender, string language)
     {
@@ -784,38 +868,101 @@
             return;
         }
 
-        ImageCacheMaxMb = value;
-        EffectiveSettings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
+        _ = SetImageCacheMaxMbAsync(mb);
+    }
+
+    public async Task SetImageCacheMaxMbAsync(int maxMb, CancellationToken cancellationToken = default)
+    {
+        var clamped = MarkdownImageCacheService.ClampMaxMb(maxMb);
+        var formatted = clamped.ToString(CultureInfo.InvariantCulture);
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ImageCacheMaxMb = formatted;
+            }
+        });
+
+        if (EffectiveImageCache is { } imageCache)
+        {
+            await imageCache.SetMaxDiskCacheMbAsync(clamped, cancellationToken).ConfigureAwait(false);
+            var usage = await imageCache.GetUsageAsync(cancellationToken).ConfigureAwait(false);
+            ApplyCacheUsageOnUi(usage);
+            return;
+        }
+
+        EffectiveSettings?.Update(s => s.Cache.ImageCacheMaxMb = clamped);
+        await MarkdownImageCacheService.TrimManagedDiskCacheAsync(EffectivePaths?.CacheDirectory, clamped, cancellationToken)
+            .ConfigureAwait(false);
+        ApplyCacheUsageOnUi(MarkdownImageCacheService.MeasureManagedCacheUsage(EffectivePaths?.CacheDirectory, clamped));
     }
 
     private void OnRefreshCache(global::AwAUI.UI.PointerEvent _) => RefreshCacheUsage();
 
-    private void OnClearCache(global::AwAUI.UI.PointerEvent _)
+    private void OnClearCache(global::AwAUI.UI.PointerEvent e)
     {
         OnClearCacheRequested?.Invoke();
-        var cacheDir = EffectivePaths?.CacheDirectory;
-        if (!string.IsNullOrWhiteSpace(cacheDir) && Directory.Exists(cacheDir))
+        _ = ClearCacheAsync();
+    }
+
+    public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsClearingCache)
         {
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
-                {
-                    try
-                    {
-                        File.Delete(file);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
+            return;
         }
 
-        RefreshCacheUsage();
-        StatusBanner = AwSettingsText.Bi("缓存已清空。", "Cache cleared.");
+        if (EffectiveImageCache is not { } imageCache)
+        {
+            MarkdownImageCacheService.ClearManagedDiskCache(EffectivePaths?.CacheDirectory);
+            var maxMb = EffectiveSettings?.Current.Cache.ImageCacheMaxMb ?? CacheSettings.DefaultImageCacheMaxMb;
+            ApplyCacheUsage(MarkdownImageCacheService.MeasureManagedCacheUsage(EffectivePaths?.CacheDirectory, maxMb));
+            StatusBanner = AppLangResources.Get(AppLangResourceKind.SettingsCacheCleared);
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsClearingCache = true;
+            }
+        });
+        try
+        {
+            await imageCache.ClearCacheAsync(cancellationToken).ConfigureAwait(false);
+            var usage = await imageCache.GetUsageAsync(cancellationToken).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                ApplyCacheUsage(usage);
+                StatusBanner = AppLangResources.Get(AppLangResourceKind.SettingsCacheCleared);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsClearingCache = false;
+                }
+            });
+        }
     }
 
     private void OnOpenDataDirectory(global::AwAUI.UI.PointerEvent _)

@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.Svg;
+using AwAUI.UI;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
@@ -28,8 +29,20 @@ public static class AwSettingsUiThread
     {
         ArgumentNullException.ThrowIfNull(action);
         if (AwAppHost.IsInitialized
-            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher }
-            && !dispatcher.CheckAccess())
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } platformDispatcher })
+        {
+            if (!platformDispatcher.CheckAccess())
+            {
+                platformDispatcher.Post(action);
+                return;
+            }
+
+            action();
+            return;
+        }
+
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
         {
             dispatcher.Post(action);
             return;

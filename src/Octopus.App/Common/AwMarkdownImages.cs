@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Octopus.App.Services;
 using StreamMark.AwAUI.Extensions;
 using StreamMark.AwAUI.Images;
 
@@ -30,12 +31,25 @@ public static class AwMarkdownImages
     private static readonly StringComparer DefaultPathComparer =
         OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
-    /// <summary>The pipeline of every view that shows content written on this machine.</summary>
-    public static ImagePipeline Local { get; } = new(new ImagePipelineOptions
+    private static readonly List<string> AllowedRoots = [.. CreateDefaultAllowedRoots()];
+    private static readonly ImagePipeline FallbackLocal = new(new ImagePipelineOptions
     {
-        Policy = ImagePolicy.Default with { AllowedFileRoots = CreateDefaultAllowedRoots() },
+        Policy = ImagePolicy.Default with { AllowedFileRoots = [.. AllowedRoots] },
         Fetchers = [new LocalFileImageFetcher()],
     });
+
+    /// <summary>The pipeline of every view that shows content written on this machine.</summary>
+    public static ImagePipeline Local => MarkdownImageCacheService.TryCurrent?.Images ?? FallbackLocal;
+
+    internal static IReadOnlyList<string> GetAllowedRoots()
+    {
+        lock (Gate)
+        {
+            return [.. AllowedRoots];
+        }
+    }
+
+    internal static IImageFetcher CreateLocalFileFetcher() => new LocalFileImageFetcher();
 
     /// <summary>
     /// Allows pictures below <paramref name="directory"/> and returns the normalized directory path, to be used as
@@ -49,15 +63,19 @@ public static class AwMarkdownImages
             return null;
         }
 
+        IReadOnlyList<string> snapshot;
         lock (Gate)
         {
-            var roots = Local.Policy.AllowedFileRoots;
-            if (!roots.Contains(normalized, DefaultPathComparer))
+            if (!AllowedRoots.Contains(normalized, DefaultPathComparer))
             {
-                Local.Policy = Local.Policy with { AllowedFileRoots = [.. roots, normalized] };
+                AllowedRoots.Add(normalized);
             }
+
+            snapshot = [.. AllowedRoots];
+            FallbackLocal.Policy = FallbackLocal.Policy with { AllowedFileRoots = snapshot };
         }
 
+        MarkdownImageCacheService.TryCurrent?.SyncAllowedLocalRoots(snapshot);
         return normalized;
     }
 
@@ -65,9 +83,21 @@ public static class AwMarkdownImages
     /// The same services without access to local files: a path written on another host must never show the file
     /// that happens to have that path here.
     /// </summary>
-    public static MarkdownServices ForRemoteContent(MarkdownServices services) =>
-        RemoteServices.GetValue(services, static source => WithPolicies(source, MarkdownServices.Default.Images,
-            ReferenceEquals(source.Links, LocalTimelineLinks) ? LinkPolicy.Default : source.Links));
+    public static MarkdownServices ForRemoteContent(MarkdownServices services)
+    {
+        var remotePipeline = MarkdownImageCacheService.TryCurrent?.RemoteImages ?? MarkdownServices.Default.Images;
+        if (RemoteServices.TryGetValue(services, out var cached) && ReferenceEquals(cached.Images, remotePipeline))
+        {
+            return cached;
+        }
+
+        var created = WithPolicies(
+            services,
+            remotePipeline,
+            ReferenceEquals(services.Links, LocalTimelineLinks) ? LinkPolicy.Default : services.Links);
+        RemoteServices.AddOrUpdate(services, created);
+        return created;
+    }
 
     internal static MarkdownServices ForLocalTimeline(MarkdownServices services) =>
         ReferenceEquals(services.Links, LinkPolicy.Default) && Path.DirectorySeparatorChar == '\\'

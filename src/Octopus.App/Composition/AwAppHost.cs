@@ -171,6 +171,9 @@ public static class AwAppHost
         var settings = provider.GetRequiredService<ISettingsStore>();
         settings.Load();
 
+        // Enforce persisted Markdown image cache cap on startup if cached files exceed the configured limit.
+        _ = provider.GetService<MarkdownImageCacheService>();
+
         // Restore plugin enablement, grants, and theme selections before any catalog read.
         provider.GetRequiredService<IPluginStateStore>().Load();
 
