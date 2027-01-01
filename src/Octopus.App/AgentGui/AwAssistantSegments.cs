@@ -3,7 +3,6 @@ using System.Text;
 using Octopus.App.Localization;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
-using StreamMark.Core.Parsing;
 
 namespace Octopus.App.AgentGui;
 
@@ -459,12 +458,13 @@ public sealed class AwMarkdownSegment : AwAssistantSegment
 
     public bool HasContent => Stream is not null || !string.IsNullOrEmpty(Text);
 
-    private sealed record ImageLinkCache(string Text, MarkdownProfile Profile, IReadOnlyList<string> Roots, string Label, string? DisplayText);
+    private sealed record ImageLinkCache(
+        string Text, MarkdownServices Services, IReadOnlyList<string> Roots, string Label, AwLocalImageLinks? Display);
 
     private ImageLinkCache? _imageLinks;
 
     // Keep the original segment and any retained stream intact for copy, replay and remote views.
-    internal string? GetImageLinkFallback(MarkdownServices services)
+    internal AwLocalImageLinks? GetImageLinkFallback(MarkdownServices services)
     {
         if (!Text.Contains("![", StringComparison.Ordinal))
         {
@@ -473,13 +473,13 @@ public sealed class AwMarkdownSegment : AwAssistantSegment
 
         var roots = services.Images.Policy.AllowedFileRoots;
         var label = AppLangResources.Get(AppLangResourceKind.AgentGuiPreviewImage);
-        if (_imageLinks is not { } cache || !ReferenceEquals(cache.Text, Text) || !ReferenceEquals(cache.Roots, roots)
-            || !ReferenceEquals(cache.Profile, services.Profile) || cache.Label != label)
+        if (_imageLinks is not { } cache || !ReferenceEquals(cache.Text, Text) || !ReferenceEquals(cache.Services, services)
+            || cache.Label != label || !cache.Roots.SequenceEqual(roots))
         {
-            _imageLinks = new(Text, services.Profile, roots, label, AwLocalImageLinks.ForDisplay(Text, services.Profile, roots, label));
+            _imageLinks = new(Text, services, roots, label, AwLocalImageLinks.ForDisplay(Text, services, label));
         }
 
-        return _imageLinks.DisplayText;
+        return _imageLinks.Display;
     }
 
     // Cached rendered height of the MarkdownView so ItemsRepeater recycling does not measure 0px on frame 1

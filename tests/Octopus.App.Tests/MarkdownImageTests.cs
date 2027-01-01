@@ -110,14 +110,70 @@ public sealed class MarkdownImageTests : IDisposable
         segment.Text = original;
         var display = segment.GetImageLinkFallback(services);
         Assert.NotNull(display);
-        Assert.StartsWith(unchanged, display, StringComparison.Ordinal);
-        Assert.Contains($"图一](<{outside}>)", display, StringComparison.Ordinal);
-        Assert.Contains($"图二](<{outside}>)", display, StringComparison.Ordinal);
+        Assert.StartsWith(unchanged, display.Text, StringComparison.Ordinal);
+        Assert.Contains($"图一](<{outside}>)", display.Text, StringComparison.Ordinal);
+        Assert.Contains($"图二](<{outside}>)", display.Text, StringComparison.Ordinal);
         Assert.Same(original, segment.Text);
         Assert.Same(display, segment.GetImageLinkFallback(services));
 
         AwMarkdownImages.AllowDirectory(_worktree);
         Assert.Null(segment.GetImageLinkFallback(services));
+    }
+
+    [Fact]
+    public void Remote_collab_in_a_local_session_keeps_local_pictures_inert()
+    {
+        using var session = AwTestApp.Fresh();
+        var body = $"![preview]({new Uri(Path.Combine(_worktree, "image.png")).AbsoluteUri})";
+        var item = new AwTimelineMessageItem
+        {
+            Id = "remote-collab",
+            Kind = AwTimelineItemKind.User,
+            Text = $"[Octopus Collab · From @Codex · From device Other · Thread #t_2_a0e3 · Round 1/3]\n{body}",
+        };
+        Assert.Equal("Other", item.Collab?.FromDevice);
+        var row = new AwAgentTimelineMessageRow
+        {
+            Item = item,
+            WorkingDirectory = _project,
+            LocalPathActionsEnabled = true,
+            OnLinkClicked = _ => Assert.Fail("Remote content must not open local files."),
+        };
+        using var mounted = session.MountNode(row, new Size(760, 260));
+        session.PumpFrames(3);
+        var markdown = Assert.Single(Components(mounted.Root.RootElement).OfType<ArcMarkdown>().Distinct());
+        Assert.Equal(body, markdown.Text);
+        Assert.Null(markdown.ImageBaseUri);
+        Assert.Empty(Assert.IsType<MarkdownServices>(markdown.Services).Images.Policy.AllowedFileRoots);
+    }
+
+    [Fact]
+    public void Outside_image_links_respect_path_syntax_and_the_canonical_directory()
+    {
+        using var session = AwTestApp.Fresh();
+        var services = AwMarkdownServicesFactory.SharedTimeline;
+        AwMarkdownImages.AllowDirectory(_project);
+        var dir = _project.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
+        var other = _worktree.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
+        string? Display(string url) => new AwMarkdownSegment { Id = "test", Text = $"![](<{url}>)" }.GetImageLinkFallback(services)?.Text;
+        Assert.NotNull(Display($"{dir}/sub/%2e%2e/%2e%2e/outside/photo.png"));
+        Assert.Null(Display($"{dir}/sub/../photo.png"));
+        Assert.Null(Display("C://outside/photo.png"));
+        Assert.Null(Display("//server/share/photo.png"));
+        Assert.Null(Display("file://server/share/photo.png"));
+        Assert.Null(Display("file:////server/share/photo.png"));
+        Assert.Contains(@"my\_photo\_1.png", Assert.IsType<string>(Display($"{other}/my_photo_1.png")), StringComparison.Ordinal);
+        Assert.DoesNotContain("?v=", Assert.IsType<string>(Display($"{other}/photo.png?v=1")), StringComparison.Ordinal);
+        if (Path.DirectorySeparatorChar == '/')
+        {
+            Assert.Contains(@"a\b.png", Assert.IsType<string>(Display($@"{other}/a\b.png")), StringComparison.Ordinal);
+        }
+
+        var uri = new Uri(Path.Combine(_worktree, "示例 1.png"));
+        var name = Assert.IsType<string>(Display(uri.AbsoluteUri));
+        Assert.Contains("示例 1.png", name, StringComparison.Ordinal);
+        Assert.Contains(uri.AbsoluteUri, name, StringComparison.Ordinal);
+        Assert.NotNull(Display(uri.AbsoluteUri.Replace("file:///", "file://localhost/", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -149,13 +205,20 @@ public sealed class MarkdownImageTests : IDisposable
         item.IsStreaming = false;
         session.PumpFrames(4);
         Assert.Null(Body().Stream);
-        Assert.Contains(uri.AbsolutePath, Body().Text, StringComparison.Ordinal);
+        Assert.Contains(uri.AbsoluteUri, Body().Text, StringComparison.Ordinal);
+        var local = Assert.IsType<MarkdownServices>(Body().Services);
+        Assert.Equal(LinkDecision.Allow, local.Links.Evaluate(uri.AbsoluteUri));
+        Assert.Equal(LinkDecision.Block, local.Links.Evaluate(uri.AbsoluteUri + ".png"));
+        Assert.Equal(LinkDecision.Block, services.Links.Evaluate(uri.AbsoluteUri));
+        Assert.Same(services.Images, local.Images);
+        Assert.Equal(LinkDecision.Block, AwMarkdownImages.ForRemoteContent(local).Links.Evaluate(uri.AbsoluteUri));
         Assert.Same(stream, item.MarkdownStream);
         Assert.Equal(text, item.MarkdownText);
 
         state.LocalPathActionsEnabled = false;
         session.PumpFrames(4);
         Assert.Same(stream, Body().Stream);
+        Assert.Equal(LinkDecision.Block, Assert.IsType<MarkdownServices>(Body().Services).Links.Evaluate(uri.AbsoluteUri));
     }
 
     [Fact]

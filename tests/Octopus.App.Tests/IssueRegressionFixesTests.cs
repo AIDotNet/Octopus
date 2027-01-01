@@ -391,8 +391,10 @@ public sealed class IssueRegressionFixesTests
         Assert.Equal(expectedLine, file.State.CursorLine);
     }
 
-    [Fact]
-    public async Task LocalAnswer_OutsideImageOpensInImageTabOnlyOnClick()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalAnswer_OutsideImageOpensInImageTabOnlyOnClick(bool fileUri)
     {
         var ct = TestContext.Current.CancellationToken;
         using var host = await LiveRuntimeTestHost.StartAsync(ct);
@@ -403,10 +405,16 @@ public sealed class IssueRegressionFixesTests
         var outside = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "outside-" + Guid.NewGuid().ToString("N")));
         try
         {
-            var path = Path.Combine(outside.FullName, "示例 1.png");
+            var path = Path.Combine(outside.FullName, fileUri ? "key art.png" : "示例 1.png");
             await File.WriteAllBytesAsync(path, Convert.FromBase64String(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), ct);
-            var target = path.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
+            if (fileUri)
+            {
+                // The URL names a space even if a literal percent-encoded sibling exists.
+                File.Copy(path, Path.Combine(outside.FullName, "key%20art.png"));
+            }
+
+            var target = fileUri ? new Uri(path).AbsoluteUri : path.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
             Assert.Empty(ClickTimelineLink(target, local: false, image: true));
             var clicked = Assert.Single(ClickTimelineLink(target, image: true));
             Assert.Null(AwMarkdownImages.TryResolveAllowedLocalPath(path, AwMarkdownImages.Local.Policy.AllowedFileRoots));

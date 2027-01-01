@@ -15,6 +15,7 @@ public static class AwMarkdownImages
     private static readonly Lock Gate = new();
     private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> RemoteServices = new();
     private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> LocalTimelineServices = new();
+    private static readonly ConditionalWeakTable<MarkdownServices, MarkdownServices> PreviewSources = new();
     private static readonly LinkPolicy LocalTimelineLinks = LinkPolicy.Default with
     {
         // StreamMark treats a drive letter as a scheme. Accept drive paths like D:/dir/file, but keep x:// URLs blocked.
@@ -85,6 +86,12 @@ public static class AwMarkdownImages
     /// </summary>
     public static MarkdownServices ForRemoteContent(MarkdownServices services)
     {
+        // A local segment's file URL exceptions must never follow its services into a remote view.
+        if (PreviewSources.TryGetValue(services, out var source))
+        {
+            services = source;
+        }
+
         var remotePipeline = MarkdownImageCacheService.TryCurrent?.RemoteImages ?? MarkdownServices.Default.Images;
         if (RemoteServices.TryGetValue(services, out var cached) && ReferenceEquals(cached.Images, remotePipeline))
         {
@@ -103,6 +110,26 @@ public static class AwMarkdownImages
         ReferenceEquals(services.Links, LinkPolicy.Default) && Path.DirectorySeparatorChar == '\\'
             ? LocalTimelineServices.GetValue(services, static source => WithPolicies(source, source.Images, LocalTimelineLinks))
             : services;
+
+    // Keep file: escaping intact for the workbench. Only the generated actions in this one local segment
+    // need to be clickable. Neither the image fetcher nor unrelated links gain access.
+    internal static MarkdownServices WithPreviewLinks(MarkdownServices source, IReadOnlySet<string> fileUrls)
+    {
+        var links = source.Links;
+        if (!ReferenceEquals(links, LinkPolicy.Default) && !ReferenceEquals(links, LocalTimelineLinks))
+        {
+            return source;
+        }
+
+        var scoped = WithPolicies(source, source.Images, links with
+        {
+            Override = (url, decision) => fileUrls.Contains(url)
+                ? LinkDecision.Allow
+                : links.Override?.Invoke(url, decision) ?? decision,
+        });
+        PreviewSources.Add(scoped, source);
+        return scoped;
+    }
 
     private static MarkdownServices WithPolicies(MarkdownServices source, ImagePipeline images, LinkPolicy links) =>
         new()

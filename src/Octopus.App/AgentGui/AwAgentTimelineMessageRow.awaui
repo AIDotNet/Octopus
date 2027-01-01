@@ -22,7 +22,7 @@
                                  OnOpenSession="@OnOpenPeerSession"
                                  OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)"
                                  Services="@EffectiveServices"
-                                 ImageBaseUri="@(collab.FromDevice is null ? MarkdownImageBase : null)"
+                                 ImageBaseUri="@MarkdownImageBase"
                                  OnLinkClicked="HandleMarkdownLinkClicked"
                                  OnBodyReady="RegisterCollabMarkdown"
                                  OnBodySelectionChanged="@(() => HandleMarkdownSelectionChanged(CollabMarkdownId))" />
@@ -647,7 +647,7 @@
                         var capturedMarkdownId = markdown.Id;
                         var imageBase = MarkdownImageBase;
                         var services = EffectiveServices;
-                        var imageLinks = !liveMarkdown && EffectiveLocalPathActionsEnabled && OnLinkClicked is not null
+                        var imageLinks = !liveMarkdown && CanUseLocalMarkdownPaths && OnLinkClicked is not null
                             ? markdown.GetImageLinkFallback(services)
                             : null;
                         <div @key="@markdown.Id"
@@ -655,8 +655,8 @@
                              data-segment-id="@markdown.Id"
                              style="@GetMarkdownHostStyle(markdown)">
                             <Markdown Stream="@(imageLinks is null ? markdown.Stream : null)"
-                                      Text="@(imageLinks ?? (markdown.Stream is null ? markdown.Text : null))"
-                                      Services="@services"
+                                      Text="@(imageLinks?.Text ?? (markdown.Stream is null ? markdown.Text : null))"
+                                      Services="@(imageLinks?.Services ?? services)"
                                       ImageBaseUri="@imageBase"
                                       FontSize="@AgentChatMarkdownFontSize"
                                       FontFamily="@AgentChatMarkdownFontFamily"
@@ -1393,15 +1393,15 @@
     private string EffectiveWorkingDirectory =>
         HostState is not null ? HostState.WorkingDirectory : WorkingDirectory;
 
-    private bool EffectiveLocalPathActionsEnabled =>
-        HostState is not null ? HostState.LocalPathActionsEnabled : LocalPathActionsEnabled;
+    private bool CanUseLocalMarkdownPaths =>
+        (HostState?.LocalPathActionsEnabled ?? LocalPathActionsEnabled) && Item.Collab?.FromDevice is null;
 
     private MarkdownServices EffectiveServices
     {
         get
         {
             var services = Services ?? AwMarkdownServicesFactory.SharedTimeline;
-            return EffectiveLocalPathActionsEnabled && Item.Collab?.FromDevice is null
+            return CanUseLocalMarkdownPaths
                 ? AwMarkdownImages.ForLocalTimeline(services)
                 : AwMarkdownImages.ForRemoteContent(services);
         }
@@ -1411,7 +1411,7 @@
     {
         get
         {
-            if (!EffectiveLocalPathActionsEnabled)
+            if (!CanUseLocalMarkdownPaths)
             {
                 return null;
             }
@@ -1731,7 +1731,7 @@
     // text and selection menus retain StreamMark's copy-as-Markdown and find commands.
     private void TryOpenMarkdownPathMenu(PointerEvent e)
     {
-        if (!EffectiveLocalPathActionsEnabled || Item.Collab?.FromDevice is not null || e.Target is null) return;
+        if (!CanUseLocalMarkdownPaths || e.Target is null) return;
         foreach (var markdown in _mountedMarkdowns.Values)
         {
             if (markdown.View is not { } view || !view.Selection.IsEmpty
