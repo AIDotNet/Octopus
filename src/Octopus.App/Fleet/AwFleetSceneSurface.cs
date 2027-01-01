@@ -23,6 +23,7 @@ internal sealed class AwFleetSceneSurface : Component
 
     private readonly Ref<Element> _surface = new();
     private readonly List<Point> _dots = [];
+    private readonly List<LineSegment> _mesh = [];
     private object?[] _canvasContent = [];
     private DisplayList? _canvas;
     private FleetCamera? _followed;
@@ -112,7 +113,8 @@ internal sealed class AwFleetSceneSurface : Component
         var tokens = ArcThemeManager.PeekTokens();
         dc.Save();
         dc.ClipRect(box);
-        PaintDots(dc, box, viewport, tokens.Border);
+        if (state.IsHive) PaintHiveBackground(dc, box, viewport, state.Settings.ShowHiveGrid);
+        else PaintDots(dc, box, viewport, tokens.Border);
         Look(dc, box, viewport);
         dc.DrawDisplayList(CanvasOf(state, tokens));
         dc.Restore();
@@ -120,6 +122,38 @@ internal sealed class AwFleetSceneSurface : Component
 
     private static void Look(DrawingContext dc, Rect box, FleetViewport viewport) =>
         dc.Transform(Matrix3x2.CreateScale((float)viewport.Zoom) * Matrix3x2.CreateTranslation(box.Left + (float)viewport.X, box.Top + (float)viewport.Y));
+
+    private void PaintHiveBackground(DrawingContext dc, Rect box, FleetViewport viewport, bool grid)
+    {
+        var top = IsDark ? Color.FromRgb(35, 48, 78) : Color.FromRgb(220, 231, 255);
+        var bottom = IsDark ? Color.FromRgb(23, 29, 44) : Color.FromRgb(249, 250, 255);
+        var sky = new LinearGradientBrush(new Point(box.Right, box.Top), new Point(box.Left, box.Bottom),
+            [new(0, top), new(1, bottom)], SpreadMode.Pad, null);
+        dc.FillRect(box, new Paint(sky));
+        if (!grid) return;
+
+        // Batch three edges per hexagon; its neighbours supply the other three. Pan in screen space to bound the work.
+        var pitch = FleetHiveLayout.Pitch * (float)viewport.Zoom;
+        var rise = FleetHiveLayout.Rise * (float)viewport.Zoom;
+        var x0 = box.Left + ((float)viewport.X % pitch) - (2 * pitch);
+        var y0 = box.Top + ((float)viewport.Y % (2 * rise)) - (2 * rise);
+        _mesh.Clear();
+        for (var row = 0; y0 + (row * rise) < box.Bottom + rise; row++)
+        {
+            var y = y0 + (row * rise);
+            for (var x = x0 + ((row % 2) * pitch / 2); x < box.Right + pitch; x += pitch)
+            {
+                var apex = new Point(x, y - (rise * 2 / 3));
+                var corner = new Point(x + (pitch / 2), y - (rise / 3));
+                _mesh.Add(new(new Point(x - (pitch / 2), corner.Y), apex));
+                _mesh.Add(new(apex, corner));
+                _mesh.Add(new(corner, new Point(corner.X, y + (rise / 3))));
+            }
+        }
+
+        var ink = IsDark ? Color.FromRgba(184, 205, 255, 16) : Color.FromRgba(88, 111, 155, 16);
+        dc.DrawLines(CollectionsMarshal.AsSpan(_mesh), ink, new Stroke(1));
+    }
 
     private void PaintDots(DrawingContext dc, Rect box, FleetViewport viewport, Color color)
     {
@@ -214,18 +248,19 @@ internal sealed class AwFleetSceneSurface : Component
             }
         }
 
-        var lines = state.Lines();
-        foreach (var (device, isBusy) in Idle(state, lines))
+        if (state.IsHive)
         {
-            if (!isBusy) PaintLink(dc, FleetWire.Between(BoxOf(state, DeviceKeys.Local, glide), BoxOf(state, device.Key, glide)), device, tokens.BorderStrong);
+            foreach (var device in state.Snapshot.Devices.Where(d => !state.IsInCollapsedZone(d.Key)))
+            {
+                var box = BoxOf(state, device.Key, glide);
+                var center = new Point((float)box.CenterX, (float)(box.CenterY - (FleetHiveLayout.Caption / 2)));
+                var glow = IsDark ? Color.FromRgba(255, 194, 103, 15) : Color.FromRgba(255, 215, 161, 76);
+                var halo = new RadialGradientBrush(center, 160, [new(0, glow), new(1, glow.WithAlpha(0))], SpreadMode.Pad, null);
+                dc.FillRect(new Rect(center.X - 160, center.Y - 160, 320, 320), new Paint(halo));
+            }
         }
 
-        foreach (var (wire, status) in Wires(state, lines, glide))
-        {
-            var color = ColorOf(status, tokens);
-            PaintLine(dc, wire.Points, color, 1.75f);
-            PaintMark(dc, wire, status, color);
-        }
+        if (!state.IsHive || state.Settings.ShowHiveLinks) PaintWires(dc, state, tokens, glide);
 
         if (state.Marquee is { } marquee)
         {
@@ -283,16 +318,80 @@ internal sealed class AwFleetSceneSurface : Component
         }
     }
 
+    private static void PaintWires(DrawingContext dc, FleetWorkbenchState state, ArcDesignTokens tokens, FleetGlide? glide)
+    {
+        var lines = state.Lines();
+        foreach (var (device, isBusy) in Idle(state, lines))
+        {
+            if (isBusy) continue;
+            var wire = Wire(state, DeviceKeys.Local, device.Key, glide);
+            if (state.IsHive) PaintHiveLink(dc, wire, device.IsOnline ? null : FleetTaskState.Failed);
+            else PaintLink(dc, wire, device, tokens.BorderStrong);
+        }
+
+        foreach (var (wire, status) in Wires(state, lines, glide))
+        {
+            if (state.IsHive)
+            {
+                PaintHiveLink(dc, wire, status);
+                continue;
+            }
+
+            var color = ColorOf(status, tokens);
+            PaintLine(dc, wire.Points, color, 1.75f);
+            PaintMark(dc, wire, status, color);
+        }
+    }
+
     /// <summary>The lines with work on them.</summary>
     public static IEnumerable<(FleetWire Wire, FleetTaskState State)> Wires(FleetWorkbenchState state, IReadOnlyList<(string From, string To, FleetTaskState State)>? lines = null, FleetGlide? glide = null)
     {
         foreach (var (from, to, status) in lines ?? state.Lines())
         {
-            if (state.Device(from) is not null && state.Device(to) is not null)
+            if (state.Device(from) is { } source && state.Device(to) is { } target)
             {
-                yield return (FleetWire.Between(BoxOf(state, from, glide), BoxOf(state, to, glide)), status);
+                var disconnected = state.IsHive && (!source.IsOnline || !target.IsOnline);
+                yield return (Wire(state, from, to, glide), disconnected ? FleetTaskState.Failed : status);
             }
         }
+    }
+
+    private static FleetWire Wire(FleetWorkbenchState state, string from, string to, FleetGlide? glide)
+    {
+        var a = BoxOf(state, from, glide);
+        var b = BoxOf(state, to, glide);
+        if (!state.IsHive) return FleetWire.Between(a, b);
+        return FleetWire.BetweenHives(Anchor(from, a, b), Anchor(to, b, a));
+
+        Vector2 Anchor(string key, FleetRect box, FleetRect other)
+        {
+            if (state.IsInCollapsedZone(key)) return new Vector2((float)box.CenterX, (float)box.CenterY);
+            var count = state.TasksOn(key).Count + (key == DeviceKeys.Local ? state.Snapshot.Sessions.Count : 0);
+            var corner = new Vector2((float)box.X, (float)box.Y);
+            var target = new Vector2((float)other.CenterX, (float)other.CenterY);
+            return corner + FleetHiveLayout.Centers(count).MinBy(p => Vector2.DistanceSquared(p + corner, target));
+        }
+    }
+
+    private static void PaintHiveLink(DrawingContext dc, FleetWire wire, FleetTaskState? status)
+    {
+        if (status != FleetTaskState.Failed)
+        {
+            PaintLine(dc, wire.Points, IsDark ? Color.FromRgb(94, 121, 164) : Color.FromRgb(167, 185, 218), 1.6f);
+            return;
+        }
+
+        var red = Color.FromRgb(235, 92, 91);
+        var stroke = new Stroke(1.5f, StrokeCap.Round);
+        for (var at = 0f; at + 4 < wire.Length; at += 9)
+        {
+            dc.DrawLine(ToPoint(wire.At(at / wire.Length).Point), ToPoint(wire.At((at + 4) / wire.Length).Point), red.WithAlpha(.65f), stroke);
+        }
+
+        var p = wire.At(.5).Point;
+        dc.FillCircle(ToPoint(p), 8, IsDark ? Color.FromRgb(38, 47, 64) : Color.FromRgb(255, 255, 255));
+        dc.DrawLine(new(p.X - 3, p.Y - 3), new(p.X + 3, p.Y + 3), red, stroke);
+        dc.DrawLine(new(p.X - 3, p.Y + 3), new(p.X + 3, p.Y - 3), red, stroke);
     }
 
     private static FleetRect BoxOf(FleetWorkbenchState state, string key, FleetGlide? glide)

@@ -170,7 +170,7 @@
                 <text class="fl-note">@FleetText.T(K.FleetLookNote)</text>
                 break;
             default:
-                @if (device.HostId is not null || device.Projects.Count > 0)
+                @if (device.IsLocal || device.HostId is not null || device.Projects.Count > 0)
                 {
                     <div class="fl-row fl-wrap">
                         @if (!device.IsLocal && !device.IsOnline && device.HostId is not null)
@@ -198,6 +198,25 @@
                     @foreach (var task in tasks)
                     {
                         <AwFleetTaskRow @key="@task.Id" State="@State" Task="@task" Revision="@Revision" />
+                    }
+                }
+                @if (State.IsHive && device.IsLocal && State.Snapshot.Sessions is { Count: > 0 } idle)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetHiveSessions)</text>
+                    @foreach (var session in idle.Take(_sessionLimit))
+                    {
+                        <div @key="@session.Id" class="fl-session" data-slot="fleet-hive-session" role="button" tabindex="0"
+                             title="@FleetText.T(K.FleetOpenSession)" @onclick="@(() => State.Host.OpenSession(session.Id))">
+                            <AgentIcon AgentId="@(session.AgentId ?? "")" AgentName="@(session.AgentId ?? "")" Size="13" />
+                            <text class="fl-ellipsis fl-grow">@session.Title</text>
+                            <text class="fl-dim">@session.ProjectName</text>
+                        </div>
+                    }
+                    @if (idle.Count > _sessionLimit)
+                    {
+                        <div role="button" tabindex="0" class="fl-more" @onclick="@(() => { _sessionLimit += FleetHiveLayout.Capacity; Invalidate(); })">
+                            @FleetText.F(K.FleetMoreTasks, idle.Count - _sessionLimit)
+                        </div>
                     }
                 }
                 @if (device.Cpu is not null || device.Memory is not null)
@@ -244,6 +263,7 @@
     private static readonly string InstallOctopus = $"curl -fsSL {Octopus.Updates.UpdateEndpoints.ServiceUrl}/install.sh | sh";
 
     private string? _name;
+    private int _sessionLimit = FleetHiveLayout.Capacity;
     private string? _sending;
     private bool _isConnecting;
 

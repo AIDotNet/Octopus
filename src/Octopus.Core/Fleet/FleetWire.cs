@@ -25,6 +25,22 @@ public sealed class FleetWire
 
     public float Length => _lengths[^1];
 
+    /// <summary>Two soft bends connect cell centers. The mark and the travelling dots use the same sampled curve.</summary>
+    public static FleetWire BetweenHives(Vector2 from, Vector2 to)
+    {
+        var delta = to - from;
+        var across = Math.Abs(delta.X) >= Math.Abs(delta.Y);
+        var points = new Vector2[CurveSteps + 1];
+        for (var i = 0; i <= CurveSteps; i++)
+        {
+            var t = i / (float)CurveSteps;
+            var bend = t - (MathF.Sin(t * MathF.Tau * 2) * .065f);
+            points[i] = from + (delta * (across ? new Vector2(t, bend) : new Vector2(bend, t)));
+        }
+
+        return new FleetWire(points);
+    }
+
     /// <summary>The curve between two cards: from side to side, or from edge to edge when they stand above each other.</summary>
     public static FleetWire Between(FleetRect from, FleetRect to)
     {

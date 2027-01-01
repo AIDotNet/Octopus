@@ -2,9 +2,9 @@
 @using AwAUI.Graphics
 @using AwAUI.Platform
 @using K = global::Octopus.App.Localization.AppLangResourceKind
-<AwFleetPanelHead State="@State" Title="@FleetText.T(K.FleetTasks)" Revision="@Revision" />
+<AwFleetPanelHead State="@State" Title="@(Filter is { } status ? FleetText.State(status) : FleetText.T(K.FleetTasks))" Revision="@Revision" />
 <div class="fl-panel-body" data-slot="fleet-task-list">
-    @if (State!.Snapshot.Tasks.Count == 0)
+    @if (!Tasks.Any())
     {
         <text class="fl-note">@FleetText.T(K.FleetNoTasks)</text>
     }
@@ -23,8 +23,12 @@
 
     public int Revision { get; set; }
 
+    private FleetTaskState? Filter => (State?.Panel as FleetTaskListPanel)?.Filter;
+
+    private IEnumerable<FleetTask> Tasks => Filter is { } state ? State!.Snapshot.Tasks.Where(t => t.State == state) : State!.Snapshot.Tasks;
+
     private IEnumerable<(K Name, List<FleetTask> Tasks)> Groups =>
-        State!.Snapshot.Tasks
+        Tasks
             .GroupBy(static t => t.NeedsUser ? K.FleetGroupNeedsYou : t.State == FleetTaskState.Done ? K.FleetGroupDone : t.State == FleetTaskState.Finished ? K.FleetStateFinished : K.FleetGroupRunning)
             .Select(static g => (g.Key, g.ToList()));
 }

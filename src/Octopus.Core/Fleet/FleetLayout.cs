@@ -176,9 +176,21 @@ public static class FleetLayout
         ? ZoneWidth
         : (ZonePadX * 2) + (columns * CardWidth) + ((columns - 1) * ZoneCardGapX);
 
-    public static FleetCanvasLayout Canvas(IReadOnlyList<FleetPlacedDevice> devices, IReadOnlyList<FleetZoneConfig>? zoneConfigs = null)
+    public static FleetCanvasLayout Canvas(
+        IReadOnlyList<FleetPlacedDevice> devices,
+        IReadOnlyList<FleetZoneConfig>? zoneConfigs = null,
+        bool hive = false)
     {
         ArgumentNullException.ThrowIfNull(devices);
+        if (hive)
+        {
+            // The zone packing algorithm only needs the saved coordinates of the active view.
+            devices = [.. devices.Select(static d => d with
+            {
+                State = d.State is { HiveX: { } x, HiveY: { } y } ? new FleetDeviceState { X = x, Y = y } : null,
+            })];
+        }
+
         var configs = (zoneConfigs ?? FleetSettings.DefaultZones()).Where(static z => !z.IsHidden).ToList();
         var visibleIds = configs.Select(static z => z.Id).ToHashSet(StringComparer.Ordinal);
         var membersByZone = configs.ToDictionary(
@@ -244,37 +256,8 @@ public static class FleetLayout
             cards[device.Key] = new Vector2((float)device.State!.X!.Value, (float)device.State.Y!.Value);
         }
 
-        // This computer in the middle, the others in columns to its left.
-        foreach (var local in freeDevices.Where(d => d.IsLocal && !cards.ContainsKey(d.Key)))
-        {
-            cards[local.Key] = new Vector2(0, (float)(-local.Height / 2));
-        }
-
-        var waiting = freeDevices.Where(d => !cards.ContainsKey(d.Key)).ToList();
-        for (var column = 1; waiting.Count > 0; column++)
-        {
-            var taken = new List<FleetPlacedDevice>();
-            var height = 0.0;
-            foreach (var device in waiting)
-            {
-                if (taken.Count > 0 && height + Gap + device.Height > ColumnHeight)
-                {
-                    break;
-                }
-
-                height += (taken.Count > 0 ? Gap : 0) + device.Height;
-                taken.Add(device);
-            }
-
-            var y = -height / 2;
-            foreach (var device in taken)
-            {
-                cards[device.Key] = new Vector2((float)(-column * ColumnStep), (float)y);
-                y += device.Height + Gap;
-            }
-
-            waiting.RemoveRange(0, taken.Count);
-        }
+        if (hive) FleetHiveLayout.PlaceFree(freeDevices, zoneLayouts, cards);
+        else PlaceFreeCards(freeDevices, cards);
 
         var hasBounds = false;
         double left = 0, right = 0, upper = 0, lower = 0;
@@ -315,6 +298,41 @@ public static class FleetLayout
         }
 
         return new FleetCanvasLayout(cards, zoneLayouts, new FleetRect(left, upper, right - left, lower - upper));
+    }
+
+    private static void PlaceFreeCards(List<FleetPlacedDevice> freeDevices, Dictionary<string, Vector2> cards)
+    {
+        // This computer in the middle, the others in columns to its left.
+        foreach (var local in freeDevices.Where(d => d.IsLocal && !cards.ContainsKey(d.Key)))
+        {
+            cards[local.Key] = new Vector2(0, (float)(-local.Height / 2));
+        }
+
+        var waiting = freeDevices.Where(d => !cards.ContainsKey(d.Key)).ToList();
+        for (var column = 1; waiting.Count > 0; column++)
+        {
+            var taken = new List<FleetPlacedDevice>();
+            var height = 0.0;
+            foreach (var device in waiting)
+            {
+                if (taken.Count > 0 && height + Gap + device.Height > ColumnHeight)
+                {
+                    break;
+                }
+
+                height += (taken.Count > 0 ? Gap : 0) + device.Height;
+                taken.Add(device);
+            }
+
+            var y = -height / 2;
+            foreach (var device in taken)
+            {
+                cards[device.Key] = new Vector2((float)(-column * ColumnStep), (float)y);
+                y += device.Height + Gap;
+            }
+
+            waiting.RemoveRange(0, taken.Count);
+        }
     }
 
     private static double ComputeZoneContentHeight(FleetZoneConfig zone, List<FleetPlacedDevice> members, double width, int columns)

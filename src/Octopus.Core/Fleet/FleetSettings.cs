@@ -351,6 +351,14 @@ public sealed class FleetSettings
 {
     private const int MaxSentTasks = 200;
 
+    public bool ShowCards { get; set; }
+
+    public bool ShowHiveGrid { get; set; } = true;
+
+    public bool ShowHiveLinks { get; set; } = true;
+
+    public bool AnimateHive { get; set; } = true;
+
     public bool IsLocked { get; set; }
 
     public Dictionary<string, FleetDeviceState> Devices { get; set; } = [];
@@ -445,13 +453,13 @@ public sealed class FleetSettings
                 look.Colors ??= [];
             }
 
-            if (state.X is { } x && state.Y is { } y && !(double.IsFinite(x) && double.IsFinite(y) && Math.Abs(x) < 20000 && Math.Abs(y) < 20000))
-            {
-                state.X = state.Y = null;
-            }
+            if (!ValidPosition(state.X, state.Y)) state.X = state.Y = null;
+            if (!ValidPosition(state.HiveX, state.HiveY)) state.HiveX = state.HiveY = null;
         }
 
         return settings;
+
+        static bool ValidPosition(double? x, double? y) => x is > -20000 and < 20000 && y is > -20000 and < 20000;
     }
 }
 
@@ -467,6 +475,19 @@ public sealed class FleetDeviceState
     public double? X { get; set; }
 
     public double? Y { get; set; }
+
+    // A different footprint should not disturb a hand-arranged card layout. Both pairs use the same zone origin.
+    public double? HiveX { get; set; }
+
+    public double? HiveY { get; set; }
+
+    public void ClearPositions() => X = Y = HiveX = HiveY = null;
+
+    public void SetPosition(bool hive, double? x, double? y)
+    {
+        if (hive) (HiveX, HiveY) = (x, y);
+        else (X, Y) = (x, y);
+    }
 
     /// <summary>A name used only in the workbench; null shows the device's own name.</summary>
     public string? Label { get; set; }

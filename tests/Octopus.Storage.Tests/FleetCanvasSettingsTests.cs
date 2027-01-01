@@ -5,6 +5,42 @@ namespace Octopus.Storage.Tests;
 public sealed class FleetCanvasSettingsTests
 {
     [Fact]
+    public void HivePreferencesRoundTripWithoutChangingSavedCardCoordinates()
+    {
+        using var paths = new TempPaths();
+        using (var store = new JsonSettingsStore(paths))
+        {
+            store.Load();
+            Assert.False(store.Current.Fleet.ShowCards);
+            Assert.True(store.Current.Fleet.ShowHiveLinks);
+            store.Update(s =>
+            {
+                var fleet = s.Fleet;
+                fleet.ShowCards = true;
+                fleet.ShowHiveGrid = fleet.ShowHiveLinks = fleet.AnimateHive = false;
+                var device = fleet.For("local");
+                device.SetPosition(false, 100, 120);
+                device.SetPosition(true, -36, 25);
+            });
+            store.Flush();
+            Assert.Null(store.LastError);
+        }
+
+        using var reloaded = new JsonSettingsStore(paths);
+        reloaded.Load();
+        var saved = reloaded.Current.Fleet;
+        Assert.True(saved.ShowCards);
+        Assert.False(saved.ShowHiveGrid);
+        Assert.False(saved.ShowHiveLinks);
+        Assert.False(saved.AnimateHive);
+        var local = saved.Devices["local"];
+        Assert.Equal(100, local.X);
+        Assert.Equal(120, local.Y);
+        Assert.Equal(-36, local.HiveX);
+        Assert.Equal(25, local.HiveY);
+    }
+
+    [Fact]
     public void LegacyRoomSettingsPreserveCanvasLayoutAndDispatchPolicy()
     {
         using var paths = new TempPaths();

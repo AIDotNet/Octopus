@@ -1,0 +1,94 @@
+@using AwAUI
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+<div class="fl-hive-cells" data-slot="fleet-hive">
+    @if (State is { } state && Device is { } device && Hive is { } hive)
+    {
+        @foreach (var cell in hive.Cells)
+        {
+            var status = cell.Task?.State ?? (device.IsSsh && state.CommandOn(device.Key) is { Result: null } ? FleetTaskState.Running : (FleetTaskState?)null);
+            var selected = state.Panel is FleetTaskPanel panel && panel.TaskId == cell.Task?.Id;
+            var tip = Tip(cell, device);
+            <div @key="@cell.Key" class="fl-hive-place" style="@Position(cell)">
+                <AwA.Arc.Tooltip Content="@(selected || state.IsAnyDragging ? null : tip)" DelayMs="200">
+                    <div class="fl-hive-cell" role="button" tabindex="0" aria-label="@tip"
+                         data-slot="fleet-hive-cell" data-task-id="@cell.Task?.Id" data-session-id="@cell.Session?.Id" data-state="@status"
+                         @onpointerdown="@(e => OnGrab?.Invoke(e, cell))" @onkeydown="@(e => OnKey(e, cell))">
+                        <AwFleetHiveTile Status="@status" Pulse="@(FleetMotionPolicy.IsFull && state.Settings.AnimateHive ? state.Pulse : null)" Phase="@((int)cell.Center.X)"
+                                         Dark="@(ArcThemeManager.Appearance == ArcAppearance.Dark)" Selected="@selected" />
+                        <div class="fl-hive-symbol">
+                            @if (cell.More > 0)
+                            {
+                                <text class="fl-hive-more">@($"+{cell.More}")</text>
+                            }
+                            else if (cell.AgentId is { Length: > 0 } agent)
+                            {
+                                <AgentIcon AgentId="@agent" AgentName="@agent" Size="27" />
+                            }
+                            else if (cell.Task is not null || cell.Session is not null)
+                            {
+                                <Icon Document="@ArcIcons.User" Size="23px" />
+                            }
+                            else
+                            {
+                                <Icon Document="@(CanStart(device) ? ArcIcons.Plus : FleetText.Machine(device))" Size="22px" />
+                            }
+                        </div>
+                        @if (status is { } badge && badge is not (FleetTaskState.Running or FleetTaskState.Fetching or FleetTaskState.Finished))
+                        {
+                            <div class="@($"fl-hive-badge {FleetText.Tone(badge)}")" data-slot="fleet-hive-badge">
+                                @if (badge == FleetTaskState.NeedsApproval)
+                                {
+                                    <text>?</text>
+                                }
+                                else
+                                {
+                                    <Icon Document="@(badge == FleetTaskState.Done ? ArcIcons.Check : FleetText.Icon(badge))" Size="10px" />
+                                }
+                            </div>
+                        }
+                    </div>
+                </AwA.Arc.Tooltip>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    public FleetWorkbenchState? State { get; set; }
+
+    public FleetDevice? Device { get; set; }
+
+    public FleetHive? Hive { get; set; }
+
+    public Action<PointerEvent, FleetHiveCell>? OnGrab { get; set; }
+
+    public Action<FleetHiveCell>? OnActivate { get; set; }
+
+    public int Revision { get; set; }
+
+    internal static bool CanStart(FleetDevice device) => device.IsOnline && !device.IsSsh;
+
+    private static string Position(FleetHiveCell cell) => FormattableString.Invariant(
+        $"left:{cell.Center.X - (FleetHiveLayout.Pitch / 2)}px;top:{cell.Center.Y - (FleetHiveLayout.Rise / 2)}px;");
+
+    private static string Tip(FleetHiveCell cell, FleetDevice device)
+    {
+        var agent = device.Agents.FirstOrDefault(a => a.Id == cell.AgentId)?.Name ?? cell.AgentId;
+        var prefix = string.IsNullOrEmpty(agent) ? "" : $"{agent} · ";
+        if (cell.Task is { } task) return $"{prefix}{FleetText.State(task.State)}\n{task.Title}\n{task.ProjectName}";
+        if (cell.Session is { } session) return $"{prefix}{FleetText.T(K.FleetIdle)}\n{session.Title}\n{session.ProjectName}";
+        if (cell.More > 0) return FleetText.F(K.FleetMoreTasks, cell.More);
+        return CanStart(device) ? FleetText.T(K.FleetDispatchHere) : FleetText.Subtitle(device);
+    }
+
+    private void OnKey(KeyEvent e, FleetHiveCell cell)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnActivate?.Invoke(cell);
+        }
+    }
+}

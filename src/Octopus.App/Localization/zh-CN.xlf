@@ -3748,6 +3748,18 @@
     <unit id="SessionDeviceFetchDone"><segment><source>Fetched into {0}. Nothing was merged.</source><target state="translated">已取回到分支 {0}，尚未合并。</target></segment></unit>
     <unit id="SessionDeviceFetchFailed"><segment><source>Fetch failed: {0}</source><target state="translated">取回失败：{0}</target></segment></unit>
     <unit id="Fleet"><segment><source>Device workbench</source><target state="translated">设备工作台</target></segment></unit>
+    <unit id="FleetHiveView"><segment><source>Hive</source><target state="translated">蜂巢</target></segment></unit>
+    <unit id="FleetCardsView"><segment><source>Cards</source><target state="translated">卡片</target></segment></unit>
+    <unit id="FleetHiveRunning"><segment><source>{0} running</source><target state="translated">{0} 项执行中</target></segment></unit>
+    <unit id="FleetHiveFailed"><segment><source>{0} failed</source><target state="translated">{0} 项失败</target></segment></unit>
+    <unit id="FleetHiveSessions"><segment><source>Idle sessions</source><target state="translated">空闲会话</target></segment></unit>
+    <unit id="FleetHiveHelp"><segment><source>Hive guide</source><target state="translated">蜂巢说明</target></segment></unit>
+    <unit id="FleetHiveHint"><segment><source>Each group is a device. Hover over a cell to preview a task or session. Drag the device name to move the group.</source><target state="translated">每组蜂巢代表一台设备。悬停格子预览任务或会话，拖动设备名称移动整组蜂巢。</target></segment></unit>
+    <unit id="FleetHiveOffline"><segment><source>Device disconnected</source><target state="translated">设备连接中断</target></segment></unit>
+    <unit id="FleetHiveGrid"><segment><source>Honeycomb grid</source><target state="translated">蜂巢底纹</target></segment></unit>
+    <unit id="FleetHiveLinks"><segment><source>Device links</source><target state="translated">设备连线</target></segment></unit>
+    <unit id="FleetHiveMotion"><segment><source>Animate activity</source><target state="translated">任务与传输动效</target></segment></unit>
+    <unit id="FleetHiveOnline"><segment><source>{0} online</source><target state="translated">{0} 台在线</target></segment></unit>
     <unit id="FleetClosePage"><segment><source>Close the device workbench</source><target state="translated">关闭设备工作台</target></segment></unit>
     <unit id="FleetTasks"><segment><source>Tasks</source><target state="translated">任务</target></segment></unit>
     <unit id="FleetLibrary"><segment><source>Looks</source><target state="translated">资源</target></segment></unit>

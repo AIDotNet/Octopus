@@ -66,7 +66,7 @@ internal sealed class AwFleetMotionView : Component
 
     private void Follow()
     {
-        if (IsMounted) _ticker.Sync(Root, _travellers.Count > 0 && FleetMotionPolicy.IsOn);
+        if (IsMounted) _ticker.Sync(Root, _travellers.Count > 0 && (State?.IsHive == true ? FleetMotionPolicy.IsFull : FleetMotionPolicy.IsOn));
     }
 
     private void Advance(double elapsed)
@@ -84,13 +84,17 @@ internal sealed class AwFleetMotionView : Component
     {
         _travellers.Clear();
         var nodes = new NodeList();
-        if (State is { } state)
+        if (State is { } state && (!state.IsHive || (state.Settings.ShowHiveLinks && state.Settings.AnimateHive)))
         {
             var tokens = ArcThemeManager.PeekTokens();
             foreach (var (wire, status) in AwFleetSceneSurface.Wires(state))
             {
                 var color = AwFleetSceneSurface.ColorOf(status, tokens);
-                if (status == FleetTaskState.Running)
+                if (state.IsHive && status is FleetTaskState.Running or FleetTaskState.Fetching)
+                {
+                    Add(wire, .42, at => Shape(at - new Vector2(2.6f), 5.2f, 2.6f, color));
+                }
+                else if (status == FleetTaskState.Running)
                 {
                     for (var i = 0; i < DotsPerLine; i++) Add(wire, (i / (double)DotsPerLine) + .15, at => Shape(at - new Vector2(4), 8, 4, color));
                 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI.Svg;
 using Octopus.App.Localization;
+using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Fleet;
 using K = Octopus.App.Localization.AppLangResourceKind;
@@ -11,6 +12,29 @@ namespace Octopus.App.Fleet;
 /// <summary>Words and symbols the parts of the page share.</summary>
 internal static class FleetText
 {
+    public static SvgDocument Hive { get; } = SvgDocument.Parse("""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+          <path d="M12 1l5 3v6l-5 3-5-3V4zM7 10l-5 3v6l5 3 5-3v-6m5-3 5 3v6l-5 3-5-3"/>
+        </svg>
+        """);
+
+    public static SvgDocument Machine(FleetDevice device) => device switch
+    {
+        { Kind: AwDeviceKind.Cloud } => ArcIcons.Cloud,
+        { IsLocal: true } => ArcIcons.Laptop,
+        { IsSsh: true } or { Os: "linux" } => ArcIcons.Server,
+        { Os: "macos" } => ArcIcons.Laptop,
+        _ => ArcIcons.Monitor,
+    };
+
+    public static string HiveStatus(FleetHive hive, FleetDevice device) => hive.Status switch
+    {
+        FleetTaskState.Running => F(K.FleetHiveRunning, hive.Count),
+        FleetTaskState.Failed => F(K.FleetHiveFailed, hive.Count),
+        { } status => $"{hive.Count} {State(status)}",
+        _ => T(device.IsOnline ? K.FleetIdle : K.FleetNotConnected),
+    };
+
     public static SvgDocument Fleet { get; } = SvgDocument.Parse(
         """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/></svg>""");
 

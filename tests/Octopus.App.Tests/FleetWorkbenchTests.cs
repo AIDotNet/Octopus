@@ -29,6 +29,152 @@ namespace Octopus.App.Tests;
 public sealed class FleetWorkbenchTests
 {
     [Fact]
+    public void Hive_opens_by_default_with_real_tasks_local_sessions_and_empty_device_targets()
+    {
+        using var page = new Page(hive: true);
+        Assert.True(page.State.IsHive);
+        Assert.Empty(page.State.Canvas.Zones);
+        Assert.Equal(page.Host.Snapshot.Devices.Count, page.Every("fleet-hive").Count);
+        Assert.Equal(9, page.Every("fleet-hive-cell").Count);
+        var local = page.Card(DeviceKeys.Local);
+        Assert.Single(FindAll(local, "data-task-id", "t-merge"));
+        Assert.Single(FindAll(local, "data-session-id", "s-1"));
+        Assert.Empty(FindAll(page.Card(FakeFleetHost.Cloud), "data-task-id", "t-merge"));
+
+        page.Click(page.Need("fleet-hive-cell", "data-task-id", "t-ask"));
+        Assert.Equal("t-ask", Assert.IsType<FleetTaskPanel>(page.State.Panel).TaskId);
+        Assert.NotNull(page.Find("fleet-approval"));
+        page.Press(PhysicalKey.Escape);
+        page.Click(page.Need("fleet-hive-cell", "data-session-id", "s-1"));
+        Assert.Equal(["session s-1"], page.Host.Calls);
+        page.Click(FindAll(page.Card(FakeFleetHost.Server), "data-slot", "fleet-hive-cell").Single());
+        Assert.Equal(FakeFleetHost.Server, Assert.IsType<FleetDevicePanel>(page.State.Panel).Key);
+    }
+
+    [Fact]
+    public void Hive_and_cards_keep_separate_positions_and_share_live_work_and_zone_rules()
+    {
+        using var page = new Page(hive: true);
+        var key = FakeFleetHost.Mini;
+        var start = page.State.Canvas.Cards[key];
+        var caption = FindAll(page.Card(key), "data-slot", "fleet-hive-caption").Single();
+        var point = Center(caption);
+        page.Drag(point, new Point(point.X + 40, point.Y + 32));
+        var moved = page.State.Canvas.Cards[key];
+        Assert.NotEqual(start, moved);
+        Assert.Null(page.State.Panel);
+        page.Click(page.Need("fleet-toolbar", action: "fleet-lock"));
+        page.Click(page.Need("fleet-toolbar", action: "fleet-tidy"));
+        Assert.Equal(moved, page.State.Canvas.Cards[key]);
+        page.Click(page.Need("fleet-toolbar", action: "fleet-lock"));
+        page.Click(page.Need("fleet-toolbar", action: "fleet-cards"));
+        Assert.False(page.State.IsHive);
+        Assert.Empty(page.Every("fleet-hive-cell"));
+        Assert.Equal("t-ask", page.Need("fleet-task", "data-task-id", "t-ask").GetAttribute("data-task-id"));
+        page.State.SetDeviceZone(FakeFleetHost.Windows, FleetDeviceState.ProductionZone);
+        var card = page.State.Canvas.Cards[key];
+        page.Host.Snapshot = page.Host.Snapshot with { Tasks = [.. page.Host.Snapshot.Tasks.Where(t => t.Id != "t-ask")] };
+        page.State.Refresh();
+        page.Pump();
+        page.Click(page.Need("fleet-toolbar", action: "fleet-hive"));
+        Assert.Equal(moved, page.State.Canvas.Cards[key]);
+        Assert.True(page.State.PolicyOf(FakeFleetHost.Windows).RequireConfirmation);
+        Assert.Empty(FindAll(page.Card(key), "data-task-id", "t-ask"));
+        page.Click(FindAll(page.Card(key), "data-slot", "fleet-hive-cell").Single());
+        Assert.Equal(key, Assert.IsType<FleetDispatchPanel>(page.State.Panel).DeviceKey);
+        page.State.SetHive(false);
+        Assert.Equal(card, page.State.Canvas.Cards[key]);
+    }
+
+    [Fact]
+    public void Busy_hive_caps_visible_work_without_losing_access_to_the_overflow()
+    {
+        using var page = new Page(hive: true);
+        var session = page.Host.Snapshot.Sessions[0];
+        page.Host.Snapshot = page.Host.Snapshot with
+        {
+            Sessions = [.. Enumerable.Range(1, 15).Select(i => session with { Id = $"s-{i}" })],
+        };
+        page.State.Refresh();
+        page.Pump();
+        var cells = FindAll(page.Card(DeviceKeys.Local), "data-slot", "fleet-hive-cell").ToList();
+        Assert.Equal(FleetHiveLayout.Capacity, cells.Count);
+        Assert.Contains("+5", TextOf(cells[^1]), StringComparison.Ordinal);
+        page.Click(cells[^1]);
+        Assert.Equal(DeviceKeys.Local, Assert.IsType<FleetDevicePanel>(page.State.Panel).Key);
+        Assert.Equal(FleetHiveLayout.Capacity, page.Every("fleet-hive-session").Count);
+    }
+
+    [Fact]
+    public void Hive_keeps_the_task_and_session_drag_workflows()
+    {
+        using var page = new Page(hive: true);
+        page.Drag(Center(page.Need("fleet-hive-cell", "data-task-id", "t-fetch")), Center(page.Card(DeviceKeys.Local)));
+        Assert.Contains("fetch t-fetch", page.Host.Calls);
+        page.Drag(Center(page.Need("fleet-hive-cell", "data-session-id", "s-1")), Center(page.Card(FakeFleetHost.Mini)));
+        var panel = Assert.IsType<FleetDispatchPanel>(page.State.Panel);
+        Assert.Equal("s-1", panel.SessionId);
+        Assert.Equal(FakeFleetHost.Mini, panel.DeviceKey);
+    }
+
+    [Fact]
+    public void Hive_filters_live_work_and_offers_reconnection_without_resending_a_failed_task()
+    {
+        using var page = new Page(hive: true);
+        var tasks = page.Host.Snapshot.Tasks;
+        var running = tasks.Single(t => t.State == FleetTaskState.Running);
+        page.Host.Snapshot = page.Host.Snapshot with { Tasks = [.. tasks, running with { Id = "second" }] };
+        page.State.Refresh();
+        page.Pump();
+        page.Click(page.Need("fleet-need", "data-state", "Running"));
+        var filtered = page.Every("fleet-task");
+        Assert.Equal(2, filtered.Count);
+        Assert.All(filtered, row => Assert.Equal("Running", row.GetAttribute("data-state")));
+        page.Click(page.Need("fleet-toolbar", action: "fleet-tasks"));
+        Assert.Equal(tasks.Count + 1, page.Every("fleet-task").Count);
+        page.Click(page.Need("fleet-need", "data-state", "Failed"));
+        page.PressButton("fleet-task-reconnect");
+        Assert.Equal([$"connect {FakeFleetHost.Nas}"], page.Host.Calls);
+        Assert.Empty(page.Host.Dispatched);
+    }
+
+    [Fact]
+    public void Hive_keeps_controls_reachable_in_a_narrow_window()
+    {
+        using var page = new Page(new Size(580, 640), hive: true);
+        var start = page.Need("fleet-toolbar", action: "fleet-new");
+        Assert.InRange(start.GetBoundingClientRect().Right, 10, 580);
+        page.Click(start);
+        Assert.IsType<FleetDispatchPanel>(page.State.Panel);
+        page.Press(PhysicalKey.Escape);
+        page.Click(page.Need("fleet-view", action: "fleet-hive-guide"));
+        Assert.NotNull(page.Find("fleet-hive-guide"));
+        page.Press(PhysicalKey.Escape);
+        page.Click(page.Need("fleet-hive-cell", "data-task-id", "t-run"));
+        Assert.Equal("t-run", Assert.IsType<FleetTaskPanel>(page.State.Panel).TaskId);
+    }
+
+    [Fact]
+    public void Hive_animation_stops_when_hidden_disabled_or_idle()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full, hive: true);
+        Assert.True(page.State.Pulse.IsBeating);
+        page.State.SetHiveMotion(false);
+        page.Pump();
+        Assert.False(page.State.Pulse.IsBeating);
+        Assert.Empty(page.Need("fleet-motion").Children);
+        page.State.SetHiveMotion(true);
+        page.State.SetHiveLinks(false);
+        page.Pump();
+        Assert.True(page.State.Pulse.IsBeating);
+        Assert.Empty(page.Need("fleet-motion").Children);
+        page.Host.Snapshot = page.Host.Snapshot with { Tasks = [] };
+        page.State.Refresh();
+        page.Pump();
+        Assert.False(page.State.Pulse.IsBeating);
+    }
+
+    [Fact]
     public void Workbench_opens_directly_on_the_canvas_with_only_device_looks_in_the_library()
     {
         using var page = new Page();
@@ -1171,9 +1317,10 @@ public sealed class FleetWorkbenchTests
     {
         private readonly AwTestSession _session = AwTestApp.Fresh();
 
-        public Page(Size? size = null, ArcMotionLevel motion = ArcMotionLevel.Off)
+        public Page(Size? size = null, ArcMotionLevel motion = ArcMotionLevel.Off, bool hive = false)
         {
             AppLangResources.SetLanguage("en-US");
+            if (!hive) _session.Settings.Update(s => s.Fleet.ShowCards = true);
             // Most tests look at where things end up, not at how they get there.
             Move(motion);
             State = new FleetWorkbenchState(Host, _session.Settings, new FleetAssetCatalog(_session.Paths.DataDirectory), new AwHostDispatcherAdapter(_session.PlatformServices.Dispatcher));

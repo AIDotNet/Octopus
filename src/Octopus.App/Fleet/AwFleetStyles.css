@@ -100,6 +100,33 @@
     border-bottom: 1px solid var(--arc-border-subtle);
 }
 
+.fl-bar.compact { gap: 2px; }
+.fl-bar-btn[aria-disabled="true"] { opacity: .45; }
+
+.fl-bar.compact .fl-tool-label,
+.fl-bar.small .fl-need-label,
+.fl-bar.narrow .fl-view-label {
+    display: none;
+}
+
+.fl-online-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background-color: #29b675;
+}
+
+.fl-offline {
+    flex-shrink: 0;
+    color: var(--arc-danger);
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.fl-seg-btn.on .fl-hive-icon {
+    color: #ed731c;
+}
+
 .fl-seg {
     display: flex;
     flex-direction: row;
@@ -112,6 +139,7 @@
 }
 
 .octo-fleet .fl-seg-btn {
+    gap: 5px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -153,6 +181,24 @@
     background-color: var(--arc-surface-muted);
     color: var(--arc-foreground);
 }
+
+.fl-new {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background-color: var(--arc-foreground);
+    color: var(--arc-background);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.fl-new:hover { opacity: .86; }
 
 .fl-count {
     font-weight: 600;
@@ -217,6 +263,158 @@
     font-size: 13px;
     font-weight: 600;
     white-space: nowrap;
+}
+
+/* The device anchor has the same width as a card; only the caption and the individual cells are painted. */
+.fl-hive {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+.fl-hive-cells {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.fl-hive-place {
+    position: absolute;
+    width: 58px;
+    height: 50px;
+}
+
+.fl-hive-cell {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 58px;
+    height: 50px;
+    color: #222733;
+}
+
+.octo-fleet.dark .fl-hive-cell {
+    color: #f3f5ff;
+}
+
+.fl-hive-place:hover,
+.fl-hive-place:focus-within {
+    transform: translateY(-2px) scale(1.05);
+    z-index: 1;
+}
+
+.fl-hive-symbol {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.fl-hive-more {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.fl-hive-badge {
+    position: absolute;
+    top: -1px;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    box-sizing: border-box;
+    background-color: #8896ad;
+    color: white;
+    border: 1.5px solid var(--arc-surface-raised);
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.fl-hive-badge.ask { background-color: #5482dd; }
+.fl-hive-badge.bad { background-color: #ea5e57; }
+.fl-hive-badge.ok { background-color: #20a06b; }
+
+.fl-hive .fl-card-head {
+    align-self: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    max-width: 100%;
+    padding: 0 10px;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.92);
+    color: #555e70;
+    box-shadow: 0 2px 9px rgba(38, 56, 94, 0.09);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.fl-hive-name {
+    flex-shrink: 1;
+    color: #202530;
+    font-size: 12px;
+}
+
+.fl-hive-status {
+    flex-shrink: 0;
+}
+
+.fl-hive-status.fl-tone-idle {
+    color: #69738a;
+}
+
+.fl-local {
+    width: 5px;
+    height: 5px;
+    flex-shrink: 0;
+    border-radius: 3px;
+    background-color: #5487e7;
+}
+
+.octo-fleet.dark .fl-hive .fl-card-head {
+    background-color: #252f40;
+    border-color: #364159;
+    color: #c6cee0;
+}
+
+.octo-fleet.dark .fl-hive-name { color: #f1f4ff; }
+.octo-fleet.dark .fl-hive-status.fl-tone-idle { color: #b9c2d8; }
+.octo-fleet.hive .fl-tone-run { color: #af6a04; }
+.octo-fleet.hive .fl-tone-ask { color: #416fc2; }
+.octo-fleet.hive.dark .fl-tone-run { color: #ffc458; }
+.octo-fleet.hive.dark .fl-tone-ask { color: #91b6ff; }
+
+.octo-fleet .fl-hive .fl-card-head:hover,
+.octo-fleet .fl-hive.selected .fl-card-head,
+.octo-fleet .fl-hive.advised .fl-card-head {
+    border-color: #7ea7ea;
+}
+
+.fl-hive.drop .fl-card-head {
+    box-shadow: 0 0 0 2px #5487e7;
+}
+
+.fl-hive.refuse { opacity: .48; }
+.fl-hive.dragged { z-index: 2; }
+
+.fl-hud.fl-guide {
+    left: auto;
+    right: 12px;
 }
 
 /* Machine cards. The heights of the rows are counted in FleetWorkbenchState. */

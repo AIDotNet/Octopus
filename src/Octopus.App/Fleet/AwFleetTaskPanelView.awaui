@@ -5,6 +5,14 @@
 @if (State!.Task(TaskId) is { } task)
 {
     EnsureSessionView(task);
+    @if (State.IsHive && State.Device(task.DeviceKey) is { IsOnline: false, HostId: not null } offline)
+    {
+        <div class="fl-row fl-offline">
+            <text class="fl-grow">@FleetText.T(K.FleetHiveOffline)</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-task-reconnect"
+                            OnClick="@(e => _ = State.ReconnectAsync(offline.Key))">@FleetText.T(K.FleetReconnect)</AwA.Arc.Button>
+        </div>
+    }
     @if (_sessionHandle is { } session)
     {
         <AwFleetPanelHead State="@State" Title="@task.Title" Revision="@Revision"

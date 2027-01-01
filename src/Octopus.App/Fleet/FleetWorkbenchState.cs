@@ -32,7 +32,7 @@ public sealed record FleetDevicePanel(string Key, FleetDeviceTab Tab) : FleetPan
 
 public sealed record FleetTaskPanel(string TaskId) : FleetPanel;
 
-public sealed record FleetTaskListPanel : FleetPanel;
+public sealed record FleetTaskListPanel(FleetTaskState? Filter = null) : FleetPanel;
 
 /// <param name="DeviceKey">Null while the machine is still to be chosen.</param>
 /// <param name="ShowsDevices">Lists the machines. Left out when the user came from one of them.</param>
@@ -171,6 +171,8 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public bool IsLocked => Settings.IsLocked;
 
+    public bool IsHive => !Settings.ShowCards;
+
     /// <summary>What waits for the user, for the badge on the rail.</summary>
     public int NeedsCount => CountOf(Snapshot, _host);
 
@@ -305,7 +307,18 @@ public sealed class FleetWorkbenchState : IDisposable
         _ => panel,
     };
 
-    private void Relayout() => Canvas = FleetLayout.Canvas(Placed(), Settings.EffectiveZones());
+    private void Relayout()
+    {
+        var devices = Placed();
+        var zones = Settings.EffectiveZones();
+        // The implicit, unused lab and production targets would otherwise dominate a small hive. Real zones and rules stay intact.
+        if (IsHive && !Settings.ZonesInitialized && Settings.Zones.Count == 0)
+        {
+            zones = [.. zones.Where(z => devices.Any(d => d.EffectiveZoneId == z.Id))];
+        }
+
+        Canvas = FleetLayout.Canvas(devices, zones, IsHive);
+    }
 
     private List<FleetPlacedDevice> Placed() =>
         [.. Snapshot.Devices.Select(d => new FleetPlacedDevice(
@@ -316,6 +329,7 @@ public sealed class FleetWorkbenchState : IDisposable
     {
         ArgumentNullException.ThrowIfNull(device);
         var tasks = TasksOn(device.Key).Count;
+        if (IsHive) return FleetHiveLayout.Height(tasks + (device.IsLocal ? Snapshot.Sessions.Count : 0));
         var rows = Math.Min(tasks, MaxTaskRows);
         var height = (rows * (TaskRow + RowGap)) + (tasks > MaxTaskRows ? HintRow + RowGap : 0);
         if (device.IsLocal)
@@ -350,7 +364,7 @@ public sealed class FleetWorkbenchState : IDisposable
             return;
         }
 
-        Show(new FleetTaskListPanel());
+        Show(new FleetTaskListPanel(state));
     }
 
     public void OpenLibrary() => Show(new FleetLibraryPanel(FleetAsset.DeviceKind, FleetAssetCatalog.DefaultDevice));
@@ -396,12 +410,24 @@ public sealed class FleetWorkbenchState : IDisposable
 
     public void SetLocked(bool locked) => Update(f => f.IsLocked = locked);
 
+    public void SetHive(bool hive)
+    {
+        if (hive == IsHive || IsAnyDragging) return;
+        Update(f => f.ShowCards = !hive);
+    }
+
+    public void SetHiveGrid(bool shown) => Update(f => f.ShowHiveGrid = shown);
+
+    public void SetHiveLinks(bool shown) => Update(f => f.ShowHiveLinks = shown);
+
+    public void SetHiveMotion(bool animate) => Update(f => f.AnimateHive = animate);
+
     /// <summary>Forgets where machines and unlocked zones were put. Zones and their rules stay.</summary>
     public void Tidy() => Update(f =>
     {
         foreach (var device in f.Devices.Values)
         {
-            device.X = device.Y = null;
+            device.SetPosition(IsHive, null, null);
         }
 
         if (f.Zones is { Count: > 0 })
@@ -433,7 +459,7 @@ public sealed class FleetWorkbenchState : IDisposable
             KeepOthersWhereTheyAre(f, key);
             var device = f.For(key);
             device.Zone = normalized;
-            device.X = device.Y = null;
+            device.ClearPositions();
         });
         ShowNotice(AppLangResources.Format(AppLangResourceKind.FleetZoneChanged, NameOf(key), FleetText.ZoneLongRule(FindZone(normalized))));
     }
@@ -479,7 +505,7 @@ public sealed class FleetWorkbenchState : IDisposable
                     if (Device(key) is null) continue;
                     var device = f.For(key);
                     device.Zone = id;
-                    device.X = device.Y = null;
+                    device.ClearPositions();
                 }
             }
         });
@@ -549,9 +575,10 @@ public sealed class FleetWorkbenchState : IDisposable
             {
                 if (!string.Equals(device.Zone, zoneId, StringComparison.Ordinal)) continue;
                 device.Zone = null;
+                device.ClearPositions();
                 if (positions.TryGetValue(key, out var at))
                 {
-                    (device.X, device.Y) = (at.X, at.Y);
+                    device.SetPosition(IsHive, at.X, at.Y);
                 }
             }
         });
@@ -601,7 +628,7 @@ public sealed class FleetWorkbenchState : IDisposable
         zone.Height = null;
         foreach (var device in f.Devices.Values.Where(d => string.Equals(d.Zone, zoneId, StringComparison.Ordinal)))
         {
-            device.X = device.Y = null;
+            device.SetPosition(IsHive, null, null);
         }
     });
 
@@ -1024,7 +1051,8 @@ public sealed class FleetWorkbenchState : IDisposable
             KeepOthersWhereTheyAre(f, key);
             var device = f.For(key);
             device.Zone = afterId;
-            (device.X, device.Y) = (at.X - origin.X, at.Y - origin.Y);
+            if (beforeId != afterId) device.SetPosition(!IsHive, null, null);
+            device.SetPosition(IsHive, at.X - origin.X, at.Y - origin.Y);
         });
 
         if (!string.Equals(afterId, beforeId, StringComparison.Ordinal))
@@ -1042,10 +1070,11 @@ public sealed class FleetWorkbenchState : IDisposable
         foreach (var device in Snapshot.Devices.Where(d => d.Key != moving))
         {
             var state = settings.For(device.Key);
-            if ((state.X is null || state.Y is null) && Canvas.Cards.TryGetValue(device.Key, out var card))
+            var placed = IsHive ? state.HiveX is not null && state.HiveY is not null : state.X is not null && state.Y is not null;
+            if (!placed && !IsInCollapsedZone(device.Key) && Canvas.Cards.TryGetValue(device.Key, out var card))
             {
                 var origin = Canvas.OriginOfZone(ZoneIdOf(device.Key));
-                (state.X, state.Y) = (card.X - origin.X, card.Y - origin.Y);
+                state.SetPosition(IsHive, card.X - origin.X, card.Y - origin.Y);
             }
         }
     }
