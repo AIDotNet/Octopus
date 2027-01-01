@@ -74,6 +74,7 @@ public enum MobileLangResourceKind
     PairingContacting,
     PairingNotOpen,
     PairingUnreachable,
+    PairingLocalNetworkDenied,
     WelcomeTagline,
     OtherWays,
     UseLocal,

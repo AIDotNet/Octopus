@@ -97,6 +97,9 @@ public sealed class MobileRemote : IDisposable
     public Task SetWifiNetworkAsync(System.Net.IPAddress? address, int prefixLength, long networkHandle = 0,
         Func<Task<bool>>? ensureAccessAsync = null) =>
         _connections.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync);
+
+    public void SetLanAccessProvider(Func<bool, Task<bool>>? ensureAccessAsync) =>
+        _connections.SetLanAccessProvider(ensureAccessAsync);
     /// <summary>The connections to the hosts, for tests.</summary>
     internal RemoteHostConnections Connections => _connections;
     internal RelaySession Session => _session;

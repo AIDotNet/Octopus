@@ -8,13 +8,19 @@ using Octopus.Remote.Transport;
 
 namespace Octopus.Remote.Client;
 
+/// <summary>Thrown when the operating system denied local-network access required to reach a LAN endpoint.</summary>
+public sealed class LocalNetworkAccessDeniedException(string? message = null)
+    : IOException(message ?? "Local network access permission is required to reach this computer on the local network.");
+
 public partial class RemoteHostConnections
 {
     private static readonly TimeSpan LanProbeLimit = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan LanDialLimit = TimeSpan.FromSeconds(1);
     private static readonly IPNetwork[] PrivateRanges =
         [IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.168.0.0/16")];
+    private static readonly IPNetwork LinkLocalIpv4 = IPNetwork.Parse("169.254.0.0/16");
     private volatile LanLink? _lan;
+    private Func<bool, Task<bool>>? _ensureLanAccessAsync;
 
     private sealed record LanLink(HashSet<(IPAddress Address, int PrefixLength)> Networks, long NetworkHandle, Func<Task<bool>>? EnsureAccessAsync)
     {
@@ -43,6 +49,76 @@ public partial class RemoteHostConnections
             var valid = networks.Where(network => network.PrefixLength is >= 8 and <= 30 && IsPrivate(network.Address)).ToHashSet();
             return valid.Count > 0 ? new LanLink(valid, handle, access) : null;
         }
+    }
+
+    /// <summary>
+    /// Registers a platform callback that ensures OS local-network access before dialing private LAN endpoints.
+    /// The boolean parameter is <see langword="true"/> for explicit user-initiated pairing and <see langword="false"/>
+    /// for background roaming or reconnection.
+    /// </summary>
+    public void SetLanAccessProvider(Func<bool, Task<bool>>? ensureAccessAsync)
+    {
+        lock (_gate)
+        {
+            if (!_disposed) _ensureLanAccessAsync = ensureAccessAsync;
+        }
+    }
+
+    internal static bool IsLocalNetworkEndpoint(Uri? address)
+    {
+        if (address is null || address.Scheme == RelayScheme || address.IsLoopback) return false;
+        var host = address.Host;
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        if (host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!IPAddress.TryParse(host, out var ip)) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip)) return false;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return PrivateRanges.Any(range => range.Contains(ip)) || LinkLocalIpv4.Contains(ip);
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal) return true;
+            Span<byte> bytes = stackalloc byte[16];
+            return ip.TryWriteBytes(bytes, out var written) && written == 16 && (bytes[0] & 0xfe) == 0xfc;
+        }
+
+        return false;
+    }
+
+    internal Task<bool> EnsureLanAccessAsync(bool interactive, CancellationToken cancellationToken = default)
+    {
+        Func<bool, Task<bool>>? provider;
+        Func<Task<bool>>? fallback;
+        lock (_gate)
+        {
+            provider = _ensureLanAccessAsync;
+            fallback = _lan?.EnsureAccessAsync;
+        }
+
+        if (provider is not null) return provider(interactive).WaitAsync(cancellationToken);
+        if (fallback is not null) return fallback().WaitAsync(cancellationToken);
+        return Task.FromResult(true);
+    }
+
+    /// <summary>
+    /// Requests OS local-network access if <paramref name="target"/> contains any private LAN endpoint.
+    /// Returns <see langword="true"/> when access is granted or not needed, or <see langword="false"/> when denied.
+    /// </summary>
+    public Task<bool> EnsureLanAccessForTargetAsync(string target, CancellationToken cancellationToken = default)
+    {
+        var addresses = ParseTargetAddresses(target);
+        if (addresses.Count == 0 || !addresses.Any(IsLocalNetworkEndpoint)) return Task.FromResult(true);
+        return EnsureLanAccessAsync(interactive: true, cancellationToken);
+    }
+
+    /// <summary>Returns <see langword="true"/> when every parsed endpoint in <paramref name="target"/> is on the local network.</summary>
+    public static bool IsLanOnlyTarget(string target)
+    {
+        var addresses = ParseTargetAddresses(target);
+        return addresses.Count > 0 && addresses.All(IsLocalNetworkEndpoint);
     }
 
     /// <summary>

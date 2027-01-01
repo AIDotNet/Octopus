@@ -500,6 +500,145 @@ public sealed class LanRoamingTests
         Assert.Empty(fixture.Queries);
     }
 
+    [Fact]
+    public async Task Pairing_a_private_LAN_address_requests_interactive_access_and_fails_clearly_when_denied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var phone = DeviceIdentity.Create();
+        var store = new PairedPeerStore(null);
+        var dialed = false;
+        var prompts = new List<bool>();
+        using var connections = new RemoteHostConnections(
+            () => Task.FromResult(phone),
+            () => store,
+            () => new DeviceDescription("Test phone", DeviceKind.Phone),
+            new HelloMessage())
+        {
+            Dial = (_, _) =>
+            {
+                dialed = true;
+                throw new InvalidOperationException("Should not dial LAN socket when permission is denied.");
+            },
+        };
+        connections.SetLanAccessProvider(interactive =>
+        {
+            prompts.Add(interactive);
+            return Task.FromResult(false);
+        });
+
+        await Assert.ThrowsAsync<LocalNetworkAccessDeniedException>(
+            () => connections.PairAsync("ws://192.168.1.143:47600", onPending: null, ct));
+        Assert.Equal([true], prompts);
+        Assert.False(dialed);
+    }
+
+    [Fact]
+    public async Task Pairing_a_mixed_LAN_and_relay_link_falls_back_to_relay_when_LAN_access_is_denied()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var phone = DeviceIdentity.Create();
+        using var host = DeviceIdentity.Create();
+        var store = new PairedPeerStore(null);
+        var dialed = new ConcurrentQueue<Uri>();
+        var prompts = new List<bool>();
+        var token = new byte[16];
+        Random.Shared.NextBytes(token);
+        var link = new PairingLink(
+            host.Id,
+            host.PublicKey.Fingerprint(),
+            token,
+            "Test host",
+            ["ws://192.168.1.143:47600", RemoteHostConnections.RelayAddress(host.Id).ToString()]);
+        var servers = new List<Task>();
+        using var stop = new CancellationTokenSource();
+
+        using var connections = new RemoteHostConnections(
+            () => Task.FromResult(phone),
+            () => store,
+            () => new DeviceDescription("Test phone", DeviceKind.Phone),
+            new HelloMessage())
+        {
+            Dial = (route, _) =>
+            {
+                dialed.Enqueue(route);
+                var (clientSide, hostSide) = InMemoryTransport.CreatePair();
+                servers.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        var policy = new Door { PairingOpen = true, Token = token };
+                        var channel = await SecureChannel.AcceptAsync(
+                            hostSide,
+                            host,
+                            new DeviceDescription("Test host", DeviceKind.Desktop),
+                            policy,
+                            stop.Token);
+                        await using var conn = new RemoteConnection(channel);
+                        RemoteHello.Answer(conn, new HelloMessage { HostInfo = new HostInfoMessage { Name = "Test host" } });
+                        conn.Start();
+                        await conn.Completion.WaitAsync(stop.Token);
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                }));
+                return Task.FromResult<IMessageTransport>(clientSide);
+            },
+        };
+        connections.SetLanAccessProvider(interactive =>
+        {
+            prompts.Add(interactive);
+            return Task.FromResult(false);
+        });
+
+        try
+        {
+            var peer = await connections.PairAsync(link.ToString(), onPending: null, ct).WaitAsync(Limit, ct);
+            Assert.Equal(host.Id, peer.Id);
+            Assert.Equal([true], prompts);
+            var route = Assert.Single(dialed);
+            Assert.Equal(RemoteHostConnections.RelayScheme, route.Scheme);
+        }
+        finally
+        {
+            connections.Dispose();
+            await stop.CancelAsync();
+            await Task.WhenAll(servers).WaitAsync(Limit, ct);
+        }
+    }
+
+    [Fact]
+    public async Task Configured_private_LAN_address_checks_non_interactive_access_before_dialing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var phone = DeviceIdentity.Create();
+        using var host = DeviceIdentity.Create();
+        var store = new PairedPeerStore(null);
+        var peer = store.Add(host.PublicKey, new DeviceDescription("Test host", DeviceKind.Desktop), ["ws://192.168.1.143:47600/"]);
+        var dialed = false;
+        var prompts = new List<bool>();
+        using var connections = new RemoteHostConnections(
+            () => Task.FromResult(phone),
+            () => store,
+            () => new DeviceDescription("Test phone", DeviceKind.Phone),
+            new HelloMessage())
+        {
+            Dial = (_, _) =>
+            {
+                dialed = true;
+                throw new InvalidOperationException("Should not dial configured LAN route without permission.");
+            },
+        };
+        connections.SetLanAccessProvider(interactive =>
+        {
+            prompts.Add(interactive);
+            return Task.FromResult(false);
+        });
+
+        var error = await Assert.ThrowsAsync<IOException>(() => connections.ConnectAsync(peer.Id).WaitAsync(Limit, ct));
+        Assert.Contains("Local network", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal([false], prompts);
+        Assert.False(dialed);
+    }
+
     private sealed class Network : IAsyncDisposable, IRelayGate
     {
         private readonly DeviceIdentity _phone = DeviceIdentity.Create();

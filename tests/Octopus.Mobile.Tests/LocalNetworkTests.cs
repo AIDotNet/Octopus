@@ -299,4 +299,27 @@ public class LocalNetworkTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Fresh_install_LAN_pairing_requests_permission_and_shows_guidance_when_denied()
+    {
+        await using var relay = new FakeRelay();
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
+        var prompts = new List<bool>();
+        phone.Remote.SetLanAccessProvider(interactive =>
+        {
+            prompts.Add(interactive);
+            return Task.FromResult(false);
+        });
+
+        phone.Model<HostsViewModel>().AddHostCommand.Execute(null);
+        var add = phone.Model<AddHostViewModel>();
+        add.Target = "192.168.1.143:47600";
+        add.ConnectCommand.Execute(null);
+
+        Assert.True(Phone.Until(() => add.HasError && !add.IsConnecting, 5_000));
+        Assert.Equal([true], prompts);
+        Assert.Contains("附近设备", add.ErrorText);
+    }
 }

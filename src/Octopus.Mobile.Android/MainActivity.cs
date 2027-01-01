@@ -97,7 +97,8 @@ public sealed class AndroidApp : global::Android.App.Application
         remote.Load();
         MobileHost.Workspace = remote.Workspace;
         MobileHost.Account = remote.Account;
-        WifiNetworkObserver.Register(context, remote, MainActivity.EnsureLanAccessAsync);
+        remote.SetLanAccessProvider(MainActivity.EnsureLanAccessAsync);
+        WifiNetworkObserver.Register(context, remote, static () => MainActivity.EnsureLanAccessAsync(interactive: false));
 
         ArcVideo.Backend = AndroidVideoBackend.Instance;
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
@@ -178,7 +179,7 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
 
-    internal static Task<bool> EnsureLanAccessAsync()
+    internal static Task<bool> EnsureLanAccessAsync(bool interactive = false)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(37)) return Task.FromResult(true);
         if (MobileHost.IsBackgrounded || Current is not { } current || !current.TryGetTarget(out var activity)
@@ -188,7 +189,7 @@ public sealed class MainActivity : AwAUIAndroidActivity
         }
 
         const string permission = global::Android.Manifest.Permission.AccessLocalNetwork;
-        if (activity.ShouldShowRequestPermissionRationale(permission)) return Task.FromResult(false);
+        if (!interactive && activity.ShouldShowRequestPermissionRationale(permission)) return Task.FromResult(false);
         return AndroidPermissions.EnsureAsync(permission);
     }
 

@@ -317,6 +317,8 @@ public enum PairingOutcome
     NotAnAddress,
     /// <summary>A valid pairing link was provided, but it contains no reachable LAN or relay address.</summary>
     PairingLinkNoAddress,
+    /// <summary>The operating system denied local-network access required to reach the computer on LAN.</summary>
+    LocalNetworkDenied,
 }
 
 /// <summary>How getting into a computer with its access password ended (<see cref="IRemoteWorkspace.AccessWithPasswordAsync"/>).</summary>

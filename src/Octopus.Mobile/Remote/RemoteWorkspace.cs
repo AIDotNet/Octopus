@@ -1294,6 +1294,23 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private async Task<PairingOutcome> AddAsync(string target, TaskCompletionSource<string> code, Action<string?> setError, CancellationToken cancellationToken)
     {
         await Task.Yield();
+        // Ask for OS local-network permission before starting the dial timeout so reading the system prompt never
+        // causes a false 15s reachability timeout.
+        bool lanAllowed;
+        try
+        {
+            lanAllowed = await _connections.EnsureLanAccessForTargetAsync(target, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return PairingOutcome.Cancelled;
+        }
+        if (!lanAllowed && RemoteHostConnections.IsLanOnlyTarget(target))
+        {
+            code.TrySetCanceled();
+            return PairingOutcome.LocalNetworkDenied;
+        }
+
         // An address nothing answers at is given up on after a while. Once the computer answered, the person there
         // takes as long as they take to allow.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1304,7 +1321,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 limit.CancelAfter(Timeout.InfiniteTimeSpan);
                 code.TrySetResult(shown);
-            }, limit.Token).ConfigureAwait(false);
+            }, lanAccessPrechecked: true, lanAccessGranted: lanAllowed, limit.Token).ConfigureAwait(false);
             _ = RefreshAsync();
             return PairingOutcome.Paired;
         }
@@ -1313,6 +1330,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             return PairingLink.TryParse(target) is { Addresses.Count: 0 }
                 ? PairingOutcome.PairingLinkNoAddress
                 : PairingOutcome.NotAnAddress;
+        }
+        catch (LocalNetworkAccessDeniedException)
+        {
+            return PairingOutcome.LocalNetworkDenied;
         }
         catch (HandshakeException e)
         {

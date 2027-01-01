@@ -521,19 +521,49 @@ public partial class RemoteHostConnections : IDisposable
         finally { oldWake.Dispose(); }
     }
 
+    private static List<Uri> ParseTargetAddresses(string target)
+    {
+        var link = PairingLink.TryParse(target);
+        return link is not null
+            ? link.Addresses.Select(ParseAddress).OfType<Uri>().ToList()
+            : ParseAddress(target) is { } typed ? [typed] : [];
+    }
+
     /// <summary>
     /// Pairs with a host: <paramref name="target"/> is where it listens (<c>192.168.1.5:47600</c>, <c>ws://…</c>), then
     /// <paramref name="onPending"/> gets the six digits to compare with the ones on the host; or a pairing link, which
     /// needs no comparing. Returns the host, now remembered. Throws <see cref="HandshakeException"/> when the host
     /// refuses, <see cref="FormatException"/> when <paramref name="target"/> is neither.
     /// </summary>
-    public async Task<PairedPeer> PairAsync(string target, Action<string>? onPending, CancellationToken cancellationToken = default)
+    public Task<PairedPeer> PairAsync(string target, Action<string>? onPending, CancellationToken cancellationToken = default) =>
+        PairAsync(target, onPending, lanAccessPrechecked: false, lanAccessGranted: true, cancellationToken);
+
+    /// <summary>
+    /// Pairs with a host when the caller has already prompted for local-network access before starting a dial timeout.
+    /// </summary>
+    public async Task<PairedPeer> PairAsync(
+        string target,
+        Action<string>? onPending,
+        bool lanAccessPrechecked,
+        bool lanAccessGranted,
+        CancellationToken cancellationToken = default)
     {
         var link = PairingLink.TryParse(target);
         var addresses = link is not null
             ? link.Addresses.Select(ParseAddress).OfType<Uri>().ToList()
             : ParseAddress(target) is { } typed ? [typed] : [];
         if (addresses.Count == 0) throw new FormatException("Not an address or a pairing link.");
+        if (addresses.Any(IsLocalNetworkEndpoint))
+        {
+            var lanAllowed = lanAccessPrechecked
+                ? lanAccessGranted
+                : await EnsureLanAccessAsync(interactive: true, cancellationToken).ConfigureAwait(false);
+            if (!lanAllowed)
+            {
+                addresses = addresses.Where(static a => !IsLocalNetworkEndpoint(a)).ToList();
+                if (addresses.Count == 0) throw new LocalNetworkAccessDeniedException();
+            }
+        }
         var identity = await _identity().ConfigureAwait(false);
         var expected = link is null ? PeerExpectation.AnyForPairing : PeerExpectation.WithFingerprint(link.Fingerprint);
         var options = new ConnectOptions { RequestPairing = true, Token = link?.Token ?? default, OnPending = onPending };
@@ -1069,6 +1099,11 @@ public partial class RemoteHostConnections : IDisposable
                         || !ReferenceEquals(network, _lan) || GetLanPreference(hostId) != true))
                     {
                         throw new IOException("Local network access is unavailable.");
+                    }
+                    if (!learned && IsLocalNetworkEndpoint(address)
+                        && !await EnsureLanAccessAsync(interactive: false, all.Token).ConfigureAwait(false))
+                    {
+                        throw new LocalNetworkAccessDeniedException();
                     }
                     limit.CancelAfter(learned ? LanDialLimit : address.Scheme == RelayScheme ? relayLimit : ConnectLimit);
                     IMessageTransport transport;

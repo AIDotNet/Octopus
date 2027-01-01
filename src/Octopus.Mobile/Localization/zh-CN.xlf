@@ -66,6 +66,7 @@
     <unit id="PairingContacting"><segment><source>Reaching the computer</source><target state="translated">正在联系电脑</target></segment></unit>
     <unit id="PairingNotOpen"><segment><source>The computer is not accepting new devices. On it, open Settings → Remote access and choose "Start pairing", then try again.</source><target state="translated">那台电脑现在不接受新设备。在它上面打开 设置 → 远程访问，点“开始配对”，再试一次。</target></segment></unit>
     <unit id="PairingUnreachable"><segment><source>The computer could not be reached.</source><target state="translated">连不上那台电脑。</target></segment></unit>
+    <unit id="PairingLocalNetworkDenied"><segment><source>Local network permission is required to connect over LAN. Allow "Nearby devices" in Settings → Apps → Octopus → Permissions, then try again.</source><target state="translated">局域网连接需要本地网络权限。请在系统设置 → 应用 → Octopus → 权限中允许“附近设备”，然后重试。</target></segment></unit>
     <unit id="WelcomeTagline"><segment><source>Work with the terminals and coding agents on your computers, from your phone</source><target state="translated">在手机上操作你电脑里的终端和编码智能体</target></segment></unit>
     <unit id="OtherWays"><segment><source>Other ways to connect</source><target state="translated">其他连接方式</target></segment></unit>
     <unit id="UseLocal"><segment><source>Local network</source><target state="translated">局域网直连</target></segment></unit>

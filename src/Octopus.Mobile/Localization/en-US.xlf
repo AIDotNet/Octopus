@@ -66,6 +66,7 @@
     <unit id="PairingContacting"><segment><source>Reaching the computer</source></segment></unit>
     <unit id="PairingNotOpen"><segment><source>The computer is not accepting new devices. On it, open Settings → Remote access and choose "Start pairing", then try again.</source></segment></unit>
     <unit id="PairingUnreachable"><segment><source>The computer could not be reached.</source></segment></unit>
+    <unit id="PairingLocalNetworkDenied"><segment><source>Local network permission is required to connect over LAN. Allow "Nearby devices" in Settings → Apps → Octopus → Permissions, then try again.</source></segment></unit>
     <unit id="WelcomeTagline"><segment><source>Work with the terminals and coding agents on your computers, from your phone</source></segment></unit>
     <unit id="OtherWays"><segment><source>Other ways to connect</source></segment></unit>
     <unit id="UseLocal"><segment><source>Local network</source></segment></unit>

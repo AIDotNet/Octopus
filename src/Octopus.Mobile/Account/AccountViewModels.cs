@@ -1031,6 +1031,7 @@ public sealed partial class AddHostViewModel : ObservableObject, IDisposable
                     PairingOutcome.NotAnAddress => MobileLangResourceKind.AddHostNotAnAddress,
                     PairingOutcome.PairingLinkNoAddress => MobileLangResourceKind.AddHostPairingLinkNoAddress,
                     PairingOutcome.NotPairing => MobileLangResourceKind.PairingNotOpen,
+                    PairingOutcome.LocalNetworkDenied => MobileLangResourceKind.PairingLocalNetworkDenied,
                     PairingOutcome.Unreachable => MobileLangResourceKind.PairingUnreachable,
                     _ => MobileLangResourceKind.PairingFailed,
                 });
@@ -1203,6 +1204,7 @@ public sealed partial class PairingViewModel : ObservableObject, IDisposable
                 FailureText = MobileLangResources.Get(outcome switch
                 {
                     PairingOutcome.NotPairing => MobileLangResourceKind.PairingNotOpen,
+                    PairingOutcome.LocalNetworkDenied => MobileLangResourceKind.PairingLocalNetworkDenied,
                     PairingOutcome.Unreachable => MobileLangResourceKind.PairingUnreachable,
                     _ => MobileLangResourceKind.PairingFailed,
                 });
