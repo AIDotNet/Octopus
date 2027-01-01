@@ -133,7 +133,20 @@ else
                     }
                 </div>
                 <text class="octo-settings-row-desc">@T(ready.Count == 0 ? AppLangResourceKind.GatewayEmpty : AppLangResourceKind.GatewayOrderHint)</text>
-                <div @ref="_routeList" class="octo-col" style="gap: 4px;">
+                @{
+                    _drag?.SyncWithOrder(agentId, policy.ProviderIds);
+                    var routeListClass = _drag?.IsDragging == true
+                        ? "octo-col octo-prov-route-list dragging"
+                        : "octo-col octo-prov-route-list";
+                }
+                <div @ref="_routeList"
+                     class="@routeListClass"
+                     style="gap: 4px;"
+                     tabindex="-1"
+                     @onpointermove="OnRoutePointerMove"
+                     @onpointerup="OnRoutePointerUp"
+                     @onpointercancel="OnRoutePointerCancel"
+                     @onkeydown="OnRouteKeyDown">
                     @foreach (var item in policy.ProviderIds.Select((id, index) => (Id: id, Index: index)))
                     {
                         var id = item.Id;
@@ -141,13 +154,14 @@ else
                         var provider = Providers.FirstOrDefault(p => p.Id == id);
                         var available = ready.Any(p => p.Id == id);
                         var label = provider?.Name ?? id;
-                        <div @key="@id" class="octo-prov-pool-route" data-slot="gateway-route" data-provider-id="@id"
-                             style="@(DropIndex == index ? "flex-wrap: wrap; background-color: var(--arc-accent-soft);" : "flex-wrap: wrap;")">
-                            <div title="@AppLangResources.Get(AppLangResourceKind.DragToReorder)" style="cursor: grab; padding: 4px;" data-slot="gateway-grip"
-                                 @onpointerdown="@(e => BeginDrag(index, e))"
-                                 @onpointermove="UpdateDrag"
-                                 @onpointercancel="EndDrag"
-                                 @onpointerup="@(e => Drop(policy, e))">
+                        var isDraggingRow = string.Equals(_drag?.DraggingId, id, StringComparison.Ordinal);
+                        var rowClass = isDraggingRow
+                            ? "octo-prov-pool-route octo-prov-route-row dragging"
+                            : "octo-prov-pool-route octo-prov-route-row";
+                        <div @key="@id" class="@rowClass" data-slot="gateway-route" data-provider-id="@id"
+                             data-dragging="@(isDraggingRow ? "true" : null)">
+                            <div title="@AppLangResources.Get(AppLangResourceKind.DragToReorder)" class="octo-prov-route-grip" data-slot="gateway-grip"
+                                 @onpointerdown="@(e => OnRouteGripPointerDown(agentId, id, e))">
                                 <Icon Document="@ArcIcons.GripVertical" Size="13px" />
                             </div>
                             <div class="octo-prov-agent-link" style="flex: 1; min-width: 72px;" @onclick="@(() => OnOpenProvider?.Invoke(id))">
@@ -305,6 +319,16 @@ else
     public Action? OnManage { get; set; }
     public Action<string>? OnOpenProvider { get; set; }
     public Action<TakeoverResult>? OnNativeResult { get; set; }
+    public global::AwAUI.UI.UIClock? ClockOverride { get; set; }
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+    internal bool IsDraggingRoute => _drag?.IsDragging == true;
+    internal string? DraggingRouteId => _drag?.DraggingId;
+    internal bool IsSettlingRouteDrag => _drag?.IsSettling == true;
+
+    internal double GetActiveRouteDragOffsetY(string providerId) => _drag?.GetOffsetY(providerId) ?? 0.0;
+
+    internal double GetActiveRouteDragScale(string providerId) => _drag?.GetScale(providerId) ?? 1.0;
 
     [State]
     private int _gatewayRevision;
@@ -344,6 +368,12 @@ else
         if (_takeovers is not null) _takeovers.Changed += OnGatewayChanged;
         _peers = new GatewayDeviceList(AwSettingsServices.Resolve<RemoteClientRuntime>(null), () => GatewayRevision++);
         _peers.Start();
+        _drag = new GatewayRouteDragController(
+            _routeList,
+            ResolveDragMotion,
+            () => IsMounted,
+            () => GatewayRevision++,
+            CommitRouteDrag);
         if (ReadOnlyAgentId is null) SelectedAgentId = InitialSelection;
         GatewayRevision++;
     }
@@ -352,6 +382,8 @@ else
     {
         if (_gateway is not null) _gateway.Changed -= OnGatewayChanged;
         if (_takeovers is not null) _takeovers.Changed -= OnGatewayChanged;
+        _drag?.Dispose();
+        _drag = null;
         _peers?.Dispose();
         _peers = null;
     }
@@ -372,6 +404,7 @@ else
 
     private void ChooseAgent(string id)
     {
+        _drag?.AbortImmediate(invalidate: false);
         SelectedAgentId = id;
         Problem = "";
         ResetNative();
@@ -407,52 +440,48 @@ else
 
     private void SetPreference(string value) => Write(() => _gateway?.SetPreference(value));
 
-    private void Save(AgentGatewayPolicy policy) => Write(() => _gateway?.Save(policy));
+    private void Save(AgentGatewayPolicy policy)
+    {
+        _drag?.AbortImmediate(invalidate: false);
+        Write(() => _gateway?.Save(policy));
+    }
 
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _routeList = new();
-    private int _dragIndex = -1;
+    private GatewayRouteDragController? _drag;
 
-    [State]
-    private int _dropIndex = -1;
-
-    private void BeginDrag(int index, global::AwAUI.UI.PointerEvent e)
+    private (bool UseSpring, global::AwAUI.UI.UIClock? Clock) ResolveDragMotion()
     {
-        if (e.PointerType == global::AwAUI.Platform.PointerType.Mouse && e.Button != global::AwAUI.Platform.PointerButtons.Left) return;
-        _dragIndex = index;
-        e.CurrentTarget?.SetPointerCapture(e.PointerId);
-        e.StopPropagation();
+        var clock = ClockOverride ?? Root?.Clock;
+        var level = AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride);
+        return (level == ArcMotionLevel.Full && clock is not null, clock);
     }
 
-    private void UpdateDrag(global::AwAUI.UI.PointerEvent e)
+    private void OnRouteGripPointerDown(string agentId, string providerId, global::AwAUI.UI.PointerEvent e) =>
+        _drag?.Begin(agentId, providerId, e);
+
+    private void OnRoutePointerMove(global::AwAUI.UI.PointerEvent e) => _drag?.Move(e);
+
+    private void OnRoutePointerUp(global::AwAUI.UI.PointerEvent e) => _drag?.Up(e);
+
+    private void OnRoutePointerCancel(global::AwAUI.UI.PointerEvent e) => _drag?.Cancel(e);
+
+    private void OnRouteKeyDown(global::AwAUI.UI.KeyEvent e) => _drag?.KeyDown(e);
+
+    private void CommitRouteDrag(string agentId, int fromIndex, int toIndex)
     {
-        if (_dragIndex < 0 || _routeList.Current is not { } list) return;
-        var rows = list.ElementChildren;
-        var target = rows.Count - 1;
-        for (var i = 0; i < rows.Count; i++)
+        if (_gateway is null || fromIndex == toIndex) return;
+        var agent = Catalog?.Find(agentId) ?? AgentCatalog.FindBuiltInDefinition(agentId);
+        var policy = _gateway.Find(agentId) ?? (agent is not null ? AgentGatewayEditor.Create(agent, Providers) : null);
+        if (policy is null
+            || fromIndex < 0
+            || fromIndex >= policy.ProviderIds.Count
+            || toIndex < 0
+            || toIndex >= policy.ProviderIds.Count)
         {
-            if (e.Position.Y <= rows[i].BoundingRect.Bottom)
-            {
-                target = i;
-                break;
-            }
+            return;
         }
-        DropIndex = target == _dragIndex ? -1 : target;
-        e.StopPropagation();
-    }
 
-    private void Drop(AgentGatewayPolicy policy, global::AwAUI.UI.PointerEvent e)
-    {
-        var from = _dragIndex;
-        var to = DropIndex;
-        EndDrag(e);
-        if (from >= 0 && to >= 0) Save(AgentGatewayEditor.Move(policy, from, to - from));
-    }
-
-    private void EndDrag(global::AwAUI.UI.PointerEvent e)
-    {
-        _dragIndex = -1;
-        DropIndex = -1;
-        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        Save(AgentGatewayEditor.Move(policy, fromIndex, toIndex - fromIndex));
     }
 
     private void SetProtocol(AgentGatewayPolicy policy, string value)

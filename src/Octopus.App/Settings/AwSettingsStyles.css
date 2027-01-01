@@ -2076,6 +2076,60 @@
     background-color: var(--arc-surface-raised, var(--arc-surface-muted));
 }
 
+.octo-prov-route-list {
+    position: relative;
+    outline: none;
+}
+
+.octo-prov-route-list.dragging {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.octo-prov-route-list.dragging .octo-prov-route-row:not(.dragging):hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-prov-route-row {
+    position: relative;
+    flex-wrap: wrap;
+    padding: 4px 7px;
+    border: 1px solid transparent;
+    transform-origin: center center;
+    box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+    transition:
+        background-color 110ms ease,
+        border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.octo-prov-route-row.dragging {
+    background-color: var(--arc-surface);
+    border-color: var(--arc-border);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+    cursor: grabbing;
+}
+
+.octo-prov-route-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border-radius: 4px;
+    color: var(--arc-muted-foreground);
+    cursor: grab;
+    transition: color 100ms ease;
+}
+
+.octo-prov-route-grip:hover {
+    color: var(--arc-foreground);
+}
+
+.octo-prov-route-row.dragging .octo-prov-route-grip {
+    cursor: grabbing;
+    color: var(--arc-foreground);
+}
+
 /* Compact popover menus (header more actions & bulk model actions) */
 .octo-prov-menu-list {
     display: flex;

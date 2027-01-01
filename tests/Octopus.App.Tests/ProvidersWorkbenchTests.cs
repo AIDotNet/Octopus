@@ -1,4 +1,5 @@
 using System.Text;
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -846,6 +847,213 @@ public sealed class ProvidersWorkbenchTests
         Assert.Equal(["a"], moved.AllowedDeviceIds ?? []);
         var updated = AgentGatewayEditor.AllowDevice(AgentGatewayEditor.AllowDevice(moved, "b", true), "a", false);
         Assert.Equal(["b"], updated.AllowedDeviceIds ?? []);
+    }
+
+    [Fact]
+    public void Gateway_route_drag_lifts_displaces_neighbors_and_springs_into_place_on_drop()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var (view, routes, gateway) = CreateGatewayDragFixture(session, clock, () => ArcMotionLevel.Full);
+        using var disposeRoutes = routes;
+        using var disposeGateway = gateway;
+
+        using var handle = session.MountNode(view, new Size(760, 640));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        var row1 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p1"));
+        var row2 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p2"));
+        var grip1 = Assert.IsType<Element>(FindBySlot(row1, "gateway-grip"));
+
+        var g1 = grip1.BoundingRect;
+        var r2 = row2.BoundingRect;
+        var startPt = new Point(g1.X + (g1.Width * 0.5f), g1.Y + (g1.Height * 0.5f));
+        var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.85f));
+
+        DispatchMouse(handle.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, grip1);
+        DispatchMouse(handle.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, grip1);
+        session.PumpFrames(1);
+
+        Assert.True(view.IsDraggingRoute);
+        Assert.Equal("p1", view.DraggingRouteId);
+        Assert.Equal("true", row1.GetAttribute("data-dragging"));
+        Assert.True(view.GetActiveRouteDragOffsetY("p1") > 10.0);
+
+        AdvanceClock(clock, steps: 4, stepMs: 16);
+        session.PumpFrames(1);
+
+        Assert.InRange(view.GetActiveRouteDragScale("p1"), 1.002, 1.025);
+        Assert.True(view.GetActiveRouteDragOffsetY("p2") < -2.0, $"Expected p2 to displace upward, got {view.GetActiveRouteDragOffsetY("p2")}");
+        Assert.Equal(0.0, view.GetActiveRouteDragOffsetY("p3"), precision: 2);
+
+        DispatchMouse(handle.Root, RawPointerEventType.Up, dragPt, PointerButtons.Left, PointerButtons.None, grip1);
+        session.PumpFrames(1);
+
+        Assert.False(view.IsDraggingRoute);
+        Assert.True(view.IsSettlingRouteDrag);
+
+        AdvanceClock(clock, steps: 50, stepMs: 16);
+        session.PumpFrames(2);
+
+        Assert.False(view.IsSettlingRouteDrag);
+        Assert.Equal(["p2", "p1", "p3"], routes.Find("codex")?.ProviderIds);
+        Assert.Equal(0.0, view.GetActiveRouteDragOffsetY("p1"), precision: 2);
+        Assert.Equal(1.0, view.GetActiveRouteDragScale("p1"), precision: 3);
+    }
+
+    [Fact]
+    public void Gateway_route_drag_escape_cancels_and_springs_back_without_reordering()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var (view, routes, gateway) = CreateGatewayDragFixture(session, clock, () => ArcMotionLevel.Full);
+        using var disposeRoutes = routes;
+        using var disposeGateway = gateway;
+
+        using var handle = session.MountNode(view, new Size(760, 640));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        var row1 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p1"));
+        var row2 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p2"));
+        var grip1 = Assert.IsType<Element>(FindBySlot(row1, "gateway-grip"));
+
+        var g1 = grip1.BoundingRect;
+        var r2 = row2.BoundingRect;
+        var startPt = new Point(g1.X + (g1.Width * 0.5f), g1.Y + (g1.Height * 0.5f));
+        var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.85f));
+
+        DispatchMouse(handle.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, grip1);
+        DispatchMouse(handle.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, grip1);
+        AdvanceClock(clock, steps: 6, stepMs: 16);
+        session.PumpFrames(1);
+
+        Assert.True(view.IsDraggingRoute);
+        Assert.True(view.GetActiveRouteDragOffsetY("p2") < -2.0);
+
+        handle.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        session.PumpFrames(1);
+
+        Assert.False(view.IsDraggingRoute);
+        Assert.True(view.IsSettlingRouteDrag);
+
+        AdvanceClock(clock, steps: 50, stepMs: 16);
+        session.PumpFrames(2);
+
+        Assert.False(view.IsSettlingRouteDrag);
+        Assert.Equal(["p1", "p2", "p3"], routes.Find("codex")?.ProviderIds);
+        Assert.Equal(0.0, view.GetActiveRouteDragOffsetY("p1"), precision: 2);
+        Assert.Equal(0.0, view.GetActiveRouteDragOffsetY("p2"), precision: 2);
+    }
+
+    [Fact]
+    public void Gateway_route_drag_commits_immediately_under_reduced_motion()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var (view, routes, gateway) = CreateGatewayDragFixture(session, clock, () => ArcMotionLevel.Reduced);
+        using var disposeRoutes = routes;
+        using var disposeGateway = gateway;
+
+        using var handle = session.MountNode(view, new Size(760, 640));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        var row1 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p1"));
+        var row2 = Assert.IsType<Element>(FindByAttr(root, "data-provider-id", "p2"));
+        var grip1 = Assert.IsType<Element>(FindBySlot(row1, "gateway-grip"));
+
+        var g1 = grip1.BoundingRect;
+        var r2 = row2.BoundingRect;
+        var startPt = new Point(g1.X + (g1.Width * 0.5f), g1.Y + (g1.Height * 0.5f));
+        var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.85f));
+
+        DispatchMouse(handle.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, grip1);
+        DispatchMouse(handle.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, grip1);
+        DispatchMouse(handle.Root, RawPointerEventType.Up, dragPt, PointerButtons.Left, PointerButtons.None, grip1);
+        session.PumpFrames(2);
+
+        Assert.False(view.IsDraggingRoute);
+        Assert.False(view.IsSettlingRouteDrag);
+        Assert.Equal(["p2", "p1", "p3"], routes.Find("codex")?.ProviderIds);
+    }
+
+    private static (AwAgentGatewayView View, AgentGatewayService Routes, ProviderGateway Gateway) CreateGatewayDragFixture(
+        AwTestSession session,
+        UIClock clock,
+        Func<ArcMotionLevel> motionLevel)
+    {
+        var providerStore = new InMemoryProviderStore();
+        providerStore.Update(doc =>
+        {
+            doc.Providers.Add(new ModelProviderRecord
+            {
+                Id = "p1",
+                Name = "Provider One",
+                Enabled = true,
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = "https://one.example.invalid/v1",
+                Models = [new ManagedModelSpec { Id = "gpt-5" }],
+            });
+            doc.Providers.Add(new ModelProviderRecord
+            {
+                Id = "p2",
+                Name = "Provider Two",
+                Enabled = true,
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = "https://two.example.invalid/v1",
+                Models = [new ManagedModelSpec { Id = "gpt-5" }],
+            });
+            doc.Providers.Add(new ModelProviderRecord
+            {
+                Id = "p3",
+                Name = "Provider Three",
+                Enabled = true,
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = "https://three.example.invalid/v1",
+                Models = [new ManagedModelSpec { Id = "gpt-5" }],
+            });
+        });
+
+        var catalog = new AgentCatalog(session.Paths);
+        var providerService = new FakeProviderService(providerStore, new MemorySecretStore());
+        var gateway = new ProviderGateway(providerService);
+        var routes = new AgentGatewayService(providerService, gateway, session.Paths, catalog);
+        routes.Save(new AgentGatewayPolicy("codex", true, ProviderProtocol.OpenAIResponses, ["p1", "p2", "p3"]));
+
+        var view = new AwAgentGatewayView
+        {
+            Catalog = catalog,
+            Settings = session.Settings,
+            Gateway = routes,
+            Providers = providerStore.Current.Providers,
+            InitialAgentId = "codex",
+            ClockOverride = clock,
+            MotionLevelOverride = motionLevel,
+        };
+
+        return (view, routes, gateway);
+    }
+
+    private static void DispatchMouse(
+        UIRoot root,
+        RawPointerEventType type,
+        Point position,
+        PointerButtons button,
+        PointerButtons buttons,
+        Element? target) =>
+        root.Input.DispatchPointer(
+            new RawPointerEvent(type, PointerType.Mouse, 0, position, button, buttons, KeyModifiers.None, TimeSpan.Zero),
+            target);
+
+    private static void AdvanceClock(ManualUIClock clock, int steps, double stepMs)
+    {
+        var delta = TimeSpan.FromMilliseconds(stepMs);
+        for (var i = 0; i < steps; i++)
+        {
+            clock.Advance(delta);
+        }
     }
 
     [Fact]
