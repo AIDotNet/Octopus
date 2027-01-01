@@ -238,32 +238,120 @@ public class ScannerTests
     [Fact]
     public async Task Unchanged_binary_reuses_cached_version_without_reprobing_and_changed_binary_reprobes()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var dir = new TempDir();
         var binary = Path.Combine(dir.Path, "agent-bin");
-        await File.WriteAllTextAsync(binary, "v1");
+        await File.WriteAllBytesAsync(binary, [0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01], ct);
         var version = "1.0.0";
         var runner = new FakeRunner((_, _, _) => new ProcessResult(0, version, "", false));
         var catalog = new FixedCatalog(Def("a", ["a"]));
         var locator = new FakeLocator(new() { ["a"] = [binary] });
 
         var first = Make(dir, catalog, locator, runner);
-        var r1 = await first.ScanAsync();
+        var r1 = await first.ScanAsync(ct);
         Assert.Single(runner.Calls);
         Assert.Equal("1.0.0", Assert.Single(r1.Installations).Version);
 
-        // Reload cache on a fresh scanner: unchanged file stamp skips spawning --version.
+        // Reload cache on a fresh scanner: unchanged native binary stamp skips spawning --version.
         var second = Make(dir, catalog, locator, runner);
-        await second.LoadCacheAsync();
+        await second.LoadCacheAsync(ct);
         version = "2.0.0";
-        var r2 = await second.ScanAsync();
+        var r2 = await second.ScanAsync(ct);
         Assert.Single(runner.Calls);
         Assert.Equal("1.0.0", Assert.Single(r2.Installations).Version);
 
         // Updating the binary changes size/mtime and forces a fresh probe.
-        await File.WriteAllTextAsync(binary, "v2-upgraded-binary");
-        var r3 = await second.ScanAsync();
+        await File.WriteAllBytesAsync(binary, [0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01, 0x99, 0x88], ct);
+        var r3 = await second.ScanAsync(ct);
         Assert.Equal(2, runner.Calls.Count);
         Assert.Equal("2.0.0", Assert.Single(r3.Installations).Version);
+    }
+
+    [Fact]
+    public async Task Wrapper_script_never_reuses_stale_cached_version_even_when_file_stamp_is_unchanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var cmdShim = Path.Combine(dir.Path, "qwen.cmd");
+        await File.WriteAllTextAsync(cmdShim, "@echo off\r\ncall \"..\\qwen-code\\bin\\qwen.cmd\" %*\r\n", ct);
+        var shShim = Path.Combine(dir.Path, "agent-sh");
+        await File.WriteAllTextAsync(shShim, "#!/bin/sh\nexec node ./cli.js \"$@\"\n", ct);
+
+        Assert.False(AgentScanner.IsNativeExecutableImage(cmdShim));
+        Assert.False(AgentScanner.IsNativeExecutableImage(shShim));
+
+        var qwenVersion = "0.32.0";
+        var shVersion = "1.0.0";
+        var runner = new FakeRunner((exe, _, _) => new ProcessResult(0, exe.EndsWith("qwen.cmd", StringComparison.Ordinal) ? qwenVersion : shVersion, "", false));
+        var catalog = new FixedCatalog(Def("qwen", ["qwen"]), Def("sh", ["sh"]));
+        var locator = new FakeLocator(new() { ["qwen"] = [cmdShim], ["sh"] = [shShim] });
+
+        var first = Make(dir, catalog, locator, runner);
+        var r1 = await first.ScanAsync(ct);
+        Assert.Equal("0.32.0", r1.Installations.Single(i => i.AgentId == "qwen").Version);
+        Assert.Equal("1.0.0", r1.Installations.Single(i => i.AgentId == "sh").Version);
+
+        // Even if an older cache file on disk had recorded a file stamp for the wrapper, a subsequent scan must re-probe.
+        var shimInfo = new FileInfo(cmdShim);
+        var staleCache = new AgentScanResult
+        {
+            ScannedAt = DateTimeOffset.UtcNow,
+            Installations =
+            [
+                new AgentInstallation
+                {
+                    AgentId = "qwen",
+                    Path = cmdShim,
+                    Version = "0.32.0",
+                    RealPath = Path.GetFullPath(cmdShim),
+                    FileLength = shimInfo.Length,
+                    LastWriteUtcTicks = shimInfo.LastWriteTimeUtc.Ticks,
+                },
+            ],
+        };
+        await File.WriteAllTextAsync(
+            Path.Combine(dir.Path, "agent-scan.json"),
+            System.Text.Json.JsonSerializer.Serialize(staleCache, AgentJsonContext.Default.AgentScanResult),
+            ct);
+
+        qwenVersion = "0.36.0";
+        shVersion = "1.4.0";
+        var second = Make(dir, catalog, locator, runner);
+        await second.LoadCacheAsync(ct);
+        var r2 = await second.ScanAsync(ct);
+        Assert.Equal("0.36.0", r2.Installations.Single(i => i.AgentId == "qwen").Version);
+        Assert.Equal("1.4.0", r2.Installations.Single(i => i.AgentId == "sh").Version);
+    }
+
+    [Fact]
+    public async Task ScanFreshAsync_reprobes_even_unchanged_native_binary()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var binary = Path.Combine(dir.Path, "volta-shim.exe");
+        await File.WriteAllBytesAsync(binary, [(byte)'M', (byte)'Z', 0x90, 0x00], ct);
+        Assert.True(AgentScanner.IsNativeExecutableImage(binary));
+
+        var version = "1.0.0";
+        var runner = new FakeRunner((_, _, _) => new ProcessResult(0, version, "", false));
+        var catalog = new FixedCatalog(Def("a", ["a"]));
+        var locator = new FakeLocator(new() { ["a"] = [binary] });
+
+        var scanner = Make(dir, catalog, locator, runner);
+        var r1 = await scanner.ScanAsync(ct);
+        Assert.Equal("1.0.0", Assert.Single(r1.Installations).Version);
+        Assert.Single(runner.Calls);
+
+        // Normal scan keeps the cached version for an unchanged native binary.
+        version = "1.2.0";
+        var r2 = await scanner.ScanAsync(ct);
+        Assert.Equal("1.0.0", Assert.Single(r2.Installations).Version);
+        Assert.Single(runner.Calls);
+
+        // Explicit ScanFreshAsync (manual Rescan / update check) bypasses the stamp cache and sees the upgraded version.
+        var r3 = await scanner.ScanFreshAsync(ct);
+        Assert.Equal("1.2.0", Assert.Single(r3.Installations).Version);
+        Assert.Equal(2, runner.Calls.Count);
     }
 
     [Fact]

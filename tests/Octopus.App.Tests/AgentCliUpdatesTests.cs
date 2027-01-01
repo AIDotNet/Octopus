@@ -147,6 +147,25 @@ public sealed class AgentCliUpdatesTests
         Assert.True(updates.Row("codex")?.CanUpdate);
     }
 
+    [Fact]
+    public void HasUpdateFeed_returns_false_for_unknown_or_feedless_script_sources()
+    {
+        var noFeedDef = new AgentDefinition { Id = "qwen", Name = "Qwen Code" };
+        var githubFeedDef = new AgentDefinition
+        {
+            Id = "claude",
+            Name = "Claude Code",
+            Detect = new AgentDetect { Latest = new() { Kind = "github" } },
+        };
+
+        Assert.False(AgentCliUpdates.HasUpdateFeed(noFeedDef, new AgentSource(AgentSourceKind.Unknown)));
+        Assert.False(AgentCliUpdates.HasUpdateFeed(githubFeedDef, new AgentSource(AgentSourceKind.Unknown)));
+        Assert.False(AgentCliUpdates.HasUpdateFeed(noFeedDef, new AgentSource(AgentSourceKind.Script)));
+        Assert.True(AgentCliUpdates.HasUpdateFeed(githubFeedDef, new AgentSource(AgentSourceKind.Script)));
+        Assert.True(AgentCliUpdates.HasUpdateFeed(noFeedDef, new AgentSource(AgentSourceKind.Npm)));
+        Assert.True(AgentCliUpdates.HasUpdateFeed(noFeedDef, new AgentSource(AgentSourceKind.Homebrew)));
+    }
+
     [Theory]
     [InlineData("1.0.0", false)]
     [InlineData("0.9.0", false)]
@@ -510,8 +529,8 @@ public sealed class AgentCliUpdatesTests
         var paths = session.Paths;
         Directory.CreateDirectory(paths.DataDirectory);
         var tools = new WrapperTools(paths.DataDirectory);
-        await File.WriteAllTextAsync(Path.Combine(paths.DataDirectory, "codex"), "stable wrapper", Token);
-        await File.WriteAllTextAsync(Path.Combine(paths.DataDirectory, "claude"), "stable wrapper", Token);
+        await File.WriteAllBytesAsync(Path.Combine(paths.DataDirectory, "codex"), [0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01], Token);
+        await File.WriteAllBytesAsync(Path.Combine(paths.DataDirectory, "claude"), [0x7F, (byte)'E', (byte)'L', (byte)'F', 0x02, 0x01], Token);
         var catalog = new TwoAgentCatalog();
         var scanner = new AgentScanner(catalog, tools, tools, tools, paths, () => []);
         await scanner.ScanAsync(Token);

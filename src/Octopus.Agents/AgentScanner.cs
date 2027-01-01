@@ -98,12 +98,15 @@ public sealed partial class AgentScanner : IAgentScanner
     }
 
     public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) =>
-        ScanCoreAsync(null, cancellationToken);
+        ScanCoreAsync(freshAgentId: null, forceFresh: false, cancellationToken);
+
+    public Task<AgentScanResult> ScanFreshAsync(CancellationToken cancellationToken = default) =>
+        ScanCoreAsync(freshAgentId: null, forceFresh: true, cancellationToken);
 
     public Task<AgentScanResult> ScanForUpgradeAsync(string agentId, CancellationToken cancellationToken = default) =>
-        ScanCoreAsync(agentId, cancellationToken);
+        ScanCoreAsync(freshAgentId: agentId, forceFresh: false, cancellationToken);
 
-    private async Task<AgentScanResult> ScanCoreAsync(string? freshAgentId, CancellationToken cancellationToken)
+    private async Task<AgentScanResult> ScanCoreAsync(string? freshAgentId, bool forceFresh, CancellationToken cancellationToken)
     {
         await _scanGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -132,7 +135,7 @@ public sealed partial class AgentScanner : IAgentScanner
                     async (i, ct) =>
                     {
                         var definition = definitions[i];
-                        var cached = string.Equals(definition.Id, freshAgentId, StringComparison.OrdinalIgnoreCase)
+                        var cached = forceFresh || string.Equals(definition.Id, freshAgentId, StringComparison.OrdinalIgnoreCase)
                             ? [] : cachedById[definition.Id].ToArray();
                         found[i] = await ProbeAsync(definition, env, path, directoryIndex, cached, ct).ConfigureAwait(false);
                     })
@@ -327,7 +330,11 @@ public sealed partial class AgentScanner : IAgentScanner
                 {
                     continue;
                 }
-                var hasStamp = TryReadFileStamp(realPath, out var fileLength, out var lastWriteUtcTicks);
+                // Only reuse cached version stamps for native executable binaries (PE/ELF/Mach-O). Wrapper scripts
+                // (.cmd/.bat/shebang shims) stay unchanged when the package behind them is upgraded externally (#623).
+                var fileLength = 0L;
+                var lastWriteUtcTicks = 0L;
+                var hasStamp = IsNativeExecutableImage(realPath) && TryReadFileStamp(realPath, out fileLength, out lastWriteUtcTicks);
                 if (hasStamp && cached.FirstOrDefault(c => c.FileLength == fileLength && c.LastWriteUtcTicks == lastWriteUtcTicks
                     && pathComparer.Equals(c.Path, candidate) && pathComparer.Equals(c.RealPath, realPath)) is { } unchanged)
                 {
@@ -383,6 +390,49 @@ public sealed partial class AgentScanner : IAgentScanner
             copies.Insert(0, chosen);
         }
         return copies;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> only when <paramref name="path"/> begins with a native executable image header
+    /// (PE <c>MZ</c>, ELF <c>\x7fELF</c>, or Mach-O / Universal fat magic), excluding wrapper scripts and shims.
+    /// </summary>
+    internal static bool IsNativeExecutableImage(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> header = stackalloc byte[4];
+            var read = stream.Read(header);
+            if (read < 2)
+            {
+                return false;
+            }
+
+            // Windows PE/DOS executable ("MZ")
+            if (header[0] == (byte)'M' && header[1] == (byte)'Z')
+            {
+                return true;
+            }
+
+            if (read < 4)
+            {
+                return false;
+            }
+
+            // ELF ("\x7fELF")
+            if (header[0] == 0x7F && header[1] == (byte)'E' && header[2] == (byte)'L' && header[3] == (byte)'F')
+            {
+                return true;
+            }
+
+            // Mach-O 32/64-bit (little/big endian) and Universal/Fat binaries
+            var magic = (uint)((header[0] << 24) | (header[1] << 16) | (header[2] << 8) | header[3]);
+            return magic is 0xFEEDFACE or 0xCEFAEDFE or 0xFEEDFACF or 0xCFFAEDFE or 0xCAFEBABE or 0xBEBAFECA;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static bool TryReadFileStamp(string path, out long length, out long lastWriteUtcTicks)

@@ -51,6 +51,10 @@ public interface IAgentScanner
     /// <summary>Scans every definition of the catalog, updates <see cref="Current"/> and writes the cache.</summary>
     Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Scans every definition of the catalog and ignores cached file-stamp shortcuts so all versions are freshly probed.</summary>
+    Task<AgentScanResult> ScanFreshAsync(CancellationToken cancellationToken = default) =>
+        ScanAsync(cancellationToken);
+
     /// <summary>Scans again and freshly probes the executable for the updated agent.</summary>
     Task<AgentScanResult> ScanForUpgradeAsync(string agentId, CancellationToken cancellationToken = default) =>
         ScanAsync(cancellationToken);

@@ -896,6 +896,16 @@ public sealed partial class AgentCliUpdates : IDisposable
         _ => AppLangResources.Get(AppLangResourceKind.AgentSourceUnknown),
     };
 
+    public static bool HasUpdateFeed(AgentDefinition? definition, AgentSource source) => source.Kind switch
+    {
+        AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun
+            or AgentSourceKind.Homebrew or AgentSourceKind.HomebrewCask
+            or AgentSourceKind.Uv or AgentSourceKind.Pipx
+            or AgentSourceKind.Cargo => true,
+        AgentSourceKind.Script => definition?.Detect.Latest?.Kind is "github" or "npm" or "pypi" or "crates",
+        _ => false,
+    };
+
     public static string FormatReleaseFeed(AgentDefinition definition, AgentSource source) => source.Kind switch
     {
         AgentSourceKind.Npm or AgentSourceKind.Pnpm or AgentSourceKind.Yarn or AgentSourceKind.Bun => "npm registry",

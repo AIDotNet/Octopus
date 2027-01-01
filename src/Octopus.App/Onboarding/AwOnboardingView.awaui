@@ -1703,7 +1703,7 @@
         RunOnUiThread(() => IsScanningAgents = true);
         try
         {
-            await scanner.ScanAsync(ct).ConfigureAwait(false);
+            await scanner.ScanFreshAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

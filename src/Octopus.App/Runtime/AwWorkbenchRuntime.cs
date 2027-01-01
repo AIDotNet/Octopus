@@ -6928,7 +6928,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        await _agentScanner.ScanAsync(cancellationToken).ConfigureAwait(false);
+        await _agentScanner.ScanFreshAsync(cancellationToken).ConfigureAwait(false);
         RunOnUi(NotifyStateChanged);
     }
 

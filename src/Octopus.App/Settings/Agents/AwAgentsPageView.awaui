@@ -2336,7 +2336,7 @@
                 ? AppLangResources.Format(AppLangResourceKind.AgentStatusPinnedLatest, [targetVersion])
                 : AppLangResources.Format(AppLangResourceKind.AgentStatusUpdateAvailable, [targetVersion]));
         }
-        else if (source.Kind == AgentSourceKind.Script && def?.Detect.Latest is null)
+        else if (!AgentCliUpdates.HasUpdateFeed(def, source))
         {
             parts.Add(AppLangResources.Get(AppLangResourceKind.AgentStatusNoUpdateFeed));
         }
@@ -2578,7 +2578,7 @@
         IsScanning = true;
         try
         {
-            await scanner.ScanAsync().ConfigureAwait(false);
+            await scanner.ScanFreshAsync().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
@@ -2807,7 +2807,7 @@
                 defStore.Save(def);
             }
 
-            if (EffectiveScanner is { } scanner) await scanner.ScanAsync().ConfigureAwait(false);
+            if (EffectiveScanner is { } scanner) await scanner.ScanFreshAsync().ConfigureAwait(false);
 
             AwSettingsUiThread.Post(() =>
             {
