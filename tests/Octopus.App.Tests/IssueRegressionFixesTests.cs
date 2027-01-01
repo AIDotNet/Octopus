@@ -549,7 +549,7 @@ public sealed class IssueRegressionFixesTests
             ?? body;
 
         // Click near the left edge of the rendered link text (not the empty right side of a 720px row).
-        var rect = link.GetBoundingRect();
+        var rect = link.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0);
         var clickPt = new Point((float)(rect.X + Math.Min(24.0, rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         ClickPoint(mounted, clickPt, modifiers);
@@ -558,7 +558,7 @@ public sealed class IssueRegressionFixesTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element, KeyModifiers modifiers = KeyModifiers.None)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         ClickPoint(handle, center, modifiers);

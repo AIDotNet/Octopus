@@ -555,7 +555,7 @@ public sealed class Issue450BackendSelectionTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var down = new RawPointerEvent(

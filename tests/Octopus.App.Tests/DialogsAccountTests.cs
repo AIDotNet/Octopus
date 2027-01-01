@@ -595,7 +595,7 @@ public sealed class DialogsAccountTests
             // With 8 paired devices inside a 720px viewport, the modal panel must stay completely inside [0, 720].
             var panel = FindBySlot(handle.Root.RootElement, "account-qr-pairing-view");
             Assert.NotNull(panel);
-            var bounds = panel!.GetBoundingRect();
+            var bounds = panel!.BoundingRect;
             Assert.True(bounds.Y >= 0, $"Modal top clipped off-screen: Y={bounds.Y}");
             Assert.True(bounds.Y + bounds.Height <= 720.5, $"Modal bottom clipped off-screen: Bottom={bounds.Y + bounds.Height}");
             Assert.True(bounds.Height <= 720 * 0.90, $"Modal height exceeded bounded max-height: H={bounds.Height}");

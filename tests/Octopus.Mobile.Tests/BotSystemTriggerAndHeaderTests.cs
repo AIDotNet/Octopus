@@ -103,8 +103,8 @@ public sealed class BotSystemTriggerAndHeaderTests
         Assert.NotNull(botPill);
         Assert.NotNull(rightActions);
 
-        var barRect = topBar.GetBoundingRect();
-        var pillRect = botPill.GetBoundingRect();
+        var barRect = topBar.BoundingRect;
+        var pillRect = botPill.BoundingRect;
         var barCenterX = barRect.X + (barRect.Width * 0.5f);
         var pillCenterX = pillRect.X + (pillRect.Width * 0.5f);
 

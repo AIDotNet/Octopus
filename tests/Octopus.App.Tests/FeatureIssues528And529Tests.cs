@@ -277,7 +277,7 @@ public sealed class FeatureIssues528And529Tests
 
     private static void ClickElement(UIHost host, Element el)
     {
-        var box = el.GetBoundingRect();
+        var box = el.BoundingRect;
         var pt = new Point(box.X + (box.Width / 2f), box.Y + (box.Height / 2f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down, PointerType.Mouse, 1, pt,

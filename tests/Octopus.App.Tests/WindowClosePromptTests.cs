@@ -964,7 +964,7 @@ public sealed class WindowClosePromptTests
     {
         var element = FindByAttr(root, attr, value);
         Assert.NotNull(element);
-        var rect = element!.GetBoundingRect();
+        var rect = element!.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

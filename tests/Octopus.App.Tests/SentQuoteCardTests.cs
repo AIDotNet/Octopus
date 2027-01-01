@@ -120,10 +120,10 @@ public sealed class SentQuoteCardTests
 
         var bubble = FindBySlot(root, "timeline-user-message");
         Assert.NotNull(bubble);
-        var bubbleRect = bubble!.GetBoundingRect();
-        var cardRect = card.GetBoundingRect();
-        var bodyRect = bodyNode!.GetBoundingRect();
-        var quoteTextRect = quoteTextNode!.GetBoundingRect();
+        var bubbleRect = bubble!.BoundingRect;
+        var cardRect = card.BoundingRect;
+        var bodyRect = bodyNode!.BoundingRect;
+        var quoteTextRect = quoteTextNode!.BoundingRect;
         Assert.True(cardRect.Width > 120f, $"Expected sent quote card width > 120, got {cardRect.Width}");
         Assert.True(cardRect.Height >= 24f, $"Expected sent quote card height >= 24, got {cardRect.Height}");
         Assert.True(quoteTextRect.Width > 100f, $"Expected sent quote text width > 100, got {quoteTextRect.Width}");
@@ -363,7 +363,7 @@ public sealed class SentQuoteCardTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

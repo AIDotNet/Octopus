@@ -125,15 +125,15 @@ public sealed class SidebarNestedSessionsTests
         Assert.Null(mounted.FindByAttribute("data-subagent", "sub-x"));
 
         // Same left edge and height for both kinds of nested row; failures are not folded away with the finished ones.
-        var child = mounted.FindByAttribute("data-session-row", "child")!.GetBoundingRect();
-        var failed = mounted.FindByAttribute("data-subagent", "sub-failed")!.GetBoundingRect();
+        var child = mounted.FindByAttribute("data-session-row", "child")!.BoundingRect;
+        var failed = mounted.FindByAttribute("data-subagent", "sub-failed")!.BoundingRect;
         Assert.Equal(child.X, failed.X, 1.0);
         Assert.Equal(child.Width, failed.Width, 1.0);
         Assert.Equal(child.Height, failed.Height, 1.0);
         Assert.Null(mounted.FindByAttribute("data-subagent", "sub-done"));
 
         // The running subagent has a second line; its icon must not shift against the one-line rows.
-        static float IconLeft(Element row) => row.ElementChildren[0].ElementChildren[0].GetBoundingRect().X;
+        static float IconLeft(Element row) => row.ElementChildren[0].ElementChildren[0].BoundingRect.X;
         Assert.Equal(
             IconLeft(mounted.FindByAttribute("data-subagent", "sub-failed")!),
             IconLeft(mounted.FindByAttribute("data-subagent", "sub-run")!),
@@ -171,8 +171,8 @@ public sealed class SidebarNestedSessionsTests
         using var mounted = session.MountNode(new AwProjectPanelView { State = state }, new Size(260, 600));
 
         // The first match is the lead row's: it comes before its children.
-        Rect Bounds(string slot) => mounted.FindByAttribute("data-slot", slot)!.GetBoundingRect();
-        var row = mounted.FindByAttribute("data-session-row", "lead")!.GetBoundingRect();
+        Rect Bounds(string slot) => mounted.FindByAttribute("data-slot", slot)!.BoundingRect;
+        var row = mounted.FindByAttribute("data-session-row", "lead")!.BoundingRect;
         var move = new RawPointerEvent(
             RawPointerEventType.Move,
             PointerType.Mouse,

@@ -69,7 +69,7 @@ public sealed class AwEmptyProjectView : Component
 
     private void OpenAgentLauncher(PointerEvent e)
     {
-        if (OnNewAgentAnchored is not null && e.CurrentTarget?.GetBoundingRect() is { Width: > 0, Height: > 0 } rect)
+        if (OnNewAgentAnchored is not null && e.CurrentTarget?.BoundingRect is { Width: > 0, Height: > 0 } rect)
         {
             OnNewAgentAnchored(rect.Left, rect.Bottom + 6.0);
             return;

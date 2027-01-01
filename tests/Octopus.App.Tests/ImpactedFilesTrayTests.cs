@@ -27,19 +27,19 @@ public sealed class ImpactedFilesTrayTests
         session.PumpFrames(4);
         Assert.Equal("false", Slot("impacted-files-tray").GetAttribute("data-expanded"));
         Assert.Equal(Slot("impacted-files-tray-title").TextContent, Slot("impacted-files-tray-toggle").TextContent);
-        var header = Slot("impacted-files-tray-header").GetBoundingRect();
+        var header = Slot("impacted-files-tray-header").BoundingRect;
         Assert.InRange(header.Height, 1f, 32f);
 
         state.ImpactedAdded = 12;
         state.ImpactedRemoved = 4;
         session.PumpFrames(4);
-        var title = Slot("impacted-files-tray-title").GetBoundingRect();
+        var title = Slot("impacted-files-tray-title").BoundingRect;
         var totals = Slot("impacted-files-tray-totals");
         Assert.Contains("+12", totals.TextContent, StringComparison.Ordinal);
         Assert.Contains("-4", totals.TextContent, StringComparison.Ordinal);
-        Assert.Equal(header.Height, Slot("impacted-files-tray-header").GetBoundingRect().Height);
-        Assert.True(totals.GetBoundingRect().Left >= title.Right);
-        Assert.True(totals.GetBoundingRect().Right <= Slot("impacted-files-tray-review").GetBoundingRect().Left);
+        Assert.Equal(header.Height, Slot("impacted-files-tray-header").BoundingRect.Height);
+        Assert.True(totals.BoundingRect.Left >= title.Right);
+        Assert.True(totals.BoundingRect.Right <= Slot("impacted-files-tray-review").BoundingRect.Left);
 
         mounted.Click(Slot("impacted-files-tray-toggle"));
         session.PumpFrames(4);
@@ -95,7 +95,7 @@ public sealed class ImpactedFilesTrayTests
         var tray = FindBySlot(mounted.Root.RootElement, "impacted-files-tray");
         Assert.NotNull(tray);
         Assert.Equal("5", tray!.GetAttribute("data-file-count"));
-        Assert.True(tray.GetBoundingRect().Height > 0);
+        Assert.True(tray.BoundingRect.Height > 0);
 
         var initialRows = FindAllBySlot(tray, "impacted-files-tray-row");
         Assert.Equal(AwImpactedFilesTrayView.DefaultVisibleCount, initialRows.Count);
@@ -109,8 +109,8 @@ public sealed class ImpactedFilesTrayTests
         Assert.Equal("src/b.cs", preview.GetAttribute("data-path"));
         Assert.Contains("new b", preview.TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("new a", preview.TextContent, StringComparison.Ordinal);
-        Assert.True(preview.GetBoundingRect().Top >= initialRows[1].GetBoundingRect().Bottom);
-        Assert.True(preview.GetBoundingRect().Bottom <= initialRows[2].GetBoundingRect().Top);
+        Assert.True(preview.BoundingRect.Top >= initialRows[1].BoundingRect.Bottom);
+        Assert.True(preview.BoundingRect.Bottom <= initialRows[2].BoundingRect.Top);
 
         mounted.Click(initialRows[0]);
         Assert.Equal("src/a.cs", Assert.Single(FindAllBySlot(tray, "impacted-file-preview")).GetAttribute("data-path"));
@@ -219,7 +219,7 @@ public sealed class ImpactedFilesTrayTests
         Assert.Contains("-1", review.TextContent, StringComparison.Ordinal);
         var full = Assert.Single(FindAllBySlot(review, "impacted-file-preview"));
         Assert.Equal(inline.TextContent, full.TextContent);
-        Assert.True(full.GetBoundingRect().Height > inline.GetBoundingRect().Height);
+        Assert.True(full.BoundingRect.Height > inline.BoundingRect.Height);
         Assert.DoesNotContain("change b", review.TextContent, StringComparison.Ordinal);
         Assert.Null(openedWorkingChanges);
         Assert.Null(openedPath);

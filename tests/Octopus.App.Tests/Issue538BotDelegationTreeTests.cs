@@ -113,8 +113,8 @@ public sealed class Issue538BotDelegationTreeTests
         Assert.Contains(expectedRunsInText, CollectText(runsInBadge), StringComparison.Ordinal);
 
         // Indentation shifts depth-1 delegated row visually to the right of depth-0 parent.
-        var parentRect = parentRow.GetBoundingRect();
-        var delegatedRect = delegatedRow.GetBoundingRect();
+        var parentRect = parentRow.BoundingRect;
+        var delegatedRect = delegatedRow.BoundingRect;
         Assert.True(
             delegatedRect.X >= parentRect.X + 12f,
             $"Expected delegated row X ({delegatedRect.X}) to be indented right of parent X ({parentRect.X}).");
@@ -229,9 +229,9 @@ public sealed class Issue538BotDelegationTreeTests
             Assert.Empty(FindAllWithAttr(botCNode, "data-chat-id"));
 
             // Multi-level indentation scales with depth.
-            var x0 = rowsUnderA[0].GetBoundingRect().X;
-            var x1 = rowsUnderA[1].GetBoundingRect().X;
-            var x2 = rowsUnderA[2].GetBoundingRect().X;
+            var x0 = rowsUnderA[0].BoundingRect.X;
+            var x1 = rowsUnderA[1].BoundingRect.X;
+            var x2 = rowsUnderA[2].BoundingRect.X;
             Assert.True(x1 > x0 + 10f, $"Expected depth 1 ({x1}) > depth 0 ({x0}).");
             Assert.True(x2 > x1 + 10f, $"Expected depth 2 ({x2}) > depth 1 ({x1}).");
         }
@@ -661,7 +661,7 @@ public sealed class Issue538BotDelegationTreeTests
 
     private static void ClickCenter(AwMountedNodeHandle mounted, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

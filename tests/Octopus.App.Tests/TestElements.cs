@@ -34,7 +34,7 @@ internal static class TestElements
 
     public static void Click(this AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         Send(RawPointerEventType.Down, PointerButtons.Left, 10);
         Send(RawPointerEventType.Up, PointerButtons.None, 30);

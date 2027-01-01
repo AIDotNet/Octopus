@@ -1116,9 +1116,9 @@ public sealed class AwProjectPanelView : Component
 
         var expectedWorkspace = _pressedSessionWorkspaceId ?? (draggedSession.WorkspaceId ?? string.Empty);
         var expectedPinned = _pressedSessionPinned;
-        var listTop = listEl.GetBoundingRect().Y;
+        var listTop = listEl.BoundingRect.Y;
         var initialScrollY = EffectiveScrollController.OffsetY;
-        var initialScrollHostTop = EffectiveScrollHostRef.Current?.GetBoundingRect().Top ?? listTop;
+        var initialScrollHostTop = EffectiveScrollHostRef.Current?.BoundingRect.Top ?? listTop;
         var entries = new List<DragEntry>();
         CollectTierEntries(listEl, listTop, sessionsById, expectedWorkspace, expectedPinned, entries);
         entries.Sort(static (a, b) => a.RestTop.CompareTo(b.RestTop));
@@ -1542,7 +1542,7 @@ public sealed class AwProjectPanelView : Component
 
     private double ResolvePanelY(DragSession session, double pointerGlobalY)
     {
-        var scrollHostTop = EffectiveScrollHostRef.Current?.GetBoundingRect().Top ?? session.InitialScrollHostTop;
+        var scrollHostTop = EffectiveScrollHostRef.Current?.BoundingRect.Top ?? session.InitialScrollHostTop;
         var hostShift = scrollHostTop - session.InitialScrollHostTop;
         var scrollDelta = EffectiveScrollController.OffsetY - session.InitialScrollY;
         var currentListTop = session.InitialListTop + hostShift - scrollDelta;
@@ -1566,7 +1566,7 @@ public sealed class AwProjectPanelView : Component
             return;
         }
 
-        var bounds = scrollHost.GetBoundingRect();
+        var bounds = scrollHost.BoundingRect;
         if (bounds.Height <= AutoScrollEdgeZone * 2.0 || EffectiveScrollController.MaxOffset.Y <= 0.5)
         {
             StopAutoScroll();
@@ -1603,7 +1603,7 @@ public sealed class AwProjectPanelView : Component
                 return;
             }
 
-            var height = scrollHost.GetBoundingRect().Height;
+            var height = scrollHost.BoundingRect.Height;
             var y = session.LastPointerViewportY;
             var step = 0.0;
             if (y < AutoScrollEdgeZone)
@@ -1746,7 +1746,7 @@ public sealed class AwProjectPanelView : Component
                 && string.Equals(session.WorkspaceId ?? string.Empty, expectedWorkspaceId, StringComparison.Ordinal)
                 && session.IsPinned == expectedPinned)
             {
-                var bounds = node.GetBoundingRect();
+                var bounds = node.BoundingRect;
                 if (bounds.Height > 0.0)
                 {
                     results.Add(new DragEntry(sessionId, node, bounds.Top - listTop, bounds.Height));

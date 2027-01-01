@@ -73,16 +73,16 @@ public sealed partial class SettingsPagesTests
 
         var root = handle.Root.RootElement;
         Element Slot(string name) => Assert.IsAssignableFrom<Element>(FindBySlot(root, name));
-        var before = Slot("settings-nav-list").GetBoundingRect();
+        var before = Slot("settings-nav-list").BoundingRect;
         ClickElement(handle, Slot("settings-device-trigger"));
         session.PumpFrames(12);
-        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
-        Assert.True(Slot("settings-device-picker").GetBoundingRect().Height > 0);
+        Assert.Equal(before, Slot("settings-nav-list").BoundingRect);
+        Assert.True(Slot("settings-device-picker").BoundingRect.Height > 0);
 
         ClickElement(handle, Slot("settings-device-trigger"));
         session.PumpFrames(12);
         Assert.False(view.TryDismissInnerModal());
-        Assert.Equal(before, Slot("settings-nav-list").GetBoundingRect());
+        Assert.Equal(before, Slot("settings-nav-list").BoundingRect);
     }
 
     [Fact]
@@ -575,7 +575,7 @@ public sealed partial class SettingsPagesTests
             content.ScrollController.MaxOffset.Y > 80,
             $"Expected the general page to overflow, got MaxOffset.Y={content.ScrollController.MaxOffset.Y:0.#}");
 
-        var rect = content.GetBoundingRect();
+        var rect = content.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var timestamp = 20.0;
         var began = RawPointerEvent.CreateWheel(
@@ -707,10 +707,10 @@ public sealed partial class SettingsPagesTests
 
             // Scroll so the uninstalled CLI header sits at the top of the viewport, then let a
             // background update check insert the Updatable group above it (#500).
-            var listRect = list.GetBoundingRect();
+            var listRect = list.BoundingRect;
             var expandedGroup = FindBySlot(handle.Root.RootElement, "agents-group-uninstalled");
             Assert.NotNull(expandedGroup);
-            var groupScrollY = listScroll.OffsetY + (expandedGroup!.GetBoundingRect().Top - listRect.Top);
+            var groupScrollY = listScroll.OffsetY + (expandedGroup!.BoundingRect.Top - listRect.Top);
             listScroll.JumpTo(0, groupScrollY);
             session.PumpFrames(4);
             var beforeUpdatesY = listScroll.OffsetY;
@@ -1153,7 +1153,7 @@ public sealed partial class SettingsPagesTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down, PointerType.Mouse, 1, point,

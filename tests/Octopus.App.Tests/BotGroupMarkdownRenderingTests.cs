@@ -89,7 +89,7 @@ public sealed class BotGroupMarkdownRenderingTests
 
         var markdownHost = FindBySlot(turnBubble!, "group-turn-markdown-body");
         Assert.NotNull(markdownHost);
-        Assert.True(markdownHost!.GetBoundingRect().Height > 0, "Expected Markdown turn body to lay out with positive height.");
+        Assert.True(markdownHost!.BoundingRect.Height > 0, "Expected Markdown turn body to lay out with positive height.");
 
         var markdownView = FindDescendantOwner<MarkdownView>(markdownHost);
         Assert.NotNull(markdownView);
@@ -170,7 +170,7 @@ public sealed class BotGroupMarkdownRenderingTests
         var updatedView = Assert.IsType<MarkdownView>(FindDescendantOwner<MarkdownView>(updatedHost));
         var updatedMarkdown = Assert.IsType<Markdown>(updatedView.ParentComponent);
         Assert.Same(initialStream, updatedMarkdown.Stream);
-        Assert.True(updatedHost.GetBoundingRect().Height > 0);
+        Assert.True(updatedHost.BoundingRect.Height > 0);
 
         // Complete the turn with the final monotonic reply; the stream seals cleanly without flicker.
         turn.Status = BotGroupTurnStatus.Completed;
@@ -183,7 +183,7 @@ public sealed class BotGroupMarkdownRenderingTests
         var completedMarkdown = Assert.IsType<Markdown>(completedView.ParentComponent);
         Assert.Same(initialStream, completedMarkdown.Stream);
         Assert.False(completedMarkdown.IsPaced);
-        Assert.True(completedHost.GetBoundingRect().Height > 0);
+        Assert.True(completedHost.BoundingRect.Height > 0);
     }
 
     [Fact]
@@ -298,7 +298,7 @@ public sealed class BotGroupMarkdownRenderingTests
 
         var markdownHost = FindBySlot(mounted.Root.RootElement, "group-message-markdown-body");
         Assert.NotNull(markdownHost);
-        Assert.True(markdownHost!.GetBoundingRect().Height > 0);
+        Assert.True(markdownHost!.BoundingRect.Height > 0);
         var markdownView = Assert.IsType<MarkdownView>(FindDescendantOwner<MarkdownView>(markdownHost));
         var markdown = Assert.IsType<Markdown>(markdownView.ParentComponent);
         Assert.Equal(handoffMarkdown, markdown.Text);
@@ -338,7 +338,7 @@ public sealed class BotGroupMarkdownRenderingTests
         var markdownView = Assert.IsType<MarkdownView>(FindDescendantOwner<MarkdownView>(markdownHost!));
         var markdown = Assert.IsType<Markdown>(markdownView.ParentComponent);
         Assert.Equal("# Answer\n\nUse **Markdown** and `code`.", markdown.Text);
-        Assert.True(markdownHost.GetBoundingRect().Height > 0);
+        Assert.True(markdownHost.BoundingRect.Height > 0);
     }
 
     private static Element? FindBySlot(Element root, string slot)

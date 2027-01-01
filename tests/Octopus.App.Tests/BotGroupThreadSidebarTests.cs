@@ -184,7 +184,7 @@ public sealed class BotGroupThreadSidebarTests
 
     private static void ClickCenter(AwMountedNodeHandle mounted, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));

@@ -1043,8 +1043,8 @@
             _ => 320.0,
         };
 
-        var headerRect = headerEl.GetBoundingRect();
-        var triggerRect = triggerEl.GetBoundingRect();
+        var headerRect = headerEl.BoundingRect;
+        var triggerRect = triggerEl.BoundingRect;
         if (headerRect.Width <= 0.0 || triggerRect.Width <= 0.0)
         {
             return null;

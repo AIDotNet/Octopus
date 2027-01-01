@@ -58,7 +58,7 @@ public sealed class BotPanelExpansionTests
         using var mounted = session.MountNode(panel, new Size(264, 640));
         var node = mounted.FindByAttribute("data-bot-id", bot.Id);
         Assert.NotNull(node);
-        var rect = node.GetBoundingRect();
+        var rect = node.BoundingRect;
         var point = new Point(rect.X + (rect.Width / 2), rect.Y + 2);
         var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, point,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));

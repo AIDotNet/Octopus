@@ -128,7 +128,7 @@ public sealed class RemoteDeviceStatusTests
         {
             var toggle = Toggle(peer);
             Assert.NotNull(toggle);
-            var rect = toggle.GetBoundingRect();
+            var rect = toggle.BoundingRect;
             Assert.True(rect.Width > 0 && rect.Height > 0);
             var point = new Point(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f);
             var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, point,

@@ -924,7 +924,7 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
 
     private static void Click(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f);
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

@@ -67,7 +67,7 @@ public sealed class AgentCliUpdatesTests
             Assert.False(updates.ShowNotice);
             var check = Find(root, "agent-cli-check");
             Assert.NotNull(check);
-            var bounds = check.GetBoundingRect();
+            var bounds = check.BoundingRect;
             var center = new Point(bounds.X + (bounds.Width / 2), bounds.Y + (bounds.Height / 2));
             var move = new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1, center,
                 PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(30));
@@ -415,8 +415,8 @@ public sealed class AgentCliUpdatesTests
         var codex = Find(handle.Root.RootElement, "codex", "data-agent-id");
         Assert.NotNull(claude);
         Assert.NotNull(codex);
-        var from = claude.GetBoundingRect();
-        var to = codex.GetBoundingRect();
+        var from = claude.BoundingRect;
+        var to = codex.BoundingRect;
         var start = new Point(from.X + (from.Width * 0.5f), from.Y + (from.Height * 0.5f));
         var end = new Point(to.X + (to.Width * 0.5f), to.Y + 2f);
         SendPointer(handle, RawPointerEventType.Down, start, PointerButtons.Left);
@@ -714,7 +714,7 @@ public sealed class AgentCliUpdatesTests
     {
         var element = Find(handle.Root.RootElement, value, attribute);
         Assert.NotNull(element);
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));

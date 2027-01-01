@@ -332,7 +332,7 @@ public sealed class LauncherParityTests
         foreach (var action in new[] { "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
         {
             var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
-            var bounds = button.GetBoundingRect();
+            var bounds = button.BoundingRect;
             Assert.InRange(bounds.Left, 0, width);
             Assert.InRange(bounds.Right, bounds.Left + 1, width);
             Assert.InRange(bounds.Top, previousBottom, 480);
@@ -376,7 +376,7 @@ public sealed class LauncherParityTests
         foreach (var action in new[] { "empty-star-github", "empty-new-terminal", "empty-new-agent", "empty-open-file", "empty-star-github" })
         {
             var button = Assert.IsType<ButtonElement>(FindByAttr(root, "data-action", action));
-            var bounds = button.GetBoundingRect();
+            var bounds = button.BoundingRect;
             entries++;
             MovePointer(handle, bounds.Center, entries * 1000);
             Assert.Equal(animate ? entries : 0, starts.Count(name => name == "octopus-empty-glint"));
@@ -384,7 +384,7 @@ public sealed class LauncherParityTests
             clock.Advance(TimeSpan.FromSeconds(1));
             session.PumpFrames();
             Assert.Equal(animate ? entries : 0, ends.Count(name => name == "octopus-empty-glint"));
-            Assert.Equal(bounds, button.GetBoundingRect());
+            Assert.Equal(bounds, button.BoundingRect);
         }
 
         Assert.False(opened);
@@ -409,7 +409,7 @@ public sealed class LauncherParityTests
 
         var agentTile = FindByAttr(handle.Root.RootElement, "data-action", "empty-new-agent");
         Assert.NotNull(agentTile);
-        var rect = agentTile!.GetBoundingRect();
+        var rect = agentTile!.BoundingRect;
         ClickElement(handle, agentTile);
 
         Assert.Equal(0, fallbackCalls);
@@ -533,9 +533,9 @@ public sealed class LauncherParityTests
         Assert.NotNull(claudeRowBefore);
         var firstLevelBefore = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
         Assert.NotNull(firstLevelBefore);
-        var collapsedPopoverRect = menuEl.GetBoundingRect();
-        var firstRectBefore = firstLevelBefore!.GetBoundingRect();
-        var rowRectBefore = claudeRowBefore!.GetBoundingRect();
+        var collapsedPopoverRect = menuEl.BoundingRect;
+        var firstRectBefore = firstLevelBefore!.BoundingRect;
+        var rowRectBefore = claudeRowBefore!.BoundingRect;
 
         var hoverPoint = new Point(
             (float)(rowRectBefore.X + (rowRectBefore.Width * 0.5)),
@@ -547,7 +547,7 @@ public sealed class LauncherParityTests
         Assert.NotNull(subPanel);
         Assert.Equal(panelOnLeft ? "left" : "right", subPanel!.GetAttribute("data-side"));
 
-        var expandedPopoverRect = menuEl.GetBoundingRect();
+        var expandedPopoverRect = menuEl.BoundingRect;
         Assert.True(
             expandedPopoverRect.Height > collapsedPopoverRect.Height + 20.0,
             $"Expected expanded sub-panel to grow popover height (collapsed={collapsedPopoverRect.Height:0.##}, expanded={expandedPopoverRect.Height:0.##}).");
@@ -555,8 +555,8 @@ public sealed class LauncherParityTests
         // The first-level card must keep its compact natural height instead of stretching to match the taller sub-panel.
         var firstLevelAfter = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
         Assert.NotNull(firstLevelAfter);
-        var firstRectAfter = firstLevelAfter!.GetBoundingRect();
-        var subRect = subPanel.GetBoundingRect();
+        var firstRectAfter = firstLevelAfter!.BoundingRect;
+        var subRect = subPanel.BoundingRect;
         Assert.Equal(firstRectBefore.Height, firstRectAfter.Height, 1);
         Assert.Equal(firstRectBefore.Top, firstRectAfter.Top, 1);
         Assert.Equal(firstRectBefore.Bottom, firstRectAfter.Bottom, 1);
@@ -579,7 +579,7 @@ public sealed class LauncherParityTests
         var claudeRowAfter = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row")
             .FirstOrDefault(r => string.Equals(r.GetAttribute("data-agent-id"), "claude", StringComparison.Ordinal));
         Assert.NotNull(claudeRowAfter);
-        var rowRectAfter = claudeRowAfter!.GetBoundingRect();
+        var rowRectAfter = claudeRowAfter!.BoundingRect;
 
         Assert.Equal(rowRectBefore.Top, rowRectAfter.Top, 1);
         Assert.Equal(rowRectBefore.Bottom, rowRectAfter.Bottom, 1);
@@ -637,7 +637,7 @@ public sealed class LauncherParityTests
         using var handle = session.MountNode(host, new Size(1000, 820));
         var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row").FirstOrDefault();
         Assert.NotNull(claudeRow);
-        var rowRect = claudeRow!.GetBoundingRect();
+        var rowRect = claudeRow!.BoundingRect;
         MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
 
         var firstCard = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
@@ -645,8 +645,8 @@ public sealed class LauncherParityTests
         Assert.NotNull(firstCard);
         Assert.NotNull(subPanel);
 
-        var firstRect = firstCard!.GetBoundingRect();
-        var subRect = subPanel!.GetBoundingRect();
+        var firstRect = firstCard!.BoundingRect;
+        var subRect = subPanel!.BoundingRect;
         Assert.True(
             firstRect.Top > subRect.Top + 20.0,
             $"Expected empty space above compact first-level card (firstTop={firstRect.Top:0.##}, subTop={subRect.Top:0.##}).");
@@ -721,7 +721,7 @@ public sealed class LauncherParityTests
 
         var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row").FirstOrDefault();
         Assert.NotNull(claudeRow);
-        var rowRect = claudeRow!.GetBoundingRect();
+        var rowRect = claudeRow!.BoundingRect;
         MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
 
         var firstCard = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
@@ -729,8 +729,8 @@ public sealed class LauncherParityTests
         Assert.NotNull(firstCard);
         Assert.NotNull(subPanel);
 
-        var firstRect = firstCard!.GetBoundingRect();
-        var subRect = subPanel!.GetBoundingRect();
+        var firstRect = firstCard!.BoundingRect;
+        var subRect = subPanel!.BoundingRect;
         ClickPoint(handle, new Point((float)(subRect.X + 20.0), (float)(subRect.Y + 20.0)), timestampMs: 20);
         Assert.Equal(0, scrimClicks);
 
@@ -777,12 +777,12 @@ public sealed class LauncherParityTests
         using var handle = session.MountNode(host, new Size(1000, 820));
         var firstBefore = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
         Assert.NotNull(firstBefore);
-        var firstRectBefore = firstBefore!.GetBoundingRect();
+        var firstRectBefore = firstBefore!.BoundingRect;
 
         var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row")
             .FirstOrDefault(r => string.Equals(r.GetAttribute("data-agent-id"), "claude", StringComparison.Ordinal));
         Assert.NotNull(claudeRow);
-        var rowRect = claudeRow!.GetBoundingRect();
+        var rowRect = claudeRow!.BoundingRect;
         MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
 
         var firstAfter = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
@@ -790,8 +790,8 @@ public sealed class LauncherParityTests
         Assert.NotNull(firstAfter);
         Assert.NotNull(subPanel);
 
-        var firstRectAfter = firstAfter!.GetBoundingRect();
-        var subRect = subPanel!.GetBoundingRect();
+        var firstRectAfter = firstAfter!.BoundingRect;
+        var subRect = subPanel!.BoundingRect;
 
         Assert.Equal(firstRectBefore.Height, firstRectAfter.Height, 1);
         Assert.Equal(firstRectBefore.Top, firstRectAfter.Top, 1);
@@ -1031,7 +1031,7 @@ public sealed class LauncherParityTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         ClickPoint(handle, center, timestampMs: 10);

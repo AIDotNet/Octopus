@@ -25,12 +25,12 @@ public sealed class RemoteTrayHintTests
             session.PumpFrames(3);
 
             var root = handle.Root.RootElement;
-            var key = Assert.IsAssignableFrom<Element>(FindBySlot(root, "remote-access-key")).GetBoundingRect();
+            var key = Assert.IsAssignableFrom<Element>(FindBySlot(root, "remote-access-key")).BoundingRect;
             Assert.True(key.Width > 0);
             Assert.InRange(key.X, 0f, width - key.Width);
             foreach (var slot in new[] { "remote-device-name", "remote-relay-url" })
             {
-                var field = Assert.IsAssignableFrom<Element>(FindBySlot(root, slot)).GetBoundingRect();
+                var field = Assert.IsAssignableFrom<Element>(FindBySlot(root, slot)).BoundingRect;
                 Assert.Equal(key.X, field.X, 1);
                 Assert.Equal(key.Width, field.Width, 1);
             }

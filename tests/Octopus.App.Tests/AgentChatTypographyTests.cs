@@ -51,7 +51,7 @@ public sealed class AgentChatTypographyTests
         var baselineTextarea = Assert.IsType<InputElement>(
             FindFirstInputElement(Assert.IsType<Element>(FindBySlot(root, "composer-input-host"))));
         var baselineTextareaSize = baselineTextarea.ComputedStyle!.FontSize;
-        var baselineMarkdownHeight = Assert.IsType<Element>(FindBySlot(root, "timeline-markdown-body")).GetBoundingRect().Height;
+        var baselineMarkdownHeight = Assert.IsType<Element>(FindBySlot(root, "timeline-markdown-body")).BoundingRect.Height;
         Assert.True(baselineMarkdownHeight > 0);
         var baselineCap = AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows);
         Assert.Equal(284, baselineCap);
@@ -81,8 +81,8 @@ public sealed class AgentChatTypographyTests
         Assert.Contains("JetBrains Mono", markdownView.Style.MonospaceFontFamilies);
         Assert.DoesNotContain("Noto Sans SC", markdownView.Style.MonospaceFontFamilies);
         Assert.True(
-            markdownHost.GetBoundingRect().Height > baselineMarkdownHeight,
-            $"Expected Markdown layout height to grow from {baselineMarkdownHeight:F1}px, got {markdownHost.GetBoundingRect().Height:F1}px");
+            markdownHost.BoundingRect.Height > baselineMarkdownHeight,
+            $"Expected Markdown layout height to grow from {baselineMarkdownHeight:F1}px, got {markdownHost.BoundingRect.Height:F1}px");
         Assert.True(AwComposerState.ComposerResizePixelsForChatFontSize(20) > AwComposerState.ComposerResizePixelsPerRow);
 
         var inputHost = Assert.IsType<Element>(FindBySlot(root, "composer-input-host"));
@@ -92,10 +92,10 @@ public sealed class AgentChatTypographyTests
         var scroll = Assert.IsType<Element>(FindBySlot(root, "composer-input-scroll"));
         var newCap = AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows, 20);
         Assert.True(newCap > baselineCap);
-        Assert.InRange(scroll.GetBoundingRect().Height, 1f, newCap + 1f);
+        Assert.InRange(scroll.BoundingRect.Height, 1f, newCap + 1f);
         Assert.True(
-            scroll.GetBoundingRect().Height > baselineCap,
-            $"Expected composer scroll viewport to grow beyond {baselineCap}px, got {scroll.GetBoundingRect().Height}");
+            scroll.BoundingRect.Height > baselineCap,
+            $"Expected composer scroll viewport to grow beyond {baselineCap}px, got {scroll.BoundingRect.Height}");
 
         session.ThemeService.SetAgentChatFontFamily(null);
         session.ThemeService.SetAgentChatFontSize(null);

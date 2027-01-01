@@ -1078,13 +1078,13 @@ public sealed partial class LivePluginHostTests
 
         var root = handle.Root.RootElement;
         var rootColumn = FindByAttribute(root, "data-plugin-type", "Column")!;
-        var rootRect = rootColumn.GetBoundingRect();
+        var rootRect = rootColumn.BoundingRect;
         Assert.InRange(rootRect.Width, 395f, 405f);
 
         // Header icon buttons must be pushed to the right edge because the tooltip-wrapped title keeps grow: 1.
         var iconButtons = FindAllByAttribute(root, "data-plugin-type", "IconButton");
         Assert.Equal(2, iconButtons.Count);
-        var refreshRect = iconButtons[1].GetBoundingRect();
+        var refreshRect = iconButtons[1].BoundingRect;
         Assert.True(
             refreshRect.X + refreshRect.Width >= rootRect.X + rootRect.Width - 4f,
             $"Expected refresh icon at right edge of 400px header, got x={refreshRect.X:0.0} w={refreshRect.Width:0.0} (root right={rootRect.X + rootRect.Width:0.0}).");
@@ -1092,14 +1092,14 @@ public sealed partial class LivePluginHostTests
 
         // Account row relative time must also be pushed to the right edge by the tooltip-wrapped grow: 1 account label.
         var relativeTime = FindByAttribute(root, "data-plugin-type", "RelativeTime")!;
-        var relRect = relativeTime.GetBoundingRect();
+        var relRect = relativeTime.BoundingRect;
         Assert.True(
             relRect.X + relRect.Width >= rootRect.X + rootRect.Width - 6f,
             $"Expected RelativeTime at right edge, got x={relRect.X:0.0} w={relRect.Width:0.0} (root right={rootRect.X + rootRect.Width:0.0}).");
 
         // Tooltip-wrapped window row must stretch to full popover width so the grow: 1 Progress bar fills the middle track.
         var progressEl = FindByAttribute(root, "data-plugin-type", "Progress")!;
-        var progressRect = progressEl.GetBoundingRect();
+        var progressRect = progressEl.BoundingRect;
         Assert.True(
             progressRect.Width >= 180f,
             $"Expected Progress bar to stretch across available window row width, got width={progressRect.Width:0.0}.");
@@ -1110,12 +1110,12 @@ public sealed partial class LivePluginHostTests
         var triggers = FindAllByAttribute(root, "data-slot", "arc-tabs-trigger");
         Assert.Equal(7, triggers.Count);
         var activeTrigger = triggers.Single(e => string.Equals(e.GetAttribute("data-state"), "active", StringComparison.Ordinal));
-        var activeRect = activeTrigger.GetBoundingRect();
+        var activeRect = activeTrigger.BoundingRect;
         Assert.InRange(activeRect.Height, 20f, 32f);
 
         // Verify clicking a wrapped second-row tab fires onSelect with its id.
         var apiTab = triggers.Last();
-        var apiRect = apiTab.GetBoundingRect();
+        var apiRect = apiTab.BoundingRect;
         Assert.True(apiRect.Y > activeRect.Y, "Expected 7 tabs in 400px popover to wrap onto a second row.");
         ClickElement(handle, apiTab);
         Assert.Contains(fired, f => f.Handler == "r:onSelect" && f.Args.Contains("api", StringComparison.Ordinal));
@@ -1123,7 +1123,7 @@ public sealed partial class LivePluginHostTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var down = new AwAUI.Platform.RawPointerEvent(

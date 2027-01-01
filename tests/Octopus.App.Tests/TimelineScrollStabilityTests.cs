@@ -499,7 +499,7 @@ public sealed class TimelineScrollStabilityTests
     {
         var button = FindFirstByClass(mounted.Root.RootElement, "aw-jump-bottom-btn");
         Assert.NotNull(button);
-        var rect = button.GetBoundingRect();
+        var rect = button.BoundingRect;
         var (x, y) = (rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         SendMouse(mounted, RawPointerEventType.Down, x, y, held: true);
         SendMouse(mounted, RawPointerEventType.Up, x, y, held: false);

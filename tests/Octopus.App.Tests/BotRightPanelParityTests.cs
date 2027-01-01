@@ -807,7 +807,7 @@ public sealed class BotRightPanelParityTests
             var expectedExpanded = string.Equals(slot, activeSlot, StringComparison.Ordinal);
             Assert.Equal(expectedExpanded ? "true" : "false", labelEl!.GetAttribute("data-expanded"));
 
-            var width = labelEl.GetBoundingRect().Width;
+            var width = labelEl.BoundingRect.Width;
             if (expectedExpanded)
             {
                 Assert.True(width > 10.0, $"Expected active tab '{slot}' label clip to have positive width, got {width}.");
@@ -851,7 +851,7 @@ public sealed class BotRightPanelParityTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var down = new RawPointerEvent(

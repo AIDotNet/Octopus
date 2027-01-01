@@ -672,8 +672,8 @@ public sealed class AwExplorerTabStrip : Component
             return false;
         }
 
-        var trackRect = trackInnerEl.GetBoundingRect();
-        var selectedBtnRect = selectedBtnEl.GetBoundingRect();
+        var trackRect = trackInnerEl.BoundingRect;
+        var selectedBtnRect = selectedBtnEl.BoundingRect;
         if (selectedBtnRect.Width <= 0.0 || selectedBtnRect.Height <= 0.0)
         {
             return false;
@@ -700,7 +700,7 @@ public sealed class AwExplorerTabStrip : Component
                 return false;
             }
 
-            var btnRect = btnEl.GetBoundingRect();
+            var btnRect = btnEl.BoundingRect;
             if (btnRect.Width <= 0.0)
             {
                 return false;
@@ -712,7 +712,7 @@ public sealed class AwExplorerTabStrip : Component
                 hasOrigin = true;
             }
 
-            var currentClipWidth = state.LabelClipRef.Current?.GetBoundingRect().Width ?? 0.0;
+            var currentClipWidth = state.LabelClipRef.Current?.BoundingRect.Width ?? 0.0;
             var baseWidth = Math.Max(0.0, btnRect.Width - currentClipWidth);
             var targetLabelWidth = i == selectedIndex ? state.EnsureExpandedWidth() : 0.0;
             var finalWidth = Math.Max(MinTabWidth, baseWidth + targetLabelWidth);
@@ -739,8 +739,8 @@ public sealed class AwExplorerTabStrip : Component
             return;
         }
 
-        var viewport = viewportEl.GetBoundingRect();
-        var button = buttonEl.GetBoundingRect();
+        var viewport = viewportEl.BoundingRect;
+        var button = buttonEl.BoundingRect;
         if (viewport.Width <= 0.0 || button.Width <= 0.0)
         {
             return;
@@ -1133,7 +1133,7 @@ public sealed class AwExplorerTabStrip : Component
         {
             if (LabelInnerRef.Current is { } innerEl)
             {
-                var width = innerEl.GetBoundingRect().Width;
+                var width = innerEl.BoundingRect.Width;
                 if (width > 0.0)
                 {
                     ExpandedWidth = width;

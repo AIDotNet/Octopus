@@ -180,7 +180,7 @@ public sealed class SidebarSessionMetaTests
             Assert.Null(mounted.FindByAttribute("data-slot", "session-model"));
             Assert.Null(mounted.FindByAttribute("data-slot", "session-isolation-badge"));
             string[] slots = ["session-host", "session-branch", "session-origin", "session-sync"];
-            var lefts = slots.Select(slot => mounted.FindByAttribute("data-slot", slot)!.GetBoundingRect().X).ToList();
+            var lefts = slots.Select(slot => mounted.FindByAttribute("data-slot", slot)!.BoundingRect.X).ToList();
             Assert.Equal(lefts.Order(), lefts);
         }
 

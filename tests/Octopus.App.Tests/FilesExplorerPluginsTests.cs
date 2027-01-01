@@ -372,8 +372,8 @@ public sealed class FilesExplorerPluginsTests
         // Selecting it reveals the active tab inside the scrollable viewport.
         explorerState.SelectPluginPanel("p-monitor");
         session.PumpFrames(4);
-        var viewportRect = FindByAttribute(root, "data-slot", "explorer-tab-strip")!.GetBoundingRect();
-        var tabRect = FindByAttribute(root, "data-plugin-panel-id", "p-monitor")!.GetBoundingRect();
+        var viewportRect = FindByAttribute(root, "data-slot", "explorer-tab-strip")!.BoundingRect;
+        var tabRect = FindByAttribute(root, "data-plugin-panel-id", "p-monitor")!.BoundingRect;
         Assert.InRange(tabRect.X + tabRect.Width, viewportRect.X, viewportRect.X + viewportRect.Width + 1.0);
     }
 
@@ -393,7 +393,7 @@ public sealed class FilesExplorerPluginsTests
 
         var pluginTab = FindByAttribute(root, "data-plugin-panel-id", "p-todo");
         Assert.NotNull(pluginTab);
-        var rect = pluginTab!.GetBoundingRect();
+        var rect = pluginTab!.BoundingRect;
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var move = new RawPointerEvent(
             RawPointerEventType.Move,
@@ -784,7 +784,7 @@ public sealed class FilesExplorerPluginsTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var down = new RawPointerEvent(

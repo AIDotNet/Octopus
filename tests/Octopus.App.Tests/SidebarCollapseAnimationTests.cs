@@ -51,14 +51,14 @@ public sealed class SidebarCollapseAnimationTests
         Assert.True(clock.PendingCount > 0);
 
         var openHeightTarget = FindGroupCollapse(mounted.Root.RootElement, "g-b").FirstChild is Element innerB
-            ? innerB.GetBoundingRect().Height
+            ? innerB.BoundingRect.Height
             : 0.0;
         Assert.True(openHeightTarget > 20.0);
 
         // Mid-animation (~80ms): both containers have intermediate animated heights.
         AdvanceClock(session, clock, steps: 5, stepMs: 16);
-        var midHeightA = FindGroupCollapse(mounted.Root.RootElement, "g-a").GetBoundingRect().Height;
-        var midHeightB = FindGroupCollapse(mounted.Root.RootElement, "g-b").GetBoundingRect().Height;
+        var midHeightA = FindGroupCollapse(mounted.Root.RootElement, "g-a").BoundingRect.Height;
+        var midHeightB = FindGroupCollapse(mounted.Root.RootElement, "g-b").BoundingRect.Height;
         Assert.True(midHeightA > 1.0, $"Expected group A to still be collapsing, height={midHeightA}.");
         Assert.InRange(midHeightB, 1.0, openHeightTarget);
 
@@ -104,7 +104,7 @@ public sealed class SidebarCollapseAnimationTests
         Assert.True(clock.PendingCount > 0);
 
         AdvanceClock(session, clock, steps: 4, stepMs: 16);
-        var midExpandHeight = FindProjectCollapse(mounted.Root.RootElement, "p-1").GetBoundingRect().Height;
+        var midExpandHeight = FindProjectCollapse(mounted.Root.RootElement, "p-1").BoundingRect.Height;
         Assert.True(midExpandHeight > 1.0);
 
         // Reverse mid-flight back to collapsed before the 200ms expand completes.
@@ -255,7 +255,7 @@ public sealed class SidebarCollapseAnimationTests
         Assert.True(scroll.OffsetY > 40.0, $"Expected scrolled list, offset={scroll.OffsetY}.");
 
         // Click bottom group header while top group is open above it.
-        var box = bottomHeader.GetBoundingRect();
+        var box = bottomHeader.BoundingRect;
         var clickAt = new Point(box.Left + (box.Width / 2), box.Top + (box.Height / 2));
         SendPointer(mounted, RawPointerEventType.Move, clickAt, PointerButtons.None, 20);
         SendPointer(mounted, RawPointerEventType.Down, clickAt, PointerButtons.Left, 40);
@@ -263,14 +263,14 @@ public sealed class SidebarCollapseAnimationTests
         session.PumpFrames(2);
 
         Assert.True(clock.PendingCount > 0);
-        var listBounds = FindByAttr(mounted.Root.RootElement, "data-slot", "inset-project-list")!.GetBoundingRect();
+        var listBounds = FindByAttr(mounted.Root.RootElement, "data-slot", "inset-project-list")!.BoundingRect;
 
         // Advance through every frame of the animation; the clicked header must stay inside the viewport.
         for (var step = 0; step < 18; step++)
         {
             clock.Advance(TimeSpan.FromMilliseconds(16));
             session.PumpFrames(2);
-            var top = FindGroupHeader(mounted.Root.RootElement, "g-bot").GetBoundingRect().Top;
+            var top = FindGroupHeader(mounted.Root.RootElement, "g-bot").BoundingRect.Top;
             Assert.True(
                 top >= listBounds.Top - 1.0 && top < listBounds.Bottom,
                 $"Header drifted out of view at step {step}: top={top}, list={listBounds}.");

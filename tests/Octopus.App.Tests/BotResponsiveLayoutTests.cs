@@ -20,14 +20,14 @@ public sealed class BotResponsiveLayoutTests
         foreach (var delta in new[] { 300, -300 })
         {
             var splitter = shell.Need("octopus-left-splitter");
-            var bounds = splitter.GetBoundingRect();
+            var bounds = splitter.BoundingRect;
             shell.Drag(splitter, new Point(bounds.X + delta, bounds.Y + bounds.Height / 2));
             shell.Pump(10);
-            var slot = shell.Need("octopus-primary-sidebar").GetBoundingRect();
-            var panel = shell.Need("bot-panel-view").GetBoundingRect();
+            var slot = shell.Need("octopus-primary-sidebar").BoundingRect;
+            var panel = shell.Need("bot-panel-view").BoundingRect;
             Assert.InRange(slot.Width, delta > 0 ? 400 : 190, delta > 0 ? 420 : 210);
             Assert.InRange(panel.Width, slot.Width - 1, slot.Width + 1);
-            var templates = shell.Need("bot-panel-templates").GetBoundingRect();
+            var templates = shell.Need("bot-panel-templates").BoundingRect;
             Assert.InRange(templates.Width, slot.Width - 40, slot.Width);
             Assert.InRange(panel.Bottom, slot.Bottom - 1, slot.Bottom + 1);
         }
@@ -47,17 +47,17 @@ public sealed class BotResponsiveLayoutTests
             Children = [new AwBotPanelView()],
         }, new Size(width, 736));
         session.PumpFrames(3);
-        var panel = Slot(mounted, "bot-panel-view").GetBoundingRect();
+        var panel = Slot(mounted, "bot-panel-view").BoundingRect;
         Assert.InRange(panel.Width, width - 1, width + 1);
         foreach (var slot in new[] { "bot-panel-action-row", "bot-panel-empty", "bot-panel-templates" })
         {
-            var card = Slot(mounted, slot).GetBoundingRect();
+            var card = Slot(mounted, slot).BoundingRect;
             Assert.InRange(card.Width, width - 40, width);
             Assert.InRange(card.X, 0, width - card.Width + 1);
         }
 
-        var import = Slot(mounted, "bot-panel-import-btn").GetBoundingRect();
-        var create = Slot(mounted, "bot-panel-new-bot-btn").GetBoundingRect();
+        var import = Slot(mounted, "bot-panel-import-btn").BoundingRect;
+        var create = Slot(mounted, "bot-panel-new-bot-btn").BoundingRect;
         Assert.InRange(import.Right, width - 25, width);
         Assert.InRange(import.Top, create.Top - 1, create.Top + 1);
     }
@@ -70,9 +70,9 @@ public sealed class BotResponsiveLayoutTests
         using var session = AwTestApp.Fresh();
         using var mounted = session.MountNode(new AwBotsWorkspaceView(), new Size(width, 736));
         session.PumpFrames(3);
-        var sidebar = Slot(mounted, "bot-panel-view").GetBoundingRect();
-        var welcome = Slot(mounted, "bots-workspace-empty").GetBoundingRect();
-        var inspector = Slot(mounted, "bot-right-panel").GetBoundingRect();
+        var sidebar = Slot(mounted, "bot-panel-view").BoundingRect;
+        var welcome = Slot(mounted, "bots-workspace-empty").BoundingRect;
+        var inspector = Slot(mounted, "bot-right-panel").BoundingRect;
         Assert.InRange(welcome.Left, sidebar.Right - 1, sidebar.Right + 1);
         Assert.InRange(welcome.Width, 300, width - sidebar.Width + 1);
         Assert.InRange(inspector.Right, width - 1, width + 1);
@@ -92,10 +92,10 @@ public sealed class BotResponsiveLayoutTests
             InitialBots = [new BotDefinition { Name = "Designer" }],
         }, new Size(width, 600));
         session.PumpFrames(3);
-        var sidebar = Slot(mounted, "bot-panel-view").GetBoundingRect();
-        var detail = Slot(mounted, "bot-detail-view").GetBoundingRect();
-        var right = Slot(mounted, "bot-right-panel").GetBoundingRect();
-        var chat = Slot(mounted, "bot-chat-empty").GetBoundingRect();
+        var sidebar = Slot(mounted, "bot-panel-view").BoundingRect;
+        var detail = Slot(mounted, "bot-detail-view").BoundingRect;
+        var right = Slot(mounted, "bot-right-panel").BoundingRect;
+        var chat = Slot(mounted, "bot-chat-empty").BoundingRect;
         Assert.InRange(detail.X, sidebar.Width - 1, sidebar.Width + 1);
         Assert.InRange(detail.Right, width - 1, width + 1);
         Assert.InRange(right.Right, width - 1, width + 1);
@@ -103,7 +103,7 @@ public sealed class BotResponsiveLayoutTests
         Assert.InRange(right.Bottom, 599, 601);
         var expectedHeight = detail.Width < 640 ? detail.Height * 0.4 : detail.Height;
         Assert.InRange(right.Height, expectedHeight - 1, expectedHeight + 1);
-        Assert.InRange(Slot(mounted, "bot-right-tabs").GetBoundingRect().Width, right.Width - 2, right.Width);
+        Assert.InRange(Slot(mounted, "bot-right-tabs").BoundingRect.Width, right.Width - 2, right.Width);
         Assert.InRange(chat.Width, 260, detail.Width);
         Assert.True(chat.Right <= right.Left + 1 || chat.Bottom <= right.Top + 1);
     }
@@ -123,8 +123,8 @@ public sealed class BotResponsiveLayoutTests
         {
             using var mounted = session.MountNode(view, new Size(width, 600));
             session.PumpFrames(3);
-            var content = Slot(mounted, contentSlot).GetBoundingRect();
-            var inspector = Slot(mounted, inspectorSlot).GetBoundingRect();
+            var content = Slot(mounted, contentSlot).BoundingRect;
+            var inspector = Slot(mounted, inspectorSlot).BoundingRect;
             Assert.InRange(inspector.Right, width - 1, width + 1);
             Assert.InRange(inspector.Bottom, 599, 601);
             Assert.True(content.Width > 0 && content.Height > 0);

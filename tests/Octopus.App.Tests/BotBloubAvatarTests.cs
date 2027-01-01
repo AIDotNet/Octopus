@@ -396,7 +396,7 @@ public sealed class BotBloubAvatarTests
 
     private static void ClickCenter(AwMountedNodeHandle handle, Element el)
     {
-        var rect = el.GetBoundingRect();
+        var rect = el.BoundingRect;
         var pt = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         handle.Window.SendPointer(new AwAUI.Platform.RawPointerEvent(
             AwAUI.Platform.RawPointerEventType.Down,

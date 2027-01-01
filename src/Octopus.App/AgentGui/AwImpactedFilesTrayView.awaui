@@ -365,8 +365,8 @@
         {
             if (entry.GetAttribute("data-selected") != "true") continue;
 
-            var view = list.GetBoundingRect();
-            var rect = entry.GetBoundingRect();
+            var view = list.BoundingRect;
+            var rect = entry.BoundingRect;
             var offset = rect.Top < view.Top ? rect.Top - view.Top : Math.Max(0, rect.Bottom - view.Bottom);
             var scroll = list.ScrollController;
             scroll.JumpTo(0, Math.Clamp(scroll.OffsetY + offset, 0, Math.Max(0, scroll.MaxOffset.Y)));

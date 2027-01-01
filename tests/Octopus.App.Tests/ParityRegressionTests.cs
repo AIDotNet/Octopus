@@ -181,7 +181,7 @@ public sealed class ParityRegressionTests
                 Assert.Equal(WindowState.Normal, window.WindowState);
 
                 // On Windows 10 (no Snap Layouts), maximize button resolves as Client like minimize/close
-                var maxRect = maxButton.GetBoundingRect();
+                var maxRect = maxButton.BoundingRect;
                 var maxCenter = new Point(
                     maxRect.X + (maxRect.Width / 2f),
                     maxRect.Y + (maxRect.Height / 2f));

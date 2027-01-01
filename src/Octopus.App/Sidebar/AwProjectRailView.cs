@@ -1046,8 +1046,8 @@ public sealed class AwProjectRailView : Component
         }
 
         var (targetEl, key) = target.Value;
-        var hostRect = hostEl.GetBoundingRect();
-        var targetRect = targetEl.GetBoundingRect();
+        var hostRect = hostEl.BoundingRect;
+        var targetRect = targetEl.BoundingRect;
         if (targetRect.Height <= 0)
         {
             return;
@@ -1148,7 +1148,7 @@ public sealed class AwProjectRailView : Component
 
     private Div BuildDragGhost(AwProjectChipItem project)
     {
-        var hostY = _entriesHostRef.Current?.GetBoundingRect().Y ?? 0.0;
+        var hostY = _entriesHostRef.Current?.BoundingRect.Y ?? 0.0;
         var top = Math.Max(0.0, _drag.PointerY - hostY - 14.0);
         var tile = BuildProjectChip(project, isActive: true, onSelect: null, isDragGhost: true);
         var ghost = new Div

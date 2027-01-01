@@ -437,13 +437,13 @@ public sealed class AwProjectGroupView : Component
             return;
         }
 
-        var measuredFolder = _folderRef.Current?.GetBoundingRect().Height ?? 0.0;
+        var measuredFolder = _folderRef.Current?.BoundingRect.Height ?? 0.0;
         if (measuredFolder > 0.0)
         {
             _folderHeight = measuredFolder;
         }
 
-        var measuredCapsule = _capsuleRef.Current?.GetBoundingRect().Height ?? 0.0;
+        var measuredCapsule = _capsuleRef.Current?.BoundingRect.Height ?? 0.0;
         if (measuredCapsule > 0.0)
         {
             _openHeight = Math.Max(_folderHeight, measuredCapsule);
@@ -479,13 +479,13 @@ public sealed class AwProjectGroupView : Component
             return;
         }
 
-        var measuredFolder = _folderRef.Current?.GetBoundingRect().Height ?? 0.0;
+        var measuredFolder = _folderRef.Current?.BoundingRect.Height ?? 0.0;
         if (measuredFolder > 0.0)
         {
             _folderHeight = measuredFolder;
         }
 
-        var measuredCapsule = _capsuleRef.Current?.GetBoundingRect().Height ?? 0.0;
+        var measuredCapsule = _capsuleRef.Current?.BoundingRect.Height ?? 0.0;
         if (measuredCapsule > 0.0)
         {
             _openHeight = Math.Max(_folderHeight, measuredCapsule);

@@ -115,11 +115,11 @@ public sealed class AgentGuiParityTests
         var prompts = FindAllByAttr(root, "data-slot", "agent-quick-prompt-chip");
         Assert.Equal(state.QuickPrompts.Count, prompts.Count);
         Assert.NotNull(FindByAttr(root, "data-slot", "agent-empty-hint"));
-        Assert.True(prompts[0].GetBoundingRect().Height > prompts[1].GetBoundingRect().Height);
+        Assert.True(prompts[0].BoundingRect.Height > prompts[1].BoundingRect.Height);
         var previousBottom = 0f;
         foreach (var prompt in prompts)
         {
-            var bounds = prompt.GetBoundingRect();
+            var bounds = prompt.BoundingRect;
             Assert.InRange(bounds.Top, previousBottom, 460);
             Assert.InRange(bounds.Bottom, bounds.Top + 1, 460);
             Assert.InRange(bounds.Left, 0, 280);
@@ -790,11 +790,11 @@ public sealed class AgentGuiParityTests
         // Regression guard: ItemsRepeater must run in variable-height mode (ItemHeight = null),
         // never clipping multi-line assistant messages to the 32px default fixed row height.
         var assistantRow = rows[1];
-        var assistantHeight = assistantRow.GetBoundingRect().Height;
+        var assistantHeight = assistantRow.BoundingRect.Height;
         Assert.True(assistantHeight > 80, $"Expected multi-line assistant row height > 80px, got {assistantHeight}px.");
         var slotParent = assistantRow.Parent;
         Assert.NotNull(slotParent);
-        var slotHeight = slotParent!.GetBoundingRect().Height;
+        var slotHeight = slotParent!.BoundingRect.Height;
         Assert.True(slotHeight > 80, $"Expected repeater row container height > 80px (not 32px), got {slotHeight}px.");
     }
 
@@ -1229,10 +1229,10 @@ public sealed class AgentGuiParityTests
         var items = FindAllByAttr(mounted.Root.RootElement, "data-slot", "timeline-item");
         Assert.Equal(3, items.Count);
 
-        var shortItemRect = items[0].GetBoundingRect();
+        var shortItemRect = items[0].BoundingRect;
         var shortBubble = FindByAttr(items[0], "data-slot", "timeline-user-message");
         Assert.NotNull(shortBubble);
-        var shortBubbleRect = shortBubble!.GetBoundingRect();
+        var shortBubbleRect = shortBubble!.BoundingRect;
 
         // Regression guard: user bubble must hug the right edge of its timeline item inside ContextMenu's PopperAnchor.
         Assert.True(
@@ -1626,11 +1626,11 @@ public sealed class AgentGuiParityTests
             Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-reconnect"));
             Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-terminal"));
 
-            var bannerRect = banner!.GetBoundingRect();
-            var topRect = topRow!.GetBoundingRect();
-            var actionsRect = actionsRow!.GetBoundingRect();
-            var textRect = bannerText!.GetBoundingRect();
-            var dismissRect = dismissBtn!.GetBoundingRect();
+            var bannerRect = banner!.BoundingRect;
+            var topRect = topRow!.BoundingRect;
+            var actionsRect = actionsRow!.BoundingRect;
+            var textRect = bannerText!.BoundingRect;
+            var dismissRect = dismissBtn!.BoundingRect;
 
             Assert.True(bannerRect.Height > 0 && bannerRect.Height <= 124f, $"Expected compact banner height <= 124px, got {bannerRect.Height}px.");
             Assert.True(textRect.Height > 0, $"Expected visible error banner text height > 0px, got {textRect.Height}px.");
@@ -1660,7 +1660,7 @@ public sealed class AgentGuiParityTests
             var diagBody = FindByAttr(root, "data-slot", "agent-diagnostics-text");
             Assert.NotNull(drawer);
             Assert.NotNull(diagBody);
-            Assert.True(diagBody!.GetBoundingRect().Height > 0, "Expected expanded diagnostics drawer body height > 0px.");
+            Assert.True(diagBody!.BoundingRect.Height > 0, "Expected expanded diagnostics drawer body height > 0px.");
             var diagContent = ExtractText(diagBody);
             Assert.Contains("chisel_api::telemetry", diagContent, StringComparison.Ordinal);
             Assert.Contains("agent_client_protocol::rpc", diagContent, StringComparison.Ordinal);
@@ -1779,8 +1779,8 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(jumpBtn);
 
         // Verify Jump-to-Bottom pill is horizontally centered at the bottom of the timeline (1:1 Avalonia parity)
-        var timelineRect = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view")!.GetBoundingRect();
-        var jumpRect = jumpBtn!.GetBoundingRect();
+        var timelineRect = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view")!.BoundingRect;
+        var jumpRect = jumpBtn!.BoundingRect;
         var timelineCenterX = timelineRect.X + (timelineRect.Width * 0.5);
         var jumpCenterX = jumpRect.X + (jumpRect.Width * 0.5);
         Assert.True(
@@ -2081,7 +2081,7 @@ public sealed class AgentGuiParityTests
             var expectedTip = button.GetAttribute("title");
             Assert.False(string.IsNullOrWhiteSpace(expectedTip), $"Missing title on {slot}");
 
-            var rect = button.GetBoundingRect();
+            var rect = button.BoundingRect;
             var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
             var move = new RawPointerEvent(
                 RawPointerEventType.Move,
@@ -2155,7 +2155,7 @@ public sealed class AgentGuiParityTests
         session.PumpFrames(4);
         var root = mounted.Root.RootElement;
         var target = Assert.Single(FindAllByAttr(root, "data-slot", "test-icon"));
-        var rect = target.GetBoundingRect();
+        var rect = target.BoundingRect;
         var point = new Point(rect.X + 6, rect.Y + 6);
 
         void Move(Point at, PointerType type)
@@ -2261,7 +2261,7 @@ public sealed class AgentGuiParityTests
             var expectedTip = button.GetAttribute("title");
             Assert.False(string.IsNullOrWhiteSpace(expectedTip), $"Missing title on {slot}");
 
-            var rect = button.GetBoundingRect();
+            var rect = button.BoundingRect;
             var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
             var move = new RawPointerEvent(
                 RawPointerEventType.Move,
@@ -2344,7 +2344,7 @@ public sealed class AgentGuiParityTests
 
         var root = mounted.Root.RootElement;
         var markdownHost = Assert.IsType<Element>(FindByAttr(root, "data-slot", "timeline-markdown-body"));
-        var rect = markdownHost.GetBoundingRect();
+        var rect = markdownHost.BoundingRect;
         var start = new Point(rect.X + 4f, rect.Y + (rect.Height * 0.5f));
         var end = new Point(Math.Min(rect.Right - 4f, rect.X + 180f), rect.Y + (rect.Height * 0.5f));
 
@@ -2460,7 +2460,7 @@ public sealed class AgentGuiParityTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

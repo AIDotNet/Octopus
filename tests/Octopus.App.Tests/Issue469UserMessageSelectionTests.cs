@@ -26,7 +26,7 @@ public sealed class Issue469UserMessageSelectionTests
         Assert.NotNull(body);
         var textEl = FindFirstByClass(body!, "aw-user-body-text");
         Assert.NotNull(textEl);
-        var rect = textEl!.GetBoundingRect();
+        var rect = textEl!.BoundingRect;
         Assert.True(rect.Width > 80f && rect.Height > 8f);
 
         var start = new Point(rect.X + (rect.Width * 0.2f), rect.Y + (rect.Height * 0.5f));
@@ -60,7 +60,7 @@ public sealed class Issue469UserMessageSelectionTests
         Assert.NotNull(body);
         var textEl = FindFirstByClass(body!, "aw-user-body-text");
         Assert.NotNull(textEl);
-        var rect = textEl!.GetBoundingRect();
+        var rect = textEl!.BoundingRect;
         Assert.True(rect.Height > 30f, $"Expected wrapped multi-line user message, got height={rect.Height}");
 
         var start = new Point(rect.X + (rect.Width * 0.25f), rect.Y + 8f);
@@ -97,8 +97,8 @@ public sealed class Issue469UserMessageSelectionTests
         var textSegments = FindAllByClass(body!, "aw-user-body-text");
         Assert.True(textSegments.Count >= 2, "Expected surrounding text segments around @mention chip");
 
-        var chipRect = mentionChip!.GetBoundingRect();
-        var afterRect = textSegments[^1].GetBoundingRect();
+        var chipRect = mentionChip!.BoundingRect;
+        var afterRect = textSegments[^1].BoundingRect;
         // Start inside the @mention chip and drag partway into the following text segment.
         var start = new Point(chipRect.X + 4f, chipRect.Y + (chipRect.Height * 0.5f));
         var end = new Point(afterRect.X + (afterRect.Width * 0.55f), afterRect.Y + (afterRect.Height * 0.5f));
@@ -137,8 +137,8 @@ public sealed class Issue469UserMessageSelectionTests
         var textSegments = FindAllByClass(body!, "aw-user-body-text");
         Assert.True(textSegments.Count >= 2);
 
-        var beforeRect = textSegments[0].GetBoundingRect();
-        var afterRect = textSegments[^1].GetBoundingRect();
+        var beforeRect = textSegments[0].BoundingRect;
+        var afterRect = textSegments[^1].BoundingRect;
         var start = new Point(beforeRect.X + 2f, beforeRect.Y + (beforeRect.Height * 0.5f));
         var end = new Point(afterRect.X + (afterRect.Width * 0.55f), afterRect.Y + (afterRect.Height * 0.5f));
 

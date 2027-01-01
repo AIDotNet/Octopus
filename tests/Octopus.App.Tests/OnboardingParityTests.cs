@@ -147,7 +147,7 @@ public sealed class OnboardingParityTests
 
         var centerLogo = FindBySlot(FindBySlot(root, "onboarding-orbit-center")!, "octopus-brand-logo");
         Assert.NotNull(centerLogo);
-        var logoRect = centerLogo.GetBoundingRect();
+        var logoRect = centerLogo.BoundingRect;
         Assert.True(logoRect.Width >= 70f, $"Expected 78px Octopus mascot, got {logoRect.Width}px");
         Assert.True(logoRect.Height >= 70f, $"Expected 78px Octopus mascot, got {logoRect.Height}px");
 
@@ -307,7 +307,7 @@ public sealed class OnboardingParityTests
 
                 var overlay = FindBySlot(handle.Root.RootElement, "octopus-onboarding-overlay");
                 Assert.NotNull(overlay);
-                var overlayRect = overlay.GetBoundingRect();
+                var overlayRect = overlay.BoundingRect;
                 Assert.True(overlayRect.Width >= 1270f, $"Onboarding overlay must be fullscreen, got width={overlayRect.Width}");
                 Assert.True(overlayRect.Height >= 810f, $"Onboarding overlay must be fullscreen, got height={overlayRect.Height}");
             }

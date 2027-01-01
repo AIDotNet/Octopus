@@ -97,7 +97,7 @@ public sealed class TimelineTextSelectionTests
         Assert.NotNull(FindOrDefault(mounted.Root.RootElement, "agent-timeline-selection-quote-bar"));
 
         // Single click inside the user message (well outside the double-click window/radius) collapses Root.Selection.
-        ClickAt(mounted, new Point(body.GetBoundingRect().X + 24, body.GetBoundingRect().Y + (body.GetBoundingRect().Height / 2)), 1000);
+        ClickAt(mounted, new Point(body.BoundingRect.X + 24, body.BoundingRect.Y + (body.BoundingRect.Height / 2)), 1000);
         session.PumpFrames(4);
 
         Assert.False(mounted.Root.Selection.HasSelection);
@@ -132,7 +132,7 @@ public sealed class TimelineTextSelectionTests
         session.PumpFrames(4);
 
         var quoteBtn = Find(mounted.Root.RootElement, "agent-timeline-quote-selection-btn");
-        var rect = quoteBtn.GetBoundingRect();
+        var rect = quoteBtn.BoundingRect;
         ClickAt(mounted, new Point(rect.X + (rect.Width / 2), rect.Y + (rect.Height / 2)), 120);
         session.PumpFrames(4);
 
@@ -163,7 +163,7 @@ public sealed class TimelineTextSelectionTests
         session.PumpFrames(8);
 
         var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
-        var mdRect = mdHost.GetBoundingRect();
+        var mdRect = mdHost.BoundingRect;
         DragBetween(
             mounted,
             new Point(mdRect.X + 4, mdRect.Y + 8),
@@ -207,7 +207,7 @@ public sealed class TimelineTextSelectionTests
         session.PumpFrames(4);
         Assert.True(state.HasPendingSelectionQuote);
 
-        var userRect = Find(mounted.Root.RootElement, "timeline-user-body").GetBoundingRect();
+        var userRect = Find(mounted.Root.RootElement, "timeline-user-body").BoundingRect;
         ClickAt(mounted, new Point(userRect.X + 6, userRect.Y + (userRect.Height / 2)), 540);
         session.PumpFrames(4);
 
@@ -248,7 +248,7 @@ public sealed class TimelineTextSelectionTests
         session.PumpFrames(8);
 
         var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
-        var mdRect = mdHost.GetBoundingRect();
+        var mdRect = mdHost.BoundingRect;
         DragBetween(
             mounted,
             new Point(mdRect.X + 4, mdRect.Y + 8),
@@ -268,7 +268,7 @@ public sealed class TimelineTextSelectionTests
 
         var copyBtn = FindButtonByText(mounted.Root.RootElement, "Copy");
         Assert.NotNull(copyBtn);
-        var copyRect = copyBtn.GetBoundingRect();
+        var copyRect = copyBtn.BoundingRect;
         ClickAt(mounted, new Point(copyRect.X + (copyRect.Width / 2), copyRect.Y + (copyRect.Height / 2)), baseMs: 200);
         session.PumpFrames(4);
 
@@ -280,7 +280,7 @@ public sealed class TimelineTextSelectionTests
 
         var copyMarkdownBtn = FindButtonByText(mounted.Root.RootElement, "Copy as Markdown");
         Assert.NotNull(copyMarkdownBtn);
-        var copyMdRect = copyMarkdownBtn.GetBoundingRect();
+        var copyMdRect = copyMarkdownBtn.BoundingRect;
         ClickAt(mounted, new Point(copyMdRect.X + (copyMdRect.Width / 2), copyMdRect.Y + (copyMdRect.Height / 2)), baseMs: 400);
         session.PumpFrames(4);
 
@@ -305,7 +305,7 @@ public sealed class TimelineTextSelectionTests
         session.PumpFrames(8);
 
         var mdHost = Find(mounted.Root.RootElement, "timeline-markdown-body");
-        var mdRect = mdHost.GetBoundingRect();
+        var mdRect = mdHost.BoundingRect;
         DragBetween(
             mounted,
             new Point(mdRect.X + 4, mdRect.Y + 8),
@@ -318,7 +318,7 @@ public sealed class TimelineTextSelectionTests
 
         var copyBtn = FindButtonByText(mounted.Root.RootElement, "Copy");
         Assert.NotNull(copyBtn);
-        var copyRect = copyBtn.GetBoundingRect();
+        var copyRect = copyBtn.BoundingRect;
         ClickAt(mounted, new Point(copyRect.X + (copyRect.Width / 2), copyRect.Y + (copyRect.Height / 2)), baseMs: 200);
         session.PumpFrames(4);
 
@@ -327,7 +327,7 @@ public sealed class TimelineTextSelectionTests
 
     private static void DragAcross(AwMountedNodeHandle mounted, Element element, int baseMs = 10)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var y = rect.Y + (rect.Height / 2);
         DragBetween(mounted, new Point(rect.X + 1, y), new Point(rect.X + rect.Width - 1, y), baseMs);
     }

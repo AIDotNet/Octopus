@@ -179,7 +179,7 @@ public sealed class AwInsetSidebarView : Component
             return;
         }
 
-        var delta = header.GetBoundingRect().Top - _heldHeaderTop;
+        var delta = header.BoundingRect.Top - _heldHeaderTop;
         if (Math.Abs(delta) > 0.25)
         {
             _scroll.JumpTo(_scroll.OffsetX, _scroll.OffsetY + delta);
@@ -493,7 +493,7 @@ public sealed class AwInsetSidebarView : Component
                 if (e.CurrentTarget is { } clicked)
                 {
                     _heldHeader = clicked;
-                    _heldHeaderTop = clicked.GetBoundingRect().Top;
+                    _heldHeaderTop = clicked.BoundingRect.Top;
                     _heldScrollInitialized = false;
                 }
             },
@@ -1040,7 +1040,7 @@ public sealed class AwInsetSidebarView : Component
 
     private Div BuildDragGhost(AwProjectChipItem project)
     {
-        var hostY = _entriesRef.Current?.GetBoundingRect().Y ?? 0.0;
+        var hostY = _entriesRef.Current?.BoundingRect.Y ?? 0.0;
         var top = Math.Max(0.0, _drag.PointerY - hostY - 15.0);
         var ghost = new Div
         {

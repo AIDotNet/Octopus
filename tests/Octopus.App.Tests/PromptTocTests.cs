@@ -51,8 +51,8 @@ public sealed class PromptTocTests
         OpenToc(handle);
         session.PumpFrames(20);
 
-        var current = All(handle, "prompt-toc-entry")[Assert.Single(RenderedHighlight(handle)) - 1].GetBoundingRect();
-        var list = Assert.Single(All(handle, "prompt-toc-list")).GetBoundingRect();
+        var current = All(handle, "prompt-toc-entry")[Assert.Single(RenderedHighlight(handle)) - 1].BoundingRect;
+        var list = Assert.Single(All(handle, "prompt-toc-list")).BoundingRect;
         Assert.True(current.Y >= list.Y - 1f && current.Y + current.Height <= list.Y + list.Height + 1f, $"entry {current} outside list {list}");
     }
 
@@ -225,7 +225,7 @@ public sealed class PromptTocTests
     {
         var row = Find(handle.Root.RootElement, e => e.GetAttribute("data-item-id") == messageId);
         Assert.NotNull(row);
-        var top = row!.GetBoundingRect().Y - Assert.Single(All(handle, "agent-timeline-repeater-host")).GetBoundingRect().Y;
+        var top = row!.BoundingRect.Y - Assert.Single(All(handle, "agent-timeline-repeater-host")).BoundingRect.Y;
         Assert.True(Math.Abs(top - 60.0) <= 8.0, $"Expected {messageId} at the jump line, got {top:0.#}");
     }
 
@@ -280,7 +280,7 @@ public sealed class PromptTocTests
 
     private static void Click(AwMountedNodeHandle handle, Element element, float shiftY = 0f)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f) + shiftY);
         var down = new RawPointerEvent(
             RawPointerEventType.Down, PointerType.Mouse, pointerId: 1, point, PointerButtons.Left, PointerButtons.Left,

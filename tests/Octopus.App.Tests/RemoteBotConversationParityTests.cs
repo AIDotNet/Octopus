@@ -97,7 +97,7 @@ public sealed partial class RemoteBotConversationParityTests
         });
         fixture.WaitUntil(() => fixture.State.ActivityTray.Subagents.Count == 1);
         fixture.State.ActivityTray.IsExpanded = true;
-        fixture.WaitUntil(() => fixture.Find("activity-subagent-stop") is { } stop && stop.GetBoundingRect().Height > 0);
+        fixture.WaitUntil(() => fixture.Find("activity-subagent-stop") is { } stop && stop.BoundingRect.Height > 0);
         fixture.Session.PumpFrames(30);
 
         fixture.Click("activity-subagent-stop");
@@ -419,7 +419,7 @@ public sealed partial class RemoteBotConversationParityTests
         var composer = FindBySlot(mounted.Root.RootElement, "agent-composer-view");
 
         Assert.NotNull(composer);
-        var rect = composer.GetBoundingRect();
+        var rect = composer.BoundingRect;
         Assert.InRange(rect.Y + rect.Height, 700, 760);
     }
 
@@ -652,7 +652,7 @@ public sealed partial class RemoteBotConversationParityTests
             Session.PumpFrames(2);
             var button = FindBy(_mounted!.Root.RootElement, attribute, value);
             Assert.NotNull(button);
-            var rect = button.GetBoundingRect();
+            var rect = button.BoundingRect;
             var point = new Point(rect.X + (rect.Width / 2), rect.Y + (rect.Height / 2));
             foreach (var type in new[] { RawPointerEventType.Down, RawPointerEventType.Up })
             {

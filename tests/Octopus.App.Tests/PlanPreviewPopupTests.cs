@@ -345,7 +345,7 @@ public sealed class PlanPreviewPopupTests
 
     private static void ClickElement(AwMountedNodeHandle mounted, Element target)
     {
-        var rect = target.GetBoundingRect();
+        var rect = target.BoundingRect;
         var pt = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

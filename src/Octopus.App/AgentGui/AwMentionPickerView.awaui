@@ -473,8 +473,8 @@
                 continue;
             }
 
-            var view = list.GetBoundingRect();
-            var rect = row.GetBoundingRect();
+            var view = list.BoundingRect;
+            var rect = row.BoundingRect;
             if (rect.Y < view.Y || rect.Y + rect.Height > view.Y + view.Height)
             {
                 var scroll = list.ScrollController;

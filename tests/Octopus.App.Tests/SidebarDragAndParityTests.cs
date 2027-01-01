@@ -515,7 +515,7 @@ public sealed partial class SidebarDragAndParityTests
 
             var root = mounted.Root.RootElement;
             var folderB = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-folder", "grp-b"));
-            var folderBRect = folderB.GetBoundingRect();
+            var folderBRect = folderB.BoundingRect;
             var folderBCenter = new Point(folderBRect.X + (folderBRect.Width * 0.5f), folderBRect.Y + (folderBRect.Height * 0.5f));
 
             // Click Group B collapsed folder -> Group B expands, Group A collapses, persisted id updates to grp-b.
@@ -530,7 +530,7 @@ public sealed partial class SidebarDragAndParityTests
 
             // Hover over p-b2 inside Group B past tooltip delay and fire background session updates.
             var chipB2 = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p-b2"));
-            var chipB2Rect = chipB2.GetBoundingRect();
+            var chipB2Rect = chipB2.BoundingRect;
             var chipB2Center = new Point(chipB2Rect.X + (chipB2Rect.Width * 0.5f), chipB2Rect.Y + (chipB2Rect.Height * 0.5f));
 
             var hoverMove = new RawPointerEvent(
@@ -543,9 +543,7 @@ public sealed partial class SidebarDragAndParityTests
                 KeyModifiers.None,
                 TimeSpan.FromMilliseconds(50));
             mounted.Window.SendPointer(in hoverMove);
-            session.PumpFrames(2);
-            Thread.Sleep(350);
-            session.PumpFrames(3);
+            session.PumpFrames(24);
 
             Assert.True(state.TryUpdateSessionActivity("p-a1", "s-a1", AwSessionActivity.Working, AwSessionActivity.Working));
             Assert.True(state.TryUpdateSessionTitle("p-b1", "s-b1", "Beta Session Running"));
@@ -567,7 +565,7 @@ public sealed partial class SidebarDragAndParityTests
             // Drag a chip slightly past threshold and release over empty space without firing a click on it;
             // the very next click on Group A's folder must not be swallowed by stale click suppression.
             var chipB1 = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p-b1"));
-            var chipB1Rect = chipB1.GetBoundingRect();
+            var chipB1Rect = chipB1.BoundingRect;
             var dragStart = new Point(chipB1Rect.X + (chipB1Rect.Width * 0.5f), chipB1Rect.Y + (chipB1Rect.Height * 0.5f));
             var dragMid = new Point(dragStart.X, dragStart.Y + 18f);
             DispatchMouse(mounted.Root, RawPointerEventType.Down, dragStart, PointerButtons.Left, PointerButtons.Left, chipB1);
@@ -576,7 +574,7 @@ public sealed partial class SidebarDragAndParityTests
             session.PumpFrames(2);
 
             var folderA = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-folder", "grp-a"));
-            var folderARect = folderA.GetBoundingRect();
+            var folderARect = folderA.BoundingRect;
             var folderACenter = new Point(folderARect.X + (folderARect.Width * 0.5f), folderARect.Y + (folderARect.Height * 0.5f));
             SendClick(mounted.Window, folderACenter, timestampMs: 600);
             session.PumpFrames(3);
@@ -648,7 +646,7 @@ public sealed partial class SidebarDragAndParityTests
 
         var root = mounted.Root.RootElement;
         var frameEl = Assert.IsType<Element>(FindByAttr(root, "data-slot", "rail-group-frame"));
-        var collapsedHeight = frameEl.GetBoundingRect().Height;
+        var collapsedHeight = frameEl.BoundingRect.Height;
 
         // 1. Initial mount snaps cleanly at rest: folder only, not animating.
         Assert.False(groupView!.IsAnimating);
@@ -667,7 +665,7 @@ public sealed partial class SidebarDragAndParityTests
         AdvanceClock(clock, steps: 6, stepMs: 16); // ~96ms mid-flight
         session.PumpFrames(1);
         var midExpandOpenness = groupView.Openness;
-        var midExpandHeight = frameEl.GetBoundingRect().Height;
+        var midExpandHeight = frameEl.BoundingRect.Height;
         Assert.True(groupView.IsAnimating);
         Assert.InRange(midExpandOpenness, 0.10, 0.92);
         Assert.True(midExpandHeight > collapsedHeight + 4.0, $"Expected mid-expand height ({midExpandHeight}) > collapsed height ({collapsedHeight}).");
@@ -676,7 +674,7 @@ public sealed partial class SidebarDragAndParityTests
         // Settle full spring (~0.33s settle + tail)
         AdvanceClock(clock, steps: 60, stepMs: 16);
         session.PumpFrames(2);
-        var expandedHeight = frameEl.GetBoundingRect().Height;
+        var expandedHeight = frameEl.BoundingRect.Height;
         Assert.False(groupView.IsAnimating);
         Assert.Equal(1.0, groupView.Openness, precision: 3);
         Assert.True(expandedHeight > midExpandHeight + 4.0, $"Expected expanded height ({expandedHeight}) > mid height ({midExpandHeight}).");
@@ -693,7 +691,7 @@ public sealed partial class SidebarDragAndParityTests
         AdvanceClock(clock, steps: 6, stepMs: 16);
         session.PumpFrames(1);
         var midCollapseOpenness = groupView.Openness;
-        var midCollapseHeight = frameEl.GetBoundingRect().Height;
+        var midCollapseHeight = frameEl.BoundingRect.Height;
         Assert.True(groupView.IsAnimating);
         Assert.InRange(midCollapseOpenness, 0.08, 0.90);
         Assert.InRange(midCollapseHeight, collapsedHeight + 2.0, expandedHeight - 2.0);
@@ -708,7 +706,7 @@ public sealed partial class SidebarDragAndParityTests
         session.PumpFrames(2);
         Assert.False(groupView.IsAnimating);
         Assert.Equal(1.0, groupView.Openness, precision: 3);
-        Assert.Equal(expandedHeight, frameEl.GetBoundingRect().Height, precision: 1);
+        Assert.Equal(expandedHeight, frameEl.BoundingRect.Height, precision: 1);
 
         // 5. Reduced motion snaps immediately without animating.
         motionLevel = ArcMotionLevel.Reduced;
@@ -716,7 +714,7 @@ public sealed partial class SidebarDragAndParityTests
         session.PumpFrames(2);
         Assert.False(groupView.IsAnimating);
         Assert.Equal(0.0, groupView.Openness, precision: 3);
-        Assert.Equal(collapsedHeight, frameEl.GetBoundingRect().Height, precision: 1);
+        Assert.Equal(collapsedHeight, frameEl.BoundingRect.Height, precision: 1);
         Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-1"));
         Assert.Null(FindByAttr(root, "data-rail-group-header", "grp-1"));
     }
@@ -740,7 +738,7 @@ public sealed partial class SidebarDragAndParityTests
 
         var root = mounted.Root.RootElement;
         var chip = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p2"));
-        var rect = chip.GetBoundingRect();
+        var rect = chip.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
 
         // Move pointer over project chip p2 and wait past Tooltip.DelayMs (250ms)
@@ -754,10 +752,7 @@ public sealed partial class SidebarDragAndParityTests
             KeyModifiers.None,
             TimeSpan.FromMilliseconds(10));
         mounted.Window.SendPointer(in enterMove);
-        session.PumpFrames(2);
-
-        Thread.Sleep(350);
-        session.PumpFrames(4);
+        session.PumpFrames(24);
 
         var tooltipContent = FindByAttr(root, "data-slot", "arc-tooltip-content");
         Assert.NotNull(tooltipContent);
@@ -814,14 +809,14 @@ public sealed partial class SidebarDragAndParityTests
         Assert.Equal(AwAUI.Css.Values.CssScrollbarWidth.None, scrollEl!.ComputedStyle?.ScrollbarWidth);
 
         var firstChip = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p1"));
-        var beforeY = firstChip.GetBoundingRect().Y;
+        var beforeY = firstChip.BoundingRect.Y;
 
-        var rect = scrollEl.GetBoundingRect();
+        var rect = scrollEl.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         mounted.Window.WheelNotches(center, down: 4f, timestamp: TimeSpan.FromMilliseconds(20));
         session.PumpFrames(6);
 
-        var afterY = firstChip.GetBoundingRect().Y;
+        var afterY = firstChip.BoundingRect.Y;
         Assert.True(afterY < beforeY, $"Expected project rail to scroll down: beforeY={beforeY}, afterY={afterY}");
     }
 
@@ -879,8 +874,8 @@ public sealed partial class SidebarDragAndParityTests
         Assert.NotNull(FindByAttr(slot1, "data-slot", "session-lift-backdrop"));
         Assert.NotNull(FindByAttr(slot1, "data-slot", "session-drag-handle"));
 
-        var r1 = row1.GetBoundingRect();
-        var r2 = slot2.GetBoundingRect();
+        var r1 = row1.BoundingRect;
+        var r2 = slot2.BoundingRect;
         var startPt = new Point(r1.X + (r1.Width * 0.5f), r1.Y + (r1.Height * 0.5f));
         // Drag s1 down past s2's center so s2 swaps upward into slot 0, stopping mid-slot so landing must animate.
         var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.85f));
@@ -950,8 +945,8 @@ public sealed partial class SidebarDragAndParityTests
         var root = mounted.Root.RootElement;
         var row1 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s1"));
         var slot2 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s2"));
-        var r1 = row1.GetBoundingRect();
-        var r2 = slot2.GetBoundingRect();
+        var r1 = row1.BoundingRect;
+        var r2 = slot2.BoundingRect;
         var startPt = new Point(r1.X + (r1.Width * 0.5f), r1.Y + (r1.Height * 0.5f));
         var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.8f));
 
@@ -1020,8 +1015,8 @@ public sealed partial class SidebarDragAndParityTests
 
         var rowA = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s-a"));
         var slotB = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s-b"));
-        var rA = rowA.GetBoundingRect();
-        var rB = slotB.GetBoundingRect();
+        var rA = rowA.BoundingRect;
+        var rB = slotB.BoundingRect;
         var startPt = new Point(rA.X + (rA.Width * 0.5f), rA.Y + (rA.Height * 0.5f));
         var dragPt = new Point(startPt.X, rB.Y + (rB.Height * 0.8f));
 
@@ -1042,7 +1037,7 @@ public sealed partial class SidebarDragAndParityTests
 
         // Dragging from a close action button must not start a session drag.
         var closeBtn = Assert.IsType<Element>(FindByAttr(root, "data-slot", "session-row-close"));
-        var closeRect = closeBtn.GetBoundingRect();
+        var closeRect = closeBtn.BoundingRect;
         var closePt = new Point(closeRect.X + (closeRect.Width * 0.5f), closeRect.Y + (closeRect.Height * 0.5f));
         DispatchMouse(mounted.Root, RawPointerEventType.Down, closePt, PointerButtons.Left, PointerButtons.Left, closeBtn);
         DispatchMouse(mounted.Root, RawPointerEventType.Move, new Point(closePt.X, closePt.Y + 40f), PointerButtons.None, PointerButtons.Left, closeBtn);
@@ -1154,8 +1149,8 @@ public sealed partial class SidebarDragAndParityTests
         var root = mounted.Root.RootElement;
         var slot1 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s1"));
         var row3 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s3"));
-        var r1 = slot1.GetBoundingRect();
-        var r3 = row3.GetBoundingRect();
+        var r1 = slot1.BoundingRect;
+        var r3 = row3.BoundingRect;
         var startPt = new Point(r3.X + (r3.Width * 0.5f), r3.Y + (r3.Height * 0.5f));
         var topPt = new Point(startPt.X, r1.Y - 12f);
 
@@ -1183,8 +1178,8 @@ public sealed partial class SidebarDragAndParityTests
         // Now drag s1 to top and immediately switch project while settling -> pending commit must still land on p1.
         var slotTop = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s3"));
         var rowBottom = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s1"));
-        var rTop = slotTop.GetBoundingRect();
-        var rBottom = rowBottom.GetBoundingRect();
+        var rTop = slotTop.BoundingRect;
+        var rBottom = rowBottom.BoundingRect;
         var start2 = new Point(rBottom.X + (rBottom.Width * 0.5f), rBottom.Y + (rBottom.Height * 0.5f));
         var top2 = new Point(start2.X, rTop.Y - 12f);
 
@@ -1233,7 +1228,7 @@ public sealed partial class SidebarDragAndParityTests
         var roRow = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "ro"));
         Assert.Equal("false", roSlot.GetAttribute("data-draggable"));
 
-        var roRect = roRow.GetBoundingRect();
+        var roRect = roRow.BoundingRect;
         var roStart = new Point(roRect.X + (roRect.Width * 0.5f), roRect.Y + (roRect.Height * 0.5f));
         DispatchMouse(mounted.Root, RawPointerEventType.Down, roStart, PointerButtons.Left, PointerButtons.Left, roRow);
         DispatchMouse(mounted.Root, RawPointerEventType.Move, new Point(roStart.X, roStart.Y - 80f), PointerButtons.None, PointerButtons.Left, roRow);
@@ -1243,8 +1238,8 @@ public sealed partial class SidebarDragAndParityTests
         // Fast flick: Move only crosses threshold slightly, while PointerUp carries the final Y at the top.
         var slot1 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s1"));
         var row3 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s3"));
-        var r1 = slot1.GetBoundingRect();
-        var r3 = row3.GetBoundingRect();
+        var r1 = slot1.BoundingRect;
+        var r3 = row3.BoundingRect;
         var startPt = new Point(r3.X + (r3.Width * 0.5f), r3.Y + (r3.Height * 0.5f));
         var slightMovePt = new Point(startPt.X, startPt.Y - 10f);
         var flickTopPt = new Point(startPt.X, r1.Y - 12f);

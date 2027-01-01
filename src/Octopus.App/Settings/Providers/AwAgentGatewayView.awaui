@@ -430,7 +430,7 @@ else
         var target = rows.Count - 1;
         for (var i = 0; i < rows.Count; i++)
         {
-            if (e.Position.Y <= rows[i].GetBoundingRect().Bottom)
+            if (e.Position.Y <= rows[i].BoundingRect.Bottom)
             {
                 target = i;
                 break;

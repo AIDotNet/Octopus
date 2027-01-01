@@ -3294,7 +3294,7 @@
 
     private void UpdateNarrowModeFromBounds()
     {
-        var width = _workbenchRef.Current is { IsAttached: true } wb ? wb.GetBoundingRect().Width : 0.0;
+        var width = _workbenchRef.Current is { IsAttached: true } wb ? wb.BoundingRect.Width : 0.0;
         if (width <= 0.0) width = Root?.ViewportSize.Width ?? 0.0;
         if (width <= 0.0) return;
 

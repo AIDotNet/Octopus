@@ -40,8 +40,8 @@ public sealed class GitBranchGraphViewTests
 
         for (var i = 1; i < History.Count; i++)
         {
-            var above = handle.FindByAttribute("data-hash", History[i - 1].Hash)!.GetBoundingRect();
-            var below = handle.FindByAttribute("data-hash", History[i].Hash)!.GetBoundingRect();
+            var above = handle.FindByAttribute("data-hash", History[i - 1].Hash)!.BoundingRect;
+            var below = handle.FindByAttribute("data-hash", History[i].Hash)!.BoundingRect;
             Assert.Equal(above.Y + above.Height, below.Y, 0.51f);
         }
     }

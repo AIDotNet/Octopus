@@ -213,7 +213,7 @@ public sealed partial class ExplorerAnimationsTests
             Assert.NotNull(activeClip);
             Assert.Equal("true", activeClip!.GetAttribute("data-expanded"));
             Assert.Equal("auto", activeClip.GetStyleOverride("width"));
-            var activeWidth = activeClip.GetBoundingRect().Width;
+            var activeWidth = activeClip.BoundingRect.Width;
             Assert.True(
                 activeWidth > 10.0,
                 $"Expected settled active tab '{activeSlot}' label clip to stay expanded (width > 10px), got {activeWidth}.");
@@ -234,15 +234,15 @@ public sealed partial class ExplorerAnimationsTests
                 Assert.NotNull(inactiveClip);
                 Assert.Equal("0px", inactiveClip!.GetStyleOverride("width"));
                 Assert.True(
-                    inactiveClip.GetBoundingRect().Width <= 0.5,
-                    $"Expected inactive tab '{item.Slot}' label clip to collapse to 0px, got {inactiveClip.GetBoundingRect().Width}.");
+                    inactiveClip.BoundingRect.Width <= 0.5,
+                    $"Expected inactive tab '{item.Slot}' label clip to collapse to 0px, got {inactiveClip.BoundingRect.Width}.");
             }
 
             // A subsequent parent re-render must also preserve the active label width and opacity.
             host.SetActiveKey(nextKey);
             session.PumpFrames(2);
             Assert.True(
-                activeClip.GetBoundingRect().Width > 10.0,
+                activeClip.BoundingRect.Width > 10.0,
                 $"Expected active tab '{activeSlot}' label clip to stay expanded after re-render.");
             Assert.Equal("1", activeInner.GetStyleOverride("opacity"));
         }
@@ -676,7 +676,7 @@ public sealed partial class ExplorerAnimationsTests
             var expectedExpanded = string.Equals(slot, activeSlot, StringComparison.Ordinal);
             Assert.Equal(expectedExpanded ? "true" : "false", labelEl!.GetAttribute("data-expanded"));
 
-            var width = labelEl.GetBoundingRect().Width;
+            var width = labelEl.BoundingRect.Width;
             if (expectedExpanded)
             {
                 Assert.True(width > 10.0, $"Expected active tab '{slot}' label clip to have positive width, got {width}.");

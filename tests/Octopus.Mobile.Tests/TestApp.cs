@@ -70,14 +70,20 @@ internal sealed class Screen : IDisposable
     /// <summary>Renders frames in real time (Arc's motion and the made-up delays run on the clock) until the condition holds.</summary>
     public static bool Until(Func<bool> done, int milliseconds = 4000)
     {
+        // AwAUI 0.4.0's HeadlessPlatform uses a deterministic frame clock that only advances on RunFrame();
+        // wait until both wall-clock time (for async delays/timers) and virtual UI time (for animations/gestures) elapse.
+        var clock = UiThread.Platform.Clock;
         var end = DateTime.UtcNow.AddMilliseconds(milliseconds);
-        while (DateTime.UtcNow < end)
+        var virtualEnd = clock.Now + TimeSpan.FromMilliseconds(milliseconds);
+        while (true)
         {
             Pump();
             if (done()) return true;
-            Thread.Sleep(8);
+            var wallDone = DateTime.UtcNow >= end;
+            var virtualDone = clock.Now >= virtualEnd;
+            if (wallDone && virtualDone) return false;
+            if (!wallDone) Thread.Sleep(8);
         }
-        return false;
     }
 
     /// <summary>Lets a slide or a sheet come to rest.</summary>

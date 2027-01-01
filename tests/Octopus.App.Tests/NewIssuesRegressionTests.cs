@@ -207,9 +207,9 @@ public sealed partial class NewIssuesRegressionTests
                     var dropTarget = FindByAttr(root, "data-slot", "composer-card");
                     Assert.NotNull(dropTarget);
 
-                    var dirBox = dirRow.GetBoundingRect();
-                    var fileBox = fileRow.GetBoundingRect();
-                    var dropBox = dropTarget!.GetBoundingRect();
+                    var dirBox = dirRow.BoundingRect;
+                    var fileBox = fileRow.BoundingRect;
+                    var dropBox = dropTarget!.BoundingRect;
                     var dirCenter = new Point(dirBox.X + 10f, dirBox.Y + 8f);
                     var dropCenter = new Point(dropBox.X + (dropBox.Width / 2f), dropBox.Y + (dropBox.Height / 2f));
 

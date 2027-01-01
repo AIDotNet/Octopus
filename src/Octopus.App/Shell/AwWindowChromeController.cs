@@ -376,14 +376,24 @@ public sealed class AwWindowChromeController : IDisposable
         for (var current = element; current is not null; current = current.Parent)
         {
             var slot = current.GetAttribute("data-slot");
-            if (CaptionStyle != WindowCaptionStyle.MacOS
-                && SupportsSnapLayouts
-                && Window is not { Resizable: false }
-                && string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
+            if (string.Equals(slot, "arc-caption-maximize", StringComparison.Ordinal))
             {
                 // Expose MaximizeButton to Win32 WM_NCHITTEST on Windows 11+ so Snap Layouts flyout activates on hover.
-                // On Windows 10 and Linux, let it resolve as Client so clicks follow the same direct client path as Minimize/Close (#483).
-                return WindowHitTestKind.MaximizeButton;
+                // On Windows 10, Linux, macOS, or non-resizable windows, resolve as Client even when Arc 0.4.1+ emits
+                // data-window-region="maximize" so clicks follow the same direct client path as Minimize/Close (#483).
+                return CaptionStyle != WindowCaptionStyle.MacOS
+                    && SupportsSnapLayouts
+                    && Window is not { Resizable: false }
+                    ? WindowHitTestKind.MaximizeButton
+                    : WindowHitTestKind.Client;
+            }
+
+            if (string.Equals(slot, "arc-caption-minimize", StringComparison.Ordinal)
+                || string.Equals(slot, "arc-caption-close", StringComparison.Ordinal))
+            {
+                // Keep Arc caption minimize/close buttons on the direct client click path (#483) even when Arc 0.4.1+
+                // sets data-window-region="minimize"/"close".
+                return WindowHitTestKind.Client;
             }
 
             var region = current.GetAttribute("data-window-region");

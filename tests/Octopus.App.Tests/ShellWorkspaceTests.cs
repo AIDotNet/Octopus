@@ -49,7 +49,7 @@ public sealed partial class ShellWorkspaceTests
         using var mounted = session.MountNode(slot, new Size(width, 720));
         var panel = FindByAttr(mounted.Root.RootElement, "data-slot", "bot-panel-view");
         Assert.NotNull(panel);
-        Assert.InRange(panel.GetBoundingRect().Width, width - 1, width + 1);
+        Assert.InRange(panel.BoundingRect.Width, width - 1, width + 1);
     }
 
     [Fact]
@@ -1497,11 +1497,11 @@ public sealed partial class ShellWorkspaceTests
             Assert.NotNull(actionsEl);
             Assert.NotNull(contentEl);
 
-            var chromeRect = chromeEl!.GetBoundingRect();
-            var insetRect = insetEl!.GetBoundingRect();
-            var identityRect = identityEl!.GetBoundingRect();
-            var actionsRect = actionsEl!.GetBoundingRect();
-            var contentRect = contentEl!.GetBoundingRect();
+            var chromeRect = chromeEl!.BoundingRect;
+            var insetRect = insetEl!.BoundingRect;
+            var identityRect = identityEl!.BoundingRect;
+            var actionsRect = actionsEl!.BoundingRect;
+            var contentRect = contentEl!.BoundingRect;
 
             // Single horizontal top row, not stacked onto two rows.
             Assert.InRange(chromeRect.Height, 28f, 44f);
@@ -1833,10 +1833,10 @@ public sealed partial class ShellWorkspaceTests
                         Assert.Equal("sess-a", dock.Workspace.ActivePane?.Id);
                         Assert.Equal("sess-a", sidebar.ActiveSessionId);
                         var placeholderEl = FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder");
-                        Assert.True(placeholderEl is null || placeholderEl.GetBoundingRect().Height == 0f, "Main window must keep detached placeholder hidden instead of switching back to it");
+                        Assert.True(placeholderEl is null || placeholderEl.BoundingRect.Height == 0f, "Main window must keep detached placeholder hidden instead of switching back to it");
                         var activePaneHost = FindPaneHost(mainWindow.Host.Root.RootElement, "sess-a");
                         Assert.NotNull(activePaneHost);
-                        Assert.True(activePaneHost!.GetBoundingRect().Height > 0f, "Main window must stay on Session A");
+                        Assert.True(activePaneHost!.BoundingRect.Height > 0f, "Main window must stay on Session A");
 
                         var detachedInput = FindFirstInputElement(detachedWin!.Host!.Root.RootElement);
                         Assert.NotNull(detachedInput);
@@ -2221,9 +2221,9 @@ public sealed partial class ShellWorkspaceTests
         Assert.NotNull(tabB);
         Assert.NotNull(bodyEl);
 
-        var tabARect = tabA!.GetBoundingRect();
-        var tabBRect = tabB!.GetBoundingRect();
-        var bodyRect = bodyEl!.GetBoundingRect();
+        var tabARect = tabA!.BoundingRect;
+        var tabBRect = tabB!.BoundingRect;
+        var bodyRect = bodyEl!.BoundingRect;
 
         var startPt = new Point((float)(tabARect.X + (tabARect.Width * 0.5)), (float)(tabARect.Y + (tabARect.Height * 0.5)));
 
@@ -2336,7 +2336,7 @@ public sealed partial class ShellWorkspaceTests
 
         // Normal click on tab B (<= 6px travel) still activates paneB without initiating drag
         var updatedTabB = FindByAttr(root, "data-pane-id", "b")!;
-        var updatedTabBRect = updatedTabB.GetBoundingRect();
+        var updatedTabBRect = updatedTabB.BoundingRect;
         var clickTabB = new Point((float)(updatedTabBRect.X + 8.0), (float)(updatedTabBRect.Y + (updatedTabBRect.Height * 0.5)));
         var clickDown = new RawPointerEvent(
             RawPointerEventType.Down,
@@ -2364,7 +2364,7 @@ public sealed partial class ShellWorkspaceTests
 
         // Drag tab A and release on right edge -> splits into 2 groups
         var updatedTabA = FindByAttr(root, "data-pane-id", "a")!;
-        var updatedTabARect = updatedTabA.GetBoundingRect();
+        var updatedTabARect = updatedTabA.BoundingRect;
         var startPtA = new Point((float)(updatedTabARect.X + 8.0), (float)(updatedTabARect.Y + (updatedTabARect.Height * 0.5)));
         var down2 = new RawPointerEvent(
             RawPointerEventType.Down,
@@ -2436,9 +2436,9 @@ public sealed partial class ShellWorkspaceTests
         var tabB = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "b"));
         var bodyEl = Assert.IsType<Element>(FindByAttr(root, "data-slot", "octopus-dock-body"));
 
-        var rectA = tabA.GetBoundingRect();
-        var rectB = tabB.GetBoundingRect();
-        var bodyRect = bodyEl.GetBoundingRect();
+        var rectA = tabA.BoundingRect;
+        var rectB = tabB.BoundingRect;
+        var bodyRect = bodyEl.BoundingRect;
         var startPt = new Point((float)(rectA.X + (rectA.Width * 0.5)), (float)(rectA.Y + (rectA.Height * 0.5)));
         var overBRight = new Point((float)(rectB.Right - 4.0), (float)(rectB.Y + (rectB.Height * 0.5)));
 
@@ -2555,8 +2555,8 @@ public sealed partial class ShellWorkspaceTests
         motionLevel = ArcMotionLevel.Off;
         var tabBAfter = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "b"));
         var tabCAfter = Assert.IsType<Element>(FindByAttr(root, "data-pane-id", "c"));
-        var rBAfter = tabBAfter.GetBoundingRect();
-        var rCAfter = tabCAfter.GetBoundingRect();
+        var rBAfter = tabBAfter.BoundingRect;
+        var rCAfter = tabCAfter.BoundingRect;
         var startB = new Point((float)(rBAfter.X + (rBAfter.Width * 0.5)), (float)(rBAfter.Y + (rBAfter.Height * 0.5)));
         var overCRight = new Point((float)(rCAfter.Right - 4.0), (float)(rCAfter.Y + (rCAfter.Height * 0.5)));
 
@@ -2977,11 +2977,11 @@ public sealed partial class ShellWorkspaceTests
         Assert.NotNull(projectName);
         Assert.NotNull(botChip);
 
-        var leadRect = sidebarLead!.GetBoundingRect();
-        var deviceRect = deviceMenu!.GetBoundingRect();
-        var toggleRect = toggleBtn!.GetBoundingRect();
-        var projectRect = projectName!.GetBoundingRect();
-        var botRect = botChip!.GetBoundingRect();
+        var leadRect = sidebarLead!.BoundingRect;
+        var deviceRect = deviceMenu!.BoundingRect;
+        var toggleRect = toggleBtn!.BoundingRect;
+        var projectRect = projectName!.BoundingRect;
+        var botRect = botChip!.BoundingRect;
 
         Assert.True(deviceRect.Width > 0 && deviceRect.Height > 0);
         Assert.True(deviceRect.Y >= leadRect.Y - 1 && deviceRect.Y + deviceRect.Height <= leadRect.Y + leadRect.Height + 1);
@@ -3225,8 +3225,8 @@ public sealed partial class ShellWorkspaceTests
         // Initially active tab #12 automatically scrolled into view
         var tab12 = FindByAttr(root, "data-pane-id", "sess-12");
         Assert.NotNull(tab12);
-        var vpRect = viewportEl.GetBoundingRect();
-        var tab12Rect = tab12!.GetBoundingRect();
+        var vpRect = viewportEl.BoundingRect;
+        var tab12Rect = tab12!.BoundingRect;
         Assert.True(viewportEl.ScrollController.OffsetX > 0.0, $"Expected OffsetX > 0, got {viewportEl.ScrollController.OffsetX} (MaxOffset={viewportEl.ScrollController.MaxOffset.X})");
         Assert.True(
             tab12Rect.Left >= vpRect.Left - 1.0 && tab12Rect.Right <= vpRect.Right + 1.0,
@@ -3237,8 +3237,8 @@ public sealed partial class ShellWorkspaceTests
         session.PumpFrames(5);
         var tab1 = FindByAttr(root, "data-pane-id", "sess-1");
         Assert.NotNull(tab1);
-        vpRect = viewportEl.GetBoundingRect();
-        var tab1Rect = tab1!.GetBoundingRect();
+        vpRect = viewportEl.BoundingRect;
+        var tab1Rect = tab1!.BoundingRect;
         Assert.True(viewportEl.ScrollController.OffsetX <= 1.0);
         Assert.True(tab1Rect.Left >= vpRect.Left - 1.0 && tab1Rect.Right <= vpRect.Right + 1.0);
 
@@ -3247,8 +3247,8 @@ public sealed partial class ShellWorkspaceTests
         session.PumpFrames(5);
         var tab10 = FindByAttr(root, "data-pane-id", "sess-10");
         Assert.NotNull(tab10);
-        vpRect = viewportEl.GetBoundingRect();
-        var tab10Rect = tab10!.GetBoundingRect();
+        vpRect = viewportEl.BoundingRect;
+        var tab10Rect = tab10!.BoundingRect;
         Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
 
         // Manually scrolling away via left button moves scroll offset left; re-activating already-active tab #10 reveals it again
@@ -3260,8 +3260,8 @@ public sealed partial class ShellWorkspaceTests
 
         dock.ActivateTab("sess-10");
         session.PumpFrames(5);
-        vpRect = viewportEl.GetBoundingRect();
-        tab10Rect = FindByAttr(root, "data-pane-id", "sess-10")!.GetBoundingRect();
+        vpRect = viewportEl.BoundingRect;
+        tab10Rect = FindByAttr(root, "data-pane-id", "sess-10")!.BoundingRect;
         Assert.True(viewportEl.ScrollController.OffsetX > 0.0);
         Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
 
@@ -3335,8 +3335,8 @@ public sealed partial class ShellWorkspaceTests
 
         var viewportEl = FindByAttr(root, "data-slot", "dock-tabs-row")!;
         var tab10El = FindByAttr(root, "data-pane-id", "p-10")!;
-        var vpRect = viewportEl.GetBoundingRect();
-        var tab10Rect = tab10El.GetBoundingRect();
+        var vpRect = viewportEl.BoundingRect;
+        var tab10Rect = tab10El.BoundingRect;
         Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
 
         // Re-open popover and close tab p-2 directly from the list
@@ -3359,7 +3359,7 @@ public sealed partial class ShellWorkspaceTests
 
     private static void ClickCenter(HeadlessWindow window, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var pt = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

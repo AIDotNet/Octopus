@@ -51,7 +51,7 @@ internal sealed class SearchWindow : IDisposable
     {
         var element = Find(view.Root.RootElement, slot);
         Assert.NotNull(element);
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + (rect.Width / 2), rect.Y + (rect.Height / 2));
         view.Window.SendPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, point,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10)));

@@ -2286,7 +2286,7 @@
     {
         if (string.Equals(node.GetAttribute("data-agent-reorder"), "true", StringComparison.Ordinal))
         {
-            var bounds = node.GetBoundingRect();
+            var bounds = node.BoundingRect;
             if (node.GetAttribute("data-agent-id") is { Length: > 0 } id && bounds.Height > 0)
             {
                 rows.Add((id, bounds.Top, bounds.Bottom));

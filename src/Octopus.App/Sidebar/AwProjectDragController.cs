@@ -408,7 +408,7 @@ internal sealed class AwProjectDragController
         {
             var groupId = node.GetAttribute("data-rail-slot-id") ?? string.Empty;
             var expanded = string.Equals(node.GetAttribute("data-expanded"), "true", StringComparison.Ordinal);
-            var bounds = node.GetBoundingRect();
+            var bounds = node.BoundingRect;
             var members = new List<(string MemberId, Rect Bounds)>();
             if (expanded)
             {
@@ -427,7 +427,7 @@ internal sealed class AwProjectDragController
         {
             var projectId = node.GetAttribute("data-rail-slot-id") ?? string.Empty;
             var groupId = node.GetAttribute("data-rail-group-id") ?? string.Empty;
-            var bounds = node.GetBoundingRect();
+            var bounds = node.BoundingRect;
             if (!string.IsNullOrEmpty(projectId) && string.IsNullOrEmpty(groupId) && bounds.Height > 0)
             {
                 ungroupedSlots.Add((projectId, bounds));
@@ -438,7 +438,7 @@ internal sealed class AwProjectDragController
 
         if (string.Equals(kind, "ungrouped", StringComparison.Ordinal))
         {
-            ungroupedCard = node.GetBoundingRect();
+            ungroupedCard = node.BoundingRect;
         }
 
         var children = node.ElementChildren;
@@ -458,7 +458,7 @@ internal sealed class AwProjectDragController
                 && string.Equals(child.GetAttribute("data-rail-group-id"), expectedGroupId, StringComparison.Ordinal))
             {
                 var id = child.GetAttribute("data-rail-slot-id") ?? string.Empty;
-                var bounds = child.GetBoundingRect();
+                var bounds = child.BoundingRect;
                 if (!string.IsNullOrEmpty(id) && bounds.Height > 0)
                 {
                     members.Add((id, bounds));

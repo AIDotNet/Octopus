@@ -1424,8 +1424,8 @@ public sealed class AwDockLayoutView : Component
             && stripRef.Current is { } stripEl
             && triggerRef.Current is { } triggerEl)
         {
-            var stripRect = stripEl.GetBoundingRect();
-            var triggerRect = triggerEl.GetBoundingRect();
+            var stripRect = stripEl.BoundingRect;
+            var triggerRect = triggerEl.BoundingRect;
             if (stripRect.Width > 0.0 && triggerRect.Width > 0.0)
             {
                 var top = stripRect.Bottom + 2.0;
@@ -2360,7 +2360,7 @@ public sealed class AwDockLayoutView : Component
 
         if (_tabRefs.TryGetValue(pane.Id, out var tabRef) && tabRef.Current is { IsAttached: true } tabEl)
         {
-            var tabRect = tabEl.GetBoundingRect();
+            var tabRect = tabEl.BoundingRect;
             if (tabRect.Width > 0.0 && tabRect.Height > 0.0)
             {
                 _dragGrabOffsetX = Math.Clamp(e.Position.X - tabRect.X, 0.0, tabRect.Width);
@@ -2627,7 +2627,7 @@ public sealed class AwDockLayoutView : Component
                 continue;
             }
 
-            var stripRect = stripEl.GetBoundingRect();
+            var stripRect = stripEl.BoundingRect;
             if (stripRect.Width <= 0.0 || stripRect.Height <= 0.0 || !ContainsPoint(stripRect, pointerX, pointerY))
             {
                 continue;
@@ -2635,7 +2635,7 @@ public sealed class AwDockLayoutView : Component
 
             var hasStripState = _groupStripStates.TryGetValue(group.Id, out var stripState);
             var viewportRect = hasStripState && stripState?.ViewportRef.Current is { } viewportEl
-                ? viewportEl.GetBoundingRect()
+                ? viewportEl.BoundingRect
                 : stripRect;
             var hasViewportBounds = viewportRect.Width > 0.0;
             var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
@@ -2697,7 +2697,7 @@ public sealed class AwDockLayoutView : Component
                     continue;
                 }
 
-                var tabRect = tabEl.GetBoundingRect();
+                var tabRect = tabEl.BoundingRect;
                 if (tabRect.Width <= 0.0)
                 {
                     continue;
@@ -2758,7 +2758,7 @@ public sealed class AwDockLayoutView : Component
                 continue;
             }
 
-            var bodyRect = bodyEl.GetBoundingRect();
+            var bodyRect = bodyEl.BoundingRect;
             if (bodyRect.Width <= 0.0 || bodyRect.Height <= 0.0 || !ContainsPoint(bodyRect, pointerX, pointerY))
             {
                 continue;
@@ -2818,8 +2818,8 @@ public sealed class AwDockLayoutView : Component
         var viewportEl = hasStripState ? stripState?.ViewportRef.Current : null;
         var stripEl = hasStripRef ? stripRef?.Current : null;
         var anchorRect = viewportEl is { IsAttached: true }
-            ? viewportEl.GetBoundingRect()
-            : (stripEl is { IsAttached: true } ? stripEl.GetBoundingRect() : default);
+            ? viewportEl.BoundingRect
+            : (stripEl is { IsAttached: true } ? stripEl.BoundingRect : default);
         var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
 
         var entries = new List<TabSlideMotion>(group.Panes.Count);
@@ -2832,7 +2832,7 @@ public sealed class AwDockLayoutView : Component
                 continue;
             }
 
-            var tabRect = tabEl.GetBoundingRect();
+            var tabRect = tabEl.BoundingRect;
             if (tabRect.Width <= 0.0)
             {
                 continue;
@@ -2977,7 +2977,7 @@ public sealed class AwDockLayoutView : Component
                     continue;
                 }
 
-                motion = new TabSlideMotion(pane.Id, tabEl, 0.0, tabEl.GetBoundingRect().Width);
+                motion = new TabSlideMotion(pane.Id, tabEl, 0.0, tabEl.BoundingRect.Width);
                 _crossGroupTabMotions[pane.Id] = motion;
             }
 
@@ -3006,7 +3006,7 @@ public sealed class AwDockLayoutView : Component
 
     private void UpdateGhostPosition(double pointerX, double pointerY, bool animateYCorrection)
     {
-        var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
+        var rootRect = _layoutRootRef.Current?.BoundingRect ?? default;
         var rawLeft = pointerX - rootRect.X - _dragGrabOffsetX;
         var rawTop = pointerY - rootRect.Y - _dragGrabOffsetY;
 
@@ -3020,7 +3020,7 @@ public sealed class AwDockLayoutView : Component
             && _groupStripRefs.TryGetValue(stripId, out var stripRef)
             && stripRef.Current is { IsAttached: true } stripEl)
         {
-            var stripRect = stripEl.GetBoundingRect();
+            var stripRect = stripEl.BoundingRect;
             var tabHeight = _dragTabHeight > 1.0 ? _dragTabHeight : 26.0;
             var stripTabTop = (stripRect.Y - rootRect.Y) + ((stripRect.Height - tabHeight) * 0.5);
             var verticalDelta = rawTop - stripTabTop;
@@ -3153,7 +3153,7 @@ public sealed class AwDockLayoutView : Component
             return;
         }
 
-        var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
+        var rootRect = _layoutRootRef.Current?.BoundingRect ?? default;
         var ghostViewportX = rootRect.X + _ghostVisualLeft;
         var ghostViewportY = rootRect.Y + _ghostVisualTop;
         _pendingFlipStarts[draggedPane.Id] = new FlipStartSnapshot(ghostViewportX, ghostViewportY, _ghostScale, IsPrimary: true);
@@ -3165,8 +3165,8 @@ public sealed class AwDockLayoutView : Component
             var viewportEl = hasStripState ? stripState?.ViewportRef.Current : null;
             var stripEl = hasStripRef ? stripRef?.Current : null;
             var anchorRect = viewportEl is { IsAttached: true }
-                ? viewportEl.GetBoundingRect()
-                : (stripEl is { IsAttached: true } ? stripEl.GetBoundingRect() : default);
+                ? viewportEl.BoundingRect
+                : (stripEl is { IsAttached: true } ? stripEl.BoundingRect : default);
             var scrollX = hasStripState && stripState is not null ? stripState.ScrollController.OffsetX : 0.0;
 
             for (var i = 0; i < session.Entries.Count; i++)
@@ -3209,7 +3209,7 @@ public sealed class AwDockLayoutView : Component
                 continue;
             }
 
-            var newRect = tabEl.GetBoundingRect();
+            var newRect = tabEl.BoundingRect;
             if (newRect.Width <= 0.0)
             {
                 continue;
@@ -3525,7 +3525,7 @@ public sealed class AwDockLayoutView : Component
 
             var controller = state.ScrollController;
             var viewportRect = state.ViewportRef.Current is { IsAttached: true } viewportEl
-                ? viewportEl.GetBoundingRect()
+                ? viewportEl.BoundingRect
                 : default;
             var metricsSynced = viewportRect.Width > 0.0
                 && Math.Abs(controller.ViewportSize.Width - viewportRect.Width) <= 1.0;
@@ -3624,7 +3624,7 @@ public sealed class AwDockLayoutView : Component
             return false;
         }
 
-        var tabRect = tabEl.GetBoundingRect();
+        var tabRect = tabEl.BoundingRect;
         return tabRect.Width > 0.0
             && tabRect.Left >= viewportRect.Left - 1.0
             && tabRect.Right <= viewportRect.Right + 1.0;
@@ -3639,8 +3639,8 @@ public sealed class AwDockLayoutView : Component
             return false;
         }
 
-        var viewportRect = viewportEl.GetBoundingRect();
-        var tabRect = tabEl.GetBoundingRect();
+        var viewportRect = viewportEl.BoundingRect;
+        var tabRect = tabEl.BoundingRect;
         if (viewportRect.Width <= 0.0 || tabRect.Width <= 0.0)
         {
             return false;

@@ -52,7 +52,7 @@ public sealed class RemoteQueueActionTests
 
     private static void Click(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down, PointerType.Mouse, pointerId: 1, point, PointerButtons.Left, PointerButtons.Left,

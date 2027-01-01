@@ -307,15 +307,15 @@ public sealed class ProvidersWorkbenchTests
         var narrowRightBefore = FindBySlot(narrowHandle.Root.RootElement, "providers-right-pane");
         Assert.NotNull(narrowLeftBefore);
         Assert.NotNull(narrowRightBefore);
-        Assert.True(narrowLeftBefore!.GetBoundingRect().Width >= 660.0);
-        Assert.Equal(0.0, narrowRightBefore!.GetBoundingRect().Width);
+        Assert.True(narrowLeftBefore!.BoundingRect.Width >= 660.0);
+        Assert.Equal(0.0, narrowRightBefore!.BoundingRect.Width);
 
         narrowPage.SelectProvider(created.Id, drillIn: true);
         session.PumpFrames(2);
         var narrowLeftAfter = FindBySlot(narrowHandle.Root.RootElement, "providers-left-pane");
         var narrowRightAfter = FindBySlot(narrowHandle.Root.RootElement, "providers-right-pane");
-        Assert.Equal(0.0, narrowLeftAfter!.GetBoundingRect().Width);
-        Assert.True(narrowRightAfter!.GetBoundingRect().Width >= 660.0);
+        Assert.Equal(0.0, narrowLeftAfter!.BoundingRect.Width);
+        Assert.True(narrowRightAfter!.BoundingRect.Width >= 660.0);
     }
 
     [Fact]
@@ -360,10 +360,10 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(cowork);
         Assert.NotNull(detail);
 
-        var wbRect = workbench!.GetBoundingRect();
-        var leftRect = leftPane!.GetBoundingRect();
-        var rightRect = rightPane!.GetBoundingRect();
-        var coworkRect = cowork!.GetBoundingRect();
+        var wbRect = workbench!.BoundingRect;
+        var leftRect = leftPane!.BoundingRect;
+        var rightRect = rightPane!.BoundingRect;
+        var coworkRect = cowork!.BoundingRect;
 
         // Breaks out of the 920px centered container and fills the full right side of Settings (1240 - 196 = 1044).
         Assert.True(wbRect.Width >= 1000.0, $"Expected full-bleed width >= 1000, got {wbRect.Width}");
@@ -1050,8 +1050,8 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(card);
         var secondCard = FindByAttr(handle.Root.RootElement, "data-account-id", "acc-2");
         Assert.NotNull(secondCard);
-        var first = card.GetBoundingRect();
-        var second = secondCard.GetBoundingRect();
+        var first = card.BoundingRect;
+        var second = secondCard.BoundingRect;
         Assert.True(first.Width > 0);
         if (sideBySide)
         {
@@ -1082,8 +1082,8 @@ public sealed class ProvidersWorkbenchTests
         handle.Click(more);
         session.PumpFrames(3);
         Assert.Contains(refreshToken, CollectText(handle.Root.RootElement), StringComparison.Ordinal);
-        Assert.Equal(first, card.GetBoundingRect());
-        Assert.Equal(second, secondCard.GetBoundingRect());
+        Assert.Equal(first, card.BoundingRect);
+        Assert.Equal(second, secondCard.BoundingRect);
 
         // Duplicating a subscription provider keeps OAuthSubscription config without cloning accounts.
         var duplicate = AwProvidersWorkbenchLogic.DuplicateProvider(providerStore.Current.Providers[0], providerStore.Current.Providers, isChinese: false);
@@ -1194,9 +1194,9 @@ public sealed class ProvidersWorkbenchTests
             Assert.NotNull(track);
             var fill = FindBySlot(track, "arc-progress-fill");
             Assert.NotNull(fill);
-            var width = track.GetBoundingRect().Width;
+            var width = track.BoundingRect.Width;
             Assert.True(width > 0);
-            Assert.Equal(width * remaining / 100, fill.GetBoundingRect().Width, 1f);
+            Assert.Equal(width * remaining / 100, fill.BoundingRect.Width, 1f);
         }
     }
 
@@ -1233,7 +1233,7 @@ public sealed class ProvidersWorkbenchTests
         var root = handle.Root.RootElement;
         var card = handle.FindByAttribute("data-account-id", "a");
         Assert.NotNull(card);
-        var before = card.GetBoundingRect();
+        var before = card.BoundingRect;
         Assert.Null(FindBySlot(root, "sub-batch-import-dialog"));
 
         handle.ClickAttribute("data-action", "sub-batch-import");
@@ -1256,7 +1256,7 @@ public sealed class ProvidersWorkbenchTests
         Assert.NotNull(submit.GetAttribute("data-disabled"));
         Assert.True(result.GetBoundingClientRect().Bottom <= submit.GetBoundingClientRect().Top);
         Assert.Single(service.ListAccounts(provider.Id));
-        Assert.Equal(before, card.GetBoundingRect());
+        Assert.Equal(before, card.BoundingRect);
 
         Assert.True(FindBySlot(dialog, "arc-input-control")?.Focus());
         handle.Root.Input.DispatchTextInput("http://proxy.invalid");

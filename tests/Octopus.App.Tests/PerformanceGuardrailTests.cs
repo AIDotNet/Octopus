@@ -792,7 +792,7 @@ public sealed partial class PerformanceGuardrailTests
         var triggers = FindAllBySlot(mounted.Root.RootElement, "arc-context-menu-trigger");
         var visibleTrigger = triggers.LastOrDefault(t =>
         {
-            var r = t.GetBoundingRect();
+            var r = t.BoundingRect;
             var cy = r.Y + (r.Height * 0.5f);
             return r.Width > 0 && r.Height > 0 && cy >= 10 && cy <= 530;
         });
@@ -1183,7 +1183,7 @@ public sealed partial class PerformanceGuardrailTests
 
     private static void RightClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

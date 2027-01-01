@@ -32,7 +32,7 @@ public sealed class PluginUiParityTests
             new Size(720, 340));
         session.PumpFrames(3);
         var root = mounted.Root.RootElement;
-        var card = FindByAttribute(root, "data-slot", "composer-card")!.GetBoundingRect();
+        var card = FindByAttribute(root, "data-slot", "composer-card")!.BoundingRect;
         Assert.True(card.Y > 112, $"The card must leave room for the sky, got y={card.Y}.");
         Assert.Equal(0, CountBrightPixels(mounted, card));
 
@@ -60,7 +60,7 @@ public sealed class PluginUiParityTests
             new Div { Style = "padding: 140px 24px 24px 24px; background-color: #101010; width: 100%; height: 100%;", Children = { composer } },
             new Size(720, 340));
         session.PumpFrames(5);
-        var card = FindByAttribute(mounted.Root.RootElement, "data-slot", "composer-card")!.GetBoundingRect();
+        var card = FindByAttribute(mounted.Root.RootElement, "data-slot", "composer-card")!.BoundingRect;
         var before = SkyChecksum(mounted, card);
         LetTimePass(session);
         Assert.Equal(before, SkyChecksum(mounted, card));
@@ -130,8 +130,8 @@ public sealed class PluginUiParityTests
 
         var buttons = FindAll(mounted.Root.RootElement, "data-plugin-type", "Button");
         Assert.Equal(2, buttons.Count);
-        var grown = buttons[0].GetBoundingRect();
-        var custom = buttons[1].GetBoundingRect();
+        var grown = buttons[0].BoundingRect;
+        var custom = buttons[1].BoundingRect;
         Assert.InRange(grown.Width + custom.Width + 6f, 316f, 322f);
         Assert.True(grown.Width > custom.Width * 1.5f, $"grow: 1 must take the free space, got {grown.Width} and {custom.Width}.");
     }
@@ -189,14 +189,14 @@ public sealed class PluginUiParityTests
 
         foreach (var row in rows)
         {
-            var rowRect = row.GetBoundingRect();
+            var rowRect = row.BoundingRect;
             var link = FindByAttribute(row, "data-plugin-type", "Link");
             var rightText = FindByAttribute(row, "data-plugin-type", "Text");
             Assert.NotNull(link);
             Assert.NotNull(rightText);
 
-            var linkRect = link!.GetBoundingRect();
-            var rightRect = rightText!.GetBoundingRect();
+            var linkRect = link!.BoundingRect;
+            var rightRect = rightText!.BoundingRect;
 
             // Link must shrink inside the 240px row and never overlap the right-side metric value.
             Assert.True(linkRect.Width > 20f && linkRect.Width < 200f, $"Link should shrink inside row, got width={linkRect.Width}.");
@@ -205,7 +205,7 @@ public sealed class PluginUiParityTests
 
             var label = FindByClass(link, "octopus-plugin-link-label");
             Assert.NotNull(label);
-            var labelRect = label!.GetBoundingRect();
+            var labelRect = label!.BoundingRect;
             Assert.True(labelRect.Right <= linkRect.Right + 0.5f, $"Truncated label ({labelRect.Right}) must stay inside link ({linkRect.Right}).");
             var style = label.GetAttribute("style") ?? string.Empty;
             Assert.Contains("text-overflow: ellipsis", style, StringComparison.Ordinal);
@@ -473,7 +473,7 @@ public sealed class PluginUiParityTests
         var root = mounted.Root.RootElement;
         var barHost = FindByAttribute(root, "data-plugin-type", "BarChart");
         Assert.NotNull(barHost);
-        var barRect = barHost!.GetBoundingRect();
+        var barRect = barHost!.BoundingRect;
         Assert.True(barRect.Width > 800f, $"BarChart must fill the card width responsively, got {barRect.Width}.");
 
         var text = CollectText(root);
@@ -485,12 +485,12 @@ public sealed class PluginUiParityTests
         Assert.Equal(4, sparklines.Count);
         foreach (var sp in sparklines)
         {
-            var rect = sp.GetBoundingRect();
+            var rect = sp.BoundingRect;
             Assert.True(rect.Width > 120f, $"Sparkline must fill its KPI card, got width={rect.Width}.");
             Assert.True(rect.Height >= 24f, $"Sparkline must keep its requested height, got height={rect.Height}.");
         }
 
-        Assert.True(CountDistinctColorsInRect(mounted, sparklines[0].GetBoundingRect()) >= 3, "Sparkline must paint visible pixels at height=28.");
+        Assert.True(CountDistinctColorsInRect(mounted, sparklines[0].BoundingRect) >= 3, "Sparkline must paint visible pixels at height=28.");
 
         // Click "Grouped" on the SegmentedControl and verify the mounted AwPluginPanelHost live-updates.
         var groupedButton = FindByText(root, "Grouped");
@@ -509,7 +509,7 @@ public sealed class PluginUiParityTests
         var lineHost = FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "LineChart");
         Assert.NotNull(lineHost);
         Assert.Null(FindByAttribute(mounted.Root.RootElement, "data-plugin-type", "BarChart"));
-        Assert.True(lineHost!.GetBoundingRect().Width > 800f, $"LineChart must fill the card width, got {lineHost.GetBoundingRect().Width}.");
+        Assert.True(lineHost!.BoundingRect.Width > 800f, $"LineChart must fill the card width, got {lineHost.BoundingRect.Width}.");
 
         // Click "Token" and verify metric switches live.
         var tokenButton = FindByText(mounted.Root.RootElement, "Token");
@@ -609,7 +609,7 @@ public sealed class PluginUiParityTests
 
     private static void Click(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f);
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

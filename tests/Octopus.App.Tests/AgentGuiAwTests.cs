@@ -811,8 +811,8 @@ public sealed partial class AgentGuiAwTests
         var selected = Assert.Single(
             FindAllBySlot(mounted.Root.RootElement, "mention-picker-row"),
             static r => r.GetAttribute("data-selected") == "true");
-        var viewport = list.GetBoundingRect();
-        var row = selected.GetBoundingRect();
+        var viewport = list.BoundingRect;
+        var row = selected.BoundingRect;
         Assert.InRange(row.Y, viewport.Y, viewport.Y + viewport.Height);
         Assert.InRange(row.Y + row.Height, viewport.Y, viewport.Y + viewport.Height);
 
@@ -827,7 +827,7 @@ public sealed partial class AgentGuiAwTests
         var firstSelected = Assert.Single(
             FindAllBySlot(mounted.Root.RootElement, "mention-picker-row"),
             static r => r.GetAttribute("data-selected") == "true");
-        var firstRow = firstSelected.GetBoundingRect();
+        var firstRow = firstSelected.BoundingRect;
         Assert.InRange(firstRow.Y, viewport.Y, viewport.Y + viewport.Height);
         Assert.InRange(firstRow.Y + firstRow.Height, viewport.Y, viewport.Y + viewport.Height);
     }
@@ -973,11 +973,11 @@ public sealed partial class AgentGuiAwTests
         var scroll = Assert.IsType<Element>(FindBySlot(mounted.Root.RootElement, "composer-input-scroll"));
         var cap = AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows);
         Assert.Equal(284, cap);
-        Assert.InRange(scroll.GetBoundingRect().Height, 1f, cap + 1f);
+        Assert.InRange(scroll.BoundingRect.Height, 1f, cap + 1f);
         var textarea = Assert.IsType<InputElement>(FindFirstInputElement(scroll));
         Assert.True(
-            textarea.GetBoundingRect().Height > cap + 50f,
-            $"Expected the textarea to grow past the cap inside the scroll box, got {textarea.GetBoundingRect().Height}");
+            textarea.BoundingRect.Height > cap + 50f,
+            $"Expected the textarea to grow past the cap inside the scroll box, got {textarea.BoundingRect.Height}");
     }
 
     [Fact]
@@ -1064,13 +1064,13 @@ public sealed partial class AgentGuiAwTests
 
         // Verify layout geometry: popover is cleanly sized, segmented control fits within the row,
         // and the footer link icon + text stay tightly grouped on the left rather than stretched apart.
-        var popoverBounds = popover!.GetBoundingRect();
-        var segBounds = FindBySlot(popover!, "composer-prompt-suggestion-agent-mode")!.GetBoundingRect();
+        var popoverBounds = popover!.BoundingRect;
+        var segBounds = FindBySlot(popover!, "composer-prompt-suggestion-agent-mode")!.BoundingRect;
         Assert.InRange(popoverBounds.Width, 270f, 320f);
         Assert.True(segBounds.Width > 0f && segBounds.X + segBounds.Width <= popoverBounds.X + popoverBounds.Width + 1f);
         Assert.Equal(2, openSettingsLink.Children.Count);
-        var iconBounds = openSettingsLink.Children[0].GetBoundingRect();
-        var textBounds = openSettingsLink.Children[1].GetBoundingRect();
+        var iconBounds = openSettingsLink.Children[0].BoundingRect;
+        var textBounds = openSettingsLink.Children[1].BoundingRect;
         var linkGap = textBounds.X - (iconBounds.X + iconBounds.Width);
         Assert.InRange(linkGap, 0f, 20f);
 
@@ -1683,7 +1683,7 @@ public sealed partial class AgentGuiAwTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         ClickPoint(handle, new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f)));
     }
 
@@ -1808,9 +1808,9 @@ public sealed partial class AgentGuiAwTests
         session.PumpFrames(2);
 
         var popoverEl = Assert.IsType<Element>(FindBySlot(mountedHeader.Root.RootElement, "agent-usage-details-popover"));
-        var headerRect = headerEl.GetBoundingRect();
-        var meterRect = meterEl.GetBoundingRect();
-        var popoverRect = popoverEl.GetBoundingRect();
+        var headerRect = headerEl.BoundingRect;
+        var meterRect = meterEl.BoundingRect;
+        var popoverRect = popoverEl.BoundingRect;
         var meterCenterX = meterRect.X + (meterRect.Width * 0.5f);
         var popoverCenterX = popoverRect.X + (popoverRect.Width * 0.5f);
         Assert.True(
@@ -1825,7 +1825,7 @@ public sealed partial class AgentGuiAwTests
         session.PumpFrames(2);
 
         var rowEl = Assert.IsType<Element>(FindBySlot(mountedTray.Root.RootElement, "queue-item-row"));
-        var rowRect = rowEl.GetBoundingRect();
+        var rowRect = rowEl.BoundingRect;
         Assert.True(rowRect.Height >= 18f, $"Expected queued prompt row height >= 18px, got {rowRect.Height}.");
     }
 

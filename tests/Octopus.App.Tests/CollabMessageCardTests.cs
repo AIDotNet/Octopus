@@ -70,7 +70,7 @@ public sealed class CollabMessageCardTests
         var expanded = Find(root, "data-slot", "timeline-collab-body")!;
         Assert.DoesNotContain("collapsed", expanded.GetAttribute("class") ?? "", StringComparison.Ordinal);
         // An intro line and a four-item list: more than the three collapsed lines.
-        Assert.True(expanded.GetBoundingRect().Height > 90f);
+        Assert.True(expanded.BoundingRect.Height > 90f);
     }
 
     [Fact]
@@ -82,14 +82,14 @@ public sealed class CollabMessageCardTests
         session.PumpFrames(2);
         var root = mounted.Root.RootElement;
 
-        var card = Find(root, "data-slot", "timeline-collab-message")!.GetBoundingRect();
-        Assert.Equal(Find(root, "data-slot", "timeline-item")!.GetBoundingRect().Width, card.Width, 1f);
+        var card = Find(root, "data-slot", "timeline-collab-message")!.BoundingRect;
+        Assert.Equal(Find(root, "data-slot", "timeline-item")!.BoundingRect.Width, card.Width, 1f);
         // Three 20px lines; a fallback font may make each a little taller.
-        Assert.InRange(Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect().Height, 58f, 68f);
+        Assert.InRange(Find(root, "data-slot", "timeline-collab-body")!.BoundingRect.Height, 58f, 68f);
 
         Click(mounted, Find(root, "data-slot", "timeline-collab-toggle")!);
         session.PumpFrames(2);
-        Assert.True(Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect().Height > 100f);
+        Assert.True(Find(root, "data-slot", "timeline-collab-body")!.BoundingRect.Height > 100f);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class CollabMessageCardTests
         session.PumpFrames(5);
         var root = mounted.Root.RootElement;
 
-        var body = Find(root, "data-slot", "timeline-collab-body")!.GetBoundingRect();
+        var body = Find(root, "data-slot", "timeline-collab-body")!.BoundingRect;
         var y = body.Y + (body.Height * 0.5f);
         Drag(mounted, new Point(body.X + 1f, y), new Point(body.Right - 4f, y));
         session.PumpFrames(2);
@@ -174,7 +174,7 @@ public sealed class CollabMessageCardTests
 
     private static void Click(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, pointerId: 1, center,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));

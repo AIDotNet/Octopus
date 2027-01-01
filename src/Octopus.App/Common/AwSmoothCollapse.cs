@@ -283,7 +283,7 @@ public sealed class AwSmoothCollapse : Component
             return;
         }
 
-        var measured = _innerRef.Current?.GetBoundingRect().Height ?? 0.0;
+        var measured = _innerRef.Current?.BoundingRect.Height ?? 0.0;
         if (measured > 0.0)
         {
             _measuredHeight = measured;
@@ -331,7 +331,7 @@ public sealed class AwSmoothCollapse : Component
 
             if (IsExpanded)
             {
-                var currentHeight = _innerRef.Current?.GetBoundingRect().Height ?? 0.0;
+                var currentHeight = _innerRef.Current?.BoundingRect.Height ?? 0.0;
                 if (currentHeight > 0.0)
                 {
                     _measuredHeight = currentHeight;

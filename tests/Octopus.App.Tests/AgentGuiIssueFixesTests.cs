@@ -266,14 +266,14 @@ public sealed class AgentGuiIssueFixesTests
 
         var inputContainer = FindBySlot(root, "approval-user-input");
         Assert.NotNull(inputContainer);
-        var inputRect = inputContainer.GetBoundingRect();
+        var inputRect = inputContainer.BoundingRect;
         Assert.True(inputRect.Width > 0 && inputRect.Height > 0);
 
         var questionItems = FindAllBySlot(root, "approval-question-item");
         Assert.Equal(2, questionItems.Count);
         foreach (var qEl in questionItems)
         {
-            var rect = qEl.GetBoundingRect();
+            var rect = qEl.BoundingRect;
             Assert.True(rect.Width > 0 && rect.Height > 0);
         }
 
@@ -281,7 +281,7 @@ public sealed class AgentGuiIssueFixesTests
         Assert.Equal(6, optionChips.Count);
         foreach (var chip in optionChips)
         {
-            var rect = chip.GetBoundingRect();
+            var rect = chip.BoundingRect;
             Assert.True(rect.Width > 0 && rect.Height > 0);
         }
 
@@ -369,7 +369,7 @@ public sealed class AgentGuiIssueFixesTests
         Assert.Equal(3, chips.Count);
         foreach (var chip in chips)
         {
-            var rect = chip.GetBoundingRect();
+            var rect = chip.BoundingRect;
             Assert.True(rect.Width > 0 && rect.Height > 0);
         }
     }
@@ -407,7 +407,7 @@ public sealed class AgentGuiIssueFixesTests
 
         var body = FindBySlot(mounted.Root.RootElement, "timeline-markdown-body");
         Assert.NotNull(body);
-        var bodyRect = body.GetBoundingRect();
+        var bodyRect = body.BoundingRect;
         Assert.True(bodyRect.Width > 0 && bodyRect.Width <= viewportWidth + 1f);
         Assert.True(bodyRect.Height > 0);
 
@@ -415,7 +415,7 @@ public sealed class AgentGuiIssueFixesTests
         var surface = surfaces[^1];
         var scrollHost = surface.Parent;
         Assert.NotNull(scrollHost);
-        var hostRect = scrollHost.GetBoundingRect();
+        var hostRect = scrollHost.BoundingRect;
         var scroll = scrollHost.ScrollController;
         Assert.True(
             scroll.MaxOffset.X > 100,
@@ -493,7 +493,7 @@ public sealed class AgentGuiIssueFixesTests
         renderPipeline.ScrollbarStyle = ScrollbarStyle.Classic;
         scroll.JumpTo(0, 0);
         session.PumpFrames(2);
-        var classicHostRect = scrollHost.GetBoundingRect();
+        var classicHostRect = scrollHost.BoundingRect;
         var classicThumbY = classicHostRect.Y + classicHostRect.Height - 5f;
         var classicStart = new Point(classicHostRect.X + 24f, classicThumbY);
         var classicEnd = new Point(classicHostRect.X + 180f, classicThumbY);
@@ -575,7 +575,7 @@ public sealed class AgentGuiIssueFixesTests
 
         var body = FindBySlot(mounted.Root.RootElement, "timeline-markdown-body");
         Assert.NotNull(body);
-        var bodyRect = body.GetBoundingRect();
+        var bodyRect = body.BoundingRect;
         Assert.True(bodyRect.Width > 0 && bodyRect.Width <= viewportWidth + 1f);
 
         var surfaces = FindAllDescendants<DrawingSurfaceElement>(body);
@@ -587,7 +587,7 @@ public sealed class AgentGuiIssueFixesTests
             scroll.MaxOffset.X > 100,
             $"Expected streaming fenced code block MaxOffset.X > 100, got {scroll.MaxOffset.X:F1}.");
 
-        var hostRect = scrollHost.GetBoundingRect();
+        var hostRect = scrollHost.BoundingRect;
         var thumbY = hostRect.Y + hostRect.Height - 4f;
         var thumbStart = new Point(hostRect.X + 24f, thumbY);
         var thumbEnd = new Point(hostRect.X + 180f, thumbY);
@@ -848,7 +848,7 @@ public sealed class AgentGuiIssueFixesTests
 
     private static void ClickElement(AwMountedNodeHandle handle, Element element)
     {
-        var rect = element.GetBoundingRect();
+        var rect = element.BoundingRect;
         var point = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(
             RawPointerEventType.Down,

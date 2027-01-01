@@ -50,7 +50,7 @@ public sealed class BotsParityTests
         Assert.Equal(isOpen, FindByAttr(row, "data-action", "close-chat") is not null);
         var target = FindByAttr(row, "data-action", "delete-chat");
         Assert.NotNull(target);
-        var rect = target.GetBoundingRect();
+        var rect = target.BoundingRect;
         var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
         var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
             PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
@@ -101,7 +101,7 @@ public sealed class BotsParityTests
         {
             var target = FindBySlot(root, slot);
             Assert.NotNull(target);
-            var rect = target.GetBoundingRect();
+            var rect = target.BoundingRect;
             var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
             var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, center,
                 PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
@@ -472,28 +472,28 @@ public sealed class BotsParityTests
         {
             session.PumpFrames(2);
             var dialog = FindBySlot(handle.Root.RootElement, "new-bot-dialog")!;
-            var dialogRect = dialog.GetBoundingRect();
+            var dialogRect = dialog.BoundingRect;
             Assert.True(dialogRect.Width >= 500f && dialogRect.Width <= 540f, $"Unexpected dialog width: {dialogRect.Width}px");
 
             var inputs = FindAllByTag(dialog, "input");
             Assert.Equal(3, inputs.Count);
             foreach (var input in inputs)
             {
-                var r = input.GetBoundingRect();
+                var r = input.BoundingRect;
                 Assert.True(r.Width >= 180f, $"Expected non-collapsed NewBot input (>= 180px), got {r.Width}px.");
                 Assert.True(
                     r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
                     $"Input ({r.X}..{r.X + r.Width}) overflowed dialog ({dialogRect.X}..{dialogRect.X + dialogRect.Width}).");
             }
 
-            var agentField = FindByAttr(dialog, "data-field", "bot-agent")!.GetBoundingRect();
-            var hostField = FindByAttr(dialog, "data-field", "bot-host")!.GetBoundingRect();
+            var agentField = FindByAttr(dialog, "data-field", "bot-agent")!.BoundingRect;
+            var hostField = FindByAttr(dialog, "data-field", "bot-host")!.BoundingRect;
             Assert.True(Math.Abs(agentField.Y - hostField.Y) < 4f, $"Expected Agent/Host side-by-side, got Y={agentField.Y} vs {hostField.Y}.");
             Assert.True(hostField.X >= agentField.X + agentField.Width, "Expected Host column to the right of Agent column.");
             Assert.True(agentField.Width >= 180f && hostField.Width >= 180f, $"Expected 2-column selectors >= 180px, got {agentField.Width}px / {hostField.Width}px.");
 
-            var providerField = FindByAttr(dialog, "data-field", "bot-provider")!.GetBoundingRect();
-            var modelField = FindByAttr(dialog, "data-field", "bot-model")!.GetBoundingRect();
+            var providerField = FindByAttr(dialog, "data-field", "bot-provider")!.BoundingRect;
+            var modelField = FindByAttr(dialog, "data-field", "bot-model")!.BoundingRect;
             Assert.True(Math.Abs(providerField.Y - modelField.Y) < 4f, $"Expected Provider/Model side-by-side, got Y={providerField.Y} vs {modelField.Y}.");
             Assert.True(modelField.X >= providerField.X + providerField.Width, "Expected Model column to the right of Provider column.");
             Assert.True(providerField.Width >= 180f && modelField.Width >= 180f, $"Expected 2-column provider/model fields >= 180px, got {providerField.Width}px / {modelField.Width}px.");
@@ -505,12 +505,12 @@ public sealed class BotsParityTests
         {
             session.PumpFrames(2);
             var dialog = FindBySlot(handle.Root.RootElement, "bot-group-dialog")!;
-            var dialogRect = dialog.GetBoundingRect();
+            var dialogRect = dialog.BoundingRect;
             var inputs = FindAllByTag(dialog, "input");
             Assert.Equal(2, inputs.Count);
             foreach (var input in inputs)
             {
-                var r = input.GetBoundingRect();
+                var r = input.BoundingRect;
                 Assert.True(r.Width >= 340f, $"Expected full-width GroupDialog input (>= 340px), got {r.Width}px.");
                 Assert.True(
                     r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
@@ -524,20 +524,20 @@ public sealed class BotsParityTests
         {
             session.PumpFrames(2);
             var dialog = FindBySlot(handle.Root.RootElement, "bot-work-item-dialog")!;
-            var dialogRect = dialog.GetBoundingRect();
+            var dialogRect = dialog.BoundingRect;
             var inputs = FindAllByTag(dialog, "input");
             Assert.Equal(4, inputs.Count);
             foreach (var input in inputs)
             {
-                var r = input.GetBoundingRect();
+                var r = input.BoundingRect;
                 Assert.True(r.Width >= 180f, $"Expected WorkItem modal input >= 180px, got {r.Width}px.");
                 Assert.True(
                     r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
                     $"WorkItem modal input overflowed dialog ({r.X + r.Width} > {dialogRect.X + dialogRect.Width}).");
             }
 
-            var startField = FindByAttr(dialog, "data-field", "work-item-start")!.GetBoundingRect();
-            var dueField = FindByAttr(dialog, "data-field", "work-item-due")!.GetBoundingRect();
+            var startField = FindByAttr(dialog, "data-field", "work-item-start")!.BoundingRect;
+            var dueField = FindByAttr(dialog, "data-field", "work-item-due")!.BoundingRect;
             Assert.True(Math.Abs(startField.Y - dueField.Y) < 4f, $"Expected Start/Due fields side-by-side, got Y={startField.Y} vs {dueField.Y}.");
         }
 
@@ -546,13 +546,13 @@ public sealed class BotsParityTests
         {
             session.PumpFrames(2);
             var dialog = FindBySlot(handle.Root.RootElement, "bot-work-item-dialog")!;
-            var dialogRect = dialog.GetBoundingRect();
+            var dialogRect = dialog.BoundingRect;
             Assert.True(dialogRect.Width <= 281f, $"Expected inline WorkItem card to fit 280px sidebar, got {dialogRect.Width}px.");
             var inputs = FindAllByTag(dialog, "input");
             Assert.Equal(4, inputs.Count);
             foreach (var input in inputs)
             {
-                var r = input.GetBoundingRect();
+                var r = input.BoundingRect;
                 Assert.True(r.Width >= 180f, $"Expected inline WorkItem input >= 180px, got {r.Width}px.");
                 Assert.True(
                     (r.X + r.Width) <= 281f,
@@ -585,10 +585,10 @@ public sealed class BotsParityTests
         {
             session.PumpFrames(2);
             var row = FindBySlot(handle.Root.RootElement, "settings-row")!;
-            var rowRect = row.GetBoundingRect();
+            var rowRect = row.BoundingRect;
             var inputs = FindAllByTag(row, "input");
             Assert.Single(inputs);
-            var inputRect = inputs[0].GetBoundingRect();
+            var inputRect = inputs[0].BoundingRect;
             Assert.True(inputRect.Width >= 180f, $"Expected bare AwSettingsRow input >= 180px, got {inputRect.Width}px.");
             Assert.True(
                 (inputRect.X + inputRect.Width) <= (rowRect.X + rowRect.Width + 1f),
