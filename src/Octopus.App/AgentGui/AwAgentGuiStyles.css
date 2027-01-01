@@ -3002,6 +3002,7 @@
     border-radius: 7px;
     background-color: var(--arc-surface-muted);
     border: 1px solid var(--arc-border-subtle);
+    user-select: none;
     transition: border-color 140ms ease, background-color 140ms ease;
 }
 
@@ -3345,7 +3346,14 @@
     color: var(--arc-text-secondary);
     font-size: 10px;
     font-weight: 500;
-    max-width: 96px;
+    max-width: 112px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-composer-account-badge-text {
+    display: block;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -5622,6 +5630,20 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     border-color: var(--arc-border);
 }
 
+.aw-sent-quote-card.jumpable {
+    cursor: pointer;
+    user-select: none;
+}
+
+.aw-sent-quote-card.jumpable:hover {
+    border-color: var(--arc-accent-strong, var(--arc-border));
+}
+
+.aw-sent-quote-card.jumpable .aw-sent-quote-text {
+    cursor: pointer;
+    user-select: none;
+}
+
 .aw-sent-quote-body {
     display: flex;
     flex-direction: column;
@@ -5676,6 +5698,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     align-items: center;
     gap: 3px;
     cursor: pointer;
+    user-select: none;
 }
 
 .aw-sent-quote-toggle-label {

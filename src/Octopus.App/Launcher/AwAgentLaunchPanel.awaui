@@ -2130,12 +2130,17 @@
         }
 
         EnsureSynced();
-        var provider = ResolveActiveProvider();
+        var isUnifiedTakeover = SelectedBackend == FollowTakeover && _takeover?.Mode == TakeoverMode.UnifiedGateway;
+        var provider = isUnifiedTakeover ? null : ResolveActiveProvider();
         var modelLabel = string.IsNullOrWhiteSpace(SelectedModelId)
             ? null
             : _models.FirstOrDefault(m => string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase))?.Label ?? SelectedModelId;
         var parts = new List<string> { EffectiveAgentName };
-        if (provider is not null && !string.IsNullOrWhiteSpace(provider.Name))
+        if (isUnifiedTakeover || AgentBackendRefs.IsPool(SelectedBackend))
+        {
+            parts.Add(AppLangResources.Get(AppLangResourceKind.GatewayTitle));
+        }
+        else if (provider is not null && !string.IsNullOrWhiteSpace(provider.Name))
         {
             parts.Add(provider.Name);
         }
@@ -2151,7 +2156,9 @@
             CustomLabel = string.Join(" · ", parts),
             AgentId = _selectedAgentId,
             BackendRef = SelectedBackend == FollowTakeover && _takeover is { } binding
-                ? AgentBackendRefs.Provider(binding.ProviderId)
+                ? (binding.Mode == TakeoverMode.UnifiedGateway
+                    ? AgentBackendRefs.PoolBackendRef
+                    : AgentBackendRefs.Provider(binding.ProviderId))
                 : string.IsNullOrWhiteSpace(SelectedBackend)
                 ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
                 : SelectedBackend,

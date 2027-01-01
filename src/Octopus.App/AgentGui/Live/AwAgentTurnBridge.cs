@@ -5240,7 +5240,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     internal static bool IsManagedProviderBackendRef(string? backendRef) =>
         !string.IsNullOrWhiteSpace(backendRef)
         && (AgentBackendRefs.TryParseProvider(backendRef, out _)
-            || AgentBackendRefs.TryParseTunnel(backendRef, out _));
+            || AgentBackendRefs.TryParseTunnel(backendRef, out _)
+            || AgentBackendRefs.IsPool(backendRef));
 
     private bool IsManagedProviderBackendActive() =>
         IsManagedProviderBackend?.Invoke() == true
@@ -5290,9 +5291,16 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             if (!hasExistingSelectedModel && !hasPendingSelection && !string.IsNullOrWhiteSpace(currentModelId))
             {
+                var normalizedCurrent = AgentBackendRefs.NormalizeModelForBackend(currentModelId, _state.Composer.RunningBackendRef);
                 var existingMatch = _state.Composer.EnginePicker.Models.FirstOrDefault(m =>
-                    string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(m.Id, currentModelId, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(m.Id, currentModelId, StringComparison.OrdinalIgnoreCase))
+                    ?? (!string.IsNullOrWhiteSpace(normalizedCurrent)
+                        && !string.Equals(normalizedCurrent, currentModelId, StringComparison.OrdinalIgnoreCase)
+                        ? _state.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                            string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(m.Id, normalizedCurrent, StringComparison.OrdinalIgnoreCase))
+                        : null);
                 if (existingMatch is not null)
                 {
                     ApplyMatchedActiveModelOnUi(existingMatch, isInitialStart);
@@ -5383,6 +5391,20 @@ public sealed class AwAgentTurnBridge : IDisposable
             var reportedModelId = currentModelId?.Trim();
             if (!string.IsNullOrWhiteSpace(reportedModelId))
             {
+                var normalizedReported = AgentBackendRefs.NormalizeModelForBackend(reportedModelId, _state.Composer.RunningBackendRef);
+                if (!string.IsNullOrWhiteSpace(normalizedReported)
+                    && !string.Equals(normalizedReported, reportedModelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    var normalizedMatch = _state.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                        string.Equals(m.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(m.Id, normalizedReported, StringComparison.OrdinalIgnoreCase));
+                    if (normalizedMatch is not null)
+                    {
+                        ApplyMatchedActiveModelOnUi(normalizedMatch, isInitialStart);
+                        return;
+                    }
+                }
+
                 _state.Composer.SelectedModelId = reportedModelId;
                 _state.Composer.SelectedModelLabel = reportedModelId;
                 _state.Composer.SelectedModelIconKey = ModelIcons.KeyFor(reportedModelId) ?? _state.AgentId;

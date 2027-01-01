@@ -62,6 +62,17 @@ public sealed partial class AwAgentGuiTabState
 
     public void NextPrompt() => MovePromptSelection(1);
 
+    /// <summary>Requests the mounted timeline to scroll to a specific message id (e.g. from a quote card).</summary>
+    public void RequestJumpToMessage(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return;
+        }
+
+        PromptJumpRequested?.Invoke(this, messageId);
+    }
+
     /// <summary>Closes the TOC and drops its index; called whenever the timeline is cleared.</summary>
     public void ResetPromptToc()
     {

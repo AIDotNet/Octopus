@@ -169,13 +169,13 @@ public sealed partial class ProviderMaterializer
     private static List<ManagedModelSpec> ResolveEffectiveModels(ModelProviderRecord provider, string? selectedModelId)
     {
         var enabled = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
-        if (!string.IsNullOrWhiteSpace(selectedModelId))
+        var normalized = NormalizeSelectedModelForProvider(provider, enabled, selectedModelId);
+        if (!string.IsNullOrWhiteSpace(normalized))
         {
-            var trimmed = selectedModelId.Trim();
-            var existingIdx = enabled.FindIndex(m => string.Equals(m.Id, trimmed, StringComparison.Ordinal));
+            var existingIdx = enabled.FindIndex(m => string.Equals(m.Id, normalized, StringComparison.OrdinalIgnoreCase));
             if (existingIdx < 0)
             {
-                enabled.Insert(0, new ManagedModelSpec { Id = trimmed, DisplayName = trimmed, Enabled = true });
+                enabled.Insert(0, new ManagedModelSpec { Id = normalized, DisplayName = normalized, Enabled = true });
             }
             else if (existingIdx > 0)
             {
@@ -187,6 +187,25 @@ public sealed partial class ProviderMaterializer
             }
         }
         return enabled;
+    }
+
+    private static string? NormalizeSelectedModelForProvider(
+        ModelProviderRecord provider,
+        List<ManagedModelSpec> enabled,
+        string? selectedModelId)
+    {
+        if (string.IsNullOrWhiteSpace(selectedModelId))
+        {
+            return null;
+        }
+
+        var trimmed = selectedModelId.Trim();
+        if (enabled.Any(m => string.Equals(m.Id, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            return trimmed;
+        }
+
+        return AgentBackendRefs.NormalizeModelForProvider(trimmed, provider.Id);
     }
 
     /// <summary>Builds a human-readable, secret-free preview of local gateway and remote-tunnel materialization for Settings UI.</summary>

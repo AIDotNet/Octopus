@@ -12,11 +12,15 @@
         : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandTip);
 }
 
-<div class="aw-sent-quote-card"
+<div class="@(CanJump ? "aw-sent-quote-card jumpable" : "aw-sent-quote-card")"
      data-slot="timeline-sent-quote-card"
      data-quote-id="@Quote.Id"
      data-source-role="@Quote.SourceRole"
-     data-expanded="@(_isExpanded ? "true" : "false")">
+     data-source-message-id="@(Quote.MessageId ?? string.Empty)"
+     data-jumpable="@(CanJump ? "true" : "false")"
+     data-expanded="@(_isExpanded ? "true" : "false")"
+     @onpointerdown="HandleCardPointerDown"
+     @onclick="HandleCardClick">
     <div class="aw-sent-quote-body">
         <div class="aw-sent-quote-main">
             <span class="aw-sent-quote-icon">
@@ -34,6 +38,7 @@
                 <span class="aw-text-link accent aw-sent-quote-toggle"
                       data-slot="timeline-sent-quote-toggle"
                       title="@toggleTooltip"
+                      @onpointerdown="HandleTogglePointerDown"
                       @onclick="HandleToggleExpanded">
                     <text class="aw-sent-quote-toggle-label">@toggleLabel</text>
                     <span class="@(_isExpanded ? "aw-sent-quote-chevron open" : "aw-sent-quote-chevron")">
@@ -48,7 +53,12 @@
 @code {
     public AwQuoteChip Quote { get; set; } = new("empty", string.Empty, string.Empty);
 
+    public Action<AwQuoteChip>? OnJumpToQuote { get; set; }
+
     private bool _isExpanded;
+
+    private bool CanJump => OnJumpToQuote is not null
+        && (!string.IsNullOrWhiteSpace(Quote.MessageId) || !string.IsNullOrWhiteSpace(Quote.Text));
 
     protected override bool PropsEqual(global::AwAUI.UI.Component other)
     {
@@ -57,7 +67,8 @@
             return false;
         }
 
-        return Equals(Quote, next.Quote);
+        return Equals(Quote, next.Quote)
+            && (OnJumpToQuote is not null) == (next.OnJumpToQuote is not null);
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -69,6 +80,7 @@
         }
 
         Quote = next.Quote;
+        OnJumpToQuote = next.OnJumpToQuote;
     }
 
     protected override void OnMount()
@@ -76,8 +88,43 @@
         AwAgentGuiStyles.EnsureRegistered();
     }
 
+    private void HandleCardPointerDown(PointerEvent e)
+    {
+        if (!CanJump || e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        // Prevent Root.Selection from entering text-selection / drag-select mode when clicking a jumpable quote card.
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void HandleCardClick(PointerEvent e)
+    {
+        if (!CanJump)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        OnJumpToQuote?.Invoke(Quote);
+    }
+
+    private void HandleTogglePointerDown(PointerEvent e)
+    {
+        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
     private void HandleToggleExpanded(PointerEvent e)
     {
+        e.StopPropagation();
         if (!Quote.CanExpandSent)
         {
             return;

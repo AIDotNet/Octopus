@@ -351,11 +351,18 @@ public sealed partial class ProviderGateway : IDisposable
         }
     }
 
-    private IEnumerable<ModelProviderRecord> PoolProviders(ProviderRoute route)
+    private IEnumerable<ModelProviderRecord> PoolProviders(ProviderRoute route) =>
+        PoolProviders(_providers.ListProviders(), route.Protocol, route.AllowedProviderIds);
+
+    private static IEnumerable<ModelProviderRecord> PoolProviders(
+        IReadOnlyList<ModelProviderRecord> allProviders,
+        ProviderProtocol protocol,
+        IReadOnlyList<string>? allowedProviderIds)
     {
-        var candidates = _providers.ListProviders()
-            .Where(p => p.Enabled && p.SupportsProtocol(route.Protocol) && route.AllowsProvider(p.Id) && !TeamProviderIds.IsTeamProvider(p.Id));
-        if (route.AllowedProviderIds is not { Count: > 0 } ordered) return candidates;
+        var route = new ProviderRoute("", protocol, IsUnifiedPool: true, AllowedProviderIds: allowedProviderIds);
+        var candidates = allProviders
+            .Where(p => p.Enabled && p.SupportsProtocol(protocol) && route.AllowsProvider(p.Id) && !TeamProviderIds.IsTeamProvider(p.Id));
+        if (allowedProviderIds is not { Count: > 0 } ordered) return candidates;
 
         var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < ordered.Count; i++) order.TryAdd(ordered[i], i);
@@ -363,13 +370,18 @@ public sealed partial class ProviderGateway : IDisposable
     }
 
     /// <summary>Builds the aggregated enabled model catalog exposed by the unified local gateway for <paramref name="protocol"/>.</summary>
-    internal List<ManagedModelSpec> BuildPoolModels(ProviderProtocol protocol, IReadOnlyList<string>? allowedProviderIds = null)
+    internal List<ManagedModelSpec> BuildPoolModels(ProviderProtocol protocol, IReadOnlyList<string>? allowedProviderIds = null) =>
+        BuildPoolModels(_providers.ListProviders(), protocol, allowedProviderIds);
+
+    internal static List<ManagedModelSpec> BuildPoolModels(
+        IReadOnlyList<ModelProviderRecord> allProviders,
+        ProviderProtocol protocol,
+        IReadOnlyList<string>? allowedProviderIds = null)
     {
-        var route = new ProviderRoute("", protocol, IsUnifiedPool: true, AllowedProviderIds: allowedProviderIds);
         var result = new List<ManagedModelSpec>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var provider in PoolProviders(route))
+        foreach (var provider in PoolProviders(allProviders, protocol, allowedProviderIds))
         {
             var providerLabel = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name.Trim();
             foreach (var model in provider.Models)

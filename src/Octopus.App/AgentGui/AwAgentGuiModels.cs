@@ -4431,7 +4431,7 @@ public sealed partial class AwEnginePickerState : ObservableObject
         SelectedModelId = modelId;
         for (var i = 0; i < Models.Count; i++)
         {
-            var isSel = string.Equals(Models[i].Id, modelId, StringComparison.Ordinal)
+            var isSel = string.Equals(Models[i].Id, modelId, StringComparison.OrdinalIgnoreCase)
                 && (string.IsNullOrWhiteSpace(engineId)
                     || string.Equals(Models[i].EngineId, engineId, StringComparison.OrdinalIgnoreCase));
             if (Models[i].IsSelected != isSel)

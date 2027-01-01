@@ -4248,15 +4248,29 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 if (!string.IsNullOrWhiteSpace(requestedModelId))
                 {
+                    var activeBackendRef = LaunchedBackendRef ?? ConfiguredBackendRef ?? State.Composer.RunningBackendRef;
+                    var normalizedRequested = AgentBackendRefs.NormalizeModelForBackend(requestedModelId, activeBackendRef);
                     var matched = State.Composer.EnginePicker.Models.FirstOrDefault(m =>
-                        string.Equals(m.EngineId, resolvedId, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(m.Id, requestedModelId, StringComparison.Ordinal));
-                    State.Composer.SelectedModelId = requestedModelId;
-                    State.Composer.SelectedModelLabel = matched?.Label ?? requestedModelId;
+                            string.Equals(m.EngineId, resolvedId, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(m.Id, requestedModelId, StringComparison.OrdinalIgnoreCase))
+                        ?? (!string.IsNullOrWhiteSpace(normalizedRequested)
+                            && !string.Equals(normalizedRequested, requestedModelId, StringComparison.OrdinalIgnoreCase)
+                            ? State.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                                string.Equals(m.EngineId, resolvedId, StringComparison.OrdinalIgnoreCase)
+                                && string.Equals(m.Id, normalizedRequested, StringComparison.OrdinalIgnoreCase))
+                            : null);
+                    var effectiveModelId = matched?.Id ?? normalizedRequested ?? requestedModelId;
+                    State.Composer.SelectedModelId = effectiveModelId;
+                    State.Composer.SelectedModelLabel = matched?.Label ?? effectiveModelId;
                     State.Composer.SelectedModelIconKey = matched?.ModelIconKey
-                        ?? ModelIcons.KeyFor(requestedModelId)
+                        ?? ModelIcons.KeyFor(effectiveModelId)
                         ?? resolvedId;
-                    State.Composer.EnginePicker.SelectModel(requestedModelId, resolvedId);
+                    State.Composer.EnginePicker.SelectModel(effectiveModelId, resolvedId);
+                    if (string.Equals(State.Composer.EnginePicker.SelectedEngineId, resolvedId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        State.Composer.EnginePicker.PreviewEffortModelLabel = State.Composer.SelectedModelLabel;
+                        State.Composer.EnginePicker.PreviewEffortModelIconKey = State.Composer.SelectedModelIconKey;
+                    }
                     State.Composer.ShowModelSelector = true;
                 }
                 else
@@ -4765,16 +4779,25 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _syncingComposerFromController = true;
             try
             {
-                State.Composer.EnginePicker.SelectModel(modelId, State.AgentId);
+                var activeBackendRef = LaunchedBackendRef ?? ConfiguredBackendRef ?? State.Composer.RunningBackendRef;
+                var normalizedModelId = AgentBackendRefs.NormalizeModelForBackend(modelId, activeBackendRef);
                 var matched = State.Composer.EnginePicker.Models.FirstOrDefault(m =>
                         string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase))
+                    ?? (!string.IsNullOrWhiteSpace(normalizedModelId)
+                        && !string.Equals(normalizedModelId, modelId, StringComparison.OrdinalIgnoreCase)
+                        ? State.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                            string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(m.Id, normalizedModelId, StringComparison.OrdinalIgnoreCase))
+                        : null)
                     ?? State.Composer.EnginePicker.Models.FirstOrDefault(m =>
                         string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
-                State.Composer.SelectedModelId = modelId;
-                State.Composer.SelectedModelLabel = matched?.Label ?? modelId;
+                var effectiveModelId = matched?.Id ?? normalizedModelId ?? modelId;
+                State.Composer.EnginePicker.SelectModel(effectiveModelId, State.AgentId);
+                State.Composer.SelectedModelId = effectiveModelId;
+                State.Composer.SelectedModelLabel = matched?.Label ?? effectiveModelId;
                 State.Composer.SelectedModelIconKey = matched?.ModelIconKey
-                    ?? ModelIcons.KeyFor(modelId)
+                    ?? ModelIcons.KeyFor(effectiveModelId)
                     ?? State.AgentId;
                 if (string.Equals(State.Composer.EnginePicker.SelectedEngineId, State.AgentId, StringComparison.OrdinalIgnoreCase))
                 {

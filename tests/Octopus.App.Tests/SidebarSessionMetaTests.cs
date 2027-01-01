@@ -190,4 +190,44 @@ public sealed class SidebarSessionMetaTests
             Assert.NotNull(mounted.FindByAttribute("data-slot", "session-origin"));
         }
     }
+
+    [Fact]
+    public void Routed_model_id_resolves_to_friendly_catalog_label_in_sidebar()
+    {
+        var codex = new Octopus.Core.Agents.AgentDefinition
+        {
+            Id = "codex",
+            Name = "Codex CLI",
+            Capabilities = new Octopus.Core.Agents.AgentCapabilities
+            {
+                Model = new Octopus.Core.Agents.ModelCapability
+                {
+                    Options = [new Octopus.Core.Agents.AgentOption { Id = "gpt-6.3-astra", Label = "GPT-6.3 Astra" }],
+                },
+            },
+        };
+        var item = new ProjectItem
+        {
+            Id = "s-routed",
+            Kind = ProjectItemKind.Agent,
+            AgentId = "codex",
+            Title = "Codex CLI",
+            Launch = new Octopus.Core.Agents.AgentLaunchOptions
+            {
+                Model = "openai-codex-subscription/gpt-6.3-astra",
+            },
+        };
+        var ctx = new AwSessionRowContext(
+            LocalDeviceId: "dev-mac",
+            LocalDeviceName: "MacBook",
+            HostName: static _ => "MacBook",
+            IsCloudHost: static _ => false,
+            FindSession: static _ => null,
+            FindAgent: id => string.Equals(id, "codex", StringComparison.OrdinalIgnoreCase) ? codex : null,
+            Language: "zh-CN");
+
+        var row = Describe(Local, item, workspace: null, ctx);
+
+        Assert.Equal("GPT-6.3 Astra", row.ModelName);
+    }
 }

@@ -221,8 +221,13 @@ internal static class AwSessionRowMeta
         }
 
         var agent = item.AgentId is null ? null : context.FindAgent(item.AgentId);
-        var label = agent?.Capabilities.Model?.Options.FirstOrDefault(o => string.Equals(o.Id, model, StringComparison.Ordinal))
-            ?.LabelFor(context.Language) ?? model;
+        var exactOption = agent?.Capabilities.Model?.Options.FirstOrDefault(o => string.Equals(o.Id, model, StringComparison.OrdinalIgnoreCase));
+        var lookupModel = exactOption is null && AgentBackendRefs.TrySplitRoutedModel(model, out _, out var bareModel)
+            ? bareModel
+            : model;
+        var label = (exactOption
+                ?? agent?.Capabilities.Model?.Options.FirstOrDefault(o => string.Equals(o.Id, lookupModel, StringComparison.OrdinalIgnoreCase)))
+            ?.LabelFor(context.Language) ?? lookupModel;
         var words = label.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return words.Length > 1 && string.Equals(words[0], agent?.Name.Split(' ')[0], StringComparison.OrdinalIgnoreCase)
             ? string.Join(' ', words.Skip(1))

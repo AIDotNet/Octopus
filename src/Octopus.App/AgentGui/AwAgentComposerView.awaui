@@ -149,7 +149,8 @@
                              data-quote-id="@capturedQuote.Id"
                              data-source-role="@capturedQuote.SourceRole"
                              title="@capturedQuote.Text"
-                             @onclick="@(_ => { if (capturedQuote.CanExpand) ToggleQuoteExpanded(capturedQuote.Id); })">
+                             @onpointerdown="@(ev => { if (ev.Button == global::AwAUI.Platform.PointerButtons.Left) ev.PreventDefault(); })"
+                             @onclick="@(_ => HandleComposerQuoteCardClick(capturedQuote))">
                             <span class="@(capturedQuote.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
                             <div style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0;">
                                 <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0;">
@@ -159,7 +160,12 @@
                                     </span>
                                     @if (!string.IsNullOrEmpty(capturedQuote.MetaText))
                                     {
-                                        <text style="font-family: var(--arc-font-mono); font-size: 10px; color: var(--arc-text-muted);">@capturedQuote.MetaText</text>
+                                        <span data-slot="composer-quote-jump"
+                                              style="@(OnJumpToQuote is not null && !string.IsNullOrWhiteSpace(capturedQuote.MessageId) ? "cursor: pointer;" : string.Empty)"
+                                              @onpointerdown="@(ev => { if (ev.Button == global::AwAUI.Platform.PointerButtons.Left) { ev.PreventDefault(); ev.StopPropagation(); } })"
+                                              @onclick="@(ev => { if (OnJumpToQuote is not null && !string.IsNullOrWhiteSpace(capturedQuote.MessageId)) { ev.StopPropagation(); OnJumpToQuote.Invoke(capturedQuote); } })">
+                                            <text style="font-family: var(--arc-font-mono); font-size: 10px; color: var(--arc-text-muted);">@capturedQuote.MetaText</text>
+                                        </span>
                                     }
                                     @if (!isQuoteExpanded)
                                     {
@@ -405,7 +411,7 @@
                                     <span class="aw-composer-account-badge"
                                           data-slot="composer-account-badge"
                                           title="@State.EffectiveCapsuleBadgeLabel">
-                                        @State.EffectiveCapsuleBadgeLabel
+                                        <text class="aw-composer-account-badge-text">@State.EffectiveCapsuleBadgeLabel</text>
                                     </span>
                                 }
                                 @if (State.FastMode)
@@ -1108,6 +1114,8 @@
 
     public Action? OnPickAttachment { get; set; }
 
+    public Action<AwQuoteChip>? OnJumpToQuote { get; set; }
+
     public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
 
     public Action? OnOpenFanOutDispatch { get; set; }
@@ -1487,6 +1495,7 @@
         ReadClipboardFilesAsync = null;
         ReadClipboardTextAsync = null;
         OnPickAttachment = null;
+        OnJumpToQuote = null;
         OnPreviewImage = null;
         OnOpenFanOutDispatch = null;
         OnEditCustomAgent = null;
@@ -1543,6 +1552,7 @@
         ReadClipboardFilesAsync = next.ReadClipboardFilesAsync;
         ReadClipboardTextAsync = next.ReadClipboardTextAsync;
         OnPickAttachment = next.OnPickAttachment;
+        OnJumpToQuote = next.OnJumpToQuote;
         OnPreviewImage = next.OnPreviewImage;
         OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
         OnEditCustomAgent = next.OnEditCustomAgent;
@@ -2166,6 +2176,22 @@
             _restoreFocusOnNextAttachmentAdd = false;
         }
 
+        if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() => ApplyCollectionChangedOnUi(shouldRestoreFocus));
+            return;
+        }
+
+        ApplyCollectionChangedOnUi(shouldRestoreFocus);
+    }
+
+    private void ApplyCollectionChangedOnUi(bool shouldRestoreFocus)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
         if (!EffectiveHostVisible)
         {
             _dirtyWhileHidden = true;
@@ -2176,6 +2202,36 @@
         if (shouldRestoreFocus)
         {
             RestoreComposerFocus();
+            // After a native OS modal file picker closes (especially on Windows), the host window can still be
+            // finishing reactivation when the first Invalidate() runs; schedule one follow-up tick so the newly
+            // added attachment chip always paints immediately without waiting for input focus/typing.
+            if (Root?.Host?.Dispatcher is { } dispatcher)
+            {
+                dispatcher.Post(() =>
+                {
+                    if (!IsMounted || !EffectiveHostVisible)
+                    {
+                        return;
+                    }
+
+                    Invalidate();
+                    RestoreComposerFocus();
+                });
+            }
+        }
+    }
+
+    private void HandleComposerQuoteCardClick(AwQuoteChip quote)
+    {
+        if (quote.CanExpand)
+        {
+            ToggleQuoteExpanded(quote.Id);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(quote.MessageId))
+        {
+            OnJumpToQuote?.Invoke(quote);
         }
     }
 

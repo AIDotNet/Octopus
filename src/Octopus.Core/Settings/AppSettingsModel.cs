@@ -441,6 +441,14 @@ public sealed class AppearanceSettings
     public const double MinFontSize = 8;
     /// <summary>Maximum allowed custom interface font size (inclusive).</summary>
     public const double MaxFontSize = 24;
+    /// <summary>Minimum allowed whole-app UI zoom scale (inclusive, 75%).</summary>
+    public const double MinUiScale = 0.75;
+    /// <summary>Maximum allowed whole-app UI zoom scale (inclusive, 175%).</summary>
+    public const double MaxUiScale = 1.75;
+    /// <summary>Default whole-app UI zoom scale (100%).</summary>
+    public const double DefaultUiScale = 1.0;
+    /// <summary>Increment/decrement step for Ctrl/Cmd + +/- zoom shortcuts (10%).</summary>
+    public const double UiScaleStep = 0.1;
 
     /// <summary><c>system</c>, <c>light</c> or <c>dark</c>.</summary>
     public string Theme { get; set; } = "system";
@@ -458,6 +466,8 @@ public sealed class AppearanceSettings
     public string? AgentChatFontFamily { get; set; }
     /// <summary>Custom font size for agent chat messages and composer input (8–24); null follows the default.</summary>
     public double? AgentChatFontSize { get; set; }
+    /// <summary>Whole-app UI content zoom scale (0.75–1.75, default 1.0).</summary>
+    public double UiScale { get; set; } = DefaultUiScale;
     /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
     public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
     /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>
@@ -473,6 +483,15 @@ public sealed class AppearanceSettings
             return null;
         }
         return Math.Clamp(Math.Round(value.Value, 1, MidpointRounding.AwayFromZero), MinFontSize, MaxFontSize);
+    }
+
+    public static double NormalizeUiScale(double value)
+    {
+        if (!double.IsFinite(value) || value <= 0)
+        {
+            return DefaultUiScale;
+        }
+        return Math.Round(Math.Clamp(value, MinUiScale, MaxUiScale), 2, MidpointRounding.AwayFromZero);
     }
 }
 

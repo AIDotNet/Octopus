@@ -988,6 +988,82 @@ public sealed class LauncherParityTests
         AwItemRowView BuildRow() => new() { Item = Assert.Single(state.GetFilteredSessions("proj-1")), State = state };
     }
 
+    [Fact]
+    public void LauncherMenu_many_agents_bounds_first_level_height_and_enables_vertical_scroll()
+    {
+        using var session = AwTestApp.Fresh();
+        var agents = Enumerable.Range(1, 30)
+            .Select(i => new AwLauncherAgentItem($"agent-{i}", $"Agent {i}", SupportsAcp: true, IsDefault: i == 1))
+            .ToList();
+
+        var menu = new AwLauncherMenuView
+        {
+            Agents = agents,
+            SubPanelMaxHeight = 320,
+        };
+
+        using var handle = session.MountNode(menu, new Size(720, 480));
+
+        var firstLevel = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        Assert.NotNull(firstLevel);
+        Assert.True(
+            firstLevel!.BoundingRect.Height <= 321,
+            $"Expected launcher first-level panel height <= 321px, got {firstLevel.BoundingRect.Height:0.##}px.");
+        Assert.True(
+            firstLevel.ScrollController.MaxOffset.Y > 0.0,
+            $"Expected launcher first-level panel to scroll vertically when overflowing (maxOffsetY={firstLevel.ScrollController.MaxOffset.Y:0.##}, box={firstLevel.BoundingRect.Height:0.##}).");
+
+        var rows = FindAllByAttr(firstLevel, "data-slot", "launcher-agent-row");
+        Assert.Equal(30, rows.Count);
+        Assert.All(rows, row => Assert.True(
+            row.BoundingRect.Height >= 24,
+            $"Expected agent row to keep its height without flex shrinking, got {row.BoundingRect.Height:0.##}px."));
+    }
+
+    [Fact]
+    public void PluginIndicatorPill_label_stays_single_line_without_wrapping()
+    {
+        using var session = AwTestApp.Fresh();
+        AwShellStyles.EnsureRegistered();
+
+        var host = new Div
+        {
+            Style = "display: flex; flex-direction: row; align-items: center; width: 120px; overflow: hidden;",
+            Children = new NodeList
+            {
+                new Div
+                {
+                    Class = "octopus-indicator-strip",
+                    Children = new NodeList
+                    {
+                        new Div
+                        {
+                            Class = "octopus-indicator-pill",
+                            Attributes = { ["data-slot"] = "octopus-plugin-indicator" },
+                            Children = new NodeList
+                            {
+                                new Text("CPU 5% · MEM 32%") { Class = "octopus-indicator-pill-label" },
+                            },
+                        },
+                    },
+                },
+            },
+        };
+
+        using var handle = session.MountNode(host, new Size(160, 60));
+
+        var pill = FindByAttr(handle.Root.RootElement, "data-slot", "octopus-plugin-indicator");
+        Assert.NotNull(pill);
+        Assert.True(
+            pill!.BoundingRect.Height <= 24,
+            $"Expected indicator pill to remain single-line (<= 24px), got {pill.BoundingRect.Height:0.##}px.");
+        var label = pill.Children.FirstOrDefault(static c => c.IsTextNode || c.Classes.Contains("octopus-indicator-pill-label"));
+        Assert.NotNull(label);
+        Assert.True(
+            label!.BoundingRect.Height <= 20,
+            $"Expected indicator label not to wrap onto two lines (<= 20px), got {label.BoundingRect.Height:0.##}px.");
+    }
+
     private sealed class StubProviderStore : IProviderStore
     {
         public StubProviderStore(params ModelProviderRecord[] providers)

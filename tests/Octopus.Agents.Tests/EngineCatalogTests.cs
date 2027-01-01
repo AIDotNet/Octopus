@@ -29,7 +29,9 @@ public sealed class EngineCatalogTests : IDisposable
     }
 
     private EngineCatalog Create(
-        AgentGatewayService? gateway = null, Func<string, string, IReadOnlyList<ManagedModelSpec>>? gatewayModels = null) => new(
+        AgentGatewayService? gateway = null,
+        Func<string, string, IReadOnlyList<ManagedModelSpec>>? gatewayModels = null,
+        AgentTakeoverService? takeovers = null) => new(
         Builtins.All,
         new FakeScanner(_installed),
         () => _settings,
@@ -38,6 +40,7 @@ public sealed class EngineCatalogTests : IDisposable
         _discovery,
         def => _accounts.TryGetValue(def.Id, out var list) ? list : [],
         isTeamProviderEnforced: _ => _teamEnforced,
+        takeovers: takeovers,
         agentGateway: gateway,
         gatewayModels: gatewayModels);
 
@@ -445,6 +448,123 @@ public sealed class EngineCatalogTests : IDisposable
         Assert.Equal(EngineBackendKind.Provider, backends[1].Kind);
         Assert.Equal(AgentBackendRefs.Tunnel("local-tunnel"), backends[2].BackendRef);
         Assert.Equal(EngineBackendKind.Tunnel, backends[2].Kind);
+    }
+
+    [Fact]
+    public void NormalizeModelForProvider_and_Backend_strip_redundant_provider_prefix_only()
+    {
+        Assert.Equal(
+            "gpt-6.3-astra",
+            AgentBackendRefs.NormalizeModelForProvider("openai-codex-subscription/gpt-6.3-astra", "openai-codex-subscription"));
+        Assert.Equal(
+            "openai/gpt-6.3-astra",
+            AgentBackendRefs.NormalizeModelForProvider("openai/gpt-6.3-astra", "openrouter"));
+        Assert.Equal(
+            "gpt-6.3-astra",
+            AgentBackendRefs.NormalizeModelForBackend(
+                "openai-codex-subscription/gpt-6.3-astra",
+                AgentBackendRefs.Provider("openai-codex-subscription")));
+        Assert.Equal(
+            "openai-codex-subscription/gpt-6.3-astra",
+            AgentBackendRefs.NormalizeModelForBackend(
+                "openai-codex-subscription/gpt-6.3-astra",
+                AgentBackendRefs.PoolBackendRef));
+    }
+
+    [Fact]
+    public async Task UnifiedGateway_takeover_exposes_pool_backend_and_routed_models_in_engine_catalog()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var codex = Builtins.Get("codex");
+        var provider = await _providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "openai-codex-subscription",
+            Name = "ChatGPT 订阅 (Codex)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://chatgpt.com/backend-api/codex",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship },
+            ],
+        }, "sk-test", ct);
+
+        using var gateway = new ProviderGateway(_providers);
+        using var takeovers = new AgentTakeoverService(
+            _providers,
+            gateway,
+            new DirPaths(_dir),
+            new NullSecrets(),
+            new FakeLoginEnvironment(),
+            _dir);
+        Assert.Equal(
+            TakeoverResult.Applied,
+            await takeovers.ApplyUnifiedAsync(
+                codex.Id,
+                ProviderProtocol.OpenAIResponses,
+                AgentBackendRefs.FormatRoutedModel(provider.Id, "gpt-6.3-astra"),
+                provider.Id,
+                exposedProviderIds: [provider.Id],
+                cancellationToken: ct));
+
+        var catalog = Create(takeovers: takeovers);
+        var backends = catalog.ListBackends(codex, Session("codex"));
+        Assert.Contains(backends, b => AgentBackendRefs.IsPool(b.BackendRef));
+        Assert.Contains(backends, b => b.BackendRef == AgentBackendRefs.Provider(provider.Id));
+
+        var poolModels = catalog.ListModels(codex, AgentBackendRefs.PoolBackendRef, Session("codex"));
+        var poolModel = Assert.Single(poolModels);
+        Assert.Equal("openai-codex-subscription/gpt-6.3-astra", poolModel.Id);
+        Assert.Equal("GPT-6.3 Astra · ChatGPT 订阅 (Codex)", poolModel.Label);
+    }
+
+    [Fact]
+    public async Task Single_provider_codex_materialization_strips_own_routed_prefix_from_model()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var codex = Builtins.Get("codex");
+        var provider = await _providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "openai-codex-subscription",
+            Name = "ChatGPT 订阅 (Codex)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://api.example.invalid/v1",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true },
+            ],
+        }, "sk-test", ct);
+
+        using var gateway = new ProviderGateway(_providers);
+        var materializer = new ProviderMaterializer(new DirPaths(_dir), home: _dir);
+        using var resolver = new AgentBackendResolver(_providers, materializer, gateway: gateway);
+
+        var resolved = await resolver.ResolveAsync(
+            codex,
+            new AgentProfile(),
+            launch: new AgentLaunchOptions
+            {
+                BackendRef = AgentBackendRefs.Provider(provider.Id),
+                Model = "openai-codex-subscription/gpt-6.3-astra",
+            },
+            cancellationToken: ct);
+        using var lease = resolved.Lease;
+
+        var managedEnv = Assert.IsType<ManagedClientEnvironment>(resolved.Environment);
+        Assert.Equal("gpt-6.3-astra", managedEnv.DefaultModel);
+        var codexHome = managedEnv["CODEX_HOME"];
+        var configToml = await File.ReadAllTextAsync(Path.Combine(codexHome, "config.toml"), ct);
+        var catalogJson = await File.ReadAllTextAsync(Path.Combine(codexHome, "catalog.json"), ct);
+        Assert.Contains("model = \"gpt-6.3-astra\"", configToml, StringComparison.Ordinal);
+        Assert.DoesNotContain("openai-codex-subscription/gpt-6.3-astra", catalogJson, StringComparison.Ordinal);
+        Assert.Contains("\"slug\": \"gpt-6.3-astra\"", catalogJson, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeLoginEnvironment : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
     }
 
     private sealed class FakeDiscovery : IModelDiscovery

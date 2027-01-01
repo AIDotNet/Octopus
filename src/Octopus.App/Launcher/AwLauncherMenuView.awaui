@@ -14,7 +14,9 @@
      data-slot="launcher-menu-view"
      data-panel-on-left="@(PanelOnLeft ? "true" : "false")"
      data-opens-upward="@(OpensUpward ? "true" : "false")">
-    <div class="octopus-launcher-first" data-slot="launcher-first-level">
+    <div class="octopus-launcher-first"
+         data-slot="launcher-first-level"
+         style="@SubPanelStyle">
         @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
         {
             <div class="octopus-launcher-scope-banner">

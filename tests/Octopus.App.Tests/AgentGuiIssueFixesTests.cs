@@ -767,6 +767,100 @@ public sealed class AgentGuiIssueFixesTests
         Assert.Contains(items, static i => i.Id == "open-path");
     }
 
+    [Fact]
+    public void SentQuoteCard_click_jumps_to_referenced_message_without_entering_text_selection()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState();
+        var targetId = "msg-target-0";
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = targetId,
+            Kind = AwTimelineItemKind.Assistant,
+            Text = "Target quoted paragraph at top of conversation.",
+        });
+
+        for (var i = 1; i <= 18; i++)
+        {
+            state.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = $"msg-filler-{i}",
+                Kind = i % 2 == 0 ? AwTimelineItemKind.Assistant : AwTimelineItemKind.User,
+                Text = $"Filler message {i}\nLine 2\nLine 3\nLine 4",
+            });
+        }
+
+        var quotingMsg = new AwTimelineMessageItem
+        {
+            Id = "msg-quoting-last",
+            Kind = AwTimelineItemKind.User,
+            Text = "Follow up referencing the first message",
+        };
+        quotingMsg.SentQuotes.Add(new AwQuoteChip(
+            Id: "q-1",
+            SourceRole: "assistant",
+            Text: "Target quoted paragraph at top of conversation.",
+            MessageId: targetId));
+        state.Messages.Add(quotingMsg);
+
+        var timeline = new AwAgentTimelineView { State = state };
+        using var mounted = session.MountNode(timeline, new Size(760, 420));
+        session.PumpFrames(5);
+
+        Assert.True(timeline.MaxScrollOffsetY > 200.0, $"Expected scrollable timeline, got MaxScrollOffsetY={timeline.MaxScrollOffsetY}");
+        var initialOffset = timeline.ScrollOffsetY;
+        Assert.True(initialOffset > 150.0, $"Expected timeline to start near bottom, got OffsetY={initialOffset}");
+
+        var quoteCard = FindBySlot(mounted.Root.RootElement, "timeline-sent-quote-card");
+        Assert.NotNull(quoteCard);
+        Assert.Equal("true", quoteCard!.GetAttribute("data-jumpable"));
+
+        ClickElement(mounted, quoteCard);
+        session.PumpFrames(10);
+
+        Assert.True(
+            timeline.ScrollOffsetY < initialOffset - 100.0,
+            $"Expected clicking sent quote card to scroll up toward referenced message (initial={initialOffset:0.##}, after={timeline.ScrollOffsetY:0.##}).");
+        Assert.False(mounted.Root.Selection.HasSelection, "Clicking a jumpable quote card must not leave Root.Selection active.");
+        Assert.False(state.HasPendingSelectionQuote, "Clicking a jumpable quote card must not populate PendingSelectionQuote.");
+    }
+
+    [Fact]
+    public void Composer_attachment_added_after_picker_click_renders_immediately_without_input_interaction()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwComposerState { IsInputEnabled = true, SupportsImageAttachments = true };
+        var pickInvoked = false;
+        var composer = new AwAgentComposerView
+        {
+            State = state,
+            IsHostVisible = true,
+            OnPickAttachment = () => pickInvoked = true,
+        };
+
+        using var mounted = session.MountNode(composer, new Size(720, 260));
+        session.PumpFrames(2);
+
+        var attachBtn = FindBySlot(mounted.Root.RootElement, "composer-attach-btn");
+        Assert.NotNull(attachBtn);
+        ClickElement(mounted, attachBtn!);
+        session.PumpFrames(1);
+        Assert.True(pickInvoked);
+
+        // Simulate asynchronous OS file-picker completion posting an attachment to the composer state
+        // without the user clicking or typing in the input box.
+        state.AddAttachment(new AwAttachmentChip(
+            Id: "att-test-1",
+            Label: "birthday_sms.log",
+            FullPath: "/tmp/birthday_sms.log",
+            IsImage: false));
+        session.PumpFrames(3);
+
+        var chip = FindBySlot(mounted.Root.RootElement, "composer-attachment-chip");
+        Assert.NotNull(chip);
+        Assert.Contains("birthday_sms.log", CollectText(chip!), StringComparison.Ordinal);
+    }
+
     private static T? FindDescendantOwner<T>(Element root) where T : Component
     {
         for (var component = root.Owner; component is not null; component = component.ParentComponent)

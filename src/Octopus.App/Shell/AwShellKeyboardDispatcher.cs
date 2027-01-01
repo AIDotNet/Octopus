@@ -31,6 +31,9 @@ public enum AwShellShortcutCommand
     Tab9,
     TogglePluginMarketplace,
     NewBot,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     Escape,
 }
 
@@ -88,6 +91,12 @@ public sealed class AwShellShortcutActions
     public Action? TogglePluginMarketplace { get; init; }
 
     public Action? NewBot { get; init; }
+
+    public Action? ZoomIn { get; init; }
+
+    public Action? ZoomOut { get; init; }
+
+    public Action? ZoomReset { get; init; }
 
     public Func<bool>? DismissTopmostOverlay { get; init; }
 }
@@ -336,6 +345,9 @@ public static class AwShellKeyboardDispatcher
             "tab9" => AwShellShortcutCommand.Tab9,
             "togglepluginmarketplace" => AwShellShortcutCommand.TogglePluginMarketplace,
             "newbot" => AwShellShortcutCommand.NewBot,
+            "zoomin" => AwShellShortcutCommand.ZoomIn,
+            "zoomout" => AwShellShortcutCommand.ZoomOut,
+            "zoomreset" or "resetzoom" => AwShellShortcutCommand.ZoomReset,
             _ => AwShellShortcutCommand.None,
         };
 
@@ -531,6 +543,21 @@ public static class AwShellKeyboardDispatcher
                 actions.NewBot();
                 return true;
 
+            case AwShellShortcutCommand.ZoomIn:
+                if (actions.ZoomIn is null) return false;
+                actions.ZoomIn();
+                return true;
+
+            case AwShellShortcutCommand.ZoomOut:
+                if (actions.ZoomOut is null) return false;
+                actions.ZoomOut();
+                return true;
+
+            case AwShellShortcutCommand.ZoomReset:
+                if (actions.ZoomReset is null) return false;
+                actions.ZoomReset();
+                return true;
+
             case AwShellShortcutCommand.Escape:
                 return actions.DismissTopmostOverlay?.Invoke() ?? false;
 
@@ -636,6 +663,18 @@ public static class AwShellKeyboardDispatcher
 
             case PhysicalKey.KeyX:
                 return hasShift && !hasAlt ? AwShellShortcutCommand.TogglePluginMarketplace : AwShellShortcutCommand.None;
+
+            case PhysicalKey.Equal:
+            case PhysicalKey.NumpadAdd:
+                return !hasAlt ? AwShellShortcutCommand.ZoomIn : AwShellShortcutCommand.None;
+
+            case PhysicalKey.Minus:
+            case PhysicalKey.NumpadSubtract:
+                return !hasAlt ? AwShellShortcutCommand.ZoomOut : AwShellShortcutCommand.None;
+
+            case PhysicalKey.Digit0:
+            case PhysicalKey.Numpad0:
+                return !hasShift && !hasAlt ? AwShellShortcutCommand.ZoomReset : AwShellShortcutCommand.None;
 
             case >= PhysicalKey.Digit1 and <= PhysicalKey.Digit9:
                 return !hasShift && !hasAlt

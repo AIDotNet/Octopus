@@ -232,6 +232,7 @@
                              OnEnqueue="HandleComposerEnqueue"
                              OnStop="@OnStop"
                              OnPickAttachment="@OnPickAttachment"
+                             OnJumpToQuote="@(quote => { if (!string.IsNullOrWhiteSpace(quote.MessageId)) State.Session.RequestJumpToMessage(quote.MessageId); })"
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
                              OnBackendSelected="@OnBackendSelected"

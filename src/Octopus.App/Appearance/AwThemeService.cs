@@ -67,6 +67,7 @@ public sealed class AwThemeService : IDisposable
     private readonly ISettingsStore _settings;
     private readonly ISystemAppearance? _systemAppearance;
     private readonly Action<Action>? _dispatchToUi;
+    private readonly List<WeakReference<UIRoot>> _attachedRoots = [];
     private IAppearancePreference? _appearancePreference;
     private bool _subscribedToSystemAppearance;
     private ComposedTheme? _pluginLightTheme;
@@ -116,6 +117,9 @@ public sealed class AwThemeService : IDisposable
 
     /// <summary>Effective base UI font size currently in effect.</summary>
     public double EffectiveFontSize => FontSize ?? Metrics.TypeBase;
+
+    /// <summary>Whole-app UI zoom scale (0.75–1.75, default 1.0).</summary>
+    public double UiScale => AppearanceSettings.NormalizeUiScale(_settings.Current.Appearance.UiScale);
 
     /// <summary>Current normalized interface typography settings.</summary>
     public AwUiTypographySpec Typography => AwUiTypographySpec.From(_settings.Current.Appearance);
@@ -173,6 +177,7 @@ public sealed class AwThemeService : IDisposable
     public void Attach(UIRoot root)
     {
         ArgumentNullException.ThrowIfNull(root);
+        TrackAttachedRoot(root);
         ArcThemeManager.Attach(root);
         ApplyGlobalScrollbarStyle(root);
         _ = AwMenuViewportClamper.Attach(root);
@@ -232,6 +237,7 @@ public sealed class AwThemeService : IDisposable
         Volatile.Write(ref _appliedStreamRevealUnit, StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit));
 
         var fingerprint = BuildFingerprint(appearance);
+        ApplyUiScaleToAttachedRoots(AppearanceSettings.NormalizeUiScale(appearance.UiScale));
         if (_lastAppliedFingerprint == fingerprint
             && _lastAppliedState is { } cachedState
             && ReferenceEquals(ArcThemeManager.Peek(), cachedState))
@@ -248,6 +254,85 @@ public sealed class AwThemeService : IDisposable
         _lastAppliedState = applied;
         ThemeApplied?.Invoke(this, applied);
         return applied;
+    }
+
+    /// <summary>Sets whole-app UI zoom scale (clamped to 75%–175%), applies it live to all attached windows, and persists it.</summary>
+    public double SetUiScale(double scale)
+    {
+        var normalized = AppearanceSettings.NormalizeUiScale(scale);
+        if (Math.Abs(_settings.Current.Appearance.UiScale - normalized) > 0.001)
+        {
+            _settings.Update(s => s.Appearance.UiScale = normalized);
+        }
+
+        ApplyUiScaleToAttachedRoots(normalized);
+        return normalized;
+    }
+
+    /// <summary>Steps whole-app UI zoom scale up (+1) or down (-1) by <see cref="AppearanceSettings.UiScaleStep"/>.</summary>
+    public double StepUiScale(int direction) =>
+        SetUiScale(UiScale + (Math.Sign(direction) * AppearanceSettings.UiScaleStep));
+
+    /// <summary>Resets whole-app UI zoom scale back to 100%.</summary>
+    public double ResetUiScale() => SetUiScale(AppearanceSettings.DefaultUiScale);
+
+    private void TrackAttachedRoot(UIRoot root)
+    {
+        var alreadyTracked = false;
+        for (var i = _attachedRoots.Count - 1; i >= 0; i--)
+        {
+            if (!_attachedRoots[i].TryGetTarget(out var existing))
+            {
+                _attachedRoots.RemoveAt(i);
+            }
+            else if (ReferenceEquals(existing, root))
+            {
+                alreadyTracked = true;
+            }
+        }
+
+        if (!alreadyTracked)
+        {
+            _attachedRoots.Add(new WeakReference<UIRoot>(root));
+        }
+    }
+
+    private void ApplyUiScaleToAttachedRoots(double scale)
+    {
+        for (var i = _attachedRoots.Count - 1; i >= 0; i--)
+        {
+            if (!_attachedRoots[i].TryGetTarget(out var root))
+            {
+                _attachedRoots.RemoveAt(i);
+                continue;
+            }
+
+            ApplyUiScaleToRoot(root, scale);
+        }
+    }
+
+    private static void ApplyUiScaleToRoot(UIRoot root, double scale)
+    {
+        if (root.Host is not { } host)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (Math.Abs(host.ContentScale - scale) > 0.001)
+            {
+                host.SetContentScale(scale);
+            }
+        }
+
+        if (host.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(Apply);
+            return;
+        }
+
+        Apply();
     }
 
     /// <summary>Switches the theme mode (<c>system</c>, <c>light</c>, or <c>dark</c>), applies it live, and persists it.</summary>

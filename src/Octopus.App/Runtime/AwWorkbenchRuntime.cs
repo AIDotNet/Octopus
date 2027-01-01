@@ -8510,6 +8510,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var initialConfiguredModel = !string.IsNullOrWhiteSpace(item.Launch?.Model)
             ? item.Launch.Model.Trim()
             : (item.Launch?.ModelPinned != true && !string.IsNullOrWhiteSpace(agentProfile.Model) ? agentProfile.Model.Trim() : null);
+        if (!string.IsNullOrWhiteSpace(initialConfiguredModel)
+            && !string.IsNullOrWhiteSpace(state.Composer.EnginePicker.SelectedBackendRef)
+            && !state.Composer.EnginePicker.Models.Any(m =>
+                string.Equals(m.EngineId, state.AgentId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(m.Id, initialConfiguredModel, StringComparison.OrdinalIgnoreCase)))
+        {
+            initialConfiguredModel = AgentBackendRefs.NormalizeModelForBackend(
+                initialConfiguredModel,
+                state.Composer.EnginePicker.SelectedBackendRef);
+        }
         var initialConfiguredEffort = !string.IsNullOrWhiteSpace(item.Launch?.Effort)
             ? item.Launch.Effort.Trim()
             : (!string.IsNullOrWhiteSpace(agentProfile.Effort) ? agentProfile.Effort.Trim() : null);
@@ -10521,7 +10531,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         string engineId,
         IReadOnlyList<(string Id, string Label, string? Description, string? Meta)> models,
         string? activeModelId,
-        AgentSettings agentSettings)
+        AgentSettings agentSettings,
+        string? backendRef = null)
     {
         var firstRemovedIndex = -1;
         for (var i = picker.Models.Count - 1; i >= 0; i--)
@@ -10538,10 +10549,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ? firstRemovedIndex
             : picker.Models.Count;
 
+        var effectiveBackendRef = backendRef ?? picker.SelectedBackendRef;
+        var hasExactActive = !string.IsNullOrWhiteSpace(activeModelId)
+            && models.Any(m => string.Equals(m.Id, activeModelId, StringComparison.OrdinalIgnoreCase));
+        var normalizedActive = hasExactActive
+            ? activeModelId
+            : AgentBackendRefs.NormalizeModelForBackend(activeModelId, effectiveBackendRef);
+
         foreach (var model in models)
         {
-            var isSelected = !string.IsNullOrWhiteSpace(activeModelId)
-                && string.Equals(model.Id, activeModelId, StringComparison.Ordinal);
+            var isSelected = !string.IsNullOrWhiteSpace(normalizedActive)
+                && string.Equals(model.Id, normalizedActive, StringComparison.OrdinalIgnoreCase);
             picker.Models.Insert(insertAt++, new AwEngineModelItem(
                 Id: model.Id,
                 EngineId: engineId,
@@ -10575,7 +10593,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (isActiveEngine && !string.IsNullOrWhiteSpace(state.Composer.SelectedModelId))
         {
-            var matched = engineModels.FirstOrDefault(m => string.Equals(m.Id, state.Composer.SelectedModelId, StringComparison.Ordinal));
+            var matched = engineModels.FirstOrDefault(m => string.Equals(m.Id, state.Composer.SelectedModelId, StringComparison.OrdinalIgnoreCase));
+            if (matched is null
+                && AgentBackendRefs.NormalizeModelForBackend(state.Composer.SelectedModelId, backendRef) is { } normalizedSelected
+                && !string.Equals(normalizedSelected, state.Composer.SelectedModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                matched = engineModels.FirstOrDefault(m => string.Equals(m.Id, normalizedSelected, StringComparison.OrdinalIgnoreCase));
+            }
             previewModelId = matched?.Id ?? state.Composer.SelectedModelId;
             previewModelLabel = matched?.Label ?? (!string.IsNullOrWhiteSpace(state.Composer.SelectedModelLabel)
                 ? state.Composer.SelectedModelLabel
@@ -10719,6 +10743,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     var matchedIdx = !string.IsNullOrWhiteSpace(preferred)
                         ? cleanModels.FindIndex(m => string.Equals(m.Id, preferred, StringComparison.OrdinalIgnoreCase))
                         : -1;
+                    if (matchedIdx < 0
+                        && AgentBackendRefs.NormalizeModelForBackend(preferred, effectiveBackend) is { } normalizedPreferred
+                        && !string.Equals(normalizedPreferred, preferred, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedIdx = cleanModels.FindIndex(m => string.Equals(m.Id, normalizedPreferred, StringComparison.OrdinalIgnoreCase));
+                    }
+
                     if (matchedIdx >= 0)
                     {
                         activeDefaultModel = cleanModels[matchedIdx].Id;
@@ -10726,8 +10757,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     }
                     else if (!string.IsNullOrWhiteSpace(explicitModel))
                     {
-                        activeDefaultModel = explicitModel;
-                        activeDefaultLabel = explicitModel;
+                        var normalizedExplicit = AgentBackendRefs.NormalizeModelForBackend(explicitModel, effectiveBackend) ?? explicitModel;
+                        activeDefaultModel = normalizedExplicit;
+                        activeDefaultLabel = normalizedExplicit;
                     }
                     else
                     {
@@ -10737,8 +10769,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
                 else if (!string.IsNullOrWhiteSpace(explicitModel))
                 {
-                    activeDefaultModel = explicitModel;
-                    activeDefaultLabel = explicitModel;
+                    var normalizedExplicit = AgentBackendRefs.NormalizeModelForBackend(explicitModel, effectiveBackend) ?? explicitModel;
+                    activeDefaultModel = normalizedExplicit;
+                    activeDefaultLabel = normalizedExplicit;
                 }
             }
 
@@ -11273,6 +11306,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         controller.ForceUnsetEnvironment = resolved.ForceUnsetEnv;
         controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = resolved.ResolvedBackendRef ?? explicitBackendRef;
+        if (AgentBackendRefs.TryParseProvider(controller.ConfiguredBackendRef, out _)
+            && resolved.AccountEnv is ManagedClientEnvironment { DefaultModel: { Length: > 0 } normalizedProviderModel }
+            && !string.IsNullOrWhiteSpace(controller.ConfiguredInitialModelId)
+            && !string.Equals(controller.ConfiguredInitialModelId, normalizedProviderModel, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(
+                AgentBackendRefs.NormalizeModelForBackend(controller.ConfiguredInitialModelId, controller.ConfiguredBackendRef),
+                normalizedProviderModel,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            controller.ConfiguredInitialModelId = normalizedProviderModel;
+        }
 
         RunOnUi(() =>
         {
@@ -11435,12 +11479,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var persistedBackendRef = resolved.FollowsTakeover ? null : NormalizePersistedBackendRef(chosenBackendRef, resolved.ResolvedBackendRef);
+        var normalizedSwitchModel = AgentBackendRefs.NormalizeModelForBackend(modelId, resolved.ResolvedBackendRef ?? persistedBackendRef);
 
         controller.FollowsTakeover = resolved.FollowsTakeover;
         controller.ConfiguredBackendRef = persistedBackendRef;
-        controller.ConfiguredInitialModelId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
+        controller.ConfiguredInitialModelId = normalizedSwitchModel;
         var switched = sameAgent && targetDef?.ProviderSupport?.Strategy == ProviderMaterializeStrategies.Env
-            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, modelId, resolved.ModelPrefix);
+            && controller.TrySwitchProvider(resolved.Lease, resolved.AccountEnv, persistedBackendRef, normalizedSwitchModel, resolved.ModelPrefix);
         if (!switched)
         {
             // The controller prepares a fresh lease immediately before starting the new process.
@@ -11455,9 +11500,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (sameAgent)
         {
             ClearPreviewedBackend(itemId, resolvedId);
-            var preferredModel = !string.IsNullOrWhiteSpace(modelId)
-                ? modelId
+            var rawPreferredModel = !string.IsNullOrWhiteSpace(normalizedSwitchModel)
+                ? normalizedSwitchModel
                 : (string.IsNullOrWhiteSpace(controller.State.Composer.SelectedModelId) ? null : controller.State.Composer.SelectedModelId);
+            var preferredModel = AgentBackendRefs.NormalizeModelForBackend(rawPreferredModel, resolved.ResolvedBackendRef ?? persistedBackendRef);
             if (projectItem is not null)
             {
                 await ChangeProjectsAsync(() =>
@@ -11504,7 +11550,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 var started = await controller.SwitchAgentAsync(
                     resolvedId,
-                    modelId,
+                    preferredModel,
                     previousAgentNameOverride: sameAgentName,
                     addSwitchDivider: false,
                     cancellationToken).ConfigureAwait(false);
@@ -11538,7 +11584,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             AgentId = resolvedId,
             AgentName = resolvedName,
-            Model = modelId,
+            Model = normalizedSwitchModel,
             BackendRef = persistedBackendRef,
             StartedAt = now,
         };
@@ -11549,16 +11595,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var nextLaunch = projectItem?.Launch is { } existingLaunch
             ? new AgentLaunchOptions
             {
-                Model = !string.IsNullOrWhiteSpace(modelId) ? modelId : null,
+                Model = normalizedSwitchModel,
                 Effort = existingLaunch.Effort,
                 Permission = persistedPermission,
                 BackendRef = persistedBackendRef,
                 Surface = existingLaunch.Surface,
             }
-            : (!string.IsNullOrWhiteSpace(modelId) || persistedBackendRef is not null
+            : (!string.IsNullOrWhiteSpace(normalizedSwitchModel) || persistedBackendRef is not null
                 ? new AgentLaunchOptions
                 {
-                    Model = !string.IsNullOrWhiteSpace(modelId) ? modelId : null,
+                    Model = normalizedSwitchModel,
                     BackendRef = persistedBackendRef,
                     Surface = AgentSurface.Gui,
                 }
@@ -11592,7 +11638,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 state,
                 targetDef,
                 projectItem,
-                preferredModelOverride: modelId,
+                preferredModelOverride: normalizedSwitchModel,
                 preferredBackendOverride: persistedBackendRef);
 
             if (hadMessages)
@@ -17366,10 +17412,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             RunOnUi(() =>
             {
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var existing in state.Composer.Attachments)
+                {
+                    if (!string.IsNullOrWhiteSpace(existing.FullPath))
+                    {
+                        seenPaths.Add(existing.FullPath);
+                    }
+                }
+
+                var added = false;
                 foreach (var file in files)
                 {
                     var fullPath = file.Path;
-                    if (string.IsNullOrWhiteSpace(fullPath))
+                    if (string.IsNullOrWhiteSpace(fullPath) || !seenPaths.Add(fullPath))
                     {
                         continue;
                     }
@@ -17385,6 +17441,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         Label: label,
                         FullPath: fullPath,
                         IsImage: IsImageAttachmentPath(fullPath)));
+                    added = true;
+                }
+
+                if (added)
+                {
+                    state.Composer.RequestFocus();
                 }
             });
         }

@@ -1555,7 +1555,13 @@
     color: var(--arc-text-secondary);
     font-size: var(--arc-type-xs, 11px);
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
+    flex-shrink: 0;
+}
+
+.octopus-indicator-pill-label {
+    white-space: nowrap;
     flex-shrink: 0;
 }
 
@@ -1848,6 +1854,9 @@
     flex-direction: column;
     width: 256px;
     min-width: 256px;
+    max-height: 540px;
+    overflow-y: auto;
+    overflow-x: hidden;
     padding: 4px;
     gap: 1px;
     flex-shrink: 0;
@@ -2152,6 +2161,7 @@
     font-weight: 500;
     color: var(--arc-text-muted);
     padding: 2px 8px;
+    flex-shrink: 0;
 }
 
 .octopus-launcher-scope-banner {
@@ -2162,6 +2172,7 @@
     padding: 4px 8px;
     border-radius: var(--arc-radius-control, 6px);
     background-color: var(--arc-surface-muted);
+    flex-shrink: 0;
 }
 
 .octopus-launcher-row {
@@ -2175,6 +2186,7 @@
     font-size: var(--arc-type-sm, 12px);
     color: var(--arc-foreground);
     cursor: pointer;
+    flex-shrink: 0;
 }
 
 .octopus-launcher-row.active {

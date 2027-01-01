@@ -3256,7 +3256,7 @@
         var label = !string.IsNullOrWhiteSpace(indicator.Text) ? indicator.Text : children.Count == 0 ? indicator.Title : null;
         if (!string.IsNullOrWhiteSpace(label))
         {
-            children.Add(new Text(label));
+            children.Add(new Text(label) { Class = "octopus-indicator-pill-label" });
         }
 
         var indicatorKey = $"indicator:{indicator.PluginId}:{indicator.Id}";
@@ -4887,8 +4887,47 @@
         SelectTab = SelectActiveTab,
         TogglePluginMarketplace = TogglePluginMarketplaceShortcut,
         NewBot = TriggerNewBotShortcut,
+        ZoomIn = () => AdjustUiScale(+1),
+        ZoomOut = () => AdjustUiScale(-1),
+        ZoomReset = ResetUiScale,
         DismissTopmostOverlay = TryDismissTopmostOverlay,
     };
+
+    private void AdjustUiScale(int direction)
+    {
+        if (EffectiveThemeService is { } themeService)
+        {
+            var next = themeService.StepUiScale(direction);
+            if (Root?.Host is { } host && Math.Abs(host.ContentScale - next) > 0.001)
+            {
+                host.SetContentScale(next);
+            }
+
+            return;
+        }
+
+        if (Root?.Host is { } fallbackHost)
+        {
+            var current = AppearanceSettings.NormalizeUiScale(fallbackHost.ContentScale);
+            fallbackHost.SetContentScale(AppearanceSettings.NormalizeUiScale(current + (Math.Sign(direction) * AppearanceSettings.UiScaleStep)));
+        }
+    }
+
+    private void ResetUiScale()
+    {
+        if (EffectiveThemeService is { } themeService)
+        {
+            var next = themeService.ResetUiScale();
+            if (Root?.Host is { } host && Math.Abs(host.ContentScale - next) > 0.001)
+            {
+                host.SetContentScale(next);
+            }
+
+            return;
+        }
+
+        Root?.Host?.SetContentScale(AppearanceSettings.DefaultUiScale);
+    }
 
     private void HandleNavigateBackTab()
     {
@@ -8045,9 +8084,10 @@
 
         var def = Runtime.AgentCatalog.Find(spec.AgentId);
         var effectiveSurface = def?.SupportsAcp == false ? Octopus.Core.Agents.AgentSurface.Terminal : spec.Surface;
+        var normalizedLaunchModel = Octopus.Core.Agents.AgentBackendRefs.NormalizeModelForBackend(spec.ModelId, spec.BackendRef);
         var launchOptions = new Octopus.Core.Agents.AgentLaunchOptions
         {
-            Model = spec.ModelId,
+            Model = normalizedLaunchModel,
             Effort = spec.Effort,
             Fast = spec.Fast,
             Permission = spec.Permission,
@@ -8072,7 +8112,11 @@
             if (!string.IsNullOrWhiteSpace(spec.BackendRef))
             {
                 string? backendBadge = null;
-                if (Octopus.Core.Agents.AgentBackendRefs.TryParseProvider(spec.BackendRef, out var providerId)
+                if (Octopus.Core.Agents.AgentBackendRefs.IsPool(spec.BackendRef))
+                {
+                    backendBadge = "Octopus Gateway";
+                }
+                else if (Octopus.Core.Agents.AgentBackendRefs.TryParseProvider(spec.BackendRef, out var providerId)
                     || Octopus.Core.Agents.AgentBackendRefs.TryParseTunnel(spec.BackendRef, out providerId))
                 {
                     var provider = ResolveProviderStore()?.Current.Providers.FirstOrDefault(p =>
@@ -8113,14 +8157,30 @@
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(spec.ModelId))
+            if (!string.IsNullOrWhiteSpace(normalizedLaunchModel))
             {
+                var effectiveBackend = !string.IsNullOrWhiteSpace(spec.BackendRef)
+                    ? spec.BackendRef
+                    : (!string.IsNullOrWhiteSpace(composer.RunningBackendRef) ? composer.RunningBackendRef : composer.EnginePicker.SelectedBackendRef);
                 var matched = composer.EnginePicker.Models.FirstOrDefault(m =>
-                    string.Equals(m.Id, spec.ModelId, StringComparison.OrdinalIgnoreCase));
-                composer.SelectedModelId = spec.ModelId;
-                composer.SelectedModelLabel = matched?.Label ?? spec.ModelId;
-                composer.SelectedModelIconKey = ModelIcons.KeyFor(spec.ModelId, matched?.Label, null, spec.AgentId) ?? spec.AgentId;
-                composer.EnginePicker.SelectModel(spec.ModelId, spec.AgentId);
+                    string.Equals(m.EngineId, spec.AgentId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(m.Id, normalizedLaunchModel, StringComparison.OrdinalIgnoreCase));
+                if (matched is null
+                    && Octopus.Core.Agents.AgentBackendRefs.NormalizeModelForBackend(normalizedLaunchModel, effectiveBackend) is { } strippedModel
+                    && !string.Equals(strippedModel, normalizedLaunchModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = composer.EnginePicker.Models.FirstOrDefault(m =>
+                        string.Equals(m.EngineId, spec.AgentId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(m.Id, strippedModel, StringComparison.OrdinalIgnoreCase));
+                }
+
+                var effectiveModelId = matched?.Id ?? normalizedLaunchModel;
+                var effectiveLabel = matched?.Label ?? effectiveModelId;
+                var iconKey = matched?.ModelIconKey
+                    ?? ModelIcons.KeyFor(effectiveModelId, matched?.Label, null, spec.AgentId)
+                    ?? spec.AgentId;
+                composer.SetSelectedModel(effectiveModelId, effectiveLabel, iconKey, suppressTransportSync: true);
+                composer.EnginePicker.SelectModel(effectiveModelId, spec.AgentId);
             }
 
             if (!string.IsNullOrWhiteSpace(spec.Effort)

@@ -125,6 +125,11 @@ public static class EngineRules
             return ModelEffortInference.SortByEffortRank(options, static o => o.Id, static o => o.Label);
         }
         var spec = provider.Models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+        if (spec is null && AgentBackendRefs.NormalizeModelForProvider(modelId, provider.Id) is { } normalizedModelId
+            && !string.Equals(normalizedModelId, modelId, StringComparison.OrdinalIgnoreCase))
+        {
+            spec = provider.Models.FirstOrDefault(m => string.Equals(m.Id, normalizedModelId, StringComparison.OrdinalIgnoreCase));
+        }
         var supported = ModelEffortInference.ResolveEffectiveEfforts(spec?.Id ?? modelId, spec?.SupportedEfforts, provider.Protocol);
         if (supported.Count == 0)
         {

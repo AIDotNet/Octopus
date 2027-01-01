@@ -282,12 +282,13 @@ public sealed partial class ProviderMaterializer
 
     private static string? ResolveCodexDefaultModel(ModelProviderRecord provider, string? selectedModelId)
     {
-        if (!string.IsNullOrWhiteSpace(selectedModelId))
+        var enabled = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
+        var normalized = NormalizeSelectedModelForProvider(provider, enabled, selectedModelId);
+        if (!string.IsNullOrWhiteSpace(normalized))
         {
-            return selectedModelId.Trim();
+            return normalized;
         }
 
-        var enabled = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
         if (enabled.Count == 0)
         {
             return null;

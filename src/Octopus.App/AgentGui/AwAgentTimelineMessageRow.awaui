@@ -67,7 +67,9 @@
                         <div class="aw-sent-quotes-list" data-slot="timeline-user-sent-quotes">
                             @foreach (var sq in Item.EffectiveSentQuotes)
                             {
-                                <AwSentQuoteCard @key="@sq.Id" Quote="@sq" />
+                                <AwSentQuoteCard @key="@sq.Id"
+                                                 Quote="@sq"
+                                                 OnJumpToQuote="@(OnJumpToQuote is not null ? HandleJumpToQuote : null)" />
                             }
                         </div>
                     }
@@ -1324,6 +1326,8 @@
 
     public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
 
+    public Action<AwQuoteChip, string>? OnJumpToQuote { get; set; }
+
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
     public Action<AwToolCallStep>? OnOpenScriptPreview { get; set; }
@@ -1422,6 +1426,9 @@
 
     private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
         OnLinkClicked?.Invoke(args.Url);
+
+    private void HandleJumpToQuote(AwQuoteChip quote) =>
+        OnJumpToQuote?.Invoke(quote, Item.Id);
 
     private void RegisterMarkdownSegment(string segmentId, global::AwA.Arc.Markdown markdown)
     {
@@ -2023,6 +2030,7 @@
             && string.Equals(WorkingDirectory, next.WorkingDirectory, StringComparison.Ordinal)
             && LocalPathActionsEnabled == next.LocalPathActionsEnabled
             && (OnQuoteMessage is not null) == (next.OnQuoteMessage is not null)
+            && (OnJumpToQuote is not null) == (next.OnJumpToQuote is not null)
             && (OnPreviewImage is not null) == (next.OnPreviewImage is not null);
     }
 
@@ -2123,6 +2131,7 @@
         OnForkTurn = next.OnForkTurn;
         OnOpenPeerSession = next.OnOpenPeerSession;
         OnQuoteMessage = next.OnQuoteMessage;
+        OnJumpToQuote = next.OnJumpToQuote;
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;

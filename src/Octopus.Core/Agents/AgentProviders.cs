@@ -566,6 +566,44 @@ public static class AgentBackendRefs
         return false;
     }
 
+    /// <summary>
+    /// Strips a leading <c>{providerId}/</c> gateway routing prefix when targeting that single provider directly,
+    /// leaving vendor-prefixed models (such as OpenRouter's <c>openai/gpt-5</c>) untouched.
+    /// </summary>
+    public static string? NormalizeModelForProvider(string? modelId, string? providerId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        var trimmed = modelId.Trim();
+        if (!string.IsNullOrWhiteSpace(providerId)
+            && TrySplitRoutedModel(trimmed, out var routedProviderId, out var bareModelId)
+            && string.Equals(routedProviderId, providerId.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return bareModelId;
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Normalizes <paramref name="modelId"/> when <paramref name="backendRef"/> targets a specific single provider
+    /// (<c>provider:{id}</c>), stripping a redundant <c>{id}/</c> gateway routing prefix.
+    /// </summary>
+    public static string? NormalizeModelForBackend(string? modelId, string? backendRef)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        return TryParseProvider(backendRef, out var providerId)
+            ? NormalizeModelForProvider(modelId, providerId)
+            : modelId.Trim();
+    }
+
     private static bool TryStripPrefix(string? value, string prefix, out string id)
     {
         if (!string.IsNullOrWhiteSpace(value) && value.StartsWith(prefix, StringComparison.Ordinal))

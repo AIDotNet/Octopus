@@ -270,6 +270,71 @@ public sealed class TimelineTimestampAndNavigationTests
     }
 
     [Fact]
+    public void Keyboard_dispatcher_resolves_global_ui_zoom_shortcuts()
+    {
+        // Windows / Linux: Ctrl+= / Ctrl+Shift+= / Ctrl+NumpadAdd, Ctrl+- / Ctrl+NumpadSubtract, Ctrl+0 / Ctrl+Numpad0
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomIn,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Equal, "=", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomIn,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Equal, "+", KeyModifiers.Control | KeyModifiers.Shift, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomIn,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.NumpadAdd, "+", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomOut,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Minus, "-", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomOut,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.NumpadSubtract, "-", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomReset,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Digit0, "0", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomReset,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Numpad0, "0", KeyModifiers.Control, useMacConventions: false));
+
+        // macOS: Cmd+= / Cmd+- / Cmd+0
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomIn,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Equal, "=", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomOut,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Minus, "-", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(
+            AwShellShortcutCommand.ZoomReset,
+            AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Digit0, "0", KeyModifiers.Meta, useMacConventions: true));
+    }
+
+    [Fact]
+    public void ThemeService_steps_persists_clamps_and_applies_ui_scale_to_attached_root()
+    {
+        using var session = AwTestApp.Fresh();
+        using var theme = new Octopus.App.Appearance.AwThemeService(session.Settings);
+        using var mounted = session.MountNode(new Div(), new Size(640, 480));
+        theme.Attach(mounted.Root);
+
+        Assert.Equal(1.0, theme.UiScale, 2);
+        Assert.Equal(1.0, mounted.Root.Host!.ContentScale, 2);
+
+        Assert.Equal(1.1, theme.StepUiScale(+1), 2);
+        Assert.Equal(1.1, session.Settings.Current.Appearance.UiScale, 2);
+        Assert.Equal(1.1, mounted.Root.Host.ContentScale, 2);
+
+        Assert.Equal(1.0, theme.StepUiScale(-1), 2);
+        Assert.Equal(0.9, theme.StepUiScale(-1), 2);
+        Assert.Equal(0.9, mounted.Root.Host.ContentScale, 2);
+
+        Assert.Equal(Octopus.Core.Settings.AppearanceSettings.MaxUiScale, theme.SetUiScale(5.0), 2);
+        Assert.Equal(Octopus.Core.Settings.AppearanceSettings.MinUiScale, theme.SetUiScale(0.1), 2);
+
+        Assert.Equal(1.0, theme.ResetUiScale(), 2);
+        Assert.Equal(1.0, session.Settings.Current.Appearance.UiScale, 2);
+        Assert.Equal(1.0, mounted.Root.Host.ContentScale, 2);
+    }
+
+    [Fact]
     public async Task Workbench_runtime_navigates_back_and_forward_across_open_tabs()
     {
         var ct = TestContext.Current.CancellationToken;

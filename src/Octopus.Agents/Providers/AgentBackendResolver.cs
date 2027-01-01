@@ -267,7 +267,7 @@ public sealed class AgentBackendResolver(
             var teamRuntime = await teamBridge.ResolveRuntimeEndpointAsync(parsedTeamId, resolvedTeamProtocol, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Octopus Team session is signed out or unavailable. Check your team membership and try again.");
 
-            var teamChosenModel = ChosenModel(launch, profile, defaultModel);
+            var teamChosenModel = NormalizeModelForSingleProvider(enforcedProvider, ChosenModel(launch, profile, defaultModel));
             var teamMat = ManagedClientConfiguration.Create(materializer, definition, enforcedProvider,
                 teamRuntime.BaseUrl, teamRuntime.LocalApiKey, teamChosenModel, true, resolvedTeamProtocol);
             return new ResolvedAgentBackend(
@@ -468,7 +468,8 @@ public sealed class AgentBackendResolver(
                 throw new InvalidOperationException("This agent cannot override the selected provider for a single session.");
             }
             var projectedProvider = provider.WithProtocolView(resolvedProtocol);
-            var chosenModel = inherited && string.IsNullOrWhiteSpace(launch?.Model) ? takeover?.ModelId : ChosenModel(launch, profile, defaultModel);
+            var rawChosenModel = inherited && string.IsNullOrWhiteSpace(launch?.Model) ? takeover?.ModelId : ChosenModel(launch, profile, defaultModel);
+            var chosenModel = NormalizeModelForSingleProvider(projectedProvider, rawChosenModel);
             ProviderSessionLease? lease = null;
             try
             {
@@ -837,7 +838,7 @@ public sealed class AgentBackendResolver(
         return false;
     }
 
-    private static bool TryResolvePoolProtocol(
+    internal static bool TryResolvePoolProtocol(
         AgentDefinition definition,
         IReadOnlyList<ModelProviderRecord> allProviders,
         out ProviderProtocol protocol)
@@ -858,5 +859,21 @@ public sealed class AgentBackendResolver(
 
         protocol = ProviderProtocol.Anthropic;
         return false;
+    }
+
+    private static string? NormalizeModelForSingleProvider(ModelProviderRecord provider, string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        var trimmed = modelId.Trim();
+        if (provider.Models.Any(m => m.Enabled && string.Equals(m.Id, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            return trimmed;
+        }
+
+        return AgentBackendRefs.NormalizeModelForProvider(trimmed, provider.Id);
     }
 }

@@ -70,6 +70,7 @@ internal static class SettingsNormalizer
         settings.Appearance.FontSize = AppearanceSettings.NormalizeFontSize(settings.Appearance.FontSize);
         settings.Appearance.AgentChatFontFamily = AppearanceSettings.NormalizeFontFamily(settings.Appearance.AgentChatFontFamily);
         settings.Appearance.AgentChatFontSize = AppearanceSettings.NormalizeFontSize(settings.Appearance.AgentChatFontSize);
+        settings.Appearance.UiScale = AppearanceSettings.NormalizeUiScale(settings.Appearance.UiScale);
         settings.ComposerSendShortcut = ComposerSendShortcuts.Normalize(settings.ComposerSendShortcut);
         // 0 is allowed: the system then picks a free port (tests, and a second instance on one machine).
         if (settings.Remote.LanPort is < 0 or > 65535) settings.Remote.LanPort = Octopus.Core.Settings.RemoteSettings.DefaultLanPort;

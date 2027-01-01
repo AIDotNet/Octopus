@@ -1611,6 +1611,7 @@
             OnForkTurn = OnForkTurn,
             OnOpenPeerSession = OnOpenPeerSession,
             OnQuoteMessage = ShowQuoteActions ? HandleRowQuoteMessage : null,
+            OnJumpToQuote = HandleRowJumpToQuote,
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,
             OnPreviewImage = OnPreviewImage,
@@ -1738,6 +1739,79 @@
         State.RequestClearSelection();
         Root?.Selection.Clear();
         Invalidate();
+    }
+
+    private void HandleRowJumpToQuote(AwQuoteChip quote, string sourceItemId) =>
+        JumpToQuote(quote, sourceItemId);
+
+    /// <summary>Scrolls the timeline to the message referenced by <paramref name="quote"/>.</summary>
+    public void JumpToQuote(AwQuoteChip quote, string? excludeMessageId = null)
+    {
+        if (quote is null)
+        {
+            return;
+        }
+
+        var targetId = ResolveQuotedMessageId(quote, excludeMessageId);
+        if (string.IsNullOrWhiteSpace(targetId))
+        {
+            return;
+        }
+
+        _hasRootSelectionQuote = false;
+        PendingSelectionQuote = null;
+        State.ClearPendingSelectionQuote();
+        State.RequestClearSelection();
+        Root?.Selection.Clear();
+        HandlePromptJumpRequested(this, targetId);
+    }
+
+    private string? ResolveQuotedMessageId(AwQuoteChip quote, string? excludeMessageId)
+    {
+        if (!string.IsNullOrWhiteSpace(quote.MessageId) && FindMessageIndex(quote.MessageId) >= 0)
+        {
+            return quote.MessageId;
+        }
+
+        var needle = quote.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(needle))
+        {
+            return null;
+        }
+
+        var searchEnd = State.Messages.Count - 1;
+        if (!string.IsNullOrWhiteSpace(excludeMessageId))
+        {
+            var excludeIndex = FindMessageIndex(excludeMessageId);
+            if (excludeIndex >= 0)
+            {
+                searchEnd = excludeIndex - 1;
+            }
+        }
+
+        var preferUser = quote.IsUserSource;
+        var preferAssistant = quote.IsAssistantSource;
+        string? fallbackMatch = null;
+        for (var i = searchEnd; i >= 0; i--)
+        {
+            var candidate = State.Messages[i];
+            if (string.IsNullOrWhiteSpace(candidate.Text)
+                || !candidate.Text.Contains(needle, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var roleMatches = (preferUser && candidate.Kind == AwTimelineItemKind.User)
+                || (preferAssistant && candidate.Kind != AwTimelineItemKind.User);
+            if (roleMatches || (!preferUser && !preferAssistant))
+            {
+                return candidate.Id;
+            }
+
+            fallbackMatch ??= candidate.Id;
+        }
+
+        return fallbackMatch;
     }
 
     private void HandlePromptJumpRequested(object? sender, string messageId)

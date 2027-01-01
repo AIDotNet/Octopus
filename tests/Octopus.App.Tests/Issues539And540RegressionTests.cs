@@ -235,6 +235,94 @@ public sealed class Issues539And540RegressionTests
         Assert.False(ch.IsConnected);
     }
 
+    [Fact]
+    public async Task Opening_provider_session_with_routed_model_id_normalizes_display_and_selects_provider_model()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+        Directory.CreateDirectory(paths.CacheDirectory);
+        Directory.CreateDirectory(paths.Home);
+        var projectDir = Path.Combine(paths.Root, "repo-routed-model");
+        Directory.CreateDirectory(projectDir);
+
+        AwAppHost.Reset();
+        AwAppHost.PlatformBackend = null;
+        AwAppHost.ConfigureOverrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(paths));
+            services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(paths)));
+            services.Replace(ServiceDescriptor.Singleton(new UserHome(paths.Home)));
+            services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(paths.Home)));
+            services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new NoOpTransportFactory()));
+            services.Replace(ServiceDescriptor.Singleton<IAgentSessionService>(static sp => new AgentSessionService(
+                sp.GetRequiredService<IAgentAccountDiscovery>(),
+                [],
+                [],
+                sp.GetRequiredService<UserHome>().Path)));
+            services.Replace(ServiceDescriptor.Singleton<IAgentAccountDiscovery>(static sp => new AgentAccountDiscovery(
+                sp.GetRequiredService<ISignalHub>(),
+                sp.GetRequiredService<IAgentCatalog>(),
+                sp.GetRequiredService<ILoginEnvironment>(),
+                sp.GetRequiredService<IAppPaths>(),
+                home: sp.GetRequiredService<UserHome>().Path)));
+        };
+
+        using var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+        try
+        {
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "repo-routed-model", activate: true, ct);
+            var providerService = AwAppHost.Get<IModelProviderService>();
+
+            var provider = await providerService.SaveAsync(new ModelProviderRecord
+            {
+                Id = "openai-codex-subscription",
+                Name = "ChatGPT 订阅 (Codex)",
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = "https://api.example.invalid/v1",
+                Enabled = true,
+                Models =
+                [
+                    new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship },
+                    new ManagedModelSpec { Id = "gpt-6.2-sol", DisplayName = "GPT-6.2 Sol", Enabled = true, Tier = ModelSlotTier.Balanced },
+                ],
+            }, "sk-test-1", ct);
+
+            var pane = runtime.OpenAgentTab(
+                "codex",
+                workingDirectory: projectDir,
+                launch: new AgentLaunchOptions
+                {
+                    BackendRef = AgentBackendRefs.Provider(provider.Id),
+                    Model = AgentBackendRefs.FormatRoutedModel(provider.Id, "gpt-6.3-astra"),
+                    Surface = AgentSurface.Gui,
+                });
+            Assert.NotNull(pane);
+            var controller = runtime.FindAgentSession(pane!.Id);
+            Assert.NotNull(controller);
+
+            var composer = controller!.State.Composer;
+            Assert.Equal("gpt-6.3-astra", composer.SelectedModelId);
+            Assert.Equal("GPT-6.3 Astra", composer.SelectedModelLabel);
+            Assert.Equal("GPT-6.3 Astra", composer.EnginePicker.PreviewEffortModelLabel);
+            Assert.Contains(
+                composer.EnginePicker.Models,
+                m => string.Equals(m.EngineId, "codex", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(m.Id, "gpt-6.3-astra", StringComparison.Ordinal)
+                    && m.IsSelected);
+        }
+        finally
+        {
+            runtime.Dispose();
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AppLangResources.SetLanguage("zh-CN");
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
     private sealed class StubScanner : IAgentScanner
     {
         public AgentScanResult Current { get; } = new();

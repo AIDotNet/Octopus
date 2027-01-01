@@ -354,6 +354,7 @@
                              OnCancelEditTurn="HandleCancelEditTurn"
                              OnNavigateHistory="HandleNavigatePromptHistory"
                              OnPickAttachment="@OnPickAttachment"
+                             OnJumpToQuote="HandleComposerJumpToQuote"
                              OnPreviewImage="HandleOpenImagePreview"
                              OnOpenFanOutDispatch="@OnOpenFanOutDispatch"
                              OnEditCustomAgent="@OnEditCustomAgent"
@@ -1215,6 +1216,14 @@
         FocusComposer();
         OnQuoteMessage?.Invoke(quote);
         Invalidate();
+    }
+
+    private void HandleComposerJumpToQuote(AwQuoteChip quote)
+    {
+        if (!string.IsNullOrWhiteSpace(quote.MessageId))
+        {
+            State.RequestJumpToMessage(quote.MessageId);
+        }
     }
 
     private void HandleEditQueuedItem(AwQueuedPromptItem item)

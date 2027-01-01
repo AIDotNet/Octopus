@@ -185,10 +185,15 @@ public sealed class EngineCatalog : IEngineCatalog
         }
         var result = backends.Where(b => b.Kind != EngineBackendKind.Account || (b.BackendRef.Length > 0
             && b.BackendRef != AgentBackendRefs.Account(AgentAccountRecord.DefaultId))).ToList();
-        var reference = AgentBackendRefs.Provider(binding.ProviderId);
+        var reference = binding.Mode == TakeoverMode.UnifiedGateway
+            ? AgentBackendRefs.PoolBackendRef
+            : AgentBackendRefs.Provider(binding.ProviderId);
         if (result.All(b => b.BackendRef != reference))
         {
-            result.Insert(0, new EngineBackend(reference, _providers.Find(binding.ProviderId)?.Name ?? binding.ProviderId,
+            var label = binding.Mode == TakeoverMode.UnifiedGateway
+                ? "Octopus Gateway"
+                : _providers.Find(binding.ProviderId)?.Name ?? binding.ProviderId;
+            result.Insert(0, new EngineBackend(reference, label,
                 ProviderProtocolNames.DisplayLabel(binding.Protocol), EngineBackendKind.Provider));
         }
         return result;
@@ -350,24 +355,55 @@ public sealed class EngineCatalog : IEngineCatalog
     private ModelProviderRecord? FindProvider(AgentDefinition definition, string? backendRef, EngineContext context)
     {
         if (context.Mode == EngineMode.Session && definition.ProviderSupport?.TerminalOnly == true) return null;
-        if (_agentGateway is not null && definition.SupportsManagedProviders && !context.IsRemoteHost
-            && _takeovers?.Find(definition.Id) is null && _isTeamProviderEnforced?.Invoke(context.Project) != true)
+        if (definition.SupportsManagedProviders && !context.IsRemoteHost && _isTeamProviderEnforced?.Invoke(context.Project) != true)
         {
-            var preference = GatewayPreference(definition, context);
-            var useDefault = backendRef is null && (preference == context.GatewayDeviceId
-                || !AgentGatewayService.HasExplicitBackend(definition, _settings().ProfileOf(definition.Id), context.Project));
-            if ((AgentBackendRefs.IsPool(backendRef) || (useDefault && preference is "auto" or "local"))
-                && _agentGateway.Find(definition.Id) is { Enabled: true } policy)
+            var takeover = _takeovers?.Find(definition.Id);
+            if (takeover is { Mode: TakeoverMode.UnifiedGateway }
+                && (AgentBackendRefs.IsPool(backendRef)
+                    || (backendRef is null && !AgentGatewayService.HasExplicitBackend(definition, _settings().ProfileOf(definition.Id), context.Project))))
             {
-                return new ModelProviderRecord { Name = "Octopus Gateway", Protocol = policy.Protocol, Models = _agentGateway.Models(definition.Id) };
-            }
-            var deviceId = AgentBackendRefs.TryParseTunnel(backendRef, out var device) ? device : useDefault ? preference : null;
-            if (deviceId is not (null or "auto" or "local" or "native"))
-            {
-                var models = _gatewayModels?.Invoke(deviceId, definition.Id) ?? [];
-                if (deviceId == preference || models.Count > 0)
+                return new ModelProviderRecord
                 {
-                    return new ModelProviderRecord { Name = "Octopus Gateway", Models = [.. models] };
+                    Id = "octopus-pool",
+                    Name = "Octopus Gateway",
+                    Protocol = takeover.Protocol,
+                    Models = ProviderGateway.BuildPoolModels(_providers.ListProviders(), takeover.Protocol, takeover.ExposedProviderIds),
+                };
+            }
+
+            if (_agentGateway is not null && takeover is null)
+            {
+                var preference = GatewayPreference(definition, context);
+                var useDefault = backendRef is null && (preference == context.GatewayDeviceId
+                    || !AgentGatewayService.HasExplicitBackend(definition, _settings().ProfileOf(definition.Id), context.Project));
+                if ((AgentBackendRefs.IsPool(backendRef) || (useDefault && preference is "auto" or "local"))
+                    && _agentGateway.Find(definition.Id) is { Enabled: true } policy)
+                {
+                    return new ModelProviderRecord { Name = "Octopus Gateway", Protocol = policy.Protocol, Models = _agentGateway.Models(definition.Id) };
+                }
+                var deviceId = AgentBackendRefs.TryParseTunnel(backendRef, out var device) ? device : useDefault ? preference : null;
+                if (deviceId is not (null or "auto" or "local" or "native"))
+                {
+                    var models = _gatewayModels?.Invoke(deviceId, definition.Id) ?? [];
+                    if (deviceId == preference || models.Count > 0)
+                    {
+                        return new ModelProviderRecord { Name = "Octopus Gateway", Models = [.. models] };
+                    }
+                }
+            }
+
+            if (AgentBackendRefs.IsPool(backendRef))
+            {
+                var allProviders = _providers.ListProviders();
+                if (AgentBackendResolver.TryResolvePoolProtocol(definition, allProviders, out var poolProtocol))
+                {
+                    return new ModelProviderRecord
+                    {
+                        Id = "octopus-pool",
+                        Name = "Octopus Gateway",
+                        Protocol = poolProtocol,
+                        Models = ProviderGateway.BuildPoolModels(allProviders, poolProtocol),
+                    };
                 }
             }
         }
