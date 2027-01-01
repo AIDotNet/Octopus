@@ -4815,7 +4815,7 @@ public sealed partial class AwComposerState : ObservableObject
     private string _selectedModeId = "default";
 
     [ObservableProperty]
-    private string _selectedModeLabel = "模式";
+    private string _selectedModeLabel = string.Empty;
 
     [ObservableProperty]
     private string? _selectedCustomAgentId;

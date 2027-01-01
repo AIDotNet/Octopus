@@ -481,12 +481,15 @@
                 <!-- Compact Mode / Custom Agent Chip ([Layers 模式 v]) -->
                 @if (State.ShowAgentPicker)
                 {
+                    var modeChipLabel = string.IsNullOrWhiteSpace(State.SelectedModeLabel)
+                        ? AppLangResources.Get(AppLangResourceKind.AgentGuiModeLabel)
+                        : State.SelectedModeLabel;
                     <Popover Open="@IsModePickerOpen" OpenChanged="HandleModePickerOpenChanged">
                         <PopoverTrigger>
                             <span class="@(IsModePickerOpen ? "aw-composer-chip open" : "aw-composer-chip")"
                                   data-slot="composer-mode-trigger">
                                 <Icon Document="@ArcIcons.Layers" Size="12px" />
-                                <text>@State.SelectedModeLabel</text>
+                                <text>@modeChipLabel</text>
                                 <span style="display: inline-flex; opacity: 0.65;">
                                     <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                 </span>

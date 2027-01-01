@@ -627,6 +627,34 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void Composer_mode_pill_falls_back_to_localized_label_before_a_mode_is_selected()
+    {
+        var previous = AppLangResources.CurrentLanguage;
+        try
+        {
+            using var session = AwTestApp.Fresh();
+            AppLangResources.SetLanguage("en-US");
+
+            var state = new AwComposerState { ShowUnifiedModes = true };
+            var view = new AwAgentComposerView { State = state };
+            using var mounted = session.MountNode(view, new Size(920, 240));
+
+            var trigger = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-mode-trigger");
+            Assert.NotNull(trigger);
+            Assert.Equal("Mode", ExtractText(trigger));
+
+            state.SelectedModeLabel = "Plan";
+            session.PumpFrames(2);
+            trigger = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-mode-trigger");
+            Assert.Equal("Plan", ExtractText(trigger));
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previous);
+        }
+    }
+
+    [Fact]
     public void SteppedPillSlider_and_PermissionSegmentedPanel_track_spring_fraction_labels_and_cleanup()
     {
         using var session = AwTestApp.Fresh();
