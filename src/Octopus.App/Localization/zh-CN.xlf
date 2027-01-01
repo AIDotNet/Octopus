@@ -2772,6 +2772,9 @@
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source><target state="translated">更多操作</target></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
     <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source><target state="translated">无法恢复会话：目标工作目录已不存在（{0}）。</target></segment></unit>
+    <unit id="TabGroupMaximize"><segment><source>Maximize tab group</source><target state="translated">最大化标签组</target></segment></unit>
+    <unit id="TabGroupRestore"><segment><source>Restore split view</source><target state="translated">还原分屏</target></segment></unit>
+    <unit id="TabGroupActions"><segment><source>Tab group actions</source><target state="translated">标签组操作</target></segment></unit>
     <unit id="TabMenuCloseOthers"><segment><source>Close others</source><target state="translated">关闭其他</target></segment></unit>
     <unit id="TabMenuCloseAll"><segment><source>Close all</source><target state="translated">关闭全部</target></segment></unit>
     <unit id="TabMenuMoveTo"><segment><source>Move to</source><target state="translated">移到</target></segment></unit>

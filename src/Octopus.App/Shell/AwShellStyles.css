@@ -1128,6 +1128,15 @@
     color: var(--arc-foreground);
 }
 
+.octopus-dock-action-btn.restore-group {
+    background-color: color-mix(in srgb, var(--octopus-brand-accent, #ff7a38) 12%, transparent);
+    color: color-mix(in srgb, var(--octopus-brand-accent, #ff7a38) 84%, var(--arc-foreground));
+}
+
+.octopus-dock-action-btn.restore-group:hover {
+    background-color: color-mix(in srgb, var(--octopus-brand-accent, #ff7a38) 20%, transparent);
+}
+
 .octopus-dock-scroll-btn {
     display: inline-flex;
     align-items: center;
@@ -1842,10 +1851,10 @@
     padding: 4px;
     gap: 1px;
     flex-shrink: 0;
-    border-radius: 10px;
+    border-radius: 14px;
     background-color: var(--arc-surface-raised, var(--arc-surface));
-    border: 1px solid var(--arc-border);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
+    border: 0;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 7px rgba(0, 0, 0, 0.12);
     box-sizing: border-box;
     pointer-events: auto;
 }
@@ -1856,10 +1865,10 @@
     max-height: 540px;
     overflow-y: auto;
     overflow-x: hidden;
-    border-radius: 10px;
+    border-radius: 14px;
     background-color: var(--arc-surface-raised, var(--arc-surface));
-    border: 1px solid var(--arc-border);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
+    border: 0;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 7px rgba(0, 0, 0, 0.12);
     padding: 10px;
     flex-shrink: 0;
     box-sizing: border-box;
@@ -1920,23 +1929,21 @@
     padding: 0 7px;
     border-radius: 999px;
     background-color: var(--arc-surface-muted);
-    border: 1px solid var(--arc-border-subtle);
+    border: 0;
     color: var(--arc-text-secondary);
     font-size: 10.5px;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: border-color 110ms ease, background-color 110ms ease, color 110ms ease;
+    transition: background-color 110ms ease, color 110ms ease;
 }
 
 .octopus-launcher-tag-chip:hover {
-    border-color: var(--arc-accent);
     color: var(--arc-foreground);
 }
 
 .octopus-launcher-tag-chip.selected {
     background-color: var(--arc-accent-subtle);
-    border-color: var(--arc-accent);
     color: var(--arc-accent-strong);
 }
 
@@ -1954,7 +1961,7 @@
     overflow-x: hidden;
     padding: 2px;
     border-radius: var(--arc-radius-control, 6px);
-    border: 1px solid var(--arc-border-subtle);
+    border: 0;
     background-color: var(--arc-surface);
 }
 
@@ -1985,7 +1992,7 @@
     gap: 2px;
     border-radius: var(--arc-radius-control, 7px);
     background-color: var(--arc-surface-muted);
-    border: 1px solid var(--arc-border-subtle);
+    border: 0;
     box-sizing: border-box;
 }
 
@@ -1999,7 +2006,7 @@
     height: 22px;
     padding: 0 6px;
     border-radius: 5px;
-    border: 1px solid transparent;
+    border: 0;
     background-color: transparent;
     color: var(--arc-text-secondary);
     font-size: 11px;
@@ -2008,7 +2015,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: pointer;
-    transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+    transition: background-color 110ms ease, color 110ms ease;
 }
 
 .octopus-launcher-effort-seg:hover {
@@ -2018,7 +2025,6 @@
 
 .octopus-launcher-effort-seg.active {
     background-color: var(--arc-surface-raised, var(--arc-surface));
-    border-color: var(--arc-border);
     color: var(--arc-foreground);
     font-weight: 600;
 }
@@ -2058,7 +2064,7 @@
     padding: 8px;
     border-radius: var(--arc-radius-control, 6px);
     background-color: var(--arc-surface-muted);
-    border: 1px solid var(--arc-border-subtle);
+    border: 0;
 }
 
 .octopus-launcher-mcp-list {
@@ -2137,7 +2143,7 @@
     padding: 4px;
     border-radius: 8px;
     background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border);
+    border: 0;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
 }
 
@@ -2171,8 +2177,11 @@
     cursor: pointer;
 }
 
-.octopus-launcher-row:hover,
 .octopus-launcher-row.active {
+    background-color: var(--arc-accent-subtle);
+}
+
+.octopus-launcher-row:hover {
     background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
 }
 
@@ -2698,16 +2707,6 @@
     border-bottom-color: var(--arc-border-subtle);
 }
 
-.layout-split .octopus-dock-tab.active {
-    border-color: transparent;
-    background-color: var(--arc-surface-muted);
-}
-
-.layout-split .rail-only .octopus-dock-tab.active {
-    background-color: var(--arc-surface-raised);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-
 .layout-split .octopus-quick-jump-btn {
     border-color: transparent;
     background-color: color-mix(in srgb, var(--arc-foreground) 5%, transparent);
@@ -2764,6 +2763,67 @@
 
 .layout-inset .octopus-dock-tab.active {
     border-color: var(--octopus-theme-tab-active-border, var(--arc-border));
+}
+
+/* Keep the tab strip and window actions on the same baseline, even in nested groups. */
+.layout-split .octopus-dock-strip {
+    background-color: color-mix(in srgb, var(--arc-foreground) 3%, var(--octopus-theme-workspace-background, var(--arc-background)));
+    gap: 5px;
+}
+
+.layout-split .octopus-dock-tab,
+.layout-split .octopus-dock-drag-ghost {
+    height: 30px;
+    border-radius: 8px;
+}
+
+/* Keep the close target in the layout so the tab title never jumps on hover. */
+.layout-split .octopus-dock-tab {
+    padding: 0 6px 0 9px;
+    gap: 6px;
+}
+
+.layout-split .octopus-dock-add-btn,
+.layout-split .octopus-dock-action-btn {
+    border-radius: 7px;
+    transition: background-color 100ms ease, color 100ms ease;
+}
+
+.layout-split .octopus-dock-add-btn:hover {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.layout-split .octopus-dock-tab.active {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--arc-foreground) 6%, var(--octopus-theme-tab-active-background, var(--arc-surface)));
+}
+
+.layout-split .octopus-dock-group.focused .octopus-dock-tab.active {
+    background-color: color-mix(in srgb, var(--arc-foreground) 13%, var(--octopus-theme-tab-active-background, var(--arc-surface)));
+    font-weight: 600;
+}
+
+.layout-split .octopus-dock-tab-close {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    transition: opacity 100ms ease, background-color 100ms ease;
+}
+
+.layout-split .octopus-dock-tab-close:hover {
+    background-color: color-mix(in srgb, var(--arc-foreground) 12%, transparent);
+    color: var(--arc-foreground);
+}
+
+/* The active tab already names the conversation. Keep status, parent links and tools accessible. */
+.layout-split .octopus-dock-body .aw-agent-header.inset {
+    min-height: 34px;
+    padding: 3px 10px 3px 14px;
+}
+
+.layout-split .octopus-dock-body .aw-inset-header-name {
+    display: none;
 }
 
 .octopus-quick-jump-btn {

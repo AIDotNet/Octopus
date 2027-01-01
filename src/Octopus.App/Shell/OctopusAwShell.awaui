@@ -489,10 +489,11 @@
                                                  IsBotMode="true"
                                                  HasBots="@(EffectiveBots.Count > 0)"
                                                  SelectedBotName="@SelectedBot?.Name"
+                                                 ShowGroupTabPicker="@ShowNavigationRail"
                                                  HasProject="@HasCurrentProject"
                                                  ShowTopStrip="@(activeBot is null)"
-                                                 TopLeading="@(activeBot is null ? BuildWorkspaceTopLeading() : null)"
-                                                 TopTrailing="@(activeBot is null ? BuildWorkspaceTopTrailing() : null)"
+                                                 TopLeading="@(activeBot is null ? CreateDockLeading : null)"
+                                                 TopTrailing="@(activeBot is null ? CreateDockTrailing : null)"
                                                  TopBarChromeKey="@ComputeWorkspaceChromeKey()"
                                                  OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                                  OnDragStart="BeginWindowDragMove"
@@ -519,10 +520,11 @@
                                 <AwWorkspaceView ProjectDock="@warmDock"
                                                  BotDock="@null"
                                                  IsBotMode="false"
+                                                 ShowGroupTabPicker="@ShowNavigationRail"
                                                  HasProject="true"
                                                  ShowTopStrip="true"
-                                                 TopLeading="@(isActiveWarm ? BuildWorkspaceTopLeading() : null)"
-                                                 TopTrailing="@(isActiveWarm ? BuildWorkspaceTopTrailing() : null)"
+                                                 TopLeading="@(isActiveWarm ? CreateDockLeading : null)"
+                                                 TopTrailing="@(isActiveWarm ? CreateDockTrailing : null)"
                                                  TopBarChromeKey="@(isActiveWarm ? ComputeWorkspaceChromeKey() : 0)"
                                                  OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                                  OnDragStart="BeginWindowDragMove"
@@ -549,10 +551,11 @@
                         <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
                                          BotDock="@EffectiveBotDock"
                                          IsBotMode="false"
+                                         ShowGroupTabPicker="@ShowNavigationRail"
                                          HasProject="@HasCurrentProject"
                                          ShowTopStrip="true"
-                                         TopLeading="@BuildWorkspaceTopLeading()"
-                                         TopTrailing="@BuildWorkspaceTopTrailing()"
+                                         TopLeading="@CreateDockLeading"
+                                         TopTrailing="@CreateDockTrailing"
                                          TopBarChromeKey="@ComputeWorkspaceChromeKey()"
                                          OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                          OnDragStart="BeginWindowDragMove"
@@ -3037,6 +3040,10 @@
         return new Div { Class = "octopus-titlebar-actions", Children = items };
     }
 
+    private Node? CreateDockLeading() => BuildWorkspaceTopLeading();
+
+    private Node CreateDockTrailing() => BuildWorkspaceTopTrailing();
+
     private Node? BuildWorkspaceTopLeading(bool showTitle = true)
     {
         if (IsInsetLayout)
@@ -3162,7 +3169,15 @@
         if (!botBar)
         {
             AppendPluginIndicators(items);
-            if (IsInsetLayout) items.Add(BuildQuickJumpButton());
+            if (ShowNavigationRail)
+            {
+                // The trailing controls share the last group's width, not the whole workspace.
+                items.Add(DockActionTip(AppLangResourceKind.QuickJumpButton, BuildQuickJumpButton(iconOnly: true)));
+            }
+            else if (IsInsetLayout)
+            {
+                items.Add(BuildQuickJumpButton());
+            }
         }
 
         // RunConfigs Play button (when a local project is active)

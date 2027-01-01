@@ -2816,6 +2816,47 @@
     background-color: var(--arc-accent-subtle);
 }
 
+/* A narrow split needs the controls more than the keyboard reminder. */
+.layout-split .aw-composer-toolbar {
+    container-type: inline-size;
+}
+
+@container (max-width: 590px) or (max-width: 42em) {
+    .layout-split .aw-composer-inline-hint {
+        display: none;
+    }
+
+    .layout-split .aw-composer-toolbar-right {
+        gap: 4px;
+    }
+
+    .layout-split .aw-split-model-capsule {
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+
+/* In split mode use the surface for focus; keep the drop target distinct even when the editor has focus. */
+.layout-split .aw-composer-card:not(.drag-over) {
+    border-color: transparent;
+    border-radius: 16px;
+    background-color: color-mix(in srgb, var(--arc-foreground) 4%, var(--octopus-theme-composer-background, var(--arc-surface)));
+    transition: background-color 140ms ease;
+}
+
+.layout-split .aw-composer-card.compact:not(.drag-over) {
+    border-radius: 12px;
+}
+
+.layout-split .aw-composer-card:not(.drag-over):focus-within {
+    background-color: color-mix(in srgb, var(--arc-foreground) 7%, var(--octopus-theme-composer-background, var(--arc-surface)));
+}
+
+.layout-split .aw-composer-card:focus-within .aw-composer-resize-pill {
+    background-color: var(--octopus-brand-accent, #ff7a38);
+    opacity: 0.85;
+}
+
 .aw-composer-edit-banner {
     display: flex;
     flex-direction: row;
@@ -3150,6 +3191,15 @@
     color: var(--arc-foreground);
 }
 
+.layout-split .aw-composer-icon-btn {
+    border-radius: 7px;
+}
+
+.layout-split .aw-composer-icon-btn:not(.disabled):not(.active):hover {
+    background-color: color-mix(in srgb, var(--arc-foreground) 9%, transparent);
+    color: var(--arc-foreground);
+}
+
 .aw-composer-icon-btn.enhance.active {
     background-color: var(--arc-accent-subtle);
     color: var(--arc-accent-strong);
@@ -3271,6 +3321,17 @@
 .aw-split-model-capsule:hover,
 .aw-split-model-capsule.open {
     border-color: var(--arc-border-strong);
+}
+
+.layout-split .aw-split-model-capsule {
+    border-color: transparent;
+    background-color: color-mix(in srgb, var(--arc-foreground) 6%, transparent);
+    transition: background-color 120ms ease;
+}
+
+.layout-split .aw-split-model-capsule:hover,
+.layout-split .aw-split-model-capsule.open {
+    background-color: color-mix(in srgb, var(--arc-foreground) 11%, transparent);
 }
 
 .aw-composer-account-badge {
@@ -3446,6 +3507,11 @@
     color: rgba(255, 255, 255, 0.45);
     border-color: rgba(255, 255, 255, 0.08);
     opacity: 1;
+}
+
+.layout-split .aw-composer-send-btn:not(.disabled):not(.loading) {
+    background-color: color-mix(in srgb, var(--octopus-brand-accent, #ff7a38) 76%, white);
+    color: #301807;
 }
 
 .aw-composer-send-btn:not(.disabled):hover {
@@ -4369,10 +4435,10 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     flex-direction: column;
     min-width: 396px;
     max-width: 460px;
-    border-radius: 12px;
-    background-color: var(--arc-surface-raised);
-    border: 1px solid var(--arc-border);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    border-radius: 14px;
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+    border: 0;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 7px rgba(0, 0, 0, 0.12);
     overflow: hidden;
     position: relative;
 }
@@ -4382,8 +4448,10 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    padding: 8px 6px 8px 12px;
-    border-bottom: 1px solid var(--arc-border-subtle);
+    margin: 6px;
+    padding: 2px 4px 2px 8px;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
 }
 
 .aw-engine-search-icon {
@@ -4442,13 +4510,13 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     width: 34px;
     height: 34px;
     border-radius: 9px;
-    border: 1px solid transparent;
+    border: 0;
     background-color: transparent;
     color: var(--arc-text-secondary);
     opacity: 0.82;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    transition: background-color 120ms ease, opacity 120ms ease;
 }
 
 .aw-engine-tab:hover {
@@ -4460,13 +4528,11 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 .aw-engine-tab.selected {
     opacity: 1;
     background-color: rgba(15, 23, 42, 0.08);
-    border-color: rgba(15, 23, 42, 0.16);
     color: var(--arc-foreground);
 }
 
 [data-arc-theme="dark"] .aw-engine-tab.selected {
     background-color: rgba(255, 255, 255, 0.10);
-    border-color: rgba(255, 255, 255, 0.16);
     color: var(--arc-foreground);
 }
 
@@ -4506,7 +4572,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     align-items: center;
     gap: 5px;
     padding: 2px 8px 7px 8px;
-    border-bottom: 1px solid var(--arc-border-subtle);
+    border: 0;
     margin-bottom: 4px;
 }
 
@@ -4518,7 +4584,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     height: 24px;
     padding: 0 8px;
     border-radius: 999px;
-    border: 1px solid var(--arc-border-subtle);
+    border: 0;
     background-color: transparent;
     color: var(--arc-text-secondary);
     font-size: 11px;
@@ -4526,18 +4592,16 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
 }
 
 .aw-engine-backend-pill:hover {
     background-color: var(--arc-surface-muted);
-    border-color: var(--arc-border);
     color: var(--arc-foreground);
 }
 
 .aw-engine-backend-pill.selected {
     background-color: var(--arc-accent-subtle);
-    border-color: var(--arc-accent-strong);
     color: var(--arc-accent-strong);
 }
 
@@ -4587,7 +4651,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 
 .aw-engine-model-group-header:not(:first-child) {
     margin-top: 3px;
-    border-top: 1px solid var(--arc-border-subtle);
+    border: 0;
 }
 
 .aw-engine-model-group-star {
@@ -4625,6 +4689,10 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     border-radius: 8px;
     cursor: pointer;
     transition: background-color 100ms ease;
+}
+
+.aw-engine-model-row.selected {
+    background-color: var(--arc-accent-subtle);
 }
 
 .aw-engine-model-row:hover,
@@ -4783,7 +4851,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     flex-direction: column;
     gap: 8px;
     padding: 11px 12px 9px 12px;
-    border-top: 1px solid var(--arc-border-subtle);
+    border: 0;
 }
 
 .aw-engine-footer {
@@ -4793,7 +4861,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     justify-content: space-between;
     gap: 8px;
     padding: 8px 10px;
-    border-top: 1px solid var(--arc-border-subtle);
+    border: 0;
 }
 
 .aw-engine-footer-pill {
@@ -4805,12 +4873,12 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     padding: 0 10px;
     border-radius: 8px;
     background-color: var(--octopus-engine-footer-pill-bg, var(--arc-surface-muted));
-    border: 1px solid var(--octopus-engine-footer-pill-border, var(--arc-border-subtle));
+    border: 0;
     color: var(--arc-text-secondary);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
 }
 
 .aw-engine-footer-pill:hover {

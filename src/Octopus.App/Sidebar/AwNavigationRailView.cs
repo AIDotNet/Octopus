@@ -14,19 +14,11 @@ namespace Octopus.App.Sidebar;
 /// <summary>Top-level pages for the split layout. The project icon rail belongs to the classic layout.</summary>
 public sealed partial class AwNavigationRailView : Component
 {
-    public const int Width = 52;
+    public const int Width = 44;
     private const int SlotHeight = 44;
     private const int FooterHeight = 100;
     private const int TopInset = 6;
     private const int DividerHeight = 14;
-
-    private static readonly SvgDocument OpenProjectsIcon = SvgDocument.Parse(
-        """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M2 6a3 3 0 0 1 3-3h4.2c.8 0 1.5.3 2.1.9L13.4 6H19a3 3 0 0 1 3 3H2z"/>
-          <path d="M2 10.5h20V18a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z"/>
-        </svg>
-        """);
 
     private static readonly SvgDocument MoreIcon = SvgDocument.Parse(
         """
@@ -216,7 +208,7 @@ public sealed partial class AwNavigationRailView : Component
         if (active) button.Class += " active";
         if (_dragging?.Id == item.Id) button.Class += " dragged";
         button.OnPointerDown = e => BeginDrag(item, e);
-        button.Children = [Glyph(active && item.Id == NavigationOrder.Projects ? OpenProjectsIcon : item.Icon)];
+        button.Children = [Glyph(item.Icon)];
 
         var attention = item.Id switch
         {

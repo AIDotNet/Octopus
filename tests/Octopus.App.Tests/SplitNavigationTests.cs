@@ -35,7 +35,7 @@ public sealed class SplitNavigationTests
         var rail = shell.Need("navigation-rail").GetBoundingClientRect();
         var list = shell.Need("octopus-inset-sidebar").GetBoundingClientRect();
         var main = shell.Need("octopus-main-card").GetBoundingClientRect();
-        Assert.Equal(52, rail.Width, 1);
+        Assert.Equal(44, rail.Width, 1);
         Assert.Equal(268, list.Width, 1);
         Assert.Equal(30, rail.Top, 1);
         Assert.Equal(rail.Top, list.Top, 1);
@@ -43,8 +43,8 @@ public sealed class SplitNavigationTests
         var projectButton = Button(shell, "projects").GetBoundingClientRect();
         var heading = shell.Need("inset-title-row");
         var title = heading.GetBoundingClientRect();
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects), heading.TextContent, StringComparison.Ordinal);
-        Assert.Equal(40, projectButton.Top, 1);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects), heading.GetAttribute("aria-label"));
+        Assert.Equal(41, projectButton.Top, 1);
         Assert.InRange(Math.Abs((title.Top + title.Height / 2) - (projectButton.Top + projectButton.Height / 2)), 0, 3);
         var lastPage = Button(shell, "marketplace").GetBoundingClientRect();
         Assert.True(shell.Need("navigation-more").GetBoundingClientRect().Top >= lastPage.Bottom + 14);
@@ -77,6 +77,123 @@ public sealed class SplitNavigationTests
         Assert.Equal(200, shell.Need("octopus-inset-sidebar").GetBoundingClientRect().Width, 1);
         Assert.Equal(44, shell.Need("inset-status-filter").GetBoundingClientRect().Height, 1);
         shell.Shot("split-narrow");
+    }
+
+    [Fact]
+    public void Split_navigation_opens_launcher_and_model_picker_from_the_workbench()
+    {
+        using var shell = new Workbench(preset: WorkbenchLayoutPresets.Split);
+        shell.Runtime.ThemeService.SetTheme("dark");
+        shell.Pump(30);
+        Assert.NotEmpty(shell.FindAll("project-folder"));
+        // Inactive project docks can stay mounted with zero-sized controls.
+        var add = Assert.Single(shell.FindAll("strip-add-button"), static e => e.GetBoundingClientRect() is { Width: > 0, Height: > 0 });
+        shell.Click(add);
+        Assert.True(shell.Runtime.IsLauncherOpen);
+        Assert.NotNull(shell.Find("launcher-first-level"));
+        shell.Shot("split-launcher");
+        shell.Key(PhysicalKey.Escape);
+        shell.Pump(20);
+        Assert.Null(shell.Find("launcher-first-level"));
+        shell.Click(Assert.Single(shell.FindAll("composer-engine-capsule"), static e => e.GetBoundingClientRect() is { Width: > 0, Height: > 0 }));
+        Assert.NotNull(shell.Find("engine-picker-search-input"));
+        shell.Shot("split-models");
+    }
+
+    [Fact]
+    public void Split_navigation_keeps_tab_search_local_to_each_group_without_showing_unneeded_scroll_buttons()
+    {
+        using var shell = new Workbench(preset: WorkbenchLayoutPresets.Split);
+        shell.Runtime.ThemeService.SetTheme("dark");
+        shell.Pump(30);
+        shell.Shot("split-dark");
+        var picker = shell.Need(null, "data-action", "dock-group-tabs-picker");
+        Assert.Equal("2", picker.GetAttribute("data-tab-count"));
+        Assert.Null(shell.Find(null, "data-action", "dock-scroll-tabs-left"));
+        shell.Click(picker);
+        Assert.Equal(2, shell.FindAll("dock-tabs-popover-item").Count);
+        shell.Key(PhysicalKey.Escape);
+
+        var dock = shell.Runtime.ActiveProjectDock;
+        Assert.NotNull(dock);
+        Assert.True(dock.SplitRight());
+        shell.Pump(20);
+        var pickers = shell.FindAll(null, "data-action", "dock-group-tabs-picker");
+        Assert.Equal(2, pickers.Count);
+        Assert.Null(shell.Find(null, "data-action", "dock-scroll-tabs-left"));
+        foreach (var button in pickers)
+        {
+            Assert.Equal("1", button.GetAttribute("data-tab-count"));
+            shell.Click(button);
+            Assert.Single(shell.FindAll("dock-tabs-popover-item"));
+            shell.Key(PhysicalKey.Escape);
+        }
+        shell.Shot("split-two-groups");
+    }
+
+    [Fact]
+    public void Maximizing_a_group_preserves_the_split_and_restores_when_another_group_activates()
+    {
+        using var shell = new Workbench(preset: WorkbenchLayoutPresets.Split);
+        var dock = shell.Runtime.ActiveProjectDock;
+        Assert.NotNull(dock);
+        Assert.Null(shell.Find(null, "data-action", "dock-group-zoom"));
+        Assert.True(dock.SplitRight());
+        shell.Runtime.ThemeService.SetTheme("dark");
+        shell.Pump(30);
+        var root = dock.Workspace.Root;
+        var other = dock.ActivePane;
+        Assert.NotNull(other);
+        var divider = shell.Need("octopus-dock-splitter").BoundingRect;
+        shell.Drag(shell.Need("octopus-dock-splitter"), new Point(divider.Left - 70, divider.Top + divider.Height / 2));
+        var before = shell.Need("octopus-dock-splitter").BoundingRect;
+        Assert.InRange(Math.Abs(before.Left + before.Width / 2 - (divider.Left - 70)), 0, 1);
+        var buttons = shell.FindAll(null, "data-action", "dock-group-zoom");
+        Assert.Equal(2, buttons.Count);
+        shell.Click(buttons[0]);
+        Assert.Same(root, dock.Workspace.Root);
+        Assert.NotSame(other, dock.ActivePane);
+        Assert.Equal("true", shell.Need(null, "data-action", "dock-group-zoom").GetAttribute("aria-pressed"));
+        var zoom = shell.Need("octopus-dock-group").GetBoundingClientRect();
+        var layout = shell.Need("octopus-dock-layout").GetBoundingClientRect();
+        Assert.Equal(layout.Width, zoom.Width, 1);
+        Assert.Equal(2, shell.FindAll("dock-tab").Count);
+        shell.Shot("split-maximized");
+        shell.Key(PhysicalKey.Escape);
+        Assert.Equal(before, shell.Need("octopus-dock-splitter").BoundingRect);
+        shell.Click(shell.Need(null, "data-action", "dock-group-zoom"));
+        Assert.True(dock.ActivatePane(other));
+        shell.Pump(12);
+        Assert.Equal(before, shell.Need("octopus-dock-splitter").BoundingRect);
+        Assert.Same(other, dock.ActivePane);
+        shell.Shot("split-restored");
+        shell.Click(shell.Need("octopus-dock-splitter"));
+        shell.Click(shell.Need("octopus-dock-splitter"));
+        Assert.Equal(divider, shell.Need("octopus-dock-splitter").BoundingRect);
+    }
+
+    [Fact]
+    public void Nested_group_zoom_fills_both_axes_and_returns_the_window_controls_to_their_corners()
+    {
+        using var shell = new Workbench(preset: WorkbenchLayoutPresets.Split);
+        var dock = shell.Runtime.ActiveProjectDock;
+        Assert.NotNull(dock);
+        Assert.True(dock.SplitRight());
+        Assert.NotNull(shell.Runtime.OpenAgentTab("codex", title: "Review the diff"));
+        Assert.True(dock.SplitDown());
+        shell.Pump(20);
+        var groups = shell.FindAll("octopus-dock-group");
+        Assert.Equal(3, groups.Count);
+        var before = groups.Select(group => group.BoundingRect).ToArray();
+        var buttons = shell.FindAll(null, "data-action", "dock-group-zoom");
+        shell.Click(buttons[2]);
+        var layout = shell.Need("octopus-dock-layout").BoundingRect;
+        Assert.Equal(layout, shell.FindAll("octopus-dock-group")[2].BoundingRect);
+        Assert.Single(shell.FindAll(null, "data-action", "open-quick-jump"));
+        var restore = Assert.Single(shell.FindAll(null, "data-action", "dock-group-zoom"), b => b.GetAttribute("aria-pressed") == "true");
+        shell.Click(restore);
+        Assert.Equal(before, shell.FindAll("octopus-dock-group").Select(group => group.BoundingRect).ToArray());
+        Assert.Single(shell.FindAll(null, "data-action", "open-quick-jump"));
     }
 
     [Fact]
@@ -644,6 +761,12 @@ public sealed class SplitNavigationTests
             var labelText = AppLangResources.Get(AppLangResourceKind.InsetSidebarSearch);
             Assert.Equal(labelText, search.GetAttribute("aria-label"));
             if (width == 200) Assert.Equal(labelText, search.GetAttribute("title"));
+            var searchBox = search.GetBoundingClientRect();
+            var create = view.FindByAttribute("data-slot", "inset-new-project");
+            Assert.NotNull(create);
+            var createBox = create.GetBoundingClientRect();
+            Assert.True(searchBox.Width >= 100 && searchBox.Right <= createBox.Left && createBox.Right <= width);
+            Assert.InRange(Math.Abs(searchBox.Top + searchBox.Height / 2 - createBox.Top - createBox.Height / 2), 0, 1);
             var bar = view.FindByAttribute("data-slot", "inset-status-filter");
             Assert.NotNull(bar);
             Workbench.Capture(view.Root.RootElement, $"filter-{language}-{width}");

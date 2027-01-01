@@ -221,14 +221,8 @@ public sealed class AwItemRowView : Component
                 statusNodes.Add(AwSidebarStyles.BuildCalmPulseDot(isWaiting: true));
                 break;
             case AwSessionActivity.Error:
-                var errDot = new Div { Class = "octopus-status-dot danger" };
-                errDot.Attributes["data-activity"] = "error";
-                statusNodes.Add(errDot);
-                break;
             case AwSessionActivity.Done:
-                var doneDot = new Div { Class = "octopus-status-dot online" };
-                doneDot.Attributes["data-activity"] = "done";
-                statusNodes.Add(doneDot);
+                statusNodes.Add(AwSidebarStyles.BuildResultIcon(item.Activity));
                 break;
         }
 

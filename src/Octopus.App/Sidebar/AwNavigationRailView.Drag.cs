@@ -147,7 +147,7 @@ public sealed partial class AwNavigationRailView
             new Div
             {
                 Class = "octopus-nav-ghost",
-                Style = FormattableString.Invariant($"left:{_pointerX - 18:0.##}px;top:{_pointerY - 18:0.##}px;"),
+                Style = FormattableString.Invariant($"left:{_pointerX - 17:0.##}px;top:{_pointerY - 17:0.##}px;"),
                 Attributes = { ["data-slot"] = "navigation-ghost" },
                 Children = IsRemoving
                     ? [Glyph(AwSidebarStyles.PinOffIcon), new Text(T(K.NavigationDropUnpin)) { Class = "octopus-nav-drop-hint" }]

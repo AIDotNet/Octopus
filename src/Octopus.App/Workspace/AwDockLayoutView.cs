@@ -71,6 +71,7 @@ public sealed class AwDockLayoutView : Component
     private readonly Dictionary<string, HashSet<string>> _panesByGroupScratch = new(StringComparer.Ordinal);
 
     private UIRoot? _subscribedRoot;
+    private DockGroup? _maximizedGroup;
     private string? _openMenuGroupId;
     private string? _openTabListGroupId;
     private string _tabListFilter = string.Empty;
@@ -79,6 +80,7 @@ public sealed class AwDockLayoutView : Component
     private DockSplit? _draggingSplit;
     private int _draggingIndex;
     private double _dragLastCoord;
+    private double _dragSplitExtent;
     private long _lastCaptionDownMs;
     private int _renderVersion;
     private int _suppressWorkspaceBumpDepth;
@@ -128,9 +130,12 @@ public sealed class AwDockLayoutView : Component
 
     public DockWorkspace? Workspace { get; set; }
 
-    public Node? TopLeading { get; set; }
+    public bool ShowGroupTabPicker { get; set; }
 
-    public Node? TopTrailing { get; set; }
+    // A different group can take either corner when maximized. Never reparent an already mounted component.
+    public Func<Node?>? TopLeading { get; set; }
+
+    public Func<Node>? TopTrailing { get; set; }
 
     /// <summary>Optional chrome-state fingerprint supplied by hosts (e.g. Shell) so unrelated parent renders skip rebuilding the dock.</summary>
     public int? TopBarChromeKey { get; set; }
@@ -471,6 +476,7 @@ public sealed class AwDockLayoutView : Component
         ResetTabDragState(clearSuppressClick: true);
         CancelAllSettleAnimations();
         _draggingSplit = null;
+        _maximizedGroup = null;
         _suppressWorkspaceBumpDepth = 0;
         _workspaceBumpPending = false;
         _lastActiveChangedPaneId = null;
@@ -496,6 +502,12 @@ public sealed class AwDockLayoutView : Component
         _ = _renderVersion;
         SubscribeRootLayout();
         var rootNode = UnwrapRoot(Workspace?.Root);
+        if (_maximizedGroup is not null
+            && (!ShowGroupTabPicker || rootNode is not DockSplit || !ReferenceEquals(Workspace?.ActivePane?.Group, _maximizedGroup)))
+        {
+            _maximizedGroup = null;
+        }
+
         if (rootNode is null)
         {
             return EmptyContent ?? new Div { Class = "octopus-dock-empty" };
@@ -584,6 +596,7 @@ public sealed class AwDockLayoutView : Component
 
     protected override bool PropsEqual(Component other) =>
         other is AwDockLayoutView o
+        && ShowGroupTabPicker == o.ShowGroupTabPicker
         && ReferenceEquals(Workspace, o.Workspace)
         && ReferenceEquals(ClockOverride, o.ClockOverride)
         && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
@@ -611,6 +624,7 @@ public sealed class AwDockLayoutView : Component
             ResetTabDragState(clearSuppressClick: true);
             CancelAllSettleAnimations();
             _draggingSplit = null;
+            _maximizedGroup = null;
             _lastActiveChangedPaneId = null;
             CloseAllPopovers();
             ClearGroupStripStates();
@@ -635,6 +649,7 @@ public sealed class AwDockLayoutView : Component
 
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;
+        ShowGroupTabPicker = o.ShowGroupTabPicker;
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
         TopBarChromeKey = o.TopBarChromeKey;
@@ -674,6 +689,11 @@ public sealed class AwDockLayoutView : Component
 
     private void OnWorkspaceChanged(object? sender, DockLayoutChangedEventArgs e)
     {
+        if (e.Kind is DockLayoutChangeKind.Dock or DockLayoutChangeKind.Load or DockLayoutChangeKind.Restore or DockLayoutChangeKind.Structure)
+        {
+            _maximizedGroup = null;
+        }
+
         if (e.Kind == DockLayoutChangeKind.Activate
             && _lastActiveChangedPaneId is not null
             && string.Equals(Workspace?.ActivePane?.Id, _lastActiveChangedPaneId, StringComparison.Ordinal))
@@ -738,23 +758,54 @@ public sealed class AwDockLayoutView : Component
         return EmptyContent ?? new Div { Class = "octopus-dock-empty" };
     }
 
+    private static bool ContainsGroup(DockNode node, DockGroup target)
+    {
+        if (ReferenceEquals(node, target)) return true;
+        if (node is DockDocumentArea area && area.Root is { } root) return ContainsGroup(root, target);
+        if (node is not DockSplit split) return false;
+        foreach (var child in split.Children)
+        {
+            if (ContainsGroup(child, target)) return true;
+        }
+        return false;
+    }
+
+    private void ToggleGroupSize(DockGroup group)
+    {
+        CloseAllPopovers();
+        if (_maximizedGroup is null && group.ActivePane is { } pane)
+        {
+            ActivatePane(pane);
+            _maximizedGroup = group;
+        }
+        else
+        {
+            _maximizedGroup = null;
+        }
+        _layoutRootRef.Current?.Focus();
+        Bump();
+    }
+
     private Node RenderSplit(DockSplit split, bool isTopLeft, bool isTopRight)
     {
         var isHorizontal = split.Orientation == DockOrientation.Horizontal;
         var children = new NodeList();
         var count = split.Children.Count;
+        var weights = split.Weights;
 
         for (var i = 0; i < count; i++)
         {
             var child = split.Children[i];
-            var weight = i < split.Weights.Count && split.Weights[i] > 0.01 ? split.Weights[i] : 1.0;
-            var childTopLeft = isTopLeft && i == 0;
-            var childTopRight = isTopRight && (isHorizontal ? i == count - 1 : i == 0);
+            var weight = _maximizedGroup is null && i < weights.Count && weights[i] > 0.01 ? weights[i] : 1.0;
+            // Keep the original subtree mounted and its weights intact. Both window corners follow the visible branch.
+            var hidden = _maximizedGroup is not null && !ContainsGroup(child, _maximizedGroup);
+            var childTopLeft = isTopLeft && !hidden && (_maximizedGroup is not null || i == 0);
+            var childTopRight = isTopRight && !hidden && (_maximizedGroup is not null || (isHorizontal ? i == count - 1 : i == 0));
 
             var slot = new Div
             {
                 Key = $"split-child-{child.Id}",
-                Style = string.Create(
+                Style = hidden ? "display: none;" : string.Create(
                     CultureInfo.InvariantCulture,
                     $"display: flex; flex-direction: column; flex: {weight:0.####} 1 0px; min-width: 0; min-height: 0; overflow: hidden;"),
                 Children = [RenderDockNode(child, childTopLeft, childTopRight)],
@@ -774,6 +825,7 @@ public sealed class AwDockLayoutView : Component
                 {
                     Key = $"split-div-{split.Id}-{i}",
                     Class = splitterClass,
+                    Style = _maximizedGroup is null ? "" : "display: none;",
                     Attributes = { ["data-slot"] = "octopus-dock-splitter" },
                     OnPointerDown = e =>
                     {
@@ -783,10 +835,24 @@ public sealed class AwDockLayoutView : Component
                         }
 
                         e.StopPropagation();
+                        if (e.CurrentTarget is not { Parent: Element parent } handle) return;
+                        var bounds = parent.BoundingRect;
+                        var divider = handle.BoundingRect;
+                        var gaps = capturedSplit.Children.Count - 1;
+                        _dragSplitExtent = isHorizontal ? bounds.Width - gaps * divider.Width : bounds.Height - gaps * divider.Height;
+                        if (_dragSplitExtent <= 0) return;
+                        handle.SetPointerCapture(e.PointerId);
                         _draggingSplit = capturedSplit;
                         _draggingIndex = capturedIndex;
                         _dragLastCoord = isHorizontal ? e.Position.X : e.Position.Y;
                         Bump();
+                    },
+                    OnDoubleClick = e =>
+                    {
+                        e.StopPropagation();
+                        var currentWeights = capturedSplit.Weights;
+                        var half = (currentWeights[capturedIndex] + currentWeights[capturedIndex + 1]) / 2;
+                        capturedSplit.ResizeChildren(capturedIndex, half, capturedIndex + 1, half);
                     },
                 });
             }
@@ -826,13 +892,13 @@ public sealed class AwDockLayoutView : Component
 
         var stripChildren = new NodeList();
 
-        if (isTopLeft && TopLeading is not null)
+        if (isTopLeft && TopLeading?.Invoke() is { } leading)
         {
             stripChildren.Add(new Div
             {
                 Key = "dock-strip-leading",
                 Style = "display: inline-flex; flex-direction: row; align-items: center; flex-shrink: 0;",
-                Children = [TopLeading],
+                Children = [leading],
             });
         }
 
@@ -1114,7 +1180,6 @@ public sealed class AwDockLayoutView : Component
         {
             var scrollLeftLabel = AppLangResources.Get(AppLangResourceKind.TabStripScrollLeft);
             var scrollRightLabel = AppLangResources.Get(AppLangResourceKind.TabStripScrollRight);
-            var allTabsLabel = AppLangResources.Get(AppLangResourceKind.TabStripAllTabs);
 
             rightActions.Add(new Div
             {
@@ -1163,7 +1228,12 @@ public sealed class AwDockLayoutView : Component
                 },
                 Children = [new Icon { Document = ArcIcons.ChevronRight, Size = "13px" }],
             });
+        }
 
+        // The split layout exposes group search even when the strip fits. Scrolling still depends on overflow.
+        if ((ShowGroupTabPicker && group.Panes.Count > 0) || stripState.HasOverflow || isTabListOpen)
+        {
+            var allTabsLabel = AppLangResources.Get(AppLangResourceKind.TabStripAllTabs);
             rightActions.Add(new Div
             {
                 Key = "dock-tabs-picker",
@@ -1191,6 +1261,32 @@ public sealed class AwDockLayoutView : Component
             });
         }
 
+        if (ShowGroupTabPicker && UnwrapRoot(Workspace?.Root) is DockSplit && activePane is not null)
+        {
+            var maximized = ReferenceEquals(_maximizedGroup, group);
+            var label = AppLangResources.Get(maximized ? AppLangResourceKind.TabGroupRestore : AppLangResourceKind.TabGroupMaximize);
+            rightActions.Add(new Div
+            {
+                Key = "dock-group-zoom",
+                Class = maximized ? "octopus-dock-action-btn restore-group" : "octopus-dock-action-btn",
+                Attributes =
+                {
+                    ["data-action"] = "dock-group-zoom",
+                    ["data-window-region"] = "client",
+                    ["aria-label"] = label,
+                    ["aria-pressed"] = maximized ? "true" : "false",
+                    ["title"] = label,
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    ToggleGroupSize(capturedGroup);
+                },
+                Children = [new Icon { Document = maximized ? ArcIcons.Minimize2 : ArcIcons.Maximize2, Size = "13px" }],
+            });
+        }
+
         rightActions.Add(new Div
         {
             Key = "dock-group-menu-btn",
@@ -1200,7 +1296,7 @@ public sealed class AwDockLayoutView : Component
             {
                 ["data-action"] = "dock-group-menu",
                 ["data-window-region"] = "client",
-                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.SplitRight),
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.TabGroupActions),
             },
             OnPointerDown = e => e.StopPropagation(),
             OnClick = e =>
@@ -1216,7 +1312,7 @@ public sealed class AwDockLayoutView : Component
 
         if (isTopRight && TopTrailing is not null)
         {
-            rightActions.Add(TopTrailing);
+            rightActions.Add(TopTrailing());
         }
 
         stripChildren.Add(new Div
@@ -1343,7 +1439,8 @@ public sealed class AwDockLayoutView : Component
         return new Div
         {
             Key = $"group-{group.Id}",
-            Class = "octopus-dock-group",
+            Class = activePane is not null && ReferenceEquals(Workspace?.ActivePane, activePane)
+                ? "octopus-dock-group focused" : "octopus-dock-group",
             Attributes =
             {
                 ["data-slot"] = "octopus-dock-group",
@@ -1763,8 +1860,14 @@ public sealed class AwDockLayoutView : Component
         var hasAny = group.Panes.Count > 0;
         var canSplitMore = hasAny && CanCreateAdditionalSplitGroup();
 
-        var items = new NodeList
+        var items = new NodeList();
+        if (ShowGroupTabPicker && UnwrapRoot(Workspace?.Root) is DockSplit && group.ActivePane is not null)
         {
+            var maximized = ReferenceEquals(_maximizedGroup, group);
+            var label = AppLangResources.Get(maximized ? AppLangResourceKind.TabGroupRestore : AppLangResourceKind.TabGroupMaximize);
+            items.Add(BuildMenuItem(maximized ? ArcIcons.Minimize2 : ArcIcons.Maximize2, label, true, () => ToggleGroupSize(group)));
+        }
+        items.AddRange([
             BuildMenuItem(ArcIcons.Columns2, AppLangResources.Get(AppLangResourceKind.SplitRight), enabled: canSplitMore, () =>
             {
                 _openMenuGroupId = null;
@@ -1790,7 +1893,7 @@ public sealed class AwDockLayoutView : Component
                 OnCloseAllPanes?.Invoke(group);
                 Bump();
             }),
-        };
+        ]);
 
         return new AwArcPopupSurface
         {
@@ -2400,10 +2503,9 @@ public sealed class AwDockLayoutView : Component
             }
 
             _dragLastCoord = current;
-            var totalSize = isHorizontal
-                ? Math.Max(320.0, Root?.ViewportSize.Width ?? 900.0)
-                : Math.Max(240.0, Root?.ViewportSize.Height ?? 640.0);
-            _draggingSplit.ResizeDivider(_draggingIndex, delta, totalSize);
+            // Arc expects fractions of this split, not window pixels. Keep the two adjacent strips usable.
+            var minimum = (isHorizontal ? 220.0 : 132.0) / _dragSplitExtent;
+            _draggingSplit.ResizeDivider(_draggingIndex, delta / _dragSplitExtent, minimum);
             Bump();
             return;
         }
@@ -2600,6 +2702,11 @@ public sealed class AwDockLayoutView : Component
             {
                 CloseAllPopovers();
                 Bump();
+                e.StopPropagation();
+            }
+            else if (_maximizedGroup is { } zoomed)
+            {
+                ToggleGroupSize(zoomed);
                 e.StopPropagation();
             }
         }

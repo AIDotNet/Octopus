@@ -826,7 +826,7 @@ public sealed class AwProjectRailView : Component
             items.Add(new ArcMenuItem(
                 Id: "project-move-to-group",
                 Label: AppLangResources.Get(AppLangResourceKind.MoveToGroupMenu),
-                Icon: ArcIcons.Folder,
+                Icon: ArcIcons.Layers,
                 OnClick: () => state.RequestMoveProjectToGroup(project)));
         }
 
@@ -875,13 +875,6 @@ public sealed class AwProjectRailView : Component
                 Label: AppLangResources.Get(project.IsHidden ? AppLangResourceKind.UnhideProject : AppLangResourceKind.HideProject),
                 Icon: project.IsHidden ? ArcIcons.Eye : ArcIcons.EyeOff,
                 OnClick: () => state.RequestSetProjectHidden(project.Id, !project.IsHidden)),
-            ArcMenuItem.Separator("project-ctx-sep-danger"),
-            new(
-                Id: "project-remove",
-                Label: AppLangResources.Get(AppLangResourceKind.RemoveProject),
-                Icon: ArcIcons.Trash2,
-                Danger: true,
-                OnClick: () => state.RequestRemoveProject(project)),
         ]);
 
         if (state.ResolvePluginProjectMenuItems?.Invoke(project) is { Count: > 0 } pluginItems)
@@ -890,6 +883,17 @@ public sealed class AwProjectRailView : Component
             items.AddRange(pluginItems);
         }
 
+        // Keep removal last, even when plugins contribute additional commands.
+        items.AddRange(
+        [
+            ArcMenuItem.Separator("project-ctx-sep-danger"),
+            new(
+                Id: "project-remove",
+                Label: AppLangResources.Get(AppLangResourceKind.RemoveProject),
+                Icon: ArcIcons.Trash2,
+                Danger: true,
+                OnClick: () => state.RequestRemoveProject(project)),
+        ]);
         return items;
     }
 

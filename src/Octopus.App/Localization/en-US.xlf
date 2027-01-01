@@ -2771,6 +2771,9 @@
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source></segment></unit>
     <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source></segment></unit>
+    <unit id="TabGroupMaximize"><segment><source>Maximize tab group</source></segment></unit>
+    <unit id="TabGroupRestore"><segment><source>Restore split view</source></segment></unit>
+    <unit id="TabGroupActions"><segment><source>Tab group actions</source></segment></unit>
     <unit id="TabMenuCloseOthers"><segment><source>Close others</source></segment></unit>
     <unit id="TabMenuCloseAll"><segment><source>Close all</source></segment></unit>
     <unit id="TabMenuMoveTo"><segment><source>Move to</source></segment></unit>

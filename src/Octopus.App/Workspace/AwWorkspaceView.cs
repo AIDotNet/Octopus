@@ -57,9 +57,12 @@ public sealed class AwWorkspaceView : Component
     /// <summary>True while the workspace project/bot switch entrance transition is running.</summary>
     public bool IsSwitchAnimating => _switchMotion?.IsAnimating == true;
 
-    public Node? TopLeading { get; set; }
+    public bool ShowGroupTabPicker { get; set; }
 
-    public Node? TopTrailing { get; set; }
+    // A different group can take either corner when maximized. Never reparent an already mounted component.
+    public Func<Node?>? TopLeading { get; set; }
+
+    public Func<Node>? TopTrailing { get; set; }
 
     /// <summary>Optional chrome-state fingerprint supplied by hosts (e.g. Shell) so unrelated parent renders skip rebuilding the workspace.</summary>
     public int? TopBarChromeKey { get; set; }
@@ -254,6 +257,7 @@ public sealed class AwWorkspaceView : Component
             var dockView = new AwDockLayoutView
             {
                 Workspace = activeWorkspace,
+                ShowGroupTabPicker = ShowGroupTabPicker,
                 TopLeading = TopLeading,
                 TopTrailing = TopTrailing,
                 TopBarChromeKey = TopBarChromeKey,
@@ -345,9 +349,9 @@ public sealed class AwWorkspaceView : Component
     private Node BuildNonDockTopStrip(bool showAddButton)
     {
         var stripChildren = new NodeList();
-        if (TopLeading is not null)
+        if (TopLeading?.Invoke() is { } leading)
         {
-            stripChildren.Add(TopLeading);
+            stripChildren.Add(leading);
         }
 
         if (showAddButton)
@@ -407,7 +411,7 @@ public sealed class AwWorkspaceView : Component
                 Class = "octopus-dock-strip-actions",
                 Attributes = { ["data-window-region"] = "client" },
                 OnPointerDown = e => e.StopPropagation(),
-                Children = [TopTrailing],
+                Children = [TopTrailing()],
             });
         }
 
@@ -568,6 +572,7 @@ public sealed class AwWorkspaceView : Component
 
     protected override bool PropsEqual(Component other) =>
         other is AwWorkspaceView o
+        && ShowGroupTabPicker == o.ShowGroupTabPicker
         && ReferenceEquals(ProjectDock, o.ProjectDock)
         && ReferenceEquals(BotDock, o.BotDock)
         && IsBotMode == o.IsBotMode
@@ -634,6 +639,7 @@ public sealed class AwWorkspaceView : Component
         SwitchDirection = o.SwitchDirection;
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;
+        ShowGroupTabPicker = o.ShowGroupTabPicker;
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
         TopBarChromeKey = o.TopBarChromeKey;

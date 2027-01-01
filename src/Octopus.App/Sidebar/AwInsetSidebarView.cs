@@ -106,8 +106,12 @@ public sealed class AwInsetSidebarView : Component
             return new Fragment([]);
         }
 
-        var children = new NodeList { BuildTitleRow(state), BuildSearch(state) };
-        if (!HasNavigationRail) children.Add(BuildPages(state));
+        var children = new NodeList { BuildTitleRow(state) };
+        if (!HasNavigationRail)
+        {
+            children.Add(BuildSearch(state));
+            children.Add(BuildPages(state));
+        }
         children.Add(new AwTeamSpaceBarView { State = state, OnActivateMachine = OnActivateTeamMachine });
         children.Add(BuildProjectsHeader(state));
         children.Add(BuildProjectList(state));
@@ -195,7 +199,7 @@ public sealed class AwInsetSidebarView : Component
         }
     }
 
-    private AwWindowDragStrip BuildTitleRow(AwSidebarState state)
+    private Node BuildTitleRow(AwSidebarState state)
     {
         var actions = new NodeList();
         if (string.Equals(state.ActiveDeviceId, "local", StringComparison.OrdinalIgnoreCase))
@@ -204,7 +208,9 @@ public sealed class AwInsetSidebarView : Component
                 "inset-import-external", AwSidebarStyles.FolderInputIcon, AppLangResourceKind.ExternalImportTooltip, state.RequestImportExternal));
         }
 
-        actions.Add(BuildIconButton("inset-new-project", ArcIcons.Plus, AppLangResourceKind.NewProject, state.RequestNewProject));
+        var create = BuildIconButton("inset-new-project", ArcIcons.Plus, AppLangResourceKind.NewProject, state.RequestNewProject);
+        if (HasNavigationRail) create.Class += " primary";
+        actions.Add(create);
         var buttons = new Div
         {
             Class = "octopus-inset-actions",
@@ -213,6 +219,22 @@ public sealed class AwInsetSidebarView : Component
             Children = actions,
         };
 
+        // Split mode already has a window drag strip above the rail. Keep text selection and double-clicks in the search field.
+        if (HasNavigationRail)
+        {
+            return new Div
+            {
+                Class = "octopus-inset-title-row",
+                Attributes =
+                {
+                    ["data-slot"] = "inset-title-row",
+                    ["data-window-region"] = "client",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects),
+                },
+                Children = [BuildSearch(state), buttons],
+            };
+        }
+
         return new AwWindowDragStrip
         {
             Chrome = Chrome,
@@ -220,7 +242,7 @@ public sealed class AwInsetSidebarView : Component
             DataSlot = "inset-title-row",
             Children =
             [
-                new Text(HasNavigationRail ? AppLangResources.Get(AppLangResourceKind.InsetSidebarProjects) : "Octopus")
+                new Text("Octopus")
                 {
                     Class = "octopus-inset-title",
                 },
@@ -242,14 +264,14 @@ public sealed class AwInsetSidebarView : Component
                 {
                     Value = state.FilterQuery,
                     ValueChanged = state.SetFilterQuery,
-                    Placeholder = UseCompactHeader ? AppLangResources.Get(AppLangResourceKind.NavigationCompactSearch) : label,
+                    Placeholder = HasNavigationRail ? AppLangResources.Get(AppLangResourceKind.NavigationCompactSearch) : label,
                     Size = ControlSize.Medium,
                     Class = "octopus-inset-search-field",
                 },
             ],
         };
         wrap.Attributes["data-slot"] = "inset-search";
-        if (UseCompactHeader) wrap.Attributes["title"] = label;
+        if (HasNavigationRail) wrap.Attributes["title"] = label;
         return wrap;
     }
 
@@ -455,7 +477,7 @@ public sealed class AwInsetSidebarView : Component
             new Div
             {
                 Class = "octopus-inset-group-icon",
-                Children = [new Svg(isOpen ? ArcIcons.FolderOpen : ArcIcons.Folder) { Class = "octopus-inset-group-glyph" }],
+                Children = [new Svg(HasNavigationRail ? ArcIcons.Layers : isOpen ? ArcIcons.FolderOpen : ArcIcons.Folder) { Class = "octopus-inset-group-glyph" }],
             },
             new Text(name) { Class = "octopus-inset-group-name" },
         };
@@ -610,10 +632,28 @@ public sealed class AwInsetSidebarView : Component
         header.Add(preview);
     }
 
-    private static Div BuildTile(AwProjectChipItem project, string cssClass, int pixelSize, string glyphSize, string fontSize)
+    private static Div BuildTile(AwProjectChipItem project, string cssClass, int pixelSize, string glyphSize, string fontSize,
+        bool? folderOpen = null)
     {
         var image = AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
         var hasCustomTile = image is not null || project.EffectiveBloubIcon is not null;
+        if (folderOpen is bool open && !hasCustomTile && project.Pixel is null && project.EffectiveLucideIconName is null)
+        {
+            var folder = new Div
+            {
+                Class = open ? "octopus-tree-folder open" : "octopus-tree-folder",
+                Style = $"--folder-color:{project.BackgroundHex};",
+                Children =
+                [
+                    new Div { Class = "octopus-folder-tab" },
+                    new Div { Class = "octopus-folder-paper" },
+                    new Div { Class = "octopus-folder-face", Children = [new Text(project.Initial)] },
+                ],
+            };
+            folder.Attributes["data-slot"] = "project-folder";
+            return folder;
+        }
+
         return new Div
         {
             Class = cssClass,
@@ -685,7 +725,8 @@ public sealed class AwInsetSidebarView : Component
     private Div BuildProjectRow(AwSidebarState state, AwProjectChipItem project, bool isOpen)
     {
         var isCurrent = !state.IsFleetActive && string.Equals(state.CurrentProject?.Id, project.Id, StringComparison.Ordinal);
-        var tile = BuildTile(project, "octopus-inset-tile", pixelSize: 14, glyphSize: "11px", fontSize: "10px");
+        var tile = BuildTile(project, "octopus-inset-tile", pixelSize: 14, glyphSize: "11px", fontSize: "10px",
+            folderOpen: HasNavigationRail ? isOpen : null);
         var children = new NodeList { tile, new Text(project.Name) { Class = "octopus-inset-row-name" } };
         if (!string.IsNullOrWhiteSpace(project.SandboxBadge))
         {
@@ -1056,8 +1097,7 @@ public sealed class AwInsetSidebarView : Component
     {
         AwSessionActivity.Working => AwSidebarStyles.BuildCalmRing(12),
         AwSessionActivity.Waiting => new Div { Class = "octopus-status-dot waiting" },
-        AwSessionActivity.Error => new Div { Class = "octopus-status-dot danger" },
-        _ => new Div { Class = "octopus-status-dot online" },
+        _ => AwSidebarStyles.BuildResultIcon(activity),
     };
 
     private static Div BuildChevron(bool isOpen, Action<PointerEvent>? onClick = null) => new()

@@ -2820,6 +2820,9 @@ public enum AppLangResourceKind
     AgentGuiSessionHistoryCopiedId,
     AgentGuiSessionHistoryMissingWorkspace,
     // Tab bar context menu actions (#230).
+    TabGroupMaximize,
+    TabGroupRestore,
+    TabGroupActions,
     TabMenuCloseOthers,
     TabMenuCloseAll,
     TabMenuMoveTo,

@@ -6,8 +6,9 @@ using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.Common;
 using Octopus.App.Composition;
-using Octopus.Platform;
+using Octopus.App.Localization;
 using Octopus.Localization;
+using Octopus.Platform;
 
 namespace Octopus.App.Sidebar;
 
@@ -463,6 +464,18 @@ public static partial class AwSidebarStyles
         ],
     };
 
+    internal static Svg BuildResultIcon(AwSessionActivity activity)
+    {
+        var failed = activity == AwSessionActivity.Error;
+        var icon = new Svg(failed ? ArcIcons.CircleAlert : ArcIcons.Check)
+        {
+            Class = failed ? "octopus-result-icon failed" : "octopus-result-icon",
+        };
+        icon.Attributes["data-activity"] = failed ? "error" : "done";
+        icon.Attributes["title"] = AppLangResources.Get(failed ? AppLangResourceKind.AgentGuiStatusError : AppLangResourceKind.CollabStatusDone);
+        return icon;
+    }
+
     public static Div BuildCalmRing(int sizePx = 10)
     {
         var reduced = IsReducedMotion;
@@ -534,6 +547,7 @@ public static partial class AwSidebarStyles
             ],
         };
         dot.Attributes["data-activity"] = isWaiting ? "waiting" : "working";
+        dot.Attributes["title"] = AppLangResources.Get(isWaiting ? AppLangResourceKind.AgentGuiStatusWaiting : AppLangResourceKind.CollabStatusWorking);
         return dot;
     }
 
@@ -556,6 +570,7 @@ public static partial class AwSidebarStyles
             ],
         };
         bar.Attributes["data-activity"] = "working";
+        bar.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.CollabStatusWorking);
         return bar;
     }
 
