@@ -701,6 +701,48 @@ public sealed class GrokAcpDialect : IAcpDialect
         }
         return true;
     }
+
+    /// <summary>
+    /// Grok finishes a user <c>session/prompt</c> with the RPC result, and also starts wake turns after a
+    /// background task with no prompt request. Those wake turns end only on <c>turn_completed</c>.
+    /// A <c>remote-turn-</c> queue entry is the matching start signal, so the wake reply is kept and then settled.
+    /// </summary>
+    public AcpRuntimeEvent? TryTranslateNotification(string method, JsonElement? parameters)
+    {
+        if (method is "_x.ai/queue/changed" or "x.ai/queue/changed")
+        {
+            var runningPromptId = DialectJsonHelpers.Str(parameters, "runningPromptId");
+            if (runningPromptId is null || !runningPromptId.StartsWith("remote-turn-", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return new AcpSessionStateEvent("running", null)
+            {
+                SessionId = DialectJsonHelpers.Str(parameters, "sessionId"),
+            };
+        }
+
+        if (method is not ("_x.ai/session_notification" or "x.ai/session_notification"
+            or "_x.ai/session/update" or "x.ai/session/update"))
+        {
+            return null;
+        }
+
+        var update = DialectJsonHelpers.Obj(parameters, "update") ?? parameters;
+        if (!string.Equals(DialectJsonHelpers.Str(update, "sessionUpdate"), "turn_completed", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var stopReason = DialectJsonHelpers.Str(update, "stop_reason")
+            ?? DialectJsonHelpers.Str(update, "stopReason");
+        return new AcpSessionStateEvent("idle", stopReason)
+        {
+            SessionId = DialectJsonHelpers.Str(parameters, "sessionId")
+                ?? DialectJsonHelpers.Str(update, "sessionId"),
+        };
+    }
 }
 
 /// <summary>Gemini CLI (<c>gemini --acp</c>, Orca <c>gemini-dialect.ts</c>).</summary>

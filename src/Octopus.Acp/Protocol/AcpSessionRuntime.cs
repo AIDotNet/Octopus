@@ -31,7 +31,7 @@ public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEven
     /// <summary>True when produced by a patch <c>tool_call_update</c> frame rather than an initial <c>tool_call</c> creation.</summary>
     public bool IsToolCallUpdate { get; init; }
 }
-/// <summary>Root-session ACP v2 <c>state_update</c> arriving outside an owned <c>session/prompt</c> turn.</summary>
+/// <summary>Root-session turn state arriving outside an owned <c>session/prompt</c> turn.</summary>
 public sealed record AcpSessionStateEvent(string State, string? StopReason) : AcpRuntimeEvent;
 public sealed record AcpAsyncTaskEvent(string Id, string? Name, string? Description, string? State, string? Summary) : AcpRuntimeEvent
 {
@@ -2149,6 +2149,21 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         promptSuggestions.Suggestions,
                         targetSessionId ?? _started?.SessionId,
                         promptSuggestions.IsReplay || _isLoadingHistory);
+                }
+                else if (translated is AcpSessionStateEvent sessionState)
+                {
+                    var isTranslatedReplay = _isLoadingHistory
+                        || sessionState.IsReplay
+                        || (parameters is { ValueKind: JsonValueKind.Object } paramObj
+                            && AcpProtocolParser.TryBool(AcpProtocolParser.TryObj(paramObj, "_meta"), "isReplay") == true);
+                    var targetSessionId = string.IsNullOrEmpty(sessionState.SessionId)
+                        ? _started?.SessionId
+                        : sessionState.SessionId;
+                    if (isTranslatedReplay || IsChildSessionId(targetSessionId))
+                    {
+                        return;
+                    }
+                    Emit(sessionState with { SessionId = targetSessionId });
                 }
                 else
                 {

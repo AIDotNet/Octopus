@@ -943,6 +943,55 @@ public class AcpV2RegressionTests
         Assert.True(toolEvents[1].IsToolCallUpdate);
     }
 
+    [Fact]
+    public async Task Dialect_translated_session_state_suppresses_replay_and_child_sessions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct, new GrokAcpDialect());
+
+        // Child-session notification must be dropped.
+        await harness.EmitNotificationAsync("_x.ai/queue/changed", new JsonObject
+        {
+            ["sessionId"] = "child-subagent-1",
+            ["runningPromptId"] = "remote-turn-child",
+        });
+
+        // Replay-tagged notification must be dropped.
+        await harness.EmitNotificationAsync("_x.ai/session_notification", new JsonObject
+        {
+            ["sessionId"] = "v2-session",
+            ["_meta"] = new JsonObject { ["isReplay"] = true },
+            ["update"] = new JsonObject
+            {
+                ["sessionUpdate"] = "turn_completed",
+                ["stop_reason"] = "end_turn",
+            },
+        });
+
+        // Root-session notification with omitted sessionId defaults to the active root session.
+        await harness.EmitNotificationAsync("_x.ai/queue/changed", new JsonObject
+        {
+            ["runningPromptId"] = "remote-turn-root",
+        });
+        await harness.EmitNotificationAsync("_x.ai/session_notification", new JsonObject
+        {
+            ["sessionId"] = "v2-session",
+            ["update"] = new JsonObject
+            {
+                ["sessionUpdate"] = "turn_completed",
+                ["stop_reason"] = "end_turn",
+            },
+        });
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionStateEvent>().Count() >= 2, ct);
+        var stateEvents = harness.Events.OfType<AcpSessionStateEvent>().ToList();
+        Assert.Equal(2, stateEvents.Count);
+        Assert.Equal("running", stateEvents[0].State);
+        Assert.Equal("v2-session", stateEvents[0].SessionId);
+        Assert.Equal("idle", stateEvents[1].State);
+        Assert.Equal("end_turn", stateEvents[1].StopReason);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -972,7 +1021,7 @@ public class AcpV2RegressionTests
         private readonly Channel<V2Request> _requests = Channel.CreateUnbounded<V2Request>();
         private readonly Task _serverTask;
 
-        private V2RuntimeHarness()
+        private V2RuntimeHarness(IAcpDialect? dialect = null)
         {
             _clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
             _clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, _clientToAgentServer.ClientSafePipeHandle);
@@ -985,7 +1034,7 @@ public class AcpV2RegressionTests
                 _clientToAgentClient,
                 new AcpSessionRuntimeOptions
                 {
-                    Dialect = new CodexAdapterDialect(),
+                    Dialect = dialect ?? new CodexAdapterDialect(),
                     PreferredProtocolVersion = 2,
                 });
             Runtime.EventReceived += Events.Enqueue;
@@ -996,9 +1045,9 @@ public class AcpV2RegressionTests
         public ConcurrentQueue<AcpRuntimeEvent> Events { get; } = new();
         public JsonElement? InitializeParams { get; private set; }
 
-        public static async Task<V2RuntimeHarness> StartAsync(CancellationToken ct)
+        public static async Task<V2RuntimeHarness> StartAsync(CancellationToken ct, IAcpDialect? dialect = null)
         {
-            var harness = new V2RuntimeHarness();
+            var harness = new V2RuntimeHarness(dialect);
             var initialized = await harness.Runtime.InitializeAsync(ct);
             Assert.True(initialized.UsesV2WireFormat);
             var started = await harness.Runtime.StartSessionAsync("/tmp/acp-v2-regression", cancellationToken: ct);
@@ -1023,6 +1072,13 @@ public class AcpV2RegressionTests
         });
 
         public Task EmitUpdateAsync(string updateJson) => EmitUpdatesAtomicAsync(updateJson);
+
+        public Task EmitNotificationAsync(string method, JsonNode parameters) => WriteJsonAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = method,
+            ["params"] = parameters,
+        });
 
         public Task EmitUpdateForSessionAsync(string sessionId, string updateJson) => WriteJsonAsync(new JsonObject
         {

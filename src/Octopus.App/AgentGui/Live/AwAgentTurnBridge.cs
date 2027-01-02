@@ -3989,7 +3989,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     {
         if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
         {
-            if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0)
+            if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0 && !_v2AutonomousTurnActive)
             {
                 _v2AutonomousTurnActive = true;
                 _turnErrorMessage = null;
@@ -4016,6 +4016,13 @@ public sealed class AwAgentTurnBridge : IDisposable
         _v2AutonomousTurnActive = false;
         _hasSettledTurn = true;
         if (_uiActiveTurnEpoch != 0 || Volatile.Read(ref _currentTurnEpoch) != 0)
+        {
+            return;
+        }
+
+        // Ignore late idle notifications arriving after an owned turn has already been settled by EndUserTurn,
+        // so they cannot clobber StatusText or re-trigger error UI.
+        if (!wasAutonomousTurnActive && !wasBusy && _activeAssistantItem is null)
         {
             return;
         }
