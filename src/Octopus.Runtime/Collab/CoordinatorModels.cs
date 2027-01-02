@@ -126,6 +126,14 @@ public sealed record CoordinatorIntegrationResult(
     string? Error = null,
     DateTimeOffset? VerifiedAt = null);
 
+/// <summary>Structured verdict returned by an on-demand read-only reviewer for a passing lane.</summary>
+public sealed record CoordinatorReviewVerdict(
+    string ReviewerAgentId,
+    string Summary,
+    bool Approved,
+    DateTimeOffset ReviewedAt,
+    string? ReviewerItemId = null);
+
 /// <summary>One isolated worktree lane tracked under a <see cref="CoordinatorRunRecord"/>.</summary>
 public sealed class CoordinatorLaneRecord
 {
@@ -138,6 +146,7 @@ public sealed class CoordinatorLaneRecord
     public string? VerifiedHeadCommit { get; set; }
     public LaneScopeAudit? ScopeAudit { get; set; }
     public List<LaneCheckResult> CheckResults { get; set; } = [];
+    public CoordinatorReviewVerdict? ReviewVerdict { get; set; }
     public string? Summary { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

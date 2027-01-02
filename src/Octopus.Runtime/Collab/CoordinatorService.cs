@@ -393,6 +393,158 @@ public sealed class CoordinatorService
         }
     }
 
+    /// <summary>Persists an on-demand read-only reviewer verdict on the specified lane.</summary>
+    public CoordinatorLaneRecord RecordReviewVerdict(
+        string runId,
+        string laneId,
+        CoordinatorReviewVerdict verdict)
+    {
+        ArgumentNullException.ThrowIfNull(verdict);
+
+        CoordinatorLaneRecord snapshot;
+        lock (_gate)
+        {
+            var run = RequireRunLocked(runId);
+            var lane = RequireLaneLocked(run, laneId);
+            lane.ReviewVerdict = verdict;
+            lane.UpdatedAt = _time.GetUtcNow();
+            run.UpdatedAt = lane.UpdatedAt;
+            PersistLocked();
+            snapshot = CloneLane(lane);
+        }
+
+        NotifyStateChanged();
+        return snapshot;
+    }
+
+    /// <summary>Builds a concise, read-only review prompt for a passing lane from its diff summary and bounded excerpt.</summary>
+    public static string BuildReviewPrompt(
+        CoordinatorRunRecord run,
+        CoordinatorLaneRecord lane,
+        GitBranchDiffSummary? diffSummary,
+        string? diffExcerpt)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(lane);
+
+        const int maxExcerptChars = 6000;
+        var sb = new StringBuilder();
+        sb.AppendLine("You are a read-only code reviewer. Do NOT modify files or run commands.");
+        sb.AppendLine("Review the following verified Coordinator lane diff against its goal and constraints.");
+        sb.AppendLine();
+        sb.Append("Lane: ").Append(lane.LaneId).Append(" (").Append(lane.Branch).Append(" vs ").Append(run.BaseBranch).AppendLine(")");
+        sb.Append("Goal: ").AppendLine(lane.Brief.Goal);
+        if (lane.Brief.AllowedPaths.Count > 0)
+        {
+            sb.Append("Allowed paths: ").AppendLine(string.Join(", ", lane.Brief.AllowedPaths));
+        }
+
+        if (lane.Brief.ForbiddenPaths.Count > 0)
+        {
+            sb.Append("Forbidden paths: ").AppendLine(string.Join(", ", lane.Brief.ForbiddenPaths));
+        }
+
+        if (diffSummary is { Files.Count: > 0 })
+        {
+            sb.Append("Changed files (+").Append(diffSummary.TotalAdded).Append("/-").Append(diffSummary.TotalDeleted).AppendLine("):");
+            foreach (var file in diffSummary.Files.Take(40))
+            {
+                sb.Append("- ").Append(file.Path).Append(" (+").Append(file.AddedLines).Append("/-").Append(file.DeletedLines).AppendLine(")");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(diffExcerpt))
+        {
+            var trimmed = diffExcerpt.Trim();
+            if (trimmed.Length > maxExcerptChars)
+            {
+                trimmed = trimmed[..maxExcerptChars] + "\n… (truncated)";
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("Diff excerpt:");
+            sb.AppendLine("```diff");
+            sb.AppendLine(trimmed);
+            sb.AppendLine("```");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("Respond in exactly two lines:");
+        sb.AppendLine("VERDICT: APPROVE or VERDICT: CHANGES_REQUESTED");
+        sb.AppendLine("SUMMARY: <one concise sentence explaining why>");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Parses a reviewer reply into a structured verdict. Ambiguous or empty replies fail closed
+    /// (<see cref="CoordinatorReviewVerdict.Approved"/> = false) so unconfirmed output never appears approved.
+    /// </summary>
+    public static CoordinatorReviewVerdict TryParseReviewVerdict(
+        string reviewerAgentId,
+        string? responseText,
+        DateTimeOffset reviewedAt,
+        string? reviewerItemId = null)
+    {
+        const int maxSummaryChars = 240;
+        var agent = string.IsNullOrWhiteSpace(reviewerAgentId) ? "reviewer" : reviewerAgentId.Trim();
+        if (string.IsNullOrWhiteSpace(responseText))
+        {
+            return new CoordinatorReviewVerdict(agent, "Reviewer returned no response.", Approved: false, reviewedAt, reviewerItemId);
+        }
+
+        bool? approved = null;
+        string? summary = null;
+        var firstContentLine = (string?)null;
+
+        foreach (var rawLine in responseText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = rawLine.Trim().TrimStart('#', '*', '-', '>').Trim();
+            if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            firstContentLine ??= line;
+            if (line.StartsWith("VERDICT:", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = line["VERDICT:".Length..].Trim().Trim('*').Trim();
+                if (value.StartsWith("APPROVE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "PASS", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "LGTM", StringComparison.OrdinalIgnoreCase))
+                {
+                    approved = true;
+                }
+                else if (value.StartsWith("CHANGES_REQUESTED", StringComparison.OrdinalIgnoreCase)
+                    || value.StartsWith("CHANGES REQUESTED", StringComparison.OrdinalIgnoreCase)
+                    || value.StartsWith("REJECT", StringComparison.OrdinalIgnoreCase))
+                {
+                    approved = false;
+                }
+            }
+            else if (line.StartsWith("SUMMARY:", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = line["SUMMARY:".Length..].Trim();
+                if (value.Length > 0)
+                {
+                    summary = value;
+                }
+            }
+        }
+
+        var finalSummary = summary ?? firstContentLine ?? "No summary provided.";
+        if (finalSummary.Length > maxSummaryChars)
+        {
+            finalSummary = finalSummary[..(maxSummaryChars - 1)].TrimEnd() + "…";
+        }
+
+        return new CoordinatorReviewVerdict(
+            agent,
+            finalSummary,
+            Approved: approved == true,
+            reviewedAt,
+            reviewerItemId);
+    }
+
     /// <summary>
     /// Runs scope auditing against <see cref="LaneBrief"/> and, only if scope passes, executes all lane checks.
     /// Records <see cref="CoordinatorLaneRecord.VerifiedHeadCommit"/> so trial integration cannot merge drifted commits.
@@ -422,6 +574,7 @@ public sealed class CoordinatorService
             lane.VerifiedHeadCommit = null;
             lane.ScopeAudit = null;
             lane.CheckResults = [];
+            lane.ReviewVerdict = null;
             lane.Summary = "Checking scope and acceptance tests…";
             lane.UpdatedAt = _time.GetUtcNow();
             run.UpdatedAt = lane.UpdatedAt;
@@ -1219,6 +1372,7 @@ public sealed class CoordinatorService
                 lane.ScopeAudit.Passed,
                 lane.ScopeAudit.Error),
         CheckResults = [.. lane.CheckResults],
+        ReviewVerdict = lane.ReviewVerdict,
         Summary = lane.Summary,
         UpdatedAt = lane.UpdatedAt,
     };
@@ -1331,6 +1485,16 @@ public sealed class CoordinatorService
                 Passed = r.Passed,
                 TimedOut = r.TimedOut,
             }).ToList(),
+            ReviewVerdict = l.ReviewVerdict is null
+                ? null
+                : new CoordinatorReviewVerdictDocument
+                {
+                    ReviewerAgentId = l.ReviewVerdict.ReviewerAgentId,
+                    Summary = l.ReviewVerdict.Summary,
+                    Approved = l.ReviewVerdict.Approved,
+                    ReviewedAt = l.ReviewVerdict.ReviewedAt,
+                    ReviewerItemId = l.ReviewVerdict.ReviewerItemId,
+                },
             Summary = l.Summary,
             UpdatedAt = l.UpdatedAt,
         }).ToList(),
@@ -1396,6 +1560,14 @@ public sealed class CoordinatorService
                     l.ScopeAudit.Error),
             CheckResults = l.CheckResults.Select(static r => new LaneCheckResult(
                 r.Name, r.Command, r.ExitCode, r.DurationMs, r.Summary, r.Passed, r.TimedOut)).ToList(),
+            ReviewVerdict = l.ReviewVerdict is null
+                ? null
+                : new CoordinatorReviewVerdict(
+                    l.ReviewVerdict.ReviewerAgentId,
+                    l.ReviewVerdict.Summary,
+                    l.ReviewVerdict.Approved,
+                    l.ReviewVerdict.ReviewedAt,
+                    l.ReviewVerdict.ReviewerItemId),
             Summary = l.Summary,
             UpdatedAt = l.UpdatedAt,
         }).ToList(),

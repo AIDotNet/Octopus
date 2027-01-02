@@ -3039,6 +3039,14 @@
     <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source></segment></unit>
+    <unit id="CollabVerifyViewDiff"><segment><source>Diff</source></segment></unit>
+    <unit id="CollabVerifyMerge"><segment><source>Merge…</source></segment></unit>
+    <unit id="CollabVerifyNoDiffToast"><segment><source>{0}: no changes against {1}.</source></segment></unit>
+    <unit id="CollabVerifyRequestReview"><segment><source>Review</source></segment></unit>
+    <unit id="CollabVerifyReviewApproved"><segment><source>Approved</source></segment></unit>
+    <unit id="CollabVerifyReviewChangesRequested"><segment><source>Changes requested</source></segment></unit>
+    <unit id="CollabVerifyReviewNoAgentToast"><segment><source>No ACP reviewer agent available.</source></segment></unit>
+    <unit id="CollabVerifyReviewFailedToast"><segment><source>{0}: review failed ({1}).</source></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source></segment></unit>
     <unit id="CollabFanOutAllowedPathsLabel"><segment><source>Allowed paths (one glob per line)</source></segment></unit>
     <unit id="CollabFanOutAllowedPathsPlaceholder"><segment><source>src/feature/**&#10;tests/feature/*.cs</source></segment></unit>

@@ -4302,6 +4302,200 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             || result.ForbiddenPaths is { Count: > 0 }
             || result.Checks is { Count: > 0 });
 
+    /// <summary>Runs an on-demand read-only reviewer agent against a passing lane's diff and stores the structured verdict.</summary>
+    public async Task<CoordinatorReviewVerdict?> RequestCollabLaneReviewAsync(
+        AwCollabTaskRow row,
+        string? reviewerAgentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || row is null || string.IsNullOrWhiteSpace(row.CoordinatorRunId) || string.IsNullOrWhiteSpace(row.CoordinatorLaneId))
+        {
+            return null;
+        }
+
+        var run = _coordinator.GetRun(row.CoordinatorRunId);
+        var lane = run?.Lanes.FirstOrDefault(l => string.Equals(l.LaneId, row.CoordinatorLaneId, StringComparison.Ordinal));
+        if (run is null || lane is null || !lane.CanIntegrate)
+        {
+            return null;
+        }
+
+        var project = _projects.Current;
+        if (project is null || !string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            return null;
+        }
+
+        var resolvedAgentId = ResolveReviewerAgentId(reviewerAgentId);
+        if (string.IsNullOrWhiteSpace(resolvedAgentId))
+        {
+            NoticeRaised?.Invoke(this, AppLangResources.Get(AppLangResourceKind.CollabVerifyReviewNoAgentToast));
+            return null;
+        }
+
+        var summary = await _git.GetBranchDiffSummaryAsync(
+            run.RepositoryRoot,
+            lane.Brief.BaseCommit,
+            lane.Branch,
+            useThreeDot: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var excerpt = await BuildBoundedLaneDiffExcerptAsync(run, lane, summary, cancellationToken).ConfigureAwait(false);
+        var prompt = CoordinatorService.BuildReviewPrompt(run, lane, summary, excerpt);
+
+        var reviewerDef = _agentCatalog.Find(resolvedAgentId);
+        var reviewItem = new ProjectItem
+        {
+            Id = "review-" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ProjectItemKind.Agent,
+            Title = $"Review {lane.LaneId} ({reviewerDef?.Name ?? resolvedAgentId})",
+            AgentId = reviewerDef?.Id ?? resolvedAgentId,
+            Surface = AgentSurface.Gui,
+            WorkingDirectory = Directory.Exists(lane.WorktreePath) ? lane.WorktreePath : run.RepositoryRoot,
+            CollabIsolation = "read_only",
+            Launch = new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Permission = PermissionModes.Plan,
+            },
+        };
+
+        var pane = OpenAgentItem(project, reviewItem, targetGroup: null, false);
+        if (pane is null || !_agentSessions.TryGetValue(reviewItem.Id, out var controller))
+        {
+            return null;
+        }
+
+        try
+        {
+            await controller.EnsureStartedAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var payload = new AwComposerSendPayload(
+                Text: prompt,
+                Attachments: [],
+                ModeId: string.Empty,
+                CustomAgentId: null,
+                ModelId: _settings.Current.Agents.ProfileOf(reviewItem.AgentId).Model ?? string.Empty,
+                PermissionId: PermissionModes.Plan,
+                EffortIndex: 1,
+                FastMode: false,
+                ThinkingEnabled: false);
+            await controller.SendPromptAsync(payload, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            string? reply = null;
+            RunOnUi(() =>
+            {
+                for (var i = controller.State.Messages.Count - 1; i >= 0; i--)
+                {
+                    var msg = controller.State.Messages[i];
+                    if (msg is null || msg.Kind != AwTimelineItemKind.Assistant) continue;
+                    var text = msg.EffectiveSearchableText.Trim();
+                    if (text.Length > 0)
+                    {
+                        reply = text;
+                        break;
+                    }
+                }
+            });
+
+            var verdict = CoordinatorService.TryParseReviewVerdict(
+                reviewItem.AgentId,
+                reply,
+                DateTimeOffset.UtcNow,
+                reviewItem.Id);
+            _coordinator.RecordReviewVerdict(run.RunId, lane.LaneId, verdict);
+            RefreshExplorerCollab();
+            return verdict;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            NoticeRaised?.Invoke(
+                this,
+                AppLangResources.Format(AppLangResourceKind.CollabVerifyReviewFailedToast, lane.LaneId, ex.Message));
+            return null;
+        }
+    }
+
+    private string? ResolveReviewerAgentId(string? requestedAgentId)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedAgentId))
+        {
+            return _agentCatalog.Find(requestedAgentId.Trim())?.Id ?? requestedAgentId.Trim();
+        }
+
+        var agentSettings = _settings.Current.Agents;
+        if (!string.IsNullOrWhiteSpace(agentSettings.DefaultAgentId)
+            && _agentCatalog.Find(agentSettings.DefaultAgentId) is { SupportsAcp: true } def)
+        {
+            return def.Id;
+        }
+
+        var available = SelectAvailableAcpEngines(activeDefinition: null, agentSettings);
+        if (available.Count > 0)
+        {
+            return available[0].Id;
+        }
+
+        return _agentCatalog.Definitions.FirstOrDefault(static d => d.SupportsAcp)?.Id;
+    }
+
+    private async Task<string> BuildBoundedLaneDiffExcerptAsync(
+        CoordinatorRunRecord run,
+        CoordinatorLaneRecord lane,
+        GitBranchDiffSummary? summary,
+        CancellationToken cancellationToken)
+    {
+        if (summary is null || summary.Files.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        const int maxChars = 6000;
+        var sb = new System.Text.StringBuilder();
+        foreach (var file in summary.Files.Take(10))
+        {
+            if (sb.Length >= maxChars)
+            {
+                break;
+            }
+
+            var diff = await _git.GetRefFileDiffAsync(
+                run.RepositoryRoot,
+                lane.Brief.BaseCommit,
+                lane.Branch,
+                file.Path,
+                file.OriginalPath,
+                useThreeDot: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (diff is not { Kind: GitFileDiffKind.Text, Lines.Count: > 0 })
+            {
+                continue;
+            }
+
+            sb.Append("--- a/").AppendLine(file.OriginalPath ?? file.Path);
+            sb.Append("+++ b/").AppendLine(file.Path);
+            foreach (var line in diff.Lines)
+            {
+                var prefix = line.Kind switch
+                {
+                    GitDiffLineKind.Added => "+",
+                    GitDiffLineKind.Removed => "-",
+                    GitDiffLineKind.Context => " ",
+                    _ => string.Empty,
+                };
+                sb.Append(prefix).AppendLine(line.Text);
+                if (sb.Length >= maxChars)
+                {
+                    break;
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+
     /// <summary>Runs scope auditing and acceptance checks for one Coordinator lane card and refreshes the Collab panel.</summary>
     public async Task<CoordinatorLaneRecord?> VerifyCollabLaneAsync(AwCollabTaskRow row, CancellationToken cancellationToken = default)
     {
@@ -4450,18 +4644,28 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     VerificationSummary: lane.Summary,
                     CoordinatorRunId: run.RunId,
                     CoordinatorLaneId: lane.LaneId,
-                    CanVerifyLane: !isBusy));
+                    CanVerifyLane: !isBusy,
+                    CanViewDiff: !string.IsNullOrWhiteSpace(lane.Brief.BaseCommit) && !string.IsNullOrWhiteSpace(lane.Branch),
+                    CanRequestReview: !isBusy && lane.CanIntegrate,
+                    ReviewVerdictText: lane.ReviewVerdict?.Summary,
+                    ReviewApproved: lane.ReviewVerdict?.Approved));
             }
 
             string? batchBadgeLabel = null;
             string? batchBadgeKind = null;
+            var integrationVerified = false;
             if (run.LastIntegration is { } integration)
             {
+                integrationVerified = integration.Succeeded;
                 var batchState = integration.Succeeded
                     ? CoordinatorLaneState.Verified
                     : (integration.ConflictedPaths.Count > 0 ? CoordinatorLaneState.Conflict : CoordinatorLaneState.IntegrationFailed);
                 (batchBadgeLabel, batchBadgeKind) = AwCollabVerificationBadge.FromLaneState(batchState);
             }
+
+            var preferredWorkspaceId = integrationVerified
+                ? ResolvePreferredWorkspaceIdForRun(run, integrableIds)
+                : null;
 
             batches.Add(new AwCollabBatchRow(
                 BatchId: $"coord:{run.RunId}",
@@ -4474,8 +4678,121 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 VerificationBadgeKind: batchBadgeKind,
                 CoordinatorRunId: run.RunId,
                 CanVerifyIntegration: !anyBusy && integrableIds.Count > 0,
-                IntegrableLaneIds: integrableIds));
+                IntegrableLaneIds: integrableIds,
+                CanMergeVerified: !anyBusy && integrableIds.Count > 0 && integrationVerified,
+                PreferredWorkspaceId: preferredWorkspaceId));
         }
+    }
+
+    private string? ResolvePreferredWorkspaceIdForRun(CoordinatorRunRecord run, IReadOnlyList<string> integrableIds)
+    {
+        var candidates = _projects.Current is { } current
+            ? current.Workspaces.Concat(_projects.Projects.Where(p => !ReferenceEquals(p, current)).SelectMany(static p => p.Workspaces))
+            : _projects.Projects.SelectMany(static p => p.Workspaces);
+        var workspaces = candidates.Where(static w => !w.IsOnOtherDevice()).ToList();
+
+        foreach (var lane in run.Lanes.Where(l => integrableIds.Contains(l.LaneId, StringComparer.Ordinal)))
+        {
+            var matched = workspaces.FirstOrDefault(w =>
+                (!string.IsNullOrWhiteSpace(lane.WorktreePath) && Paths.Equals(w.Path, lane.WorktreePath))
+                || (!string.IsNullOrWhiteSpace(lane.Branch) && string.Equals(w.Branch, lane.Branch, StringComparison.Ordinal)));
+            if (matched is not null)
+            {
+                return matched.Id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Opens diff tab(s) showing a Coordinator lane's changes relative to its <see cref="LaneBrief.BaseCommit"/>.</summary>
+    public async Task<int> OpenCollabLaneDiffAsync(AwCollabTaskRow row, CancellationToken cancellationToken = default)
+    {
+        const int maxDiffTabs = 5;
+        if (_disposed || row is null || string.IsNullOrWhiteSpace(row.CoordinatorRunId) || string.IsNullOrWhiteSpace(row.CoordinatorLaneId))
+        {
+            return 0;
+        }
+
+        var run = _coordinator.GetRun(row.CoordinatorRunId);
+        var lane = run?.Lanes.FirstOrDefault(l => string.Equals(l.LaneId, row.CoordinatorLaneId, StringComparison.Ordinal));
+        if (run is null || lane is null || string.IsNullOrWhiteSpace(lane.Brief.BaseCommit) || string.IsNullOrWhiteSpace(lane.Branch))
+        {
+            return 0;
+        }
+
+        var summary = await _git.GetBranchDiffSummaryAsync(
+            run.RepositoryRoot,
+            lane.Brief.BaseCommit,
+            lane.Branch,
+            useThreeDot: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (summary is null || summary.Files.Count == 0)
+        {
+            NoticeRaised?.Invoke(
+                this,
+                AppLangResources.Format(AppLangResourceKind.CollabVerifyNoDiffToast, lane.LaneId, run.BaseBranch));
+            return 0;
+        }
+
+        var opened = 0;
+        foreach (var file in summary.Files.Take(maxDiffTabs))
+        {
+            var pair = await _git.GetRefFileDiffPairAsync(
+                run.RepositoryRoot,
+                lane.Brief.BaseCommit,
+                lane.Branch,
+                file.Path,
+                file.OriginalPath,
+                useThreeDot: false,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            string original;
+            string modified;
+            if (pair is not null)
+            {
+                original = pair.OriginalText;
+                modified = pair.ModifiedText;
+            }
+            else
+            {
+                var origRead = await _git.ReadObjectTextAsync(
+                    run.RepositoryRoot,
+                    lane.Brief.BaseCommit,
+                    file.OriginalPath ?? file.Path,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                var modRead = await _git.ReadObjectTextAsync(
+                    run.RepositoryRoot,
+                    lane.Branch,
+                    file.Path,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                original = origRead.Status == GitObjectReadStatus.Found ? origRead.Text ?? string.Empty : string.Empty;
+                modified = modRead.Status == GitObjectReadStatus.Found ? modRead.Text ?? string.Empty : string.Empty;
+            }
+
+            var fullPath = Path.Combine(
+                !string.IsNullOrWhiteSpace(lane.WorktreePath) ? lane.WorktreePath : run.RepositoryRoot,
+                file.Path);
+            if (OpenDiffTab(fullPath, original, modified, canEditModified: false) is not null)
+            {
+                opened++;
+            }
+        }
+
+        return opened;
+    }
+
+    /// <summary>Opens the Worktree Convergence dialog pre-selecting the verified lane's worktree for explicit user confirmation.</summary>
+    public Task<AwWorktreeConvergenceResult?> OpenCollabBatchConvergenceAsync(
+        AwCollabBatchRow batch,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || batch is null)
+        {
+            return Task.FromResult<AwWorktreeConvergenceResult?>(null);
+        }
+
+        return PromptWorktreeConvergenceAsync(preferredWorkspaceId: batch.PreferredWorkspaceId, cancellationToken);
     }
 
     /// <summary>Routes an approval decision from Explorer's Collab panel to the owning live agent session and refreshes Collab state.</summary>

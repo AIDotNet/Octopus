@@ -3040,6 +3040,14 @@
     <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source><target state="translated">守卫规则</target></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source><target state="translated">验收</target></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source><target state="translated">试合并验证</target></segment></unit>
+    <unit id="CollabVerifyViewDiff"><segment><source>Diff</source><target state="translated">查看 Diff</target></segment></unit>
+    <unit id="CollabVerifyMerge"><segment><source>Merge…</source><target state="translated">去合并…</target></segment></unit>
+    <unit id="CollabVerifyNoDiffToast"><segment><source>{0}: no changes against {1}.</source><target state="translated">{0}：相对 {1} 没有改动。</target></segment></unit>
+    <unit id="CollabVerifyRequestReview"><segment><source>Review</source><target state="translated">请评审</target></segment></unit>
+    <unit id="CollabVerifyReviewApproved"><segment><source>Approved</source><target state="translated">评审通过</target></segment></unit>
+    <unit id="CollabVerifyReviewChangesRequested"><segment><source>Changes requested</source><target state="translated">建议修改</target></segment></unit>
+    <unit id="CollabVerifyReviewNoAgentToast"><segment><source>No ACP reviewer agent available.</source><target state="translated">未找到可用的只读评审智能体。</target></segment></unit>
+    <unit id="CollabVerifyReviewFailedToast"><segment><source>{0}: review failed ({1}).</source><target state="translated">{0}：评审失败（{1}）。</target></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source><target state="translated">范围约束与验收检查（可选）</target></segment></unit>
     <unit id="CollabFanOutAllowedPathsLabel"><segment><source>Allowed paths (one glob per line)</source><target state="translated">可动文件范围（每行一条 glob）</target></segment></unit>
     <unit id="CollabFanOutAllowedPathsPlaceholder"><segment><source>src/feature/**&#10;tests/feature/*.cs</source><target state="translated">src/feature/**&#10;tests/feature/*.cs</target></segment></unit>
