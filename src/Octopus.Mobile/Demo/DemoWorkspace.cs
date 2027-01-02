@@ -31,6 +31,9 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
     /// <summary>How long the made-up host takes to allow a pairing request.</summary>
     public TimeSpan PairingDelay { get; init; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>Optional hook invoked by <see cref="ReconnectHostAsync"/> so tests can deterministically gate reconnect completion.</summary>
+    public Func<string, Task>? OnReconnectHost { get; set; }
+
     /// <param name="localOnly">Only the computers a phone without an account has: paired, and reached directly or not at all.</param>
     public DemoWorkspace(bool localOnly = false)
     {
@@ -363,6 +366,11 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
     }
 
     public Task RefreshAsync() => Task.CompletedTask;
+
+    public Task ReconnectHostAsync(string hostId) =>
+        !string.IsNullOrWhiteSpace(hostId) && OnReconnectHost is { } hook
+            ? hook(hostId)
+            : Task.CompletedTask;
 
     // The made-up terminals are this app's own: nothing to mirror.
     public bool MirrorsTerminals => false;

@@ -1373,6 +1373,13 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>Reads the account's computers again; coalesces overlapping timer polls so slow relays cannot stack requests.</summary>
     public Task RefreshAsync() => RefreshCoreAsync(forceApprovals: true);
 
+    /// <summary>Drops a stuck dial, reconnects this computer, then refreshes Activity approvals without duplicating workspace refresh.</summary>
+    private async Task ReconnectDisconnectedHostAsync(string hostId)
+    {
+        await _workspace.ReconnectHostAsync(hostId);
+        await RefreshPendingApprovalsAsync(force: true);
+    }
+
     /// <summary>
     /// Periodic fallback timer refresh: backs off to 60 seconds while the real-time SSE presence stream is healthy
     /// and skips polling <c>acp/pendingApprovals</c> on idle hosts that have no waiting sessions or open approval cards.
@@ -2359,7 +2366,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                 seenDisconnectKeys.Add(cacheKey);
                 if (!_disconnectAlerts.TryGetValue(cacheKey, out var alert))
                 {
-                    alert = new DisconnectedHostAlertViewModel(host, workingCount, RefreshAsync);
+                    alert = new DisconnectedHostAlertViewModel(host, workingCount, () => ReconnectDisconnectedHostAsync(host.Id));
                     _disconnectAlerts[cacheKey] = alert;
                 }
                 nextDisconnects.Add(alert);

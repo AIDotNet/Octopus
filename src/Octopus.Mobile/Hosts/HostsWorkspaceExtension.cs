@@ -307,8 +307,26 @@ public sealed partial class DisconnectedHostAlertViewModel : ObservableObject
     public int WorkingSessionCount { get; }
     public string Title { get; }
 
-    [RelayCommand]
-    private Task ReconnectAsync() => _reconnect();
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ReconnectCommand))]
+    public partial bool IsReconnecting { get; private set; }
+
+    private bool CanReconnect() => !IsReconnecting;
+
+    [RelayCommand(CanExecute = nameof(CanReconnect))]
+    private async Task ReconnectAsync()
+    {
+        if (IsReconnecting) return;
+        IsReconnecting = true;
+        try
+        {
+            await _reconnect();
+        }
+        finally
+        {
+            IsReconnecting = false;
+        }
+    }
 }
 
 /// <summary>Category of an anomaly surfaced by the Activity tab Agent Anomaly Radar (Phase 4 P4-3).</summary>

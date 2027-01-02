@@ -323,3 +323,9 @@
     border-radius: 14px;
     padding: 10px 11px;
 }
+
+.m-btn .inboxReconnectBtnBody {
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+}

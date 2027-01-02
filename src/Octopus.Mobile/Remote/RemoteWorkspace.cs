@@ -203,7 +203,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
         {
         }
-        _ = RefreshAsync();
+        await RefreshAsync().ConfigureAwait(false);
     }
 
     private async Task ResumeAfterBackgroundLoopAsync()

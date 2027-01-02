@@ -73,6 +73,7 @@
 .m-btn.plain { padding: 10px 8px; color: var(--arc-accent); }
 .m-btn:active { transform: scale(0.97); opacity: 0.85; }
 .m-btn:disabled { opacity: 0.5; }
+.m-btn.busy:disabled { opacity: 1; }
 .m-btn.filled.destructive { background: var(--arc-danger); color: var(--arc-accent-foreground); }
 .m-btn.tinted.destructive { background: var(--arc-danger-subtle); color: var(--arc-danger); }
 .m-btn.plain.destructive { color: var(--arc-danger); }
