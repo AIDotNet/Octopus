@@ -1541,7 +1541,7 @@
         var entryCwd = NormalizeDirPath(entry.Cwd);
         if (string.Equals(scope, "workspace", StringComparison.Ordinal))
         {
-            if (string.IsNullOrEmpty(entryCwd))
+            if (entry.InCurrentWorkspace || string.IsNullOrEmpty(entryCwd))
             {
                 return true;
             }

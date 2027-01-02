@@ -1525,29 +1525,49 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// Lists past sessions for this agent and working directory, combining live ACP <c>session/list</c> entries
     /// (when connected) with locally discovered transcripts from <see cref="IAgentSessionService"/> / local sources.
     /// </summary>
-    public async Task<IReadOnlyList<AcpSessionInfo>> ListHistorySessionsAsync(
+    public Task<IReadOnlyList<AcpSessionInfo>> ListHistorySessionsAsync(
         IAgentSessionService? sessionService = null,
+        CancellationToken cancellationToken = default) =>
+        ListHistorySessionsAsync(sessionService, previousWorkspaceFolders: null, cancellationToken);
+
+    public async Task<IReadOnlyList<AcpSessionInfo>> ListHistorySessionsAsync(
+        IAgentSessionService? sessionService,
+        IReadOnlyCollection<string>? previousWorkspaceFolders,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var byId = new Dictionary<string, AcpSessionInfo>(StringComparer.Ordinal);
+        List<string> folders = [State.WorkingDirectory];
+        if (previousWorkspaceFolders is { Count: > 0 })
+        {
+            foreach (var prev in previousWorkspaceFolders)
+            {
+                if (!string.IsNullOrWhiteSpace(prev) && !folders.Contains(prev, StringComparer.Ordinal))
+                {
+                    folders.Add(prev);
+                }
+            }
+        }
 
         if (_transport is { IsConnected: true } transport)
         {
-            try
+            foreach (var folder in folders)
             {
-                var listed = await transport.ListSessionsAsync(State.WorkingDirectory, cancellationToken: cancellationToken).ConfigureAwait(false);
-                foreach (var info in listed.Sessions)
+                try
                 {
-                    if (!string.IsNullOrWhiteSpace(info.SessionId))
+                    var listed = await transport.ListSessionsAsync(folder, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    foreach (var info in listed.Sessions)
                     {
-                        byId[info.SessionId] = info;
+                        if (!string.IsNullOrWhiteSpace(info.SessionId))
+                        {
+                            byId[info.SessionId] = info;
+                        }
                     }
                 }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                }
             }
         }
 
@@ -1560,6 +1580,20 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
 
             byId[local.SessionId] = ToSessionInfo(local);
+        }
+
+        if (folders.Count > 1)
+        {
+            List<string> previousOnly = [.. folders.Skip(1)];
+            foreach (var local in await ListLocalIndexAsync(previousOnly, sessionService, cancellationToken).ConfigureAwait(false))
+            {
+                if (string.IsNullOrWhiteSpace(local.SessionId) || byId.ContainsKey(local.SessionId))
+                {
+                    continue;
+                }
+
+                byId[local.SessionId] = ToSessionInfo(local);
+            }
         }
 
         return byId.Values

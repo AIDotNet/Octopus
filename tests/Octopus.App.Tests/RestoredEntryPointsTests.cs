@@ -1,9 +1,11 @@
 using AwAUI;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
+using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Explorer;
 using Octopus.App.Sidebar;
@@ -114,6 +116,166 @@ public sealed class RestoredEntryPointsTests
         Assert.Equal(["here"], Ids());
 
         IEnumerable<string> Ids() => state.SessionHistoryEntries.Select(static e => e.SessionId);
+    }
+
+    [Fact]
+    public async Task History_scope_workspace_includes_sessions_from_previous_project_paths()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var factory = new FakeTransportFactory();
+        using var host = await StartAsync(factory, ct);
+        var projectPath = await host.AddGitProjectAsync("moved-project", ct);
+        var previousPath = Path.Combine(host.Root, "old-moved-project");
+        var worktreePath = Path.Combine(host.Root, "wt-moved-project");
+        var otherPath = Path.Combine(host.Root, "unrelated");
+        var project = Assert.Single(host.Runtime.ProjectService.Projects, p => string.Equals(p.Path, projectPath, StringComparison.Ordinal));
+        project.PreviousPaths.Add(previousPath);
+
+        var pane = host.Runtime.OpenAgentTab("claude", projectPath);
+        Assert.NotNull(pane);
+        var controller = await ConnectAsync(host, pane.Id, ct);
+        var state = controller.State;
+        factory.Last.OnListSessions = (folder, _) => folder switch
+        {
+            null => Page(null, ("curr", projectPath), ("prev", previousPath), ("wt", worktreePath), ("other", otherPath)),
+            _ when string.Equals(folder, projectPath, StringComparison.Ordinal) => Page(null, ("curr", projectPath)),
+            _ when string.Equals(folder, previousPath, StringComparison.Ordinal) => Page(null, ("prev", previousPath)),
+            _ when string.Equals(folder, worktreePath, StringComparison.Ordinal) => Page(null, ("wt", worktreePath)),
+            _ => Page(null),
+        };
+
+        await host.Runtime.RefreshAgentSessionHistoryAsync(pane.Id, ct);
+        Assert.Equal(["curr", "prev"], state.SessionHistoryEntries.Select(static e => e.SessionId).Order());
+        Assert.All(state.SessionHistoryEntries, static e => Assert.True(e.InCurrentWorkspace));
+
+        var quickJump = await host.Runtime.ListAgentHistorySessionsAsync(pane.Id, ct);
+        Assert.Equal(["curr", "prev"], quickJump.Select(static e => e.SessionId).Order());
+
+        // A worktree tab is not the main project path, so it must stay scoped to its own directory.
+        state.WorkingDirectory = worktreePath;
+        await host.Runtime.RefreshAgentSessionHistoryAsync(pane.Id, ct);
+        Assert.Equal(["wt"], state.SessionHistoryEntries.Select(static e => e.SessionId));
+
+        var worktreeQuickJump = await host.Runtime.ListAgentHistorySessionsAsync(pane.Id, ct);
+        Assert.Equal(["wt"], worktreeQuickJump.Select(static e => e.SessionId));
+    }
+
+    [Fact]
+    public async Task Real_agy_sqlite_index_shows_percent_encoded_previous_project_path_in_header_workspace_popover()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var factory = new FakeTransportFactory();
+        using var host = await LiveRuntimeTestHost.StartAsync(
+            ct,
+            services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+                services.Replace(ServiceDescriptor.Singleton<IAgentSessionService>(static sp =>
+                    new AgentSessionService(
+                        sp.GetRequiredService<IAgentAccountDiscovery>(),
+                        [new AgySessionSource()],
+                        [],
+                        sp.GetRequiredService<UserHome>().Path)));
+            });
+
+        var projectPath = await host.AddGitProjectAsync("moved-agy", ct);
+        var previousPath = Path.Combine(host.Root, "项目", "my", "Octopus");
+        var nestedWorktreePath = Path.Combine(projectPath, ".worktrees", "nested-wt");
+        var otherPath = Path.Combine(host.Root, "other-repo");
+        var project = Assert.Single(host.Runtime.ProjectService.Projects, p => string.Equals(p.Path, projectPath, StringComparison.Ordinal));
+        project.PreviousPaths.Add(previousPath);
+
+        var agyHome = Path.Combine(Octopus.App.Composition.AwAppHost.Get<UserHome>().Path, ".gemini", "antigravity-cli");
+        Directory.CreateDirectory(agyHome);
+        var dbPath = Path.Combine(agyHome, "conversation_summaries.db");
+        using (var con = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString()))
+        {
+            con.Open();
+            using var cmd = con.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE conversation_summaries (
+                    conversation_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    preview TEXT,
+                    step_count INTEGER,
+                    last_modified_time TEXT,
+                    workspace_uris TEXT,
+                    last_user_input_time TEXT,
+                    parent_conversation_id TEXT,
+                    nesting_depth INTEGER,
+                    killed INTEGER
+                );
+                """;
+            cmd.ExecuteNonQuery();
+
+            void Insert(string id, string title, string folder, string updatedAt)
+            {
+                using var ins = con.CreateCommand();
+                ins.CommandText = """
+                    INSERT INTO conversation_summaries
+                    (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, last_user_input_time, parent_conversation_id, nesting_depth, killed)
+                    VALUES ($id, $title, '', 10, $updated, $uris, $updated, '', 0, 0);
+                    """;
+                ins.Parameters.AddWithValue("$id", id);
+                ins.Parameters.AddWithValue("$title", title);
+                ins.Parameters.AddWithValue("$updated", updatedAt);
+                ins.Parameters.AddWithValue("$uris", $"[\"{new Uri(folder).AbsoluteUri}\"]");
+                ins.ExecuteNonQuery();
+            }
+
+            Insert("curr-id", "Current path session", projectPath, "2026-12-31 01:00:00+00:00");
+            Insert("prev-id", "PR 601 previous path session", previousPath, "2026-12-30 08:32:34+00:00");
+            Insert("nested-wt-id", "Nested worktree session", nestedWorktreePath, "2026-12-30 09:00:00+00:00");
+            Insert("other-id", "Unrelated repo session", otherPath, "2026-12-30 10:00:00+00:00");
+        }
+
+        var pane = host.Runtime.OpenAgentTab("agy", projectPath);
+        Assert.NotNull(pane);
+        var controller = host.Runtime.FindAgentSession(pane.Id);
+        Assert.NotNull(controller);
+
+        // Refresh while disconnected so ListHistoryPageAsync reads directly from AgySessionSource + SQLite.
+        await host.Runtime.RefreshAgentSessionHistoryAsync(pane.Id, ct);
+        Assert.Equal(["curr-id", "prev-id"], controller.State.SessionHistoryEntries
+            .Where(static e => e.InCurrentWorkspace)
+            .Select(static e => e.SessionId)
+            .Order());
+        Assert.DoesNotContain(controller.State.SessionHistoryEntries, static e => e.SessionId == "other-id");
+        Assert.DoesNotContain(controller.State.SessionHistoryEntries, static e => e.SessionId == "nested-wt-id");
+
+        using var session = AwTestApp.Fresh();
+        using var mounted = session.MountNode(
+            new AwAgentConversationHeaderView
+            {
+                State = controller.State,
+                OnSelectHistorySession = _ => { },
+                OnRefreshHistorySessions = () => { },
+            },
+            new Size(960, 720));
+        session.PumpFrames(2);
+        mounted.ClickAttribute("data-slot", "agent-header-history");
+        session.PumpFrames(2);
+
+        var renderedIds = new List<string>();
+        CollectSessionIds(mounted.Root.RootElement, renderedIds);
+        Assert.Equal(["curr-id", "prev-id"], renderedIds.Order());
+
+        static void CollectSessionIds(AwAUI.UI.Element el, List<string> ids)
+        {
+            if (string.Equals(el.GetAttribute("data-slot"), "agent-session-history-row", StringComparison.Ordinal)
+                && el.GetAttribute("data-session-id") is { Length: > 0 } id)
+            {
+                ids.Add(id);
+            }
+
+            foreach (var child in el.Children)
+            {
+                if (child is AwAUI.UI.Element childEl)
+                {
+                    CollectSessionIds(childEl, ids);
+                }
+            }
+        }
     }
 
     [Fact]
