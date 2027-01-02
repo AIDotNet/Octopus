@@ -398,6 +398,7 @@ public static class CodexNativeConfigSync
 
     private static string UpsertTopLevelIntKey(string managedHeader, string key, int? value)
     {
+        var newline = managedHeader.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var lines = managedHeader.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         var firstTableIndex = lines.FindIndex(static line => StripTomlComment(line).TrimStart().StartsWith('['));
         var topLevelEnd = firstTableIndex >= 0 ? firstTableIndex : lines.Count;
@@ -419,6 +420,10 @@ public static class CodexNativeConfigSync
             var formatted = string.Create(CultureInfo.InvariantCulture, $"{key} = {value.Value}");
             if (existingIndex >= 0)
             {
+                if (string.Equals(lines[existingIndex], formatted, StringComparison.Ordinal))
+                {
+                    return managedHeader;
+                }
                 lines[existingIndex] = formatted;
             }
             else
@@ -435,8 +440,12 @@ public static class CodexNativeConfigSync
         {
             lines.RemoveAt(existingIndex);
         }
+        else
+        {
+            return managedHeader;
+        }
 
-        return string.Join('\n', lines);
+        return string.Join(newline, lines);
     }
 
     internal static string ComposeManagedConfig(string managedHeader, string preservedNativeSections)

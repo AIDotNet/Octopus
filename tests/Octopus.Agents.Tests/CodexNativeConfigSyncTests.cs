@@ -348,4 +348,29 @@ public sealed class CodexNativeConfigSyncTests : IDisposable
         Assert.Equal(expectedLivePipe, CodexNativeConfigSync.TryReadSkyCuaPipeFromText(extracted));
         Assert.False(CodexNativeConfigSync.SyncIsolatedCodexConfig(_tempDir, "", () => []));
     }
+
+    [Fact]
+    public void SyncIsolatedCodexConfig_preserves_crlf_headers_without_spurious_rewrite()
+    {
+        var isolatedHome = Path.Combine(_tempDir, "isolated-crlf");
+        Directory.CreateDirectory(isolatedHome);
+        var isolatedConfig = Path.Combine(isolatedHome, "config.toml");
+
+        const string nativeToml = "[mcp_servers.demo]\r\ncommand = \"demo.exe\"\r\n";
+        File.WriteAllText(_nativeConfigPath, nativeToml);
+
+        var header = "# Octopus managed Codex provider overlay (third-party)\r\n"
+            + "model_provider = \"octopus\"\r\n"
+            + "model = \"gpt-5\"\r\n"
+            + "\r\n"
+            + "[model_providers.octopus]\r\n"
+            + "name = \"Octopus\"\r\n";
+        var initial = CodexNativeConfigSync.ComposeManagedConfig(
+            header,
+            CodexNativeConfigSync.ExtractSafeSections(_nativeConfigPath, () => []));
+        File.WriteAllText(isolatedConfig, initial);
+
+        Assert.False(CodexNativeConfigSync.SyncIsolatedCodexConfig(isolatedHome, _nativeConfigPath, () => []));
+        Assert.Equal(initial, File.ReadAllText(isolatedConfig));
+    }
 }

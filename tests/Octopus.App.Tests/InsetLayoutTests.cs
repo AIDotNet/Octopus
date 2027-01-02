@@ -5,6 +5,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Agents;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
@@ -12,6 +13,7 @@ using Octopus.App.Localization;
 using Octopus.App.Runtime;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Storage;
@@ -574,10 +576,26 @@ public sealed class InsetLayoutTests
         Assert.Equal(created.Id, shell.Runtime.ProjectService.ExpandedGroupId);
         Assert.DoesNotContain(shell.FindAll("inset-group-header"), static h => Workbench.HasAncestorAttribute(h, "data-rail-slot-id", string.Empty));
 
-        // The newly created group is persisted to projects.json.
-        var persisted = JsonSerializer.Deserialize(
-            File.ReadAllText(Path.Combine(shell.DataDirectory, "projects.json")),
-            OctopusJsonContext.Default.ProjectsDocument);
+        // The newly created group is persisted to projects.json by PromptCreateGroupAsync's FlushAsync().
+        ProjectsDocument? persisted = null;
+        var projectsPath = Path.Combine(shell.DataDirectory, "projects.json");
+        shell.WaitUntil(
+            () =>
+            {
+                if (!File.Exists(projectsPath)) return false;
+                try
+                {
+                    persisted = JsonSerializer.Deserialize(
+                        File.ReadAllText(projectsPath),
+                        OctopusJsonContext.Default.ProjectsDocument);
+                    return persisted?.Groups.Any(g => g.Id == created.Id) == true;
+                }
+                catch (Exception ex) when (ex is IOException or JsonException)
+                {
+                    return false;
+                }
+            },
+            "Expected Client Apps group to be persisted to projects.json.");
         Assert.NotNull(persisted);
         var persistedGroup = Assert.Single(persisted.Groups, g => g.Id == created.Id);
         Assert.Equal("Client Apps", persistedGroup.Name);
@@ -726,6 +744,7 @@ public sealed class InsetLayoutTests
             {
                 services.Replace(ServiceDescriptor.Singleton(_session.PlatformServices));
                 services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new FakeTransportFactory()));
+                services.Replace(ServiceDescriptor.Singleton<IAgentScanner>(new StubAgentScanner()));
             });
             AwAppHost.Get<ISettingsStore>().Update(settings =>
             {
@@ -956,5 +975,33 @@ public sealed class InsetLayoutTests
     private sealed class FakeTransportFactory : IAwAgentTransportFactory
     {
         public IAwAgentTransport Create(string agentId) => new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+    }
+
+    private sealed class StubAgentScanner : IAgentScanner
+    {
+        public AgentScanResult Current { get; } = new()
+        {
+            ScannedAt = DateTimeOffset.UtcNow,
+            Installations =
+            [
+                new AgentInstallation { AgentId = "claude", Path = "/usr/local/bin/claude", Version = "2.1.0" },
+                new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex", Version = "0.50.0" },
+            ],
+        };
+
+        public bool IsScanning => false;
+
+        public event EventHandler? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
+
+        public AgentInstallation? Find(string agentId) =>
+            Current.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
     }
 }

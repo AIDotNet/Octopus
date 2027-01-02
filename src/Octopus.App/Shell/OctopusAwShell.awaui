@@ -1084,7 +1084,10 @@
                     @switch (ActiveBotModal)
                     {
                         case "new-bot":
-                            <AwNewBotDialogView InitialTemplateId="@_newBotTemplateId" OnCreated="HandleBotCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwNewBotDialogView InitialTemplateId="@_newBotTemplateId"
+                                                AvailableAgents="@(Runtime is null ? PreviewNewBotAgents : null)"
+                                                OnCreated="HandleBotCreated"
+                                                OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "new-group":
                             <AwBotGroupDialogView AvailableBots="@GroupCandidates" OnCreated="HandleBotGroupCreated" OnClose="@(() => ActiveBotModal = "")" />
@@ -1600,6 +1603,12 @@
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
     private ObservableStateAdapter<bool>? _statusBarAdapter;
+
+    private static readonly IReadOnlyList<SelectOption> PreviewNewBotAgents =
+    [
+        new("claude", "Claude Code"),
+        new("codex", "Codex CLI"),
+    ];
 
     private List<BotDefinition> LocalBots => _localBots ??= AwBotSampleData.CreateDefaultBots();
 
