@@ -2,6 +2,11 @@ using System.Text.RegularExpressions;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp.Protocol;
+using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Collab;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
@@ -769,6 +774,192 @@ public sealed class CoordinatorGuardrailsTests : IDisposable
         Assert.True(AwWorkbenchRuntime.ShouldRegisterCoordinatorRun(new AwFanOutDispatchResult("scoped", ["claude"], CreateWorktrees: true, AllowedPaths: ["src/**"])));
         Assert.True(AwWorkbenchRuntime.ShouldRegisterCoordinatorRun(new AwFanOutDispatchResult("forbid", ["claude"], CreateWorktrees: true, ForbiddenPaths: ["secret/**"])));
         Assert.True(AwWorkbenchRuntime.ShouldRegisterCoordinatorRun(new AwFanOutDispatchResult("checked", ["claude"], CreateWorktrees: true, Checks: ["dotnet test"])));
+    }
+
+    [Fact]
+    public async Task Find_lane_by_task_id_and_single_flight_verify_coalesce_concurrent_calls()
+    {
+        var baseCommit = InitRepo();
+        var git = CreateGitService();
+        var wt = AddWorktree("lane-sf", "feat/sf", baseCommit);
+        File.WriteAllText(Path.Combine(wt, "src", "sf.txt"), "ok\n");
+        CommitAll(wt, "sf");
+
+        var checkRuns = 0;
+        var enteredCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new CoordinatorService(git, _paths, checkRunner: new AsyncCheckRunner(async (_, spec, ct) =>
+        {
+            Interlocked.Increment(ref checkRuns);
+            enteredCheck.TrySetResult();
+            await releaseCheck.Task.WaitAsync(ct).ConfigureAwait(false);
+            return new LaneCheckResult(spec.Name, spec.Command, 0, 1, "ok", Passed: true);
+        }));
+
+        var olderRun = service.RegisterRun(_repo, "main", baseCommit, "Older", runId: "run-old");
+        service.RegisterLane(olderRun.RunId, "l-old", wt, "feat/sf", new LaneBrief
+        {
+            Goal = "Older",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            Checks = [new LaneCheckSpec("gate", "noop")],
+        }, taskId: "task-shared");
+
+        await Task.Delay(15, Ct);
+        var newerRun = service.RegisterRun(_repo, "main", baseCommit, "Newer", runId: "run-new");
+        service.RegisterLane(newerRun.RunId, "l-new", wt, "feat/sf", new LaneBrief
+        {
+            Goal = "Newer",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+            Checks = [new LaneCheckSpec("gate", "noop")],
+        }, taskId: "task-shared");
+
+        Assert.Null(service.FindLaneByTaskId(null));
+        Assert.Null(service.FindLaneByTaskId("   "));
+        Assert.Null(service.FindLaneByTaskId("missing"));
+        Assert.Equal(("run-new", "l-new"), service.FindLaneByTaskId("task-shared"));
+
+        var first = service.VerifyLaneOrJoinAsync(newerRun.RunId, "l-new", Ct);
+        await enteredCheck.Task.WaitAsync(Ct);
+        var second = service.VerifyLaneOrJoinAsync(newerRun.RunId, "l-new", Ct);
+        releaseCheck.TrySetResult();
+
+        var results = await Task.WhenAll(first, second);
+        Assert.Equal(1, Volatile.Read(ref checkRuns));
+        Assert.Equal(CoordinatorLaneState.Passed, results[0].State);
+        Assert.Equal(CoordinatorLaneState.Passed, results[1].State);
+        Assert.Equal(results[0].VerifiedHeadCommit, results[1].VerifiedHeadCommit);
+    }
+
+    [Fact]
+    public async Task Turn_end_auto_verify_runs_only_for_succeeded_registered_lanes_and_raises_event()
+    {
+        var baseCommit = InitRepo();
+        var wtPass = AddWorktree("lane-auto-pass", "feat/auto-pass", baseCommit);
+        File.WriteAllText(Path.Combine(wtPass, "src", "auto.txt"), "ok\n");
+        CommitAll(wtPass, "auto ok");
+
+        var wtFail = AddWorktree("lane-auto-fail", "feat/auto-fail", baseCommit);
+        File.WriteAllText(Path.Combine(wtFail, "README.md"), "disallowed\n");
+        CommitAll(wtFail, "auto out of scope");
+
+        using var host = await LiveRuntimeTestHost.StartAsync(Ct);
+        var notified = new List<CoordinatorLaneRecord>();
+        host.Runtime.CoordinatorLaneAutoVerified += (_, lane) => notified.Add(lane);
+
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "Auto");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "pass-lane", wtPass, "feat/auto-pass", new LaneBrief
+        {
+            Goal = "Allowed change",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "pane-pass");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "fail-lane", wtFail, "feat/auto-fail", new LaneBrief
+        {
+            Goal = "Forbidden change",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: "collab-task-fail");
+
+        // Failed turn must not trigger verification.
+        Assert.Null(await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("pane-pass", succeeded: false, turnRef: null, Ct));
+        Assert.Equal(CoordinatorLaneState.Planned, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.Empty(notified);
+
+        // Unregistered session/task must be a no-op.
+        Assert.Null(await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("ordinary-pane", succeeded: true, turnRef: null, Ct));
+        Assert.Empty(notified);
+
+        // Succeeded Fan-Out turn (matched by sessionItemId) auto-verifies to Passed and notifies.
+        var passed = await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync("pane-pass", succeeded: true, turnRef: null, Ct);
+        Assert.NotNull(passed);
+        Assert.Equal(CoordinatorLaneState.Passed, passed.State);
+        Assert.Single(notified);
+        Assert.Equal("pass-lane", notified[0].LaneId);
+
+        // Succeeded Collab turn (matched by turnRef.TaskId) auto-verifies to ScopeViolated and notifies.
+        var violated = await host.Runtime.TryAutoVerifyLaneOnTurnEndedAsync(
+            "some-session-item",
+            succeeded: true,
+            new CollabTurnRef("thread-1", "collab-task-fail"),
+            Ct);
+        Assert.NotNull(violated);
+        Assert.Equal(CoordinatorLaneState.ScopeViolated, violated.State);
+        Assert.Equal(2, notified.Count);
+        Assert.Equal("fail-lane", notified[1].LaneId);
+    }
+
+    [Fact]
+    public async Task Real_acp_turn_completion_triggers_auto_verify_and_skips_failed_turns()
+    {
+        var baseCommit = InitRepo();
+        var wt = AddWorktree("lane-e2e-turn", "feat/e2e-turn", baseCommit);
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport();
+        var transportFactory = new ScriptedTransportFactory(transport);
+        using var host = await LiveRuntimeTestHost.StartAsync(
+            Ct,
+            services =>
+            {
+                services.RemoveAll<IAwAgentTransportFactory>();
+                services.AddSingleton<IAwAgentTransportFactory>(transportFactory);
+            });
+
+        host.Runtime.ProjectService.AddProject(_repo);
+        var pane = host.Runtime.OpenAgentTab("claude", wt, title: "E2E auto verify");
+        Assert.NotNull(pane);
+        var controller = host.Runtime.FindAgentSession(pane.Id);
+        Assert.NotNull(controller);
+        await controller.EnsureStartedAsync(cancellationToken: Ct);
+
+        var run = host.Runtime.Coordinator.RegisterRun(_repo, "main", baseCommit, "E2E");
+        host.Runtime.Coordinator.RegisterLane(run.RunId, "e2e-lane", wt, "feat/e2e-turn", new LaneBrief
+        {
+            Goal = "Update src file",
+            BaseCommit = baseCommit,
+            AllowedPaths = ["src/**"],
+        }, taskId: pane.Id);
+
+        var verifiedTcs = new TaskCompletionSource<CoordinatorLaneRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Runtime.CoordinatorLaneAutoVerified += (_, lane) => verifiedTcs.TrySetResult(lane);
+
+        var payload = new AwComposerSendPayload(
+            Text: "Make change",
+            Attachments: [],
+            ModeId: string.Empty,
+            CustomAgentId: null,
+            ModelId: string.Empty,
+            PermissionId: "default",
+            EffortIndex: 1,
+            FastMode: false,
+            ThinkingEnabled: false);
+
+        // 1. A failed ACP turn must NOT trigger auto-verification.
+        transport.OnPrompt = (_, _, _, _) => Task.FromException<AcpPromptResult>(new InvalidOperationException("boom"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.SendPromptAsync(payload, cancellationToken: Ct));
+        await Task.Delay(80, Ct);
+        Assert.Equal(CoordinatorLaneState.Planned, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+        Assert.False(verifiedTcs.Task.IsCompleted);
+
+        // 2. A normal ACP turn ending must automatically trigger scope check -> Passed -> event.
+        transport.OnPrompt = (_, _, written, _) =>
+        {
+            written?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+        File.WriteAllText(Path.Combine(wt, "src", "e2e.txt"), "ok\n");
+        CommitAll(wt, "e2e allowed change");
+        await controller.SendPromptAsync(payload, cancellationToken: Ct);
+
+        var autoVerified = await verifiedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal("e2e-lane", autoVerified.LaneId);
+        Assert.Equal(CoordinatorLaneState.Passed, autoVerified.State);
+        Assert.Equal(CoordinatorLaneState.Passed, host.Runtime.Coordinator.GetRun(run.RunId)!.Lanes[0].State);
+    }
+
+    private sealed class ScriptedTransportFactory(LiveAcpSessionTests.InMemoryFakeAgentTransport transport) : IAwAgentTransportFactory
+    {
+        public IAwAgentTransport Create(string agentId) => transport;
     }
 
     [Fact]

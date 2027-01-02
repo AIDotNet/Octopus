@@ -3040,6 +3040,9 @@
     <unit id="CollabVerifyGuardrails"><segment><source>Guardrails</source><target state="translated">守卫规则</target></segment></unit>
     <unit id="CollabVerifyRunLane"><segment><source>Verify</source><target state="translated">验收</target></segment></unit>
     <unit id="CollabVerifyRunIntegration"><segment><source>Trial merge</source><target state="translated">试合并验证</target></segment></unit>
+    <unit id="CollabVerifyAutoPassedToast"><segment><source>{0}: scope and checks passed.</source><target state="translated">{0}：范围与验收检查已通过。</target></segment></unit>
+    <unit id="CollabVerifyAutoScopeViolatedToast"><segment><source>{0}: scope violation ({1}).</source><target state="translated">{0}：发现越界修改（{1}）。</target></segment></unit>
+    <unit id="CollabVerifyAutoFailedToast"><segment><source>{0}: verification failed ({1}).</source><target state="translated">{0}：自动验收未通过（{1}）。</target></segment></unit>
     <unit id="CollabFanOutGuardrailsToggle"><segment><source>Scope constraints &amp; acceptance checks (optional)</source><target state="translated">范围约束与验收检查（可选）</target></segment></unit>
     <unit id="CollabFanOutAllowedPathsLabel"><segment><source>Allowed paths (one glob per line)</source><target state="translated">可动文件范围（每行一条 glob）</target></segment></unit>
     <unit id="CollabFanOutAllowedPathsPlaceholder"><segment><source>src/feature/**&#10;tests/feature/*.cs</source><target state="translated">src/feature/**&#10;tests/feature/*.cs</target></segment></unit>

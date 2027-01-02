@@ -260,6 +260,7 @@ public sealed class CoordinatorService
     private readonly IEqualityComparer<string>? _pathComparer;
     private readonly Lock _gate = new();
     private readonly KeyedAsyncGate _integrationGates = new();
+    private readonly Dictionary<string, TaskCompletionSource<CoordinatorLaneRecord>> _inFlightLaneVerifications = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CoordinatorRunRecord> _runs = new(StringComparer.Ordinal);
 
     public CoordinatorService(
@@ -393,14 +394,60 @@ public sealed class CoordinatorService
         }
     }
 
+    /// <summary>Finds the most recently updated Coordinator lane associated with <paramref name="taskId"/>.</summary>
+    public (string RunId, string LaneId)? FindLaneByTaskId(string? taskId)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return null;
+        }
+
+        var normalized = taskId.Trim();
+        lock (_gate)
+        {
+            foreach (var run in _runs.Values.OrderByDescending(static r => r.UpdatedAt))
+            {
+                foreach (var lane in run.Lanes)
+                {
+                    if (string.Equals(lane.TaskId, normalized, StringComparison.Ordinal))
+                    {
+                        return (run.RunId, lane.LaneId);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Runs scope auditing against <see cref="LaneBrief"/> and, only if scope passes, executes all lane checks.
     /// Records <see cref="CoordinatorLaneRecord.VerifiedHeadCommit"/> so trial integration cannot merge drifted commits.
+    /// Throws <see cref="InvalidOperationException"/> if the lane is already active.
     /// </summary>
-    public async Task<CoordinatorLaneRecord> VerifyLaneAsync(
+    public Task<CoordinatorLaneRecord> VerifyLaneAsync(
         string runId,
         string laneId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        VerifyLaneCoreAsync(runId, laneId, joinIfRunning: false, cancellationToken);
+
+    /// <summary>
+    /// Single-flight variant of <see cref="VerifyLaneAsync"/>: if verification is already running for this lane,
+    /// awaits and returns the in-flight result instead of throwing or starting a duplicate run.
+    /// </summary>
+    public Task<CoordinatorLaneRecord> VerifyLaneOrJoinAsync(
+        string runId,
+        string laneId,
+        CancellationToken cancellationToken = default) =>
+        VerifyLaneCoreAsync(runId, laneId, joinIfRunning: true, cancellationToken);
+
+    private static string LaneKey(string runId, string laneId) => $"{runId}\0{laneId}";
+
+    private async Task<CoordinatorLaneRecord> VerifyLaneCoreAsync(
+        string runId,
+        string laneId,
+        bool joinIfRunning,
+        CancellationToken cancellationToken)
     {
         CoordinatorRunRecord run;
         CoordinatorLaneRecord lane;
@@ -408,29 +455,52 @@ public sealed class CoordinatorService
         string worktreePath;
         string branch;
         LaneBrief briefSnapshot;
+        var laneKey = LaneKey(runId, laneId);
+        TaskCompletionSource<CoordinatorLaneRecord> inFlightTcs;
+        Task<CoordinatorLaneRecord>? existingTask = null;
 
         lock (_gate)
         {
             run = RequireRunLocked(runId);
             lane = RequireLaneLocked(run, laneId);
-            if (IsLaneActive(lane.State))
+            if (joinIfRunning && _inFlightLaneVerifications.TryGetValue(laneKey, out var activeTcs))
+            {
+                existingTask = activeTcs.Task;
+                inFlightTcs = activeTcs;
+            }
+            else if (IsLaneActive(lane.State))
             {
                 throw new InvalidOperationException($"Lane '{lane.LaneId}' is already in state '{lane.State}'.");
             }
+            else
+            {
+                inFlightTcs = new TaskCompletionSource<CoordinatorLaneRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _ = inFlightTcs.Task.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                _inFlightLaneVerifications[laneKey] = inFlightTcs;
 
-            lane.State = CoordinatorLaneState.Checking;
-            lane.VerifiedHeadCommit = null;
-            lane.ScopeAudit = null;
-            lane.CheckResults = [];
-            lane.Summary = "Checking scope and acceptance tests…";
-            lane.UpdatedAt = _time.GetUtcNow();
-            run.UpdatedAt = lane.UpdatedAt;
-            PersistLocked();
+                lane.State = CoordinatorLaneState.Checking;
+                lane.VerifiedHeadCommit = null;
+                lane.ScopeAudit = null;
+                lane.CheckResults = [];
+                lane.Summary = "Checking scope and acceptance tests…";
+                lane.UpdatedAt = _time.GetUtcNow();
+                run.UpdatedAt = lane.UpdatedAt;
+                PersistLocked();
+            }
 
             repositoryRoot = run.RepositoryRoot;
             worktreePath = lane.WorktreePath;
             branch = lane.Branch;
             briefSnapshot = CloneBrief(lane.Brief);
+        }
+
+        if (existingTask is not null)
+        {
+            return await existingTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         NotifyStateChanged();
@@ -468,6 +538,7 @@ public sealed class CoordinatorService
 
                 completed = true;
                 NotifyStateChanged();
+                inFlightTcs.TrySetResult(violatedSnapshot);
                 return violatedSnapshot;
             }
 
@@ -494,6 +565,7 @@ public sealed class CoordinatorService
 
                     completed = true;
                     NotifyStateChanged();
+                    inFlightTcs.TrySetResult(failedSnapshot);
                     return failedSnapshot;
                 }
             }
@@ -522,6 +594,7 @@ public sealed class CoordinatorService
 
                 completed = true;
                 NotifyStateChanged();
+                inFlightTcs.TrySetResult(driftedSnapshot);
                 return driftedSnapshot;
             }
 
@@ -543,9 +616,10 @@ public sealed class CoordinatorService
 
             completed = true;
             NotifyStateChanged();
+            inFlightTcs.TrySetResult(passedSnapshot);
             return passedSnapshot;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             lock (_gate)
             {
@@ -559,6 +633,7 @@ public sealed class CoordinatorService
 
             completed = true;
             NotifyStateChanged();
+            inFlightTcs.TrySetCanceled(ex.CancellationToken);
             throw;
         }
         catch (Exception ex)
@@ -575,31 +650,41 @@ public sealed class CoordinatorService
 
             completed = true;
             NotifyStateChanged();
+            inFlightTcs.TrySetException(ex);
             throw;
         }
         finally
         {
-            if (!completed)
+            var recovered = false;
+            CoordinatorLaneRecord? failedFallback = null;
+            lock (_gate)
             {
-                var recovered = false;
-                lock (_gate)
+                if (_inFlightLaneVerifications.TryGetValue(laneKey, out var current) && ReferenceEquals(current, inFlightTcs))
                 {
-                    if (lane.State == CoordinatorLaneState.Checking)
-                    {
-                        lane.VerifiedHeadCommit = null;
-                        lane.State = CoordinatorLaneState.Failed;
-                        lane.Summary = "Verification did not complete.";
-                        lane.UpdatedAt = _time.GetUtcNow();
-                        run.UpdatedAt = lane.UpdatedAt;
-                        PersistLocked();
-                        recovered = true;
-                    }
+                    _inFlightLaneVerifications.Remove(laneKey);
                 }
 
-                if (recovered)
+                if (!completed && lane.State == CoordinatorLaneState.Checking)
                 {
-                    NotifyStateChanged();
+                    lane.VerifiedHeadCommit = null;
+                    lane.State = CoordinatorLaneState.Failed;
+                    lane.Summary = "Verification did not complete.";
+                    lane.UpdatedAt = _time.GetUtcNow();
+                    run.UpdatedAt = lane.UpdatedAt;
+                    PersistLocked();
+                    failedFallback = CloneLane(lane);
+                    recovered = true;
                 }
+            }
+
+            if (failedFallback is not null)
+            {
+                inFlightTcs.TrySetResult(failedFallback);
+            }
+
+            if (recovered)
+            {
+                NotifyStateChanged();
             }
         }
     }
