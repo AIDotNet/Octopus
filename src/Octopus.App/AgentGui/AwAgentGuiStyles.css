@@ -3632,6 +3632,14 @@
     transition: opacity 120ms ease;
 }
 
+.aw-send-spinner-icon {
+    display: block;
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
 .aw-send-stop-icon {
     position: absolute;
     top: 0;

@@ -1442,6 +1442,60 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(FindByAttr(root, "data-slot", "composer-send-stop-icon"));
     }
 
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    public void Composer_running_stop_button_spinner_uses_button_foreground_and_skips_animation_when_hidden(string theme)
+    {
+        using var session = AwTestApp.Fresh();
+        session.ThemeService.SetTheme(theme);
+
+        var state = new AwComposerState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            IsTurnActive = true,
+        };
+
+        var visibleView = new AwAgentComposerView { State = state, IsHostVisible = true };
+        using (var mounted = session.MountNode(visibleView, new Size(880, 220)))
+        {
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+
+            var sendBtn = FindByAttr(root, "data-slot", "composer-send-btn");
+            Assert.NotNull(sendBtn);
+            Assert.Contains("can-stop", sendBtn!.Classes);
+
+            var loadingRing = FindByAttr(sendBtn, "data-slot", "composer-send-loading-ring");
+            Assert.NotNull(loadingRing);
+            Assert.Null(FindByAttr(loadingRing!, "data-slot", "arc-progress-ring-host"));
+
+            var spinner = FindByAttr(loadingRing, "data-slot", "arc-spinner");
+            Assert.NotNull(spinner);
+
+            var buttonStyle = sendBtn.ComputedStyle;
+            var spinnerStyle = spinner!.ComputedStyle;
+            Assert.NotNull(buttonStyle);
+            Assert.NotNull(spinnerStyle);
+            // ArcSpinner inherits the button's inverted foreground rather than ArcThemeManager's Accent/track tokens.
+            Assert.Equal(buttonStyle.Color.ToString(), spinnerStyle.Color.ToString());
+            Assert.NotEqual(buttonStyle.BackgroundColor.ToString(), spinnerStyle.Color.ToString());
+        }
+
+        // Hidden/warm hosts keep a static glyph without mounting ArcSpinner's ambient animation.
+        var hiddenView = new AwAgentComposerView { State = state, IsHostVisible = false };
+        using (var mounted = session.MountNode(hiddenView, new Size(880, 220)))
+        {
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+            var loadingRing = FindByAttr(root, "data-slot", "composer-send-loading-ring");
+            Assert.NotNull(loadingRing);
+            Assert.Null(FindByAttr(loadingRing!, "data-slot", "arc-spinner"));
+            Assert.NotEmpty(loadingRing.Children);
+        }
+    }
+
     [Fact]
     public void ActivityTray_renders_header_spinner_ratio_badge_and_hairline_progress_bar_for_workflow_tasks()
     {
