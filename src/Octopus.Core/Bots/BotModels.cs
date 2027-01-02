@@ -16,6 +16,8 @@ public sealed class BotDefinition
     public string AgentId { get; set; } = "claude";
     /// <summary>Optional default model id used for new chats of this bot; null follows the agent's global default model.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional default reasoning/thinking effort id used for new chats and Home Chat of this bot; null follows the agent/model default (#633).</summary>
+    public string? Effort { get; set; }
     /// <summary>Optional default backend ref (e.g. <c>provider:&lt;id&gt;</c>) used for new chats of this bot; null follows the agent's default backend.</summary>
     public string? BackendRef { get; set; }
     /// <summary>Device/host key where this bot runs (e.g. <c>local</c>, <c>remote:&lt;id&gt;</c>, <c>ssh:&lt;alias&gt;</c>). Independent of projects.</summary>

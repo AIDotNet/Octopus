@@ -219,6 +219,20 @@ public sealed partial class ProviderImportViewModel : ObservableObject, IDisposa
         Name = NullIfBlank(item.Name) ?? item.TargetHost ?? item.Protocol.ToString(),
         Protocol = ProviderProtocolNames.ToConfigName(item.Protocol),
         BaseUrl = item.Protocol == ProviderProtocol.GeminiOfficialKey ? "" : item.BaseUrl.Trim().TrimEnd('/'),
+        Endpoints = item.Endpoints is { Count: > 0 }
+            ?
+            [
+                .. item.Endpoints.Select(static ep => new HostProviderEndpointMessage
+                {
+                    Protocol = ProviderProtocolNames.ToConfigName(ep.Protocol),
+                    BaseUrl = ep.Protocol == ProviderProtocol.GeminiOfficialKey ? "" : (ep.BaseUrl ?? "").Trim().TrimEnd('/'),
+                    Enabled = ep.Enabled,
+                    AuthEnvPreference = ep.AuthEnvPreference,
+                    Headers = ep.Headers.Count > 0 ? new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal) : null,
+                }),
+            ]
+            : null,
+        Headers = item.Headers.Count > 0 ? new Dictionary<string, string>(item.Headers, StringComparer.Ordinal) : null,
         Enabled = true,
         AllowRemoteTunnel = item.AllowRemoteTunnel,
         ApiKey = NullIfBlank(item.ApiKey),
@@ -237,6 +251,7 @@ public sealed partial class ProviderImportViewModel : ObservableObject, IDisposa
                 Tier = model.Tier == ModelSlotTier.None ? null : model.Tier.ToString(),
                 SupportedEfforts = model.SupportedEfforts is { Count: > 0 } efforts ? [.. efforts] : null,
                 ContextWindow = model.ContextWindow,
+                Protocols = model.Protocols is { Count: > 0 } ? [.. model.Protocols.Select(ProviderProtocolNames.ToConfigName)] : null,
             }),
         ],
         PinAgents = PinToLauncher ? AgentsToPin(item) : null,

@@ -277,6 +277,8 @@
     <unit id="TerminalRemoteReconnecting"><segment><source>Connection lost. Reconnecting…</source></segment></unit>
     <unit id="SettingsPasteConfirm"><segment><source>Confirm before pasting several lines</source></segment></unit>
     <unit id="SettingsPasteConfirmHint"><segment><source>Ask first when the text has more than one line. Programs that use bracketed paste are not asked.</source></segment></unit>
+    <unit id="SettingsTerminalScrollOnInput"><segment><source>Scroll to bottom on input</source></segment></unit>
+    <unit id="SettingsTerminalScrollOnInputHint"><segment><source>Automatically scroll to the bottom when typing, pasting, or dictating into the terminal. Turn off to keep your reading position in scrollback.</source></segment></unit>
     <unit id="SettingsKeyFindInTerminal"><segment><source>Find in terminal</source></segment></unit>
     <unit id="TerminalSearchPlaceholder"><segment><source>Find in terminal</source></segment></unit>
     <unit id="TerminalSearchPrevious"><segment><source>Previous match</source></segment></unit>
@@ -433,6 +435,7 @@
     <unit id="ExplorerNoProjectHint"><segment><source>Add a project to browse its files here.</source></segment></unit>
     <unit id="ExplorerCollapseAll"><segment><source>Collapse all</source></segment></unit>
     <unit id="ExplorerLocateActiveFile"><segment><source>Locate active file</source></segment></unit>
+    <unit id="ExplorerRevealInFileTree"><segment><source>Reveal in file tree</source></segment></unit>
     <unit id="EditorGoToDefinition"><segment><source>Go to Definition</source></segment></unit>
     <unit id="EditorGoToDeclaration"><segment><source>Go to Declaration</source></segment></unit>
     <unit id="EditorGoToImplementation"><segment><source>Go to Implementation</source></segment></unit>

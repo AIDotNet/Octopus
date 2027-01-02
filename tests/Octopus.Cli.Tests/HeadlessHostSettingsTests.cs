@@ -770,6 +770,110 @@ public sealed class HeadlessHostSettingsTests
     }
 
     [Fact]
+    public async Task UpdateHostSettingsAsync_preserves_multi_protocol_endpoints_and_model_protocols_632()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await HostFixture.CreateAsync();
+
+        var updated = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = "multi-proto-632",
+                    Name = "Multi Protocol Hub",
+                    Protocol = ProviderProtocolNames.OpenAIChat,
+                    BaseUrl = "https://hub.example/v1",
+                    Endpoints =
+                    [
+                        new HostProviderEndpointMessage
+                        {
+                            Protocol = ProviderProtocolNames.OpenAIChat,
+                            BaseUrl = "https://hub.example/v1",
+                            Enabled = true,
+                        },
+                        new HostProviderEndpointMessage
+                        {
+                            Protocol = ProviderProtocolNames.OpenAIResponses,
+                            BaseUrl = "https://hub.example/responses",
+                            Enabled = true,
+                        },
+                        new HostProviderEndpointMessage
+                        {
+                            Protocol = ProviderProtocolNames.Anthropic,
+                            BaseUrl = "https://hub.example/anthropic",
+                            Enabled = true,
+                            AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN",
+                        },
+                        new HostProviderEndpointMessage
+                        {
+                            Protocol = ProviderProtocolNames.Gemini,
+                            BaseUrl = "https://hub.example/gemini",
+                            Enabled = false,
+                        },
+                    ],
+                    Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["X-Tenant"] = "cloud-bot" },
+                    Enabled = true,
+                    AllowRemoteTunnel = true,
+                    ApiKey = "sk-multi-632",
+                    ReplaceModels = true,
+                    ModelIds = ["gpt-5.4", "claude-sonnet-4-6"],
+                    Models =
+                    [
+                        new HostProviderModelMessage
+                        {
+                            Id = "gpt-5.4",
+                            DisplayName = "GPT-5.4",
+                            Enabled = true,
+                            SupportedEfforts = ["low", "high", "xhigh"],
+                            ContextWindow = 272_000,
+                            Protocols = [ProviderProtocolNames.OpenAIChat, ProviderProtocolNames.OpenAIResponses],
+                        },
+                        new HostProviderModelMessage
+                        {
+                            Id = "claude-sonnet-4-6",
+                            DisplayName = "Claude Sonnet 4.6",
+                            Enabled = true,
+                            Protocols = [ProviderProtocolNames.Anthropic],
+                        },
+                    ],
+                },
+            ],
+        }, ct);
+
+        var summary = Assert.Single(updated.Providers, p => p.Id == "multi-proto-632");
+        Assert.NotNull(summary.Endpoints);
+        Assert.Equal(4, summary.Endpoints!.Count);
+        Assert.Equal(
+            [ProviderProtocolNames.OpenAIChat, ProviderProtocolNames.OpenAIResponses, ProviderProtocolNames.Anthropic],
+            summary.Endpoints.Where(static e => e.Enabled).Select(static e => e.Protocol));
+
+        var stored = fixture.Providers.Find("multi-proto-632");
+        Assert.NotNull(stored);
+        Assert.True(stored!.SupportsProtocol(ProviderProtocol.OpenAIChat));
+        Assert.True(stored.SupportsProtocol(ProviderProtocol.OpenAIResponses));
+        Assert.True(stored.SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.False(stored.SupportsProtocol(ProviderProtocol.Gemini));
+        Assert.Equal("cloud-bot", stored.Headers["X-Tenant"]);
+
+        var gpt = Assert.Single(stored.Models, m => m.Id == "gpt-5.4");
+        Assert.Equal(["low", "high", "xhigh"], gpt.SupportedEfforts);
+        Assert.Equal(272_000, gpt.ContextWindow);
+        Assert.True(gpt.SupportsProtocol(ProviderProtocol.OpenAIChat));
+        Assert.True(gpt.SupportsProtocol(ProviderProtocol.OpenAIResponses));
+        Assert.False(gpt.SupportsProtocol(ProviderProtocol.Anthropic));
+
+        var claude = Assert.Single(stored.Models, m => m.Id == "claude-sonnet-4-6");
+        Assert.True(claude.SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.False(claude.SupportsProtocol(ProviderProtocol.OpenAIChat));
+
+        var summaryGpt = Assert.Single(summary.Models, m => m.Id == "gpt-5.4");
+        Assert.Equal([ProviderProtocolNames.OpenAIChat, ProviderProtocolNames.OpenAIResponses], summaryGpt.Protocols);
+        Assert.Equal(["low", "high", "xhigh"], summaryGpt.SupportedEfforts);
+    }
+
+    [Fact]
     public void HeadlessAcpConversation_merge_provider_models_excludes_disabled_and_appends_enabled()
     {
         var sessionModels = new List<AcpOptionMessage>

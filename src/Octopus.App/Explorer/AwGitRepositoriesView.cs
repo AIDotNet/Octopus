@@ -20,6 +20,7 @@ namespace Octopus.App.Explorer;
 public sealed class AwGitRepositoriesView : Component
 {
     private readonly HashSet<string> _collapsedSections = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedCommitSections = new(StringComparer.Ordinal);
     private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
     private readonly List<AwGitCommitEntry> _subscribedCommits = [];
 
@@ -32,6 +33,8 @@ public sealed class AwGitRepositoriesView : Component
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenDiff { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenSourceFile { get; set; }
+
+    public Action<AwGitRepositoryGroup, string>? OnRevealInFileTree { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnStageChange { get; set; }
 
@@ -228,6 +231,7 @@ public sealed class AwGitRepositoriesView : Component
         IsLoading = o.IsLoading;
         OnOpenDiff = o.OnOpenDiff;
         OnOpenSourceFile = o.OnOpenSourceFile;
+        OnRevealInFileTree = o.OnRevealInFileTree;
         OnStageChange = o.OnStageChange;
         OnUnstageChange = o.OnUnstageChange;
         OnStageAll = o.OnStageAll;
@@ -347,42 +351,17 @@ public sealed class AwGitRepositoriesView : Component
 
     private Node BuildRepositoryGroup(AwGitRepositoryGroup repo, bool isMulti)
     {
-        var leftChildren = new NodeList();
-        if (isMulti)
-        {
-            leftChildren.Add(new Div
-            {
-                Style = "display: inline-flex; flex-direction: row; align-items: center; gap: 4px; cursor: pointer; max-width: 110px; min-width: 0;",
-                OnClick = _ =>
-                {
-                    repo.IsExpanded = !repo.IsExpanded;
-                    Invalidate();
-                },
-                Children =
-                {
-                    new Div
-                    {
-                        Class = repo.IsExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
-                        Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
-                    },
-                    new Span
-                    {
-                        Style = "font-size: 12px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        Attributes = { ["title"] = repo.RootPath },
-                        Children = { new Text(repo.DisplayName) },
-                    },
-                },
-            });
-        }
-
         var branchTip = AppLangResources.Get(AppLangResourceKind.ExplorerSwitchBranch);
-        leftChildren.Add(new Div
+        var branchTooltip = string.IsNullOrWhiteSpace(repo.Branch)
+            ? branchTip
+            : $"{repo.Branch} · {branchTip}";
+        var branchButton = new Div
         {
-            Class = "octopus-git-branch-btn",
+            Class = isMulti ? "octopus-git-branch-btn multi" : "octopus-git-branch-btn",
             Attributes =
             {
                 ["data-slot"] = "git-repo-branch",
-                ["title"] = branchTip,
+                ["title"] = branchTooltip,
             },
             OnClick = _ =>
             {
@@ -406,7 +385,43 @@ public sealed class AwGitRepositoriesView : Component
                 },
                 new Span { Style = "display: inline-flex; flex-shrink: 0;", Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "11px" } } },
             },
-        });
+        };
+
+        var leftChildren = new NodeList();
+        if (isMulti)
+        {
+            leftChildren.Add(new Div
+            {
+                Style = "display: inline-flex; flex-direction: row; align-items: center; gap: 4px; cursor: pointer; flex: 1; min-width: 0; overflow: hidden;",
+                Attributes =
+                {
+                    ["data-slot"] = "git-repo-name",
+                    ["title"] = $"{repo.DisplayName} · {repo.RootPath}",
+                },
+                OnClick = _ =>
+                {
+                    repo.IsExpanded = !repo.IsExpanded;
+                    Invalidate();
+                },
+                Children =
+                {
+                    new Div
+                    {
+                        Class = repo.IsExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+                        Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
+                    },
+                    new Span
+                    {
+                        Style = "flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                        Children = { new Text(repo.DisplayName) },
+                    },
+                },
+            });
+        }
+        else
+        {
+            leftChildren.Add(branchButton);
+        }
 
         var rightChildren = new NodeList();
         if (repo.Ahead > 0 || repo.Behind > 0)
@@ -738,6 +753,16 @@ public sealed class AwGitRepositoriesView : Component
             Class = isMulti ? "octopus-git-repo-block multi" : "octopus-git-repo-block",
             Children = { header },
         };
+
+        if (isMulti)
+        {
+            body.Children.Add(new Div
+            {
+                Class = "octopus-git-repo-branch-row",
+                Attributes = { ["data-slot"] = "git-repo-branch-row" },
+                Children = { branchButton },
+            });
+        }
 
         if (repo.IsExpanded)
         {
@@ -1494,6 +1519,7 @@ public sealed class AwGitRepositoriesView : Component
 
         var diffTip = AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff);
         var openFileTip = AppLangResources.Get(AppLangResourceKind.ExplorerOpenSourceFile);
+        var revealTip = AppLangResources.Get(AppLangResourceKind.ExplorerRevealInFileTree);
         var discardTip = AppLangResources.Get(AppLangResourceKind.ExplorerDiscard);
         var stageTip = AppLangResources.Get(isStaged ? AppLangResourceKind.ExplorerUnstage : AppLangResourceKind.ExplorerStage);
 
@@ -1522,6 +1548,26 @@ public sealed class AwGitRepositoriesView : Component
             var rowActions = new NodeList();
             if (change.Kind != GitChangeKind.Deleted)
             {
+                if (OnRevealInFileTree is not null && !string.IsNullOrWhiteSpace(captured.FullPath))
+                {
+                    rowActions.Add(new Div
+                    {
+                        Class = "octopus-git-inline-btn",
+                        Attributes =
+                        {
+                            ["data-slot"] = "git-row-reveal-file",
+                            ["title"] = revealTip,
+                            ["aria-label"] = revealTip,
+                        },
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            OnRevealInFileTree?.Invoke(repo, captured.FullPath);
+                        },
+                        Children = [new Icon { Key = $"reveal-icon:{changePath}", Document = AwExplorerIcons.LocateFixed, Size = "12px" }],
+                    });
+                }
+
                 rowActions.Add(new Div
                 {
                     Class = "octopus-git-inline-btn",
@@ -1652,13 +1698,46 @@ public sealed class AwGitRepositoriesView : Component
                 Children = [new Text(letter)],
             });
 
-            section.Children.Add(new Div
+            var rowNode = new Div
             {
                 Key = $"{(isStaged ? "s" : "u")}-{changePath}",
                 Class = "octopus-git-change-row",
                 Attributes = { ["data-slot"] = "git-change-row", ["data-path"] = changePath },
                 OnClick = _ => OnOpenDiff?.Invoke(repo, captured),
                 Children = rowChildren,
+            };
+
+            var menuItems = new List<ArcMenuItem>
+            {
+                new(
+                    Id: "git-open-diff",
+                    Label: diffTip,
+                    Icon: ArcIcons.Eye,
+                    OnClick: () => OnOpenDiff?.Invoke(repo, captured)),
+            };
+
+            if (change.Kind != GitChangeKind.Deleted)
+            {
+                menuItems.Add(new ArcMenuItem(
+                    Id: "git-open-source",
+                    Label: openFileTip,
+                    Icon: ArcIcons.FileText,
+                    OnClick: () => OnOpenSourceFile?.Invoke(repo, captured)));
+                if (OnRevealInFileTree is not null && !string.IsNullOrWhiteSpace(captured.FullPath))
+                {
+                    menuItems.Add(new ArcMenuItem(
+                        Id: "git-reveal-in-tree",
+                        Label: revealTip,
+                        Icon: AwExplorerIcons.LocateFixed,
+                        OnClick: () => OnRevealInFileTree?.Invoke(repo, captured.FullPath)));
+                }
+            }
+
+            section.Children.Add(new ContextMenu
+            {
+                Key = $"ctx-{(isStaged ? "s" : "u")}-{changePath}",
+                Items = menuItems,
+                Children = new NodeList { rowNode },
             });
         }
 
@@ -1668,11 +1747,16 @@ public sealed class AwGitRepositoriesView : Component
     private Node BuildCommitsSection(AwGitRepositoryGroup repo)
     {
         var sectionKey = $"{repo.RepoId}:commits";
-        var isExpanded = !_collapsedSections.Contains(sectionKey);
+        // Default Recent Commits to collapsed so it does not crowd out the Branch Graph section (#627).
+        var isExpanded = _expandedCommitSections.Contains(sectionKey);
 
         var list = new Div
         {
-            Attributes = { ["data-slot"] = "git-commits-section" },
+            Attributes =
+            {
+                ["data-slot"] = "git-commits-section",
+                ["data-expanded"] = isExpanded ? "true" : "false",
+            },
             Class = "octopus-git-section-divider",
             Style = "display: flex; flex-direction: column; gap: 2px;",
             Children =
@@ -1680,11 +1764,12 @@ public sealed class AwGitRepositoriesView : Component
                 new Div
                 {
                     Class = "octopus-git-section-header",
+                    Attributes = { ["data-slot"] = "git-commits-header" },
                     OnClick = _ =>
                     {
-                        if (!_collapsedSections.Remove(sectionKey))
+                        if (!_expandedCommitSections.Remove(sectionKey))
                         {
-                            _collapsedSections.Add(sectionKey);
+                            _expandedCommitSections.Add(sectionKey);
                         }
 
                         Invalidate();
@@ -1810,10 +1895,14 @@ public sealed class AwGitRepositoriesView : Component
                         foreach (var file in commit.ChangedFiles)
                         {
                             var capturedFile = file;
+                            Action? reveal = OnRevealInFileTree is not null && !string.IsNullOrWhiteSpace(capturedFile.FullPath)
+                                ? () => OnRevealInFileTree?.Invoke(repo, capturedFile.FullPath)
+                                : null;
                             list.Children.Add(BuildCommitFileRow(
                                 commit.Hash,
                                 file,
-                                () => OnOpenCommitFileDiff?.Invoke(repo, capturedCommit, capturedFile)));
+                                () => OnOpenCommitFileDiff?.Invoke(repo, capturedCommit, capturedFile),
+                                reveal));
                         }
                     }
                 }
@@ -1915,6 +2004,15 @@ public sealed class AwGitRepositoriesView : Component
                 OnLoadMore = () => OnLoadMoreBranchGraph?.Invoke(repo),
                 OnLoadFiles = commit => OnToggleCommitFiles?.Invoke(repo, commit),
                 OnOpenFile = (commit, file) => OnOpenCommitFileDiff?.Invoke(repo, commit, file),
+                OnRevealFile = OnRevealInFileTree is null
+                    ? null
+                    : (_, file) =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(file.FullPath))
+                        {
+                            OnRevealInFileTree?.Invoke(repo, file.FullPath);
+                        }
+                    },
             });
         }
 
@@ -1922,7 +2020,7 @@ public sealed class AwGitRepositoriesView : Component
     }
 
     /// <summary>One file a commit changed; also used by the commit details in the branch graph.</summary>
-    internal static Node BuildCommitFileRow(string commitHash, AwGitChangeEntry file, Action open)
+    internal static Node BuildCommitFileRow(string commitHash, AwGitChangeEntry file, Action open, Action? revealInFileTree = null)
     {
         var (fileName, dirPath) = SplitPath(file.Path);
         var (tone, letter) = ResolveChangeToneAndLetter(file.Kind);
@@ -1947,13 +2045,34 @@ public sealed class AwGitRepositoriesView : Component
             });
         }
 
+        if (revealInFileTree is not null && file.Kind != GitChangeKind.Deleted)
+        {
+            var revealTip = AppLangResources.Get(AppLangResourceKind.ExplorerRevealInFileTree);
+            children.Add(new Div
+            {
+                Class = "octopus-git-inline-btn",
+                Attributes =
+                {
+                    ["data-slot"] = "git-commit-row-reveal-file",
+                    ["title"] = revealTip,
+                    ["aria-label"] = revealTip,
+                },
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    revealInFileTree();
+                },
+                Children = [new Icon { Key = $"commit-reveal:{commitHash}:{file.Path}", Document = AwExplorerIcons.LocateFixed, Size = "12px" }],
+            });
+        }
+
         children.Add(new Div
         {
             Class = $"octopus-git-status-pill {tone}",
             Children = [new Text(letter)],
         });
 
-        return new Div
+        var rowNode = new Div
         {
             Key = $"{commitHash}:{file.Path}",
             Class = "octopus-git-commit-file-row",
@@ -1964,6 +2083,24 @@ public sealed class AwGitRepositoriesView : Component
             },
             OnClick = _ => open(),
             Children = children,
+        };
+
+        if (revealInFileTree is null || file.Kind == GitChangeKind.Deleted)
+        {
+            return rowNode;
+        }
+
+        var revealLabel = AppLangResources.Get(AppLangResourceKind.ExplorerRevealInFileTree);
+        var diffLabel = AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff);
+        return new ContextMenu
+        {
+            Key = $"ctx-commit-{commitHash}:{file.Path}",
+            Items =
+            [
+                new ArcMenuItem(Id: "commit-open-diff", Label: diffLabel, Icon: ArcIcons.Eye, OnClick: open),
+                new ArcMenuItem(Id: "commit-reveal-in-tree", Label: revealLabel, Icon: AwExplorerIcons.LocateFixed, OnClick: revealInFileTree),
+            ],
+            Children = new NodeList { rowNode },
         };
     }
 

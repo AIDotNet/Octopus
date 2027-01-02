@@ -265,6 +265,99 @@ public sealed class TerminalControlHeadlessTests
         }
     }
 
+    [Fact]
+    public async Task TerminalControl_PreciseTrackpadWheel_ScrollsLinearlyWithoutDoubleAmplification_630()
+    {
+        var platform = new HeadlessPlatform { DefaultScale = 1 };
+        using var window = (HeadlessWindow)platform.CreateWindow(new WindowOptions
+        {
+            Title = "Terminal Wheel",
+            Size = new Size(800, 480),
+        });
+        using var backend = new SoftwareRenderBackend();
+        using var host = new UIHost(window, backend, new TestTextEngine(), platform.Dispatcher);
+
+        var pty = new MockPty();
+        var registry = new TerminalSessionRegistry();
+        var control = new TerminalControl();
+        var spec = new LaunchSpec("zsh", [], null, new Dictionary<string, string>());
+
+        host.Mount(control);
+        platform.RunFrame();
+        host.RunFrame();
+
+        control.Start(spec, pty, registry, "wheel-test");
+        PumpUntil(platform, host, () => control.IsRunning);
+
+        var sb = new StringBuilder(200 * 16);
+        for (var i = 0; i < 200; i++) sb.Append("line-").Append(i).Append("\r\n");
+        pty.Feed(sb.ToString());
+        PumpUntil(platform, host, () => control.ReadVisibleTailText().Contains("line-199", StringComparison.Ordinal));
+
+        var session = registry.Find("wheel-test");
+        Assert.NotNull(session);
+        static long ReadOffset(TerminalSession s)
+        {
+            var frame = s.Read(static c => c.CaptureFrame(force: true));
+            Assert.NotNull(frame);
+            return frame.Scrollbar.Offset;
+        }
+        var bottomOffset = ReadOffset(session);
+        Assert.True(bottomOffset > 100);
+
+        var cellHeight = control.Metrics.CellHeight;
+        Assert.True(cellHeight > 1f);
+        var center = new Point(200f, 200f);
+
+        // 10 micro trackpad events of 0.25 * cellHeight each (positive RawPointerEvent deltaY = scroll up)
+        // = 2.5 lines total -> must scroll exactly 2 lines (not 30!).
+        var ts = 100.0;
+        for (var i = 0; i < 10; i++)
+        {
+            ts += 16.0;
+            var phase = i == 0 ? ScrollPhase.Began : ScrollPhase.Changed;
+            var raw = RawPointerEvent.CreateWheel(
+                center,
+                0f,
+                cellHeight * 0.25f,
+                WheelDeltaMode.Pixel,
+                precise: true,
+                phase,
+                ScrollPhase.None,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(ts));
+            window.SendPointer(in raw);
+            platform.RunFrame();
+            host.RunFrame();
+        }
+
+        var afterTrackpad = ReadOffset(session);
+        Assert.Equal(bottomOffset - 2, afterTrackpad);
+
+        // End trackpad gesture, then send 1 standard discrete mouse wheel notch (100px = 3 lines).
+        ts += 16.0;
+        var discrete = RawPointerEvent.CreateWheel(
+            center,
+            0f,
+            WheelDeltas.NotchesToPixels(1f, WheelDeltas.DefaultLinesPerNotch),
+            WheelDeltaMode.Line,
+            precise: false,
+            ScrollPhase.None,
+            ScrollPhase.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(ts));
+        window.SendPointer(in discrete);
+        platform.RunFrame();
+        host.RunFrame();
+
+        var afterDiscrete = ReadOffset(session);
+        Assert.Equal(afterTrackpad - 3, afterDiscrete);
+
+        await registry.CloseAsync("wheel-test");
+    }
+
     private static DrawingSurfaceElement? FindDrawingSurface(Component root)
     {
         foreach (var el in root.GetRootElements())

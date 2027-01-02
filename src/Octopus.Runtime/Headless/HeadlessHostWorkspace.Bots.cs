@@ -49,7 +49,8 @@ public sealed partial class HeadlessHostWorkspace
             Model: request.Model,
             Surface: request.Surface,
             BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef),
-            Icon: request.Icon));
+            Icon: request.Icon,
+            Effort: request.Effort));
         return Task.FromResult(ToBotMessage(bot));
     }
 
@@ -127,6 +128,11 @@ public sealed partial class HeadlessHostWorkspace
         var bots = RequireBots();
         var agent = request.AgentId?.Trim();
         var model = (request.DefaultModelId ?? request.Model)?.Trim();
+        var effort = request.Effort?.Trim();
+        if (effort is { Length: > 64 } || effort?.Any(char.IsControl) == true)
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Invalid reasoning effort identifier.");
+        }
         if (request.Model is not null && string.IsNullOrEmpty(agent))
         {
             agent = FindBot(bots, request.BotId).AgentId;
@@ -191,7 +197,7 @@ public sealed partial class HeadlessHostWorkspace
         }
 
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
-            || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
+            || model is not null || effort is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
             || request.LookAroundIntervalHours.HasValue || request.StaleAfterDays.HasValue
             || request.NotifyNeedsPermission.HasValue || request.NotifyTaskCompleted.HasValue || request.NotifyUnableToComplete.HasValue)
         {
@@ -201,6 +207,7 @@ public sealed partial class HeadlessHostWorkspace
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
+                if (effort is not null) target.Effort = effort.Length == 0 ? null : effort;
                 if (request.BackendRef is not null) target.BackendRef = validatedBackendRef;
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
@@ -211,7 +218,41 @@ public sealed partial class HeadlessHostWorkspace
                 if (request.NotifyUnableToComplete is { } unable) target.NotifyUnableToComplete = unable;
             }, modelExplicit: model is not null);
         }
-        return ToBotMessage(FindBot(bots, bot.Id));
+
+        var updatedBot = FindBot(bots, bot.Id);
+        // Push updated model/effort into an already-live Home Chat conversation on the host (#633).
+        if (!string.IsNullOrWhiteSpace(updatedBot.HomeChatId)
+            && _conversations.Find(updatedBot.HomeChatId) is { IsConnected: true } liveHome)
+        {
+            try
+            {
+                if (model is { Length: > 0 })
+                {
+                    await liveHome.SetOptionAsync(new AcpSetOptionMessage
+                    {
+                        ItemId = updatedBot.HomeChatId,
+                        Kind = AcpOptionKinds.Model,
+                        Value = model,
+                    }).ConfigureAwait(false);
+                }
+
+                if (effort is { Length: > 0 })
+                {
+                    await liveHome.SetOptionAsync(new AcpSetOptionMessage
+                    {
+                        ItemId = updatedBot.HomeChatId,
+                        Kind = AcpOptionKinds.Effort,
+                        Value = effort,
+                    }).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or RemoteException or TimeoutException)
+            {
+                // Best-effort live push; persisted Home Chat launch options will also apply on next turn/reconnect.
+            }
+        }
+
+        return ToBotMessage(updatedBot);
     }
 
     public async Task DeleteBotAsync(string botId)
@@ -409,7 +450,7 @@ public sealed partial class HeadlessHostWorkspace
         {
             Surface = AgentSurface.Terminal,
             Model = chat.Model ?? bot.Model,
-            Effort = chat.Effort,
+            Effort = chat.Effort ?? bot.Effort,
             Permission = chat.Permission,
             Fast = chat.Fast,
             BackendRef = chat.BackendRef ?? bot.BackendRef,
@@ -1223,6 +1264,7 @@ public sealed partial class HeadlessHostWorkspace
             Slug = bot.Slug,
             AgentId = bot.AgentId,
             Model = bot.Model,
+            Effort = bot.Effort,
             BackendRef = bot.BackendRef,
             SettingsVersion = 1,
             PermissionMode = bot.PermissionMode,

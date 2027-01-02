@@ -1589,6 +1589,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
 
     public IReadOnlyList<ProjectGroup> Groups => _document.Groups;
 
+    public int? UngroupedGroupIndex => _document.UngroupedGroupIndex;
+
     public string? ExpandedGroupId => _document.ExpandedGroupId;
 
     public void AddTunnel(Project project, TunnelSpec tunnel)
@@ -1848,6 +1850,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             project.GroupId = null;
         }
         _document.Groups.Remove(group);
+        if (_document.UngroupedGroupIndex is { } ungroupedIdx && ungroupedIdx > _document.Groups.Count)
+        {
+            _document.UngroupedGroupIndex = _document.Groups.Count;
+        }
         if (_document.ExpandedGroupId == groupId)
         {
             _document.ExpandedGroupId = null;
@@ -1939,6 +1945,18 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             Raise(ProjectChangeKind.Groups, group: group);
         }
+    }
+
+    public void SetUngroupedGroupIndex(int? index)
+    {
+        int? normalized = index is { } raw ? Math.Clamp(raw, 0, _document.Groups.Count) : null;
+        if (_document.UngroupedGroupIndex == normalized)
+        {
+            return;
+        }
+
+        _document.UngroupedGroupIndex = normalized;
+        Raise(ProjectChangeKind.Groups);
     }
 
     /// <summary>Moves the project into the group (null: none), after the projects already there.</summary>
@@ -2734,6 +2752,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             Version = _document.Version,
             ActiveProjectId = _document.ActiveProjectId,
+            UngroupedGroupIndex = _document.UngroupedGroupIndex,
             ExpandedGroupId = _document.ExpandedGroupId,
             ActiveDeviceKey = ActiveDeviceKey,
         };

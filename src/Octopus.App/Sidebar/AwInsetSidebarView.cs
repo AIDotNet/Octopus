@@ -383,14 +383,19 @@ public sealed class AwInsetSidebarView : Component
         var entries = new NodeList();
         var projects = state.VisibleProjectsForCurrentDevice();
         var ungrouped = projects.Where(p => state.GetProjectGroup(p.GroupId) is null).ToList();
-        foreach (var group in state.Groups)
-        {
-            AddGroup(entries, state, group, [.. projects.Where(p => string.Equals(p.GroupId, group.Id, StringComparison.Ordinal))]);
-        }
-
         if (ungrouped.Count < projects.Count)
         {
-            AddGroup(entries, state, group: null, ungrouped);
+            foreach (var slot in state.GetOrderedGroupSlots(defaultUngroupedAtEnd: true))
+            {
+                if (slot is null)
+                {
+                    AddGroup(entries, state, group: null, ungrouped);
+                }
+                else
+                {
+                    AddGroup(entries, state, slot, [.. projects.Where(p => string.Equals(p.GroupId, slot.Id, StringComparison.Ordinal))]);
+                }
+            }
         }
         else
         {
@@ -417,6 +422,15 @@ public sealed class AwInsetSidebarView : Component
             && state.Projects.FirstOrDefault(p => string.Equals(p.Id, draggedId, StringComparison.Ordinal)) is { } dragged)
         {
             host.Children.Add(BuildDragGhost(dragged));
+        }
+        else if (_drag.DraggingGroupSlotId is { } draggedGroupSlotId)
+        {
+            var draggedGroup = string.Equals(draggedGroupSlotId, AwSidebarState.UngroupedSlotId, StringComparison.Ordinal)
+                ? null
+                : state.Groups.FirstOrDefault(g => string.Equals(g.Id, draggedGroupSlotId, StringComparison.Ordinal));
+            var ghostName = draggedGroup?.Name ?? AppLangResources.Get(AppLangResourceKind.NoGroup);
+            var ghostTint = draggedGroup?.TintHex ?? "var(--arc-text-muted)";
+            host.Children.Add(BuildGroupDragGhost(ghostName, ghostTint));
         }
 
         return new Div
@@ -467,10 +481,20 @@ public sealed class AwInsetSidebarView : Component
             return;
         }
 
+        var slotId = group?.Id ?? AwSidebarState.UngroupedSlotId;
         var isOpen = state.IsFiltering || (group?.IsExpanded ?? state.IsUngroupedOpen);
-        var isDropTarget = _drag.DropPlan is { } plan && (group is null
-            ? plan.Kind == AwRailDropKind.UngroupToRail
-            : plan is { Kind: not AwRailDropKind.None, TargetProjectId: null } && string.Equals(plan.TargetGroupId, group.Id, StringComparison.Ordinal));
+        var isDraggingThis = _drag.IsDraggingGroup && string.Equals(_drag.DraggingGroupSlotId, slotId, StringComparison.Ordinal);
+        var groupDropClass = _drag.DropPlan is { } plan && string.Equals(plan.TargetGroupId, slotId, StringComparison.Ordinal)
+            ? plan.Kind switch
+            {
+                AwRailDropKind.InsertGroupBefore => " drop-before",
+                AwRailDropKind.InsertGroupAfter => " drop-after",
+                _ => string.Empty,
+            }
+            : string.Empty;
+        var isDropTarget = !_drag.IsDraggingGroup && _drag.DropPlan is { } projectPlan && (group is null
+            ? projectPlan.Kind == AwRailDropKind.UngroupToRail
+            : projectPlan is { Kind: not AwRailDropKind.None, TargetProjectId: null } && string.Equals(projectPlan.TargetGroupId, group.Id, StringComparison.Ordinal));
         var name = group?.Name ?? AppLangResources.Get(AppLangResourceKind.NoGroup);
         var headerChildren = new NodeList
         {
@@ -493,12 +517,14 @@ public sealed class AwInsetSidebarView : Component
         }
 
         headerChildren.Add(BuildChevron(isOpen));
+        var canDragGroup = !state.IsFiltering && string.IsNullOrWhiteSpace(group?.RemoteHost);
         var header = new Div
         {
             Class = "octopus-inset-group-header",
+            OnPointerDown = canDragGroup ? e => _drag.BeginGroup(slotId, e) : null,
             OnClick = e =>
             {
-                if (AwSidebarStyles.IsContextMenuGesture(e))
+                if (AwSidebarStyles.IsContextMenuGesture(e) || _drag.ConsumeSuppressedGroupClick(slotId))
                 {
                     return;
                 }
@@ -531,8 +557,13 @@ public sealed class AwInsetSidebarView : Component
 
         var section = new Div
         {
-            Key = $"inset-group-{group?.Id}",
-            Class = "octopus-inset-group" + (isOpen ? " open" : string.Empty) + (group is null ? " ungrouped" : string.Empty) + (isDropTarget ? " drop-into" : string.Empty),
+            Key = $"inset-group-{group?.Id ?? "ungrouped"}",
+            Class = "octopus-inset-group"
+                + (isOpen ? " open" : string.Empty)
+                + (group is null ? " ungrouped" : string.Empty)
+                + (isDropTarget ? " drop-into" : string.Empty)
+                + groupDropClass
+                + (isDraggingThis ? " dragging" : string.Empty),
             Style = $"--octopus-group-tint:{group?.TintHex ?? "var(--arc-text-muted)"};",
             Children =
             [
@@ -1077,6 +1108,28 @@ public sealed class AwInsetSidebarView : Component
         card.Attributes["title"] = label;
         card.Attributes["aria-label"] = label;
         return card;
+    }
+
+    private Div BuildGroupDragGhost(string name, string tintHex)
+    {
+        var y = _drag.PointerY - (_entriesRef.Current?.BoundingRect.Top ?? 0.0) - 18.0;
+        var ghost = new Div
+        {
+            Class = "octopus-inset-drag-ghost",
+            Style = FormattableString.Invariant($"top:{y:0.##}px;"),
+            Children =
+            [
+                new Div
+                {
+                    Class = "octopus-inset-group-icon",
+                    Style = $"--octopus-group-tint:{tintHex};",
+                    Children = [new Svg(ArcIcons.Folder) { Class = "octopus-inset-group-glyph" }],
+                },
+                new Text(name) { Class = "octopus-inset-row-name" },
+            ],
+        };
+        ghost.Attributes["data-slot"] = "inset-group-drag-ghost";
+        return ghost;
     }
 
     private Div BuildDragGhost(AwProjectChipItem project)

@@ -79,6 +79,7 @@ public sealed class JsonProjectStore(IAppPaths paths) : IProjectStore
         {
             Version = document.Version,
             ActiveProjectId = document.ActiveProjectId,
+            UngroupedGroupIndex = document.UngroupedGroupIndex,
             ExpandedGroupId = document.ExpandedGroupId,
             ActiveDeviceKey = document.ActiveDeviceKey,
             LastProjectByDevice = document.LastProjectByDevice,

@@ -547,6 +547,7 @@
         }
 
         _terminal.ConfirmMultilinePaste = State.ConfirmMultilinePaste;
+        _terminal.ScrollOnInput = State.ScrollOnInput;
         _terminal.EnableInlineImages = State.EnableInlineImages;
         _terminal.InlineImageMaxMemoryMb = State.InlineImageMaxMemoryMb;
         _terminal.InlineImageMaxSingleMb = State.InlineImageMaxSingleMb;

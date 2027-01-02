@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Octopus.Agents.Providers.Takeover.Editing;
 using Octopus.Agents.Signals;
@@ -6,6 +7,8 @@ using Tomlyn.Parsing;
 using Tomlyn.Syntax;
 
 namespace Octopus.Agents.Providers;
+
+internal readonly record struct CodexNativeContextSettings(int? ModelContextWindow, int? ModelAutoCompactTokenLimit);
 
 /// <summary>
 /// Keeps Octopus's isolated Codex <c>config.toml</c> overlays and MCP configs aligned with the user's native
@@ -25,6 +28,61 @@ public static class CodexNativeConfigSync
             ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
             : userHome;
         return Path.Combine(home, ".codex", "config.toml");
+    }
+
+    /// <summary>
+    /// Reads explicit top-level <c>model_context_window</c> and <c>model_auto_compact_token_limit</c> settings from
+    /// the user's native <c>~/.codex/config.toml</c>.
+    /// </summary>
+    internal static CodexNativeContextSettings TryReadNativeContextSettings(string nativeConfigPath)
+    {
+        if (string.IsNullOrWhiteSpace(nativeConfigPath) || !File.Exists(nativeConfigPath))
+        {
+            return default;
+        }
+
+        try
+        {
+            var values = MiniToml.Parse(File.ReadAllText(nativeConfigPath));
+            var contextWindow = values.TryGetValue("model_context_window", out var rawWindow)
+                && TryParsePositiveTomlInt(rawWindow, out var parsedWindow)
+                ? parsedWindow
+                : (int?)null;
+            var autoCompactLimit = values.TryGetValue("model_auto_compact_token_limit", out var rawCompact)
+                && TryParsePositiveTomlInt(rawCompact, out var parsedCompact)
+                ? parsedCompact
+                : (int?)null;
+            return new CodexNativeContextSettings(contextWindow, autoCompactLimit);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return default;
+        }
+    }
+
+    private static bool TryParsePositiveTomlInt(object? raw, out int value)
+    {
+        var text = raw switch
+        {
+            MiniToml.Raw scalar => scalar.Text,
+            string str => str,
+            _ => null,
+        };
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            value = 0;
+            return false;
+        }
+
+        var normalized = text.Trim().Replace("_", string.Empty, StringComparison.Ordinal);
+        if (int.TryParse(normalized, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 
     /// <summary>Reads <c>[mcp_servers.node_repl.env].SKY_CUA_NATIVE_PIPE_DIRECTORY</c> (or any MCP server env entry with that key) from a Codex <c>config.toml</c>.</summary>
@@ -294,6 +352,8 @@ public static class CodexNativeConfigSync
         }
 
         var managedHeader = ExtractManagedHeader(existing);
+        var nativeContext = TryReadNativeContextSettings(nativeConfigPath);
+        managedHeader = SyncTopLevelContextSettings(managedHeader, nativeContext);
         var preserved = ExtractSafeSections(nativeConfigPath, enumerateWindowsPipes);
         var updated = ComposeManagedConfig(managedHeader, preserved);
         if (string.Equals(existing, updated, StringComparison.Ordinal))
@@ -328,6 +388,55 @@ public static class CodexNativeConfigSync
         }
 
         return SyncIsolatedCodexConfig(codexHome, NativeConfigPath(userHome), enumerateWindowsPipes);
+    }
+
+    private static string SyncTopLevelContextSettings(string managedHeader, CodexNativeContextSettings settings)
+    {
+        var updated = UpsertTopLevelIntKey(managedHeader, "model_context_window", settings.ModelContextWindow);
+        return UpsertTopLevelIntKey(updated, "model_auto_compact_token_limit", settings.ModelAutoCompactTokenLimit);
+    }
+
+    private static string UpsertTopLevelIntKey(string managedHeader, string key, int? value)
+    {
+        var lines = managedHeader.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        var firstTableIndex = lines.FindIndex(static line => StripTomlComment(line).TrimStart().StartsWith('['));
+        var topLevelEnd = firstTableIndex >= 0 ? firstTableIndex : lines.Count;
+        var existingIndex = -1;
+        for (var i = 0; i < topLevelEnd; i++)
+        {
+            var trimmed = StripTomlComment(lines[i]).Trim();
+            if (trimmed.StartsWith(key, StringComparison.Ordinal)
+                && trimmed.Length > key.Length
+                && trimmed[key.Length..].TrimStart().StartsWith('='))
+            {
+                existingIndex = i;
+                break;
+            }
+        }
+
+        if (value is > 0)
+        {
+            var formatted = string.Create(CultureInfo.InvariantCulture, $"{key} = {value.Value}");
+            if (existingIndex >= 0)
+            {
+                lines[existingIndex] = formatted;
+            }
+            else
+            {
+                var insertAt = topLevelEnd;
+                while (insertAt > 0 && string.IsNullOrWhiteSpace(lines[insertAt - 1]))
+                {
+                    insertAt--;
+                }
+                lines.Insert(insertAt, formatted);
+            }
+        }
+        else if (existingIndex >= 0)
+        {
+            lines.RemoveAt(existingIndex);
+        }
+
+        return string.Join('\n', lines);
     }
 
     internal static string ComposeManagedConfig(string managedHeader, string preservedNativeSections)

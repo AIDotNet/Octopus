@@ -255,6 +255,7 @@ public sealed class BotService : IBotService
             Slug = JsonBotStore.SanitizeSlug(null, name),
             AgentId = agentId,
             Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            Effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
             BackendRef = backendRef,
             HostDeviceKey = string.IsNullOrWhiteSpace(request.HostDeviceKey) ? "local" : request.HostDeviceKey.Trim(),
             WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory),
@@ -519,6 +520,7 @@ public sealed class BotService : IBotService
             if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
             var previousAgent = target.AgentId;
             var previousModel = target.Model;
+            var previousEffort = target.Effort;
             var previousBackend = target.BackendRef;
             mutate(target);
             target.WorkingDirectory = NormalizeWorkingDirectory(target.WorkingDirectory);
@@ -526,9 +528,12 @@ public sealed class BotService : IBotService
             var agentChanged = !string.Equals(previousAgent, target.AgentId, StringComparison.OrdinalIgnoreCase);
             if (agentChanged && !modelExplicit && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
                 target.Model = null;
+            if (agentChanged && string.Equals(previousEffort, target.Effort, StringComparison.Ordinal))
+                target.Effort = null;
             if (agentChanged && string.Equals(previousBackend, target.BackendRef, StringComparison.Ordinal))
                 target.BackendRef = null;
             target.Model = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
+            target.Effort = string.IsNullOrWhiteSpace(target.Effort) ? null : target.Effort.Trim();
             target.BackendRef = string.IsNullOrWhiteSpace(target.BackendRef) ? null : target.BackendRef.Trim();
 
             if (agentChanged)
@@ -538,6 +543,19 @@ public sealed class BotService : IBotService
                     chat.AgentId = previousAgent;
             }
             replacedHomeId = ReplaceMismatchedHome(d, target, previousAgent, previousModel, previousBackend);
+
+            // Sync Bot's model/provider/effort updates into its Home Chat so Bot settings and Home Chat stay aligned (#633).
+            var modelChanged = !string.Equals(previousModel, target.Model, StringComparison.Ordinal);
+            var effortChanged = !string.Equals(previousEffort, target.Effort, StringComparison.Ordinal);
+            var backendChanged = !string.Equals(previousBackend, target.BackendRef, StringComparison.Ordinal);
+            if (replacedHomeId is null
+                && (modelChanged || effortChanged || backendChanged)
+                && target.Chats.FirstOrDefault(c => c.Id == target.HomeChatId || c.Kind == BotChatKind.Home) is { } homeChat)
+            {
+                if (modelChanged) homeChat.Model = target.Model;
+                if (effortChanged) homeChat.Effort = target.Effort;
+                if (backendChanged) homeChat.BackendRef = target.BackendRef;
+            }
         });
         var updated = FindBot(botId)!;
         if (replacedHomeId is not null)
@@ -1297,11 +1315,55 @@ public sealed class BotService : IBotService
         var owner = FindBotByChatId(chatId);
         if (owner is null) return false;
 
+        var botSettingsSyncedFromHome = false;
         _store.Update(d =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == owner.Id)?.Chats.FirstOrDefault(c => c.Id == chatId) is { } target)
+            if (d.Bots.FirstOrDefault(b => b.Id == owner.Id) is not { } botTarget
+                || botTarget.Chats.FirstOrDefault(c => c.Id == chatId) is not { } target)
             {
-                mutate(target);
+                return;
+            }
+
+            var prevModel = target.Model;
+            var prevEffort = target.Effort;
+            var prevBackend = target.BackendRef;
+            mutate(target);
+
+            // When Home Chat updates its provider/model/effort, mirror those settings back onto the Bot (#633).
+            var isHomeChat = target.Kind == BotChatKind.Home || string.Equals(target.Id, botTarget.HomeChatId, StringComparison.Ordinal);
+            var sameAgent = string.IsNullOrWhiteSpace(target.AgentId)
+                || string.Equals(target.AgentId, botTarget.AgentId, StringComparison.OrdinalIgnoreCase);
+            if (isHomeChat && sameAgent)
+            {
+                if (!string.Equals(prevModel, target.Model, StringComparison.Ordinal))
+                {
+                    var normalizedModel = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
+                    if (!string.Equals(botTarget.Model, normalizedModel, StringComparison.Ordinal))
+                    {
+                        botTarget.Model = normalizedModel;
+                        botSettingsSyncedFromHome = true;
+                    }
+                }
+
+                if (!string.Equals(prevEffort, target.Effort, StringComparison.Ordinal))
+                {
+                    var normalizedEffort = string.IsNullOrWhiteSpace(target.Effort) ? null : target.Effort.Trim();
+                    if (!string.Equals(botTarget.Effort, normalizedEffort, StringComparison.Ordinal))
+                    {
+                        botTarget.Effort = normalizedEffort;
+                        botSettingsSyncedFromHome = true;
+                    }
+                }
+
+                if (!string.Equals(prevBackend, target.BackendRef, StringComparison.Ordinal))
+                {
+                    var normalizedBackend = string.IsNullOrWhiteSpace(target.BackendRef) ? null : target.BackendRef.Trim();
+                    if (!string.Equals(botTarget.BackendRef, normalizedBackend, StringComparison.Ordinal))
+                    {
+                        botTarget.BackendRef = normalizedBackend;
+                        botSettingsSyncedFromHome = true;
+                    }
+                }
             }
         });
 
@@ -1310,6 +1372,11 @@ public sealed class BotService : IBotService
         if (updatedBot is not null && updatedChat is not null && FindItem(chatId) is { } item)
         {
             SyncBackingItemLaunch(updatedBot, updatedChat, item);
+        }
+        if (botSettingsSyncedFromHome && updatedBot is not null)
+        {
+            SyncBackingItemModels(updatedBot);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updatedBot));
         }
         return true;
     }
@@ -2738,7 +2805,7 @@ public sealed class BotService : IBotService
                 ? PermissionModes.DontAsk
                 : BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
         var sessionId = string.IsNullOrWhiteSpace(chat.SessionId) ? null : chat.SessionId;
-        var effort = string.IsNullOrWhiteSpace(chat.Effort) ? null : chat.Effort.Trim();
+        var effort = ResolveEffectiveEffort(bot, chat, agentId);
         var accountId = string.IsNullOrWhiteSpace(chat.AccountId) ? null : chat.AccountId.Trim();
         var backendRef = ResolveEffectiveBackendRef(bot, chat, agentId);
         var env = chat.Env is { Count: > 0 } ? new Dictionary<string, string>(chat.Env, StringComparer.Ordinal) : null;
@@ -2860,6 +2927,21 @@ public sealed class BotService : IBotService
         return null;
     }
 
+    private static string? ResolveEffectiveEffort(BotDefinition bot, BotChat chat, string resolvedAgentId)
+    {
+        if (!string.IsNullOrWhiteSpace(chat.Effort))
+        {
+            return chat.Effort.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(bot.Effort)
+            && (string.IsNullOrWhiteSpace(chat.AgentId)
+                || string.Equals(resolvedAgentId, bot.AgentId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return bot.Effort.Trim();
+        }
+        return null;
+    }
+
     private static string? ResolveEffectiveBackendRef(BotDefinition bot, BotChat chat, string resolvedAgentId)
     {
         if (chat.BackendRef is not null)
@@ -2953,6 +3035,31 @@ public sealed class BotService : IBotService
                 item.Launch?.Model = null;
             }
         }
+        else if (chat.Kind == BotChatKind.Home || string.Equals(chat.Id, bot.HomeChatId, StringComparison.Ordinal))
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Model = chat.Model.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(chat.Effort))
+        {
+            var effectiveEffort = ResolveEffectiveEffort(bot, chat, resolvedAgentId);
+            if (effectiveEffort is not null)
+            {
+                item.Launch ??= new AgentLaunchOptions();
+                item.Launch.Effort = effectiveEffort;
+            }
+            else
+            {
+                item.Launch?.Effort = null;
+            }
+        }
+        else if (chat.Kind == BotChatKind.Home || string.Equals(chat.Id, bot.HomeChatId, StringComparison.Ordinal))
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Effort = chat.Effort.Trim();
+        }
+
         if (chat.BackendRef is null)
         {
             var effectiveBackend = ResolveEffectiveBackendRef(bot, chat, resolvedAgentId);
@@ -2960,6 +3067,19 @@ public sealed class BotService : IBotService
             {
                 item.Launch ??= new AgentLaunchOptions();
                 item.Launch.BackendRef = effectiveBackend;
+            }
+            else
+            {
+                item.Launch?.BackendRef = null;
+            }
+        }
+        else if (chat.Kind == BotChatKind.Home || string.Equals(chat.Id, bot.HomeChatId, StringComparison.Ordinal))
+        {
+            var homeBackend = string.IsNullOrWhiteSpace(chat.BackendRef) ? null : chat.BackendRef.Trim();
+            if (homeBackend is not null)
+            {
+                item.Launch ??= new AgentLaunchOptions();
+                item.Launch.BackendRef = homeBackend;
             }
             else
             {

@@ -260,6 +260,87 @@ public sealed class ProviderDiagnosticsAndPoolTests : IDisposable
     }
 
     [Fact]
+    public async Task ProbeSupportedEffortsAsync_detects_accepted_levels_extracts_error_hints_and_fails_cleanly_633()
+    {
+        // 1. Live probe accepts low, high, xhigh and rejects minimal, medium, max.
+        using var liveHandler = new StubHttpHandler(req =>
+        {
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var effort = doc.RootElement.GetProperty("reasoning").GetProperty("effort").GetString();
+            if (effort is "low" or "high" or "xhigh")
+            {
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"resp_1","output_text":"OK"}""", System.Text.Encoding.UTF8, "application/json"),
+                };
+            }
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":{"message":"Unsupported effort"}}""", System.Text.Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var liveHttp = new HttpClient(liveHandler);
+        var liveProviders = new ModelProviderService(new InMemoryProviderStore(), _secrets, liveHttp);
+        var provider = new ModelProviderRecord
+        {
+            Id = "probe-633",
+            Name = "Probe Provider",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://api.example.com/v1",
+        };
+        var liveDiagnostics = new ProviderDiagnosticsService(liveProviders, liveHttp);
+        var probed = await liveDiagnostics.ProbeSupportedEffortsAsync(
+            provider,
+            ProviderProtocol.OpenAIResponses,
+            "gpt-5.4",
+            overrideApiKey: "sk-probe-1234",
+            cancellationToken: Ct);
+
+        Assert.True(probed.Succeeded);
+        Assert.Equal(["low", "high", "xhigh"], probed.SupportedEfforts);
+
+        // 2. When all probes return 400 with "Supported values are: ...", extract the advertised levels.
+        using var hintHandler = new StubHttpHandler(_ => new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                """{"error":{"message":"Invalid reasoning.effort. Supported values are: 'low', 'xhigh', 'max'."}}""",
+                System.Text.Encoding.UTF8,
+                "application/json"),
+        });
+        using var hintHttp = new HttpClient(hintHandler);
+        var hintDiagnostics = new ProviderDiagnosticsService(liveProviders, hintHttp);
+        var hinted = await hintDiagnostics.ProbeSupportedEffortsAsync(
+            provider,
+            ProviderProtocol.OpenAIResponses,
+            "gpt-5.4",
+            overrideApiKey: "sk-probe-1234",
+            cancellationToken: Ct);
+
+        Assert.True(hinted.Succeeded);
+        Assert.Equal(["low", "xhigh", "max"], hinted.SupportedEfforts);
+
+        // 3. Total upstream failure returns Succeeded=false so caller falls back to user's custom efforts.
+        using var failHandler = new StubHttpHandler(_ => new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("""{"error":{"message":"service unavailable"}}""", System.Text.Encoding.UTF8, "application/json"),
+        });
+        using var failHttp = new HttpClient(failHandler);
+        var failDiagnostics = new ProviderDiagnosticsService(liveProviders, failHttp);
+        var failed = await failDiagnostics.ProbeSupportedEffortsAsync(
+            provider,
+            ProviderProtocol.OpenAIResponses,
+            "gpt-5.4",
+            overrideApiKey: "sk-probe-1234",
+            cancellationToken: Ct);
+
+        Assert.False(failed.Succeeded);
+        Assert.Empty(failed.SupportedEfforts);
+    }
+
+    [Fact]
     public async Task UnifiedGateway_routes_cross_provider_models_and_supports_cowork_takeover_and_slots()
     {
         using var upstream = Listen(out var upstreamUrl);

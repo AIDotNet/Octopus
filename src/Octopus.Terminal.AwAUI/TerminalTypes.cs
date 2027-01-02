@@ -319,13 +319,24 @@ public sealed class TerminalPointerEventArgs(
     ViewportPoint cell,
     MouseInput mouse,
     MouseGeometry geometry,
-    double wheelDelta) : EventArgs
+    double wheelDelta,
+    bool wheelIsPrecise = false,
+    WheelDeltaMode wheelDeltaMode = WheelDeltaMode.Line,
+    ScrollPhase wheelScrollPhase = ScrollPhase.None,
+    ScrollPhase wheelMomentumPhase = ScrollPhase.None) : EventArgs
 {
     public TerminalPointerKind Kind { get; } = kind;
     public ViewportPoint Cell { get; } = cell;
     public MouseInput Mouse { get; } = mouse;
     public MouseGeometry Geometry { get; } = geometry;
+
+    /// <summary>Vertical wheel delta in logical pixels (+ = scroll up, - = scroll down).</summary>
     public double WheelDelta { get; } = wheelDelta;
+
+    public bool WheelIsPrecise { get; } = wheelIsPrecise;
+    public WheelDeltaMode WheelDeltaMode { get; } = wheelDeltaMode;
+    public ScrollPhase WheelScrollPhase { get; } = wheelScrollPhase;
+    public ScrollPhase WheelMomentumPhase { get; } = wheelMomentumPhase;
     public bool Handled { get; set; }
 }
 

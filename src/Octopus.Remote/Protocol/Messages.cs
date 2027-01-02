@@ -388,6 +388,7 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(TunnelRefMessage))]
 [JsonSerializable(typeof(HostSettingsSnapshotMessage))]
 [JsonSerializable(typeof(HostAgentSettingMessage))]
+[JsonSerializable(typeof(HostProviderEndpointMessage))]
 [JsonSerializable(typeof(HostProviderModelMessage))]
 [JsonSerializable(typeof(HostProviderSummaryMessage))]
 [JsonSerializable(typeof(HostProviderUpsertMessage))]

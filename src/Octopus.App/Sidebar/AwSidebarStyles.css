@@ -2239,6 +2239,18 @@
     border-color: var(--arc-accent-strong, var(--arc-accent));
 }
 
+.octopus-inset-group.drop-before {
+    box-shadow: 0 -2px 0 0 var(--arc-accent-strong, var(--arc-accent));
+}
+
+.octopus-inset-group.drop-after {
+    box-shadow: 0 2px 0 0 var(--arc-accent-strong, var(--arc-accent));
+}
+
+.octopus-inset-group.dragging {
+    opacity: 0.45;
+}
+
 .octopus-inset-group-header {
     display: flex;
     flex-direction: row;

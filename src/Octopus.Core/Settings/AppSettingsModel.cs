@@ -697,6 +697,8 @@ public sealed class TerminalSettings
     }
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
+    /// <summary>Automatically scroll to the bottom when typing, pasting, or dictating into a terminal (#629).</summary>
+    public bool ScrollOnInput { get; set; } = true;
     /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>
     public bool EnableInlineImages { get; set; } = true;
     /// <summary>Per-terminal memory cap (MB) for inline image cache (LRU evicted above this limit).</summary>

@@ -2383,7 +2383,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var fullRoot = Path.GetFullPath(effectiveRoot);
         var currentProjectName = _projects.Current?.Name
             ?? Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var expandedPaths = CollectExpandedDirectoryPaths(ExplorerState.RootFiles);
+        var pathComparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath) && ExplorerState.RootFiles.Count > 0)
+        {
+            ExplorerState.CaptureExpandedDirectories(ExplorerState.ProjectPath);
+        }
+
+        var expandedPaths = string.Equals(ExplorerState.ProjectPath, fullRoot, pathComparison) && ExplorerState.RootFiles.Count > 0
+            ? CollectExpandedDirectoryPaths(ExplorerState.RootFiles)
+            : new HashSet<string>(
+                ExplorerState.GetSavedExpandedDirectories(fullRoot),
+                OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         _quickJumpFileIndexCache.TryRemove(fullRoot, out _);
 
         ApplyOnUiOrInline(() =>
@@ -2630,6 +2640,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 node.HasUnloadedChildren = false;
                 node.IsLoadingChildren = false;
                 node.IsExpanded = true;
+                ExplorerState.CaptureExpandedDirectories(ExplorerState.ProjectPath);
                 NotifyStateChanged();
             }, cancellationToken).ConfigureAwait(false);
         }
@@ -3648,23 +3659,168 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(filePath);
-        }
-        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        _ = RevealFileInExplorerAsync(filePath, switchToFilesTab: true);
+    }
+
+    /// <summary>
+    /// Expands the Explorer file tree (lazily loading any unloaded intermediate directories for both local and remote
+    /// workspaces), selects <paramref name="filePath"/>, requests scrolling it into view, and optionally activates the Files tab (#628).
+    /// </summary>
+    public async Task RevealFileInExplorerAsync(
+        string filePath,
+        bool switchToFilesTab = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(filePath))
         {
             return;
         }
 
-        RunOnUi(() =>
+        var isRemote = ExplorerState.IsRemoteWorkspace || _projects.Current is { RemoteHost.Length: > 0 };
+        var normalizedTarget = NormalizeExplorerTargetPath(filePath, isRemote);
+        if (string.IsNullOrWhiteSpace(normalizedTarget))
         {
-            ExpandTreeToFile(ExplorerState.RootFiles, fullPath);
-            ExplorerState.SelectedFilePath = fullPath;
+            return;
+        }
+
+        // Fast path: if every ancestor directory is already loaded in memory, expand synchronously on UI thread.
+        var foundAlreadyLoaded = false;
+        await _platformServices.Dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foundAlreadyLoaded = ExpandTreeToFile(ExplorerState.RootFiles, normalizedTarget, isRemote);
+            if (foundAlreadyLoaded)
+            {
+                ApplyRevealedFileState(normalizedTarget, switchToFilesTab);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (foundAlreadyLoaded || _disposed)
+        {
+            return;
+        }
+
+        // Slow path: walk segment-by-segment along the tree and lazily load unloaded intermediate directories.
+        var currentLevel = ExplorerState.RootFiles.ToList();
+        const int maxWalkDepth = 32;
+        for (var depth = 0; depth < maxWalkDepth && currentLevel.Count > 0 && !_disposed; depth++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var match = FindExactOrAncestorNode(currentLevel, normalizedTarget, isRemote, out var isExact);
+            if (match is null)
+            {
+                break;
+            }
+
+            if (isExact)
+            {
+                break;
+            }
+
+            if (match.IsDirectory)
+            {
+                if (match.Children.Count == 0 && (match.HasUnloadedChildren || !match.IsExpanded))
+                {
+                    await ExpandExplorerDirectoryAsync(match, cancellationToken).ConfigureAwait(false);
+                }
+                else if (!match.IsExpanded)
+                {
+                    await _platformServices.Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            match.IsExpanded = true;
+                        }
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+
+                currentLevel = match.Children.ToList();
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        await _platformServices.Dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ExpandTreeToFile(ExplorerState.RootFiles, normalizedTarget, isRemote);
+            ApplyRevealedFileState(normalizedTarget, switchToFilesTab);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void ApplyRevealedFileState(string normalizedTarget, bool switchToFilesTab)
+    {
+        ExplorerState.SelectedFilePath = normalizedTarget;
+        ExplorerState.CaptureExpandedDirectories(ExplorerState.ProjectPath);
+        ExplorerState.RequestScrollToSelected();
+        if (switchToFilesTab)
+        {
             ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Files);
-            NotifyStateChanged();
-        });
+        }
+
+        NotifyStateChanged();
+    }
+
+    private static string NormalizeExplorerTargetPath(string filePath, bool isRemote)
+    {
+        if (isRemote)
+        {
+            var normalized = filePath.Trim().Replace('\\', '/').TrimEnd('/');
+            return normalized.Length == 0 ? "/" : normalized;
+        }
+
+        try
+        {
+            return Path.GetFullPath(filePath);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static AwFileTreeNode? FindExactOrAncestorNode(
+        IEnumerable<AwFileTreeNode> nodes,
+        string normalizedTarget,
+        bool isRemote,
+        out bool isExact)
+    {
+        var comparison = isRemote || OperatingSystem.IsLinux()
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        var targetWithSlashes = normalizedTarget.Replace('\\', '/').TrimEnd('/');
+        foreach (var node in nodes)
+        {
+            var nodePath = NormalizeExplorerTargetPath(node.FullPath, isRemote);
+            var nodeWithSlashes = nodePath.Replace('\\', '/').TrimEnd('/');
+            if (string.Equals(nodeWithSlashes, targetWithSlashes, comparison))
+            {
+                isExact = true;
+                return node;
+            }
+
+            if (node.IsDirectory
+                && targetWithSlashes.Length > nodeWithSlashes.Length
+                && targetWithSlashes.StartsWith(nodeWithSlashes, comparison)
+                && targetWithSlashes[nodeWithSlashes.Length] == '/')
+            {
+                isExact = false;
+                return node;
+            }
+        }
+
+        isExact = false;
+        return null;
     }
 
     /// <summary>Lists saved CLI sessions for the current project via <see cref="IAgentSessionService"/> into <see cref="ExplorerState.Sessions"/>.</summary>
@@ -12680,6 +12836,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         DisposeProjectFileWatcher();
+        if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath) && ExplorerState.RootFiles.Count > 0)
+        {
+            ExplorerState.CaptureExpandedDirectories(ExplorerState.ProjectPath);
+        }
+
         _pluginHost?.WorkbenchModule.ClearFileDecorations();
         using (ExplorerState.BeginBatchUpdate())
         {
@@ -12974,6 +13135,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     .ToList();
 
                 SidebarState.SetProjects(chips, groups);
+                SidebarState.SetUngroupedGroupIndex(_projects.UngroupedGroupIndex, notify: false);
                 SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
                 SyncBotAvatars();
 
@@ -13104,6 +13266,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.GroupRenameRequested += OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested += OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested += OnSidebarGroupMoveRequested;
+        SidebarState.GroupReordered += OnSidebarGroupReordered;
+        SidebarState.UngroupedGroupIndexChanged += OnSidebarUngroupedGroupIndexChanged;
         SidebarState.GroupMergeWorkspacesToggled += OnSidebarGroupMergeWorkspacesToggled;
         SidebarState.GroupRemoveRequested += OnSidebarGroupRemoveRequested;
         SidebarState.WorkspaceRevealRequested += OnSidebarWorkspaceRevealRequested;
@@ -13223,6 +13387,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.GroupRenameRequested -= OnSidebarGroupRenameRequested;
         SidebarState.GroupAppearanceRequested -= OnSidebarGroupAppearanceRequested;
         SidebarState.GroupMoveRequested -= OnSidebarGroupMoveRequested;
+        SidebarState.GroupReordered -= OnSidebarGroupReordered;
+        SidebarState.UngroupedGroupIndexChanged -= OnSidebarUngroupedGroupIndexChanged;
         SidebarState.GroupMergeWorkspacesToggled -= OnSidebarGroupMergeWorkspacesToggled;
         SidebarState.GroupRemoveRequested -= OnSidebarGroupRemoveRequested;
         SidebarState.WorkspaceRevealRequested -= OnSidebarWorkspaceRevealRequested;
@@ -15351,6 +15517,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
+    private void OnSidebarGroupReordered(object? sender, (string SourceGroupId, string TargetGroupId, bool InsertAfter) e)
+    {
+        if (_disposed || IsSyncingSidebar)
+        {
+            return;
+        }
+
+        _projects.MoveGroup(e.SourceGroupId, e.TargetGroupId, e.InsertAfter);
+        SyncFromProjectService();
+        NotifyStateChanged();
+    }
+
+    private void OnSidebarUngroupedGroupIndexChanged(object? sender, int? index)
+    {
+        if (_disposed || IsSyncingSidebar)
+        {
+            return;
+        }
+
+        _projects.SetUngroupedGroupIndex(index);
+        SyncFromProjectService();
+        NotifyStateChanged();
+    }
+
     private void OnSidebarGroupMergeWorkspacesToggled(object? sender, (string GroupId, bool MergeWorkspaces) e)
     {
         if (_disposed || IsSyncingSidebar)
@@ -17194,17 +17384,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private static bool ExpandTreeToFile(IEnumerable<AwFileTreeNode> nodes, string fullPath)
+    private static bool ExpandTreeToFile(IEnumerable<AwFileTreeNode> nodes, string fullPath, bool isRemote = false)
     {
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var comparison = isRemote || OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var target = NormalizeExplorerTargetPath(fullPath, isRemote);
         foreach (var node in nodes)
         {
-            if (string.Equals(Path.GetFullPath(node.FullPath), fullPath, comparison))
+            var nodePath = NormalizeExplorerTargetPath(node.FullPath, isRemote);
+            if (string.Equals(nodePath, target, comparison))
             {
                 return true;
             }
 
-            if (node.IsDirectory && node.Children.Count > 0 && ExpandTreeToFile(node.Children, fullPath))
+            if (node.IsDirectory && node.Children.Count > 0 && ExpandTreeToFile(node.Children, target, isRemote))
             {
                 node.IsExpanded = true;
                 return true;

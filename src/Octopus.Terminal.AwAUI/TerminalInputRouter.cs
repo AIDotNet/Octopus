@@ -1,5 +1,6 @@
 using System.Buffers;
 using AwA.Arc.Terminal;
+using AwAUI.Platform;
 
 namespace Octopus.Terminal.AwAUI;
 
@@ -15,12 +16,17 @@ public sealed class TerminalInputRouter(
     Func<string, Task> setClipboardText,
     Func<string, bool, Task<bool>> allowPaste,
     Action openSearch,
-    Func<bool>? focusRecovery = null) : IDisposable
+    Func<bool>? focusRecovery = null,
+    TimeProvider? timeProvider = null,
+    Func<bool>? scrollOnInput = null) : IDisposable
 {
     private const KeyMods Relevant = KeyMods.Shift | KeyMods.Ctrl | KeyMods.Alt | KeyMods.Super;
-    private const int WheelLinesPerNotch = 3;
+    private const int WheelLinesPerNotch = WheelDeltas.DefaultLinesPerNotch;
+    private const int MaxWheelRepeatBatch = 256;
     private static readonly TimeSpan MultiClickInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan WheelRemainderTimeout = TimeSpan.FromMilliseconds(500);
 
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly InputEncoder _encoder = new() { OptionAsAlt = OptionAsAlt.Both };
     private ViewportPoint _lastClick;
     private long _lastClickAt;
@@ -28,6 +34,9 @@ public sealed class TerminalInputRouter(
     private ViewportPoint _dragStart;
     private bool _dragging;
     private bool _pasting;
+    private double _wheelPixelRemainder;
+    private long _lastWheelTimestamp;
+    private bool _hasLastWheel;
 
     /// <summary>A non-text key. Sets <see cref="TerminalKeyEventArgs.Handled"/> when it was consumed.</summary>
     public void HandleKey(TerminalKeyEventArgs e)
@@ -45,6 +54,7 @@ public sealed class TerminalInputRouter(
             };
             if (scroll is { } target && !session.CachedInputModes.AlternateScreen)
             {
+                ResetWheelAccumulator();
                 session.Use(c => c.ScrollViewport(target));
                 e.Handled = true;
                 return;
@@ -61,13 +71,16 @@ public sealed class TerminalInputRouter(
         var modes = session.CachedInputModes;
         if (input.Action == KeyAction.Press && Translate(input, modes) is { } text)
         {
-            session.Use(c => c.ScrollViewport(ViewportScroll.Bottom));
+            PrepareViewportForInput(clearSelection: false);
             session.Send(text);
             e.Handled = true;
             return;
         }
 
-        if (input.Action != KeyAction.Release && !IsModifier(input.Key)) session.Use(c => c.ScrollViewport(ViewportScroll.Bottom));
+        if (input.Action != KeyAction.Release && !IsModifier(input.Key))
+        {
+            PrepareViewportForInput(clearSelection: false);
+        }
         _encoder.Apply(modes);
         Span<byte> buffer = stackalloc byte[128];
         var n = _encoder.EncodeKey(input, buffer);
@@ -94,7 +107,7 @@ public sealed class TerminalInputRouter(
     {
         var input = WithCodepoint(new KeyInput(key, KeyAction.Press, mods));
         var modes = session.CachedInputModes;
-        session.Use(c => c.ScrollViewport(ViewportScroll.Bottom));
+        PrepareViewportForInput(clearSelection: false);
         if (Translate(input, modes) is { } text)
         {
             session.Send(text);
@@ -161,15 +174,8 @@ public sealed class TerminalInputRouter(
     {
         if (text.Length == 0) return;
 
-        // Avoid contending for the VT core lock on every IME/voice commit while PTY output is streaming (#545).
-        if (!session.IsViewportAtBottomCached || session.HasSelectionCached)
-        {
-            session.Use(c =>
-            {
-                c.ScrollViewport(ViewportScroll.Bottom);
-                if (c.HasSelection) c.ClearSelection();
-            });
-        }
+        // Avoid contending for the VT core lock on every IME/voice commit while PTY output is streaming (#545, #629).
+        PrepareViewportForInput(clearSelection: true);
 
         // Long or multiline voice/IME batch commits are wrapped in Bracketed Paste when the CLI enabled DEC 2004
         // so the TUI processes the batch as a single edit instead of interleaving hundreds of redraws with streaming (#545).
@@ -209,8 +215,7 @@ public sealed class TerminalInputRouter(
 
         if (e.Kind == TerminalPointerKind.Wheel)
         {
-            HandleWheel(e, modes);
-            e.Handled = true;
+            e.Handled = HandleWheel(e, modes);
             return;
         }
         if (reporting)
@@ -269,50 +274,124 @@ public sealed class TerminalInputRouter(
         }
     }
 
-    private void HandleWheel(TerminalPointerEventArgs e, InputModes modes)
+    private void ResetWheelAccumulator()
     {
-        if (e.WheelDelta == 0) return;
-        var notches = Math.Max(1, (int)Math.Round(Math.Abs(e.WheelDelta)));
+        _wheelPixelRemainder = 0;
+        _hasLastWheel = false;
+    }
+
+    private bool HandleWheel(TerminalPointerEventArgs e, InputModes modes)
+    {
+        if (e.WheelScrollPhase is ScrollPhase.MayBegin or ScrollPhase.Began or ScrollPhase.Cancelled)
+        {
+            ResetWheelAccumulator();
+        }
+
+        if (e.WheelDelta == 0 || !double.IsFinite(e.WheelDelta))
+        {
+            if (e.WheelMomentumPhase is ScrollPhase.Ended or ScrollPhase.Cancelled)
+            {
+                ResetWheelAccumulator();
+            }
+            return false;
+        }
+
+        ResolveWheelSteps(e, out var lineSteps, out var mouseSteps);
+
+        if (e.WheelScrollPhase == ScrollPhase.Cancelled
+            || e.WheelMomentumPhase is ScrollPhase.Ended or ScrollPhase.Cancelled)
+        {
+            ResetWheelAccumulator();
+        }
+
         if (modes.MouseTracking != MouseTracking.None && !e.Mouse.Mods.HasFlag(KeyMods.Shift))
         {
+            if (mouseSteps == 0) return true;
+            var count = Math.Min(Math.Abs(mouseSteps), MaxWheelRepeatBatch);
+            var button = mouseSteps > 0 ? MouseButton.WheelUp : MouseButton.WheelDown;
             _encoder.Apply(modes);
-            var mouse = e.Mouse with { Action = MouseAction.Press };
+            var mouse = e.Mouse with { Action = MouseAction.Press, Button = button };
             Span<byte> single = stackalloc byte[64];
             var n = _encoder.EncodeMouse(mouse, e.Geometry, anyButtonPressed: false, single);
             if (n > 0)
             {
-                if (notches == 1)
+                if (count == 1)
                 {
                     session.Send(single[..n]);
                 }
                 else
                 {
-                    var total = n * notches;
+                    var total = n * count;
                     var batch = total <= 512 ? stackalloc byte[total] : new byte[total];
-                    for (var i = 0; i < notches; i++) single[..n].CopyTo(batch.Slice(i * n, n));
+                    for (var i = 0; i < count; i++) single[..n].CopyTo(batch.Slice(i * n, n));
                     session.Send(batch);
                 }
             }
-            return;
+            return true;
         }
+
         if (modes.AlternateScreen && modes.AlternateScroll)
         {
-            var key = e.WheelDelta > 0 ? TerminalKey.ArrowUp : TerminalKey.ArrowDown;
+            if (lineSteps == 0) return true;
+            var count = Math.Min(Math.Abs(lineSteps), MaxWheelRepeatBatch);
+            var key = lineSteps > 0 ? TerminalKey.ArrowUp : TerminalKey.ArrowDown;
             _encoder.Apply(modes);
             Span<byte> single = stackalloc byte[32];
             var n = _encoder.EncodeKey(new KeyInput(key, KeyAction.Press, KeyMods.None), single);
             if (n > 0)
             {
-                var repeats = notches * WheelLinesPerNotch;
-                var total = n * repeats;
+                var total = n * count;
                 var batch = total <= 512 ? stackalloc byte[total] : new byte[total];
-                for (var i = 0; i < repeats; i++) single[..n].CopyTo(batch.Slice(i * n, n));
+                for (var i = 0; i < count; i++) single[..n].CopyTo(batch.Slice(i * n, n));
                 session.Send(batch);
             }
+            return true;
+        }
+
+        if (lineSteps == 0) return true;
+        session.Use(c => c.ScrollViewport(ViewportScroll.Lines(-lineSteps)));
+        return true;
+    }
+
+    private void ResolveWheelSteps(TerminalPointerEventArgs e, out int lineSteps, out int mouseSteps)
+    {
+        if (e.WheelIsPrecise)
+        {
+            if (_hasLastWheel && _timeProvider.GetElapsedTime(_lastWheelTimestamp) > WheelRemainderTimeout)
+            {
+                _wheelPixelRemainder = 0;
+            }
+            _lastWheelTimestamp = _timeProvider.GetTimestamp();
+            _hasLastWheel = true;
+
+            var cellHeight = Math.Max(1.0, e.Geometry.CellHeight);
+            if (_wheelPixelRemainder != 0 && Math.Sign(_wheelPixelRemainder) != Math.Sign(e.WheelDelta))
+            {
+                _wheelPixelRemainder = 0;
+            }
+
+            _wheelPixelRemainder += e.WheelDelta;
+            var wholeLines = (int)Math.Truncate(_wheelPixelRemainder / cellHeight);
+            _wheelPixelRemainder -= wholeLines * cellHeight;
+            lineSteps = wholeLines;
+            mouseSteps = wholeLines;
             return;
         }
-        var lines = (long)-Math.Sign(e.WheelDelta) * notches * WheelLinesPerNotch;
-        session.Use(c => c.ScrollViewport(ViewportScroll.Lines(lines)));
+
+        ResetWheelAccumulator();
+        var sign = Math.Sign(e.WheelDelta);
+        if (e.WheelDeltaMode == WheelDeltaMode.Page)
+        {
+            var pageLines = Math.Max(1, session.Size.Rows - 1);
+            lineSteps = sign * pageLines;
+            mouseSteps = sign * Math.Max(1, (int)Math.Round(pageLines / (double)WheelLinesPerNotch, MidpointRounding.AwayFromZero));
+            return;
+        }
+
+        var lines = Math.Max(1, (int)Math.Round(Math.Abs(e.WheelDelta) / WheelDeltas.PixelsPerLine, MidpointRounding.AwayFromZero));
+        var notches = Math.Max(1, (int)Math.Round(lines / (double)WheelLinesPerNotch, MidpointRounding.AwayFromZero));
+        lineSteps = sign * lines;
+        mouseSteps = sign * notches;
     }
 
     private bool RunShortcut(TerminalShortcut shortcut)
@@ -366,7 +445,7 @@ public sealed class TerminalInputRouter(
         var outcome = session.Read(c => c.EncodePaste(text, allowUnsafe: true, writer));
         if (outcome == PasteOutcome.Written)
         {
-            session.Use(c => c.ScrollViewport(ViewportScroll.Bottom));
+            PrepareViewportForInput(clearSelection: false);
             session.Send(writer.WrittenSpan);
         }
     }
@@ -379,13 +458,25 @@ public sealed class TerminalInputRouter(
         var outcome = session.Read(c => c.EncodePaste(text, allowUnsafe: true, writer));
         if (outcome == PasteOutcome.Written)
         {
-            session.Use(c =>
-            {
-                c.ScrollViewport(ViewportScroll.Bottom);
-                if (c.HasSelection) c.ClearSelection();
-            });
+            PrepareViewportForInput(clearSelection: true);
             session.Send(writer.WrittenSpan);
         }
+    }
+
+    private void PrepareViewportForInput(bool clearSelection)
+    {
+        var shouldScroll = (scrollOnInput?.Invoke() ?? true) && !session.IsViewportAtBottomCached;
+        var shouldClear = clearSelection
+            && session.HasSelectionCached
+            && (shouldScroll || session.IsViewportAtBottomCached);
+        if (!shouldScroll && !shouldClear) return;
+
+        if (shouldScroll) ResetWheelAccumulator();
+        session.Use(c =>
+        {
+            if (shouldScroll) c.ScrollViewport(ViewportScroll.Bottom);
+            if (shouldClear && c.HasSelection) c.ClearSelection();
+        });
     }
 
     public void Dispose() => _encoder.Dispose();

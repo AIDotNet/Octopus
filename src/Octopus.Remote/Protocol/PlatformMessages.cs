@@ -338,6 +338,15 @@ public sealed class HostAgentSettingMessage
     public bool SupportsAcp { get; set; }
 }
 
+public sealed class HostProviderEndpointMessage
+{
+    public string Protocol { get; set; } = "anthropic";
+    public string BaseUrl { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public string? AuthEnvPreference { get; set; }
+    public Dictionary<string, string>? Headers { get; set; }
+}
+
 public sealed class HostProviderModelMessage
 {
     public string Id { get; set; } = "";
@@ -346,6 +355,7 @@ public sealed class HostProviderModelMessage
     public string? Tier { get; set; }
     public List<string>? SupportedEfforts { get; set; }
     public int? ContextWindow { get; set; }
+    public List<string>? Protocols { get; set; }
 }
 
 public sealed class HostProviderSummaryMessage
@@ -354,6 +364,7 @@ public sealed class HostProviderSummaryMessage
     public string Name { get; set; } = "";
     public string Protocol { get; set; } = "";
     public string? BaseUrl { get; set; }
+    public List<HostProviderEndpointMessage>? Endpoints { get; set; }
     public bool Enabled { get; set; } = true;
     public bool HasSecret { get; set; }
     public int ModelCount { get; set; }
@@ -374,6 +385,8 @@ public sealed class HostProviderUpsertMessage
     public string Name { get; set; } = "";
     public string Protocol { get; set; } = "anthropic";
     public string BaseUrl { get; set; } = "";
+    public List<HostProviderEndpointMessage>? Endpoints { get; set; }
+    public Dictionary<string, string>? Headers { get; set; }
     public bool Enabled { get; set; } = true;
     public bool AllowRemoteTunnel { get; set; }
     public string? ApiKey { get; set; }

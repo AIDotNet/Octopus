@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Channels;
 using AwA.Arc.Terminal;
 using AwAUI.Platform;
 using Octopus.Core.Terminals;
@@ -11,16 +12,18 @@ public sealed class KeymapAndInputTests
 {
     private sealed class Recorder : ITerminalConnection, ITerminalConnectionFactory
     {
+        private readonly Channel<byte[]> _output = Channel.CreateUnbounded<byte[]>();
         public List<byte> Written { get; } = [];
         private readonly TaskCompletionSource<TerminalExit> _exit = new();
         public int ProcessId => 1;
         public Task<TerminalExit> Exited => _exit.Task;
         public ITerminalConnection Start(LaunchSpec spec, int columns, int rows) => this;
 
+        public void Feed(string text) => _output.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
+
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadOutputAsync([EnumeratorCancellation] CancellationToken ct = default)
         {
-            await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
-            yield break;
+            await foreach (var chunk in _output.Reader.ReadAllAsync(ct).ConfigureAwait(false)) yield return chunk;
         }
 
         public ValueTask WriteAsync(ReadOnlyMemory<byte> input, CancellationToken ct = default)
@@ -32,7 +35,11 @@ public sealed class KeymapAndInputTests
         public ValueTask ResizeAsync(int columns, int rows, int pixelWidth, int pixelHeight) => ValueTask.CompletedTask;
         public ValueTask SignalAsync(TerminalSignal signal) => ValueTask.CompletedTask;
         public ValueTask<string?> GetForegroundProcessNameAsync() => ValueTask.FromResult<string?>(null);
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            _output.Writer.TryComplete();
+            return ValueTask.CompletedTask;
+        }
         public string Text() { lock (Written) return Encoding.UTF8.GetString(Written.ToArray()); }
     }
 
@@ -431,5 +438,401 @@ public sealed class KeymapAndInputTests
         Assert.Equal("掉再重新", control.DeduplicateReplacementText("开关掉再重新"));
         Assert.Equal("", control.DeduplicateReplacementText("开关"));
         Assert.Equal("新内容", control.DeduplicateReplacementText("新内容"));
+    }
+
+    private sealed class FakeClock : TimeProvider
+    {
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _timestamp;
+
+        public void Advance(TimeSpan delta) => _timestamp += delta.Ticks;
+    }
+
+    private static TerminalPointerEventArgs CreateWheelArgs(
+        double wheelDelta,
+        bool isPrecise,
+        WheelDeltaMode mode = WheelDeltaMode.Pixel,
+        ScrollPhase scrollPhase = ScrollPhase.None,
+        ScrollPhase momentumPhase = ScrollPhase.None,
+        double cellHeight = 20.0,
+        KeyMods mods = KeyMods.None)
+    {
+        var geometry = new MouseGeometry(800, 480, 10, cellHeight, 0, 0, 0, 0);
+        var button = wheelDelta >= 0 ? MouseButton.WheelUp : MouseButton.WheelDown;
+        return new TerminalPointerEventArgs(
+            TerminalPointerKind.Wheel,
+            new ViewportPoint(5, 5),
+            new MouseInput(MouseAction.Motion, button, mods, 50, 100),
+            geometry,
+            wheelDelta,
+            isPrecise,
+            mode,
+            scrollPhase,
+            momentumPhase);
+    }
+
+    private static long ReadScrollOffset(TerminalSession session)
+    {
+        var frame = session.Read(static c => c.CaptureFrame(force: true));
+        Assert.NotNull(frame);
+        return frame.Scrollbar.Offset;
+    }
+
+    private static void WriteScrollbackLines(TerminalSession session, int lineCount)
+    {
+        var sb = new StringBuilder(lineCount * 16);
+        for (var i = 0; i < lineCount; i++) sb.Append("line-").Append(i).Append("\r\n");
+        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        session.Use(c => c.Write(bytes));
+    }
+
+    [Fact]
+    public async Task PreciseWheel_AccumulatesSubLineDeltasAndScrollsLinearly_630()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            500,
+            () => false);
+        session.Start();
+        WriteScrollbackLines(session, 200);
+
+        var clock = new FakeClock();
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { },
+            timeProvider: clock);
+
+        var bottomOffset = ReadScrollOffset(session);
+        Assert.True(bottomOffset > 100);
+
+        // Three micro trackpad events of 6px each = 18px (< 20px cell height): must NOT jump 3 lines per event.
+        for (var i = 0; i < 3; i++)
+        {
+            var micro = CreateWheelArgs(6.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed);
+            router.HandlePointer(micro);
+            Assert.True(micro.Handled);
+            Assert.Equal(bottomOffset, ReadScrollOffset(session));
+        }
+
+        // Adding 4px crosses 20px (total 22px = 1.1 lines) -> scrolls up exactly 1 line, keeps 0.1 remainder.
+        var cross = CreateWheelArgs(4.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed);
+        router.HandlePointer(cross);
+        Assert.True(cross.Handled);
+        Assert.Equal(bottomOffset - 1, ReadScrollOffset(session));
+
+        // Adding 18px (0.9 + 0.1 remainder = 1.0) -> scrolls up exactly 1 more line.
+        router.HandlePointer(CreateWheelArgs(18.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed));
+        Assert.Equal(bottomOffset - 2, ReadScrollOffset(session));
+
+        // Fast flick of 120px = exact 6 lines at 20px cell height (not 9).
+        router.HandlePointer(CreateWheelArgs(120.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed));
+        Assert.Equal(bottomOffset - 8, ReadScrollOffset(session));
+
+        // Reversing direction clears positive remainder immediately and tracks downward linearly.
+        router.HandlePointer(CreateWheelArgs(14.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed));
+        Assert.Equal(bottomOffset - 8, ReadScrollOffset(session));
+        router.HandlePointer(CreateWheelArgs(-6.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed));
+        Assert.Equal(bottomOffset - 8, ReadScrollOffset(session));
+        router.HandlePointer(CreateWheelArgs(-14.0, isPrecise: true, WheelDeltaMode.Pixel, ScrollPhase.Changed));
+        Assert.Equal(bottomOffset - 7, ReadScrollOffset(session));
+    }
+
+    [Fact]
+    public async Task PreciseWheel_ResetsRemainderOnPhaseBoundaryAndTimeout_630()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            500,
+            () => false);
+        session.Start();
+        WriteScrollbackLines(session, 200);
+
+        var clock = new FakeClock();
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { },
+            timeProvider: clock);
+
+        var offset = ReadScrollOffset(session);
+
+        // Idle timeout clears stale remainder.
+        router.HandlePointer(CreateWheelArgs(15.0, isPrecise: true));
+        Assert.Equal(offset, ReadScrollOffset(session));
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        router.HandlePointer(CreateWheelArgs(10.0, isPrecise: true));
+        Assert.Equal(offset, ReadScrollOffset(session));
+
+        // Zero-delta MayBegin phase boundary clears remainder without marking Handled.
+        router.HandlePointer(CreateWheelArgs(6.0, isPrecise: true)); // remainder = 0.8
+        var mayBegin = CreateWheelArgs(0.0, isPrecise: true, scrollPhase: ScrollPhase.MayBegin);
+        router.HandlePointer(mayBegin);
+        Assert.False(mayBegin.Handled);
+        router.HandlePointer(CreateWheelArgs(10.0, isPrecise: true, scrollPhase: ScrollPhase.Changed));
+        Assert.Equal(offset, ReadScrollOffset(session));
+
+        // Finger-to-momentum handoff preserves sub-line remainder across MomentumPhase.Began.
+        router.HandlePointer(CreateWheelArgs(15.0, isPrecise: true, scrollPhase: ScrollPhase.Began));
+        Assert.Equal(offset, ReadScrollOffset(session));
+        router.HandlePointer(CreateWheelArgs(10.0, isPrecise: true, scrollPhase: ScrollPhase.None, momentumPhase: ScrollPhase.Began));
+        Assert.Equal(offset - 1, ReadScrollOffset(session));
+
+        // MomentumPhase.Ended clears trailing remainder.
+        router.HandlePointer(CreateWheelArgs(10.0, isPrecise: true, scrollPhase: ScrollPhase.None, momentumPhase: ScrollPhase.Changed));
+        var momentumEnd = CreateWheelArgs(0.0, isPrecise: true, scrollPhase: ScrollPhase.None, momentumPhase: ScrollPhase.Ended);
+        router.HandlePointer(momentumEnd);
+        Assert.False(momentumEnd.Handled);
+        router.HandlePointer(CreateWheelArgs(10.0, isPrecise: true));
+        Assert.Equal(offset - 1, ReadScrollOffset(session));
+    }
+
+    [Fact]
+    public async Task PreciseWheel_AlternateScrollAndMouseTracking_RespectSubLineAccumulator_630()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            500,
+            () => false);
+        session.Start();
+
+        var clock = new FakeClock();
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { },
+            timeProvider: clock);
+
+        // Alternate screen + alternate scroll: sub-line micro deltas must not burst 3 arrow keys each.
+        rec.Feed("\u001b[?1049h\u001b[?1007h");
+        for (var i = 0; i < 50 && !session.CachedInputModes.AlternateScreen; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.True(session.CachedInputModes.AlternateScreen);
+        Assert.True(session.CachedInputModes.AlternateScroll);
+
+        for (var i = 0; i < 3; i++)
+        {
+            router.HandlePointer(CreateWheelArgs(6.0, isPrecise: true));
+        }
+        await Task.Delay(30, TestContext.Current.CancellationToken);
+        Assert.Equal(string.Empty, rec.Text());
+
+        router.HandlePointer(CreateWheelArgs(4.0, isPrecise: true));
+        for (var i = 0; i < 40 && rec.Text().Length == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal("\u001b[A", rec.Text());
+
+        // Enable SGR mouse tracking: 1 event per accumulated cell height.
+        rec.Feed("\u001b[?1000h\u001b[?1006h");
+        for (var i = 0; i < 50 && session.CachedInputModes.MouseTracking == MouseTracking.None; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.NotEqual(MouseTracking.None, session.CachedInputModes.MouseTracking);
+        lock (rec.Written) rec.Written.Clear();
+        router.HandlePointer(CreateWheelArgs(0.0, isPrecise: true, scrollPhase: ScrollPhase.Began));
+
+        for (var i = 0; i < 3; i++)
+        {
+            router.HandlePointer(CreateWheelArgs(6.0, isPrecise: true));
+        }
+        await Task.Delay(30, TestContext.Current.CancellationToken);
+        Assert.Equal(string.Empty, rec.Text());
+
+        router.HandlePointer(CreateWheelArgs(4.0, isPrecise: true));
+        for (var i = 0; i < 40 && rec.Text().Length == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal("\u001b[<64;6;6M", rec.Text());
+
+        lock (rec.Written) rec.Written.Clear();
+        router.HandlePointer(CreateWheelArgs(-40.0, isPrecise: true));
+        for (var i = 0; i < 40 && rec.Text().Length < 20; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal("\u001b[<65;6;6M\u001b[<65;6;6M", rec.Text());
+    }
+
+    [Fact]
+    public async Task DiscreteWheel_PreservesLinesPerNotchAndPageMode_630()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            500,
+            () => false);
+        session.Start();
+        WriteScrollbackLines(session, 200);
+
+        using var router = new TerminalInputRouter(
+            session,
+            () => new DefaultTerminalKeymap(),
+            () => Task.FromResult<string?>(null),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { });
+
+        var offset = ReadScrollOffset(session);
+
+        // Windows/Linux standard 1 notch (3 lines * 100/3 px = 100px) -> exact 3 lines.
+        var oneNotchPx = WheelDeltas.NotchesToPixels(1f, WheelDeltas.DefaultLinesPerNotch);
+        router.HandlePointer(CreateWheelArgs(oneNotchPx, isPrecise: false, WheelDeltaMode.Line));
+        Assert.Equal(offset - 3, ReadScrollOffset(session));
+
+        // Slow macOS discrete mouse click (0.1 * 40px = 4px) -> still scrolls at least 1 line.
+        router.HandlePointer(CreateWheelArgs(4.0, isPrecise: false, WheelDeltaMode.Line));
+        Assert.Equal(offset - 4, ReadScrollOffset(session));
+
+        // Page wheel mode -> scrolls rows - 1 lines (23 on 24-row terminal).
+        router.HandlePointer(CreateWheelArgs(480.0, isPrecise: false, WheelDeltaMode.Page));
+        Assert.Equal(offset - 27, ReadScrollOffset(session));
+
+        // Discrete 1 notch in Alternate Scroll -> 3 arrow keys.
+        rec.Feed("\u001b[?1049h\u001b[?1007h");
+        for (var i = 0; i < 50 && !session.CachedInputModes.AlternateScreen; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.True(session.CachedInputModes.AlternateScreen);
+        router.HandlePointer(CreateWheelArgs(oneNotchPx, isPrecise: false, WheelDeltaMode.Line));
+        for (var i = 0; i < 40 && rec.Text().Length < 9; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal("\u001b[A\u001b[A\u001b[A", rec.Text());
+
+        // Discrete 1 notch in SGR Mouse Tracking -> 1 mouse wheel report.
+        rec.Feed("\u001b[?1000h\u001b[?1006h");
+        for (var i = 0; i < 50 && session.CachedInputModes.MouseTracking == MouseTracking.None; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.NotEqual(MouseTracking.None, session.CachedInputModes.MouseTracking);
+        lock (rec.Written) rec.Written.Clear();
+        router.HandlePointer(CreateWheelArgs(oneNotchPx, isPrecise: false, WheelDeltaMode.Line));
+        for (var i = 0; i < 40 && rec.Text().Length == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal("\u001b[<64;6;6M", rec.Text());
+    }
+
+    [Fact]
+    public async Task ScrollOnInputDisabled_PreservesScrollOffsetAcrossTextKeyPasteAndSendKey_629()
+    {
+        var rec = new Recorder();
+        await using var session = new TerminalSession(
+            new LaunchSpec("x", [], null, new Dictionary<string, string>()),
+            rec,
+            new TerminalSize(80, 24),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            500,
+            () => false);
+        session.Start();
+        WriteScrollbackLines(session, 160);
+        session.Use(c => c.Write("\u001b[?2004h"u8));
+
+        var scrollOnInput = false;
+        using var router = new TerminalInputRouter(
+            session,
+            () => new MacTerminalKeymap(),
+            () => Task.FromResult<string?>("clipboard-text"),
+            () => Task.FromResult<string?>(null),
+            _ => Task.CompletedTask,
+            (_, _) => Task.FromResult(true),
+            () => { },
+            scrollOnInput: () => scrollOnInput);
+
+        var bottom = ReadScrollOffset(session);
+        session.Use(c => c.ScrollViewport(ViewportScroll.Lines(-40)));
+        var reading = ReadScrollOffset(session);
+        Assert.NotEqual(bottom, reading);
+
+        session.Use(c => c.Select(SelectionRequest.Range(new ViewportPoint(0, 0), new ViewportPoint(5, 0))));
+        Assert.True(session.Read(static c => c.HasSelection));
+
+        // Plain IME/dictation text and bulk bracketed-paste dictation text preserve viewport and history selection.
+        var voiceBurst = "这是一段超过十六个字符的长语音听写文本用于验证视口位置保持";
+        router.HandleText("语音");
+        router.HandleText(voiceBurst);
+        Assert.Equal(reading, ReadScrollOffset(session));
+        Assert.True(session.Read(static c => c.HasSelection));
+
+        // Regular keys, translated keys, touch-bar SendKey, clipboard paste, and dropped-text paste all preserve viewport.
+        router.HandleKey(new TerminalKeyEventArgs(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.None), KeyModifiers.None));
+        router.HandleKey(new TerminalKeyEventArgs(new KeyInput(TerminalKey.Enter, KeyAction.Press, KeyMods.Shift), KeyModifiers.Shift));
+        router.HandleKey(new TerminalKeyEventArgs(new KeyInput(TerminalKey.ArrowDown, KeyAction.Press, KeyMods.None), KeyModifiers.None));
+        router.SendKey(TerminalKey.Tab);
+        await router.PasteAsync();
+        router.PasteText("dropped.txt");
+        Assert.Equal(reading, ReadScrollOffset(session));
+        Assert.True(session.Read(static c => c.HasSelection));
+
+        // All input still reached the PTY.
+        for (var i = 0; i < 50 && !rec.Text().Contains("dropped.txt", StringComparison.Ordinal); i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        var sent = rec.Text();
+        Assert.Contains("语音", sent, StringComparison.Ordinal);
+        Assert.Contains(voiceBurst, sent, StringComparison.Ordinal);
+        Assert.Contains("clipboard-text", sent, StringComparison.Ordinal);
+        Assert.Contains("dropped.txt", sent, StringComparison.Ordinal);
+
+        // Explicit viewport scroll shortcut (Shift+End) still jumps to bottom.
+        var shiftEnd = new TerminalKeyEventArgs(new KeyInput(TerminalKey.End, KeyAction.Press, KeyMods.Shift), KeyModifiers.Shift);
+        router.HandleKey(shiftEnd);
+        Assert.True(shiftEnd.Handled);
+        Assert.Equal(bottom, ReadScrollOffset(session));
+
+        // Toggling ScrollOnInput back on takes effect immediately without recreating the router.
+        session.Use(c => c.ScrollViewport(ViewportScroll.Lines(-30)));
+        Assert.NotEqual(bottom, ReadScrollOffset(session));
+        scrollOnInput = true;
+        router.HandleText("x");
+        Assert.Equal(bottom, ReadScrollOffset(session));
+        Assert.False(session.Read(static c => c.HasSelection));
     }
 }

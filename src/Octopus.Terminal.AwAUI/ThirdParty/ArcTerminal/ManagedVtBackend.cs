@@ -587,6 +587,7 @@ internal sealed class ManagedVtBackend : ITerminalBackend
     public bool BracketedPasteMode { get; private set; }
     public bool ApplicationCursorKeys { get; private set; }
     public bool IsAlternateScreen => ReferenceEquals(_current, _alternate);
+    public bool IsViewportAtBottom => _current.PinnedToBottom;
     public TerminalPalette Palette { get; set; } = TerminalPalette.DefaultDark;
     public int CellPixelWidth { get; set; } = 8;
     public int CellPixelHeight { get; set; } = 16;

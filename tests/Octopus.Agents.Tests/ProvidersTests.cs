@@ -393,6 +393,65 @@ public sealed class ProvidersTests : IDisposable
     }
 
     [Fact]
+    public void Materialize_codex_honors_native_context_window_and_auto_compact_limit_631()
+    {
+        var codex = _catalog.Find("codex")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex-ctx-631",
+            Name = "Relay",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://relay.example/v1",
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "gpt-5.4",
+                    Enabled = true,
+                    ContextWindow = 400_000,
+                },
+            ],
+        };
+
+        // 1. Without native overrides, catalog uses provider model context window and config omits overrides.
+        var emptyHome = Path.Combine(_tempDir, "home-ctx-empty");
+        var emptyMat = new ProviderMaterializer(_paths, emptyHome);
+        var emptyCodexHome = emptyMat.Materialize(codex, provider, "sk-1").Environment["CODEX_HOME"];
+        var emptyToml = File.ReadAllText(Path.Combine(emptyCodexHome, "config.toml"));
+        var emptyCatalog = File.ReadAllText(Path.Combine(emptyCodexHome, "catalog.json"));
+        Assert.DoesNotContain("model_context_window", emptyToml);
+        Assert.DoesNotContain("model_auto_compact_token_limit", emptyToml);
+        Assert.Contains("\"context_window\": 400000", emptyCatalog);
+
+        // 2. Native ~/.codex/config.toml sets model_context_window & model_auto_compact_token_limit (with TOML underscores).
+        var customHome = Path.Combine(_tempDir, "home-ctx-custom");
+        var nativeCodexDir = Path.Combine(customHome, ".codex");
+        Directory.CreateDirectory(nativeCodexDir);
+        var nativeConfigPath = Path.Combine(nativeCodexDir, "config.toml");
+        File.WriteAllText(nativeConfigPath, """
+            model_context_window = 272_000
+            model_auto_compact_token_limit = 210_000
+            """);
+
+        var customMat = new ProviderMaterializer(_paths, customHome);
+        var customCodexHome = customMat.Materialize(codex, provider, "sk-2").Environment["CODEX_HOME"];
+        var customToml = File.ReadAllText(Path.Combine(customCodexHome, "config.toml"));
+        var customCatalog = File.ReadAllText(Path.Combine(customCodexHome, "catalog.json"));
+        Assert.Contains("model_context_window = 272000", customToml);
+        Assert.Contains("model_auto_compact_token_limit = 210000", customToml);
+        Assert.Contains("\"context_window\": 272000", customCatalog);
+
+        // 3. Updating native ~/.codex/config.toml propagates on SyncIsolatedCodexConfig.
+        File.WriteAllText(nativeConfigPath, """
+            model_context_window = 512000
+            """);
+        Assert.True(customMat.SyncIsolatedCodexConfig(customCodexHome));
+        var syncedToml = File.ReadAllText(Path.Combine(customCodexHome, "config.toml"));
+        Assert.Contains("model_context_window = 512000", syncedToml);
+        Assert.DoesNotContain("model_auto_compact_token_limit", syncedToml);
+    }
+
+    [Fact]
     public void Materialize_opencode_and_merge_preserves_signal_plugins()
     {
         var opencode = _catalog.Find("opencode")!;

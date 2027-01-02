@@ -138,6 +138,43 @@ public class TerminalPageTests
         Assert.True(phone.Screen.Get("Composer").BoundingRect.Bottom <= top);
         Assert.True(Assert.NotNull(page.GridSize).Rows < before.Rows);
     }
+
+    [Fact]
+    public void Toggling_connection_banner_keeps_terminal_control_mounted_without_duplicate_mount_error()
+    {
+        using var phone = new Phone();
+        var (terminal, session) = Open(phone, 0, 0);
+        var page = phone.Top<TerminalPage>();
+        var uiErrors = new List<Exception>();
+        Assert.NotNull(page.Root);
+        page.Root!.UnhandledError += args => uiErrors.Add(args.Exception);
+
+        Assert.False(terminal.HasConnectionBanner);
+
+        // Showing and hiding the conditional banner above TerminalControl must reconcile by key without remounting _terminal.
+        var originalLink = session.Project.Host.Link;
+        session.Project.Host.Link = HostLink.Offline;
+        terminal.ReportConnectionIssue("Host offline");
+        Phone.Pump();
+        Assert.True(terminal.HasConnectionBanner);
+        Assert.NotNull(phone.Screen.Find("ConnectionBanner"));
+        Assert.Empty(uiErrors);
+
+        session.Project.Host.Link = originalLink;
+        terminal.MarkTerminalReady();
+        Phone.Pump();
+        Assert.False(terminal.HasConnectionBanner);
+        Assert.Null(phone.Screen.Find("ConnectionBanner"));
+        Assert.Empty(uiErrors);
+
+        session.Project.Host.Link = HostLink.Offline;
+        terminal.ReportConnectionIssue("Host offline again");
+        Phone.Pump();
+        Assert.True(terminal.HasConnectionBanner);
+        Assert.NotNull(phone.Screen.Find("ConnectionBanner"));
+        Assert.Empty(uiErrors);
+        Assert.True(page.ReadScreenText().Trim().Length > 0);
+    }
 }
 
 /// <summary>Reading an agent's numbered choices from the text of the screen.</summary>

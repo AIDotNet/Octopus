@@ -12,6 +12,8 @@ public enum AwRailDropKind
     GroupWith,
     MoveIntoGroup,
     UngroupToRail,
+    InsertGroupBefore,
+    InsertGroupAfter,
 }
 
 public sealed record AwRailDropPlan(
@@ -39,34 +41,44 @@ internal sealed class AwProjectDragController
     private readonly Ref<Element> _hostRef;
     private readonly Action _invalidate;
     private readonly Action? _onDropped;
+    private readonly bool _defaultUngroupedAtEnd;
     private string? _pressedProjectId;
+    private string? _pressedGroupSlotId;
     private long _pressPointerId;
     private double _pressStartX;
     private double _pressStartY;
     private string? _suppressNextClickProjectId;
+    private string? _suppressNextClickGroupSlotId;
 
     /// <param name="state">The sidebar state the drop is applied to.</param>
     /// <param name="rootRef">Element that captures the pointer and takes the keyboard focus during a drag.</param>
     /// <param name="hostRef">Element that contains the project entries.</param>
     /// <param name="invalidate">Redraws the list.</param>
     /// <param name="onDropped">Called after a finished drag.</param>
+    /// <param name="defaultUngroupedAtEnd">True for inset sidebar where ungrouped sits after groups by default; false for icon rail.</param>
     public AwProjectDragController(
         Func<AwSidebarState?> state,
         Ref<Element> rootRef,
         Ref<Element> hostRef,
         Action invalidate,
-        Action? onDropped = null)
+        Action? onDropped = null,
+        bool defaultUngroupedAtEnd = true)
     {
         _state = state;
         _rootRef = rootRef;
         _hostRef = hostRef;
         _invalidate = invalidate;
         _onDropped = onDropped;
+        _defaultUngroupedAtEnd = defaultUngroupedAtEnd;
     }
 
     public bool IsDragging { get; private set; }
 
     public string? DraggingProjectId { get; private set; }
+
+    public string? DraggingGroupSlotId { get; private set; }
+
+    public bool IsDraggingGroup => IsDragging && DraggingGroupSlotId is not null;
 
     public AwRailDropPlan? DropPlan { get; private set; }
 
@@ -81,7 +93,19 @@ internal sealed class AwProjectDragController
         return suppressed;
     }
 
-    public void ClearSuppressedClick() => _suppressNextClickProjectId = null;
+    /// <summary>True for the click that ends a drag of a group header, which must not also toggle it (#624).</summary>
+    public bool ConsumeSuppressedGroupClick(string groupSlotId)
+    {
+        var suppressed = string.Equals(_suppressNextClickGroupSlotId, groupSlotId, StringComparison.Ordinal);
+        _suppressNextClickGroupSlotId = null;
+        return suppressed;
+    }
+
+    public void ClearSuppressedClick()
+    {
+        _suppressNextClickProjectId = null;
+        _suppressNextClickGroupSlotId = null;
+    }
 
     public void Begin(string projectId, PointerEvent e)
     {
@@ -98,19 +122,51 @@ internal sealed class AwProjectDragController
         }
 
         _pressedProjectId = projectId;
+        _pressedGroupSlotId = null;
         _pressPointerId = e.PointerId;
         _pressStartX = e.Position.X;
         _pressStartY = e.Position.Y;
         PointerY = e.Position.Y;
         IsDragging = false;
         DraggingProjectId = null;
+        DraggingGroupSlotId = null;
         DropPlan = null;
         _suppressNextClickProjectId = null;
+        _suppressNextClickGroupSlotId = null;
+    }
+
+    /// <summary>Starts pointer tracking to drag a group card or the ungrouped card (#624).</summary>
+    public void BeginGroup(string groupSlotId, PointerEvent e)
+    {
+        if (AwSidebarStyles.IsContextMenuGesture(e))
+        {
+            return;
+        }
+
+        if (e.PointerType == PointerType.Mouse
+            && !e.Buttons.HasFlag(PointerButtons.Left)
+            && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        _pressedProjectId = null;
+        _pressedGroupSlotId = groupSlotId;
+        _pressPointerId = e.PointerId;
+        _pressStartX = e.Position.X;
+        _pressStartY = e.Position.Y;
+        PointerY = e.Position.Y;
+        IsDragging = false;
+        DraggingProjectId = null;
+        DraggingGroupSlotId = null;
+        DropPlan = null;
+        _suppressNextClickProjectId = null;
+        _suppressNextClickGroupSlotId = null;
     }
 
     public void Move(PointerEvent e)
     {
-        if (_pressedProjectId is null && !IsDragging)
+        if (_pressedProjectId is null && _pressedGroupSlotId is null && !IsDragging)
         {
             return;
         }
@@ -120,6 +176,7 @@ internal sealed class AwProjectDragController
             if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
             {
                 _pressedProjectId = null;
+                _pressedGroupSlotId = null;
                 return;
             }
 
@@ -132,7 +189,9 @@ internal sealed class AwProjectDragController
 
             IsDragging = true;
             DraggingProjectId = _pressedProjectId;
+            DraggingGroupSlotId = _pressedGroupSlotId;
             _suppressNextClickProjectId = _pressedProjectId;
+            _suppressNextClickGroupSlotId = _pressedGroupSlotId;
             _rootRef.Current?.SetPointerCapture(e.PointerId);
             _rootRef.Current?.Focus();
         }
@@ -148,21 +207,29 @@ internal sealed class AwProjectDragController
         if (!IsDragging)
         {
             _pressedProjectId = null;
+            _pressedGroupSlotId = null;
             return;
         }
 
         _rootRef.Current?.ReleasePointerCapture(e.PointerId);
-        var sourceId = DraggingProjectId;
+        var sourceProjectId = DraggingProjectId;
+        var sourceGroupSlotId = DraggingGroupSlotId;
         var plan = ComputeDropPlan(e.Position.Y);
 
         IsDragging = false;
         DraggingProjectId = null;
+        DraggingGroupSlotId = null;
         _pressedProjectId = null;
+        _pressedGroupSlotId = null;
         DropPlan = null;
 
-        if (sourceId is not null && plan.Kind != AwRailDropKind.None)
+        if (sourceGroupSlotId is not null && plan.Kind is AwRailDropKind.InsertGroupBefore or AwRailDropKind.InsertGroupAfter)
         {
-            CommitDropPlan(sourceId, plan);
+            CommitGroupDropPlan(sourceGroupSlotId, plan);
+        }
+        else if (sourceProjectId is not null && plan.Kind != AwRailDropKind.None)
+        {
+            CommitDropPlan(sourceProjectId, plan);
         }
 
         _invalidate();
@@ -184,7 +251,7 @@ internal sealed class AwProjectDragController
 
     private void Abort(long pointerId)
     {
-        if (!IsDragging && _pressedProjectId is null)
+        if (!IsDragging && _pressedProjectId is null && _pressedGroupSlotId is null)
         {
             return;
         }
@@ -198,17 +265,30 @@ internal sealed class AwProjectDragController
     {
         IsDragging = false;
         DraggingProjectId = null;
+        DraggingGroupSlotId = null;
         _pressedProjectId = null;
+        _pressedGroupSlotId = null;
         DropPlan = null;
         _suppressNextClickProjectId = null;
+        _suppressNextClickGroupSlotId = null;
     }
 
     private AwRailDropPlan ComputeDropPlan(double pointerY)
     {
         var state = _state();
-        var sourceId = DraggingProjectId;
         var host = _hostRef.Current;
-        if (state is null || sourceId is null || host is null)
+        if (state is null || host is null)
+        {
+            return new AwRailDropPlan(AwRailDropKind.None);
+        }
+
+        if (DraggingGroupSlotId is { } sourceGroupSlotId)
+        {
+            return ComputeGroupDropPlan(host, sourceGroupSlotId, pointerY);
+        }
+
+        var sourceId = DraggingProjectId;
+        if (sourceId is null)
         {
             return new AwRailDropPlan(AwRailDropKind.None);
         }
@@ -361,6 +441,89 @@ internal sealed class AwProjectDragController
         }
 
         return new AwRailDropPlan(AwRailDropKind.None);
+    }
+
+    private static AwRailDropPlan ComputeGroupDropPlan(Element host, string sourceGroupSlotId, double pointerY)
+    {
+        var ungroupedSlots = new List<(string Id, Rect Bounds)>();
+        var groupSlots = new List<(string GroupId, bool Expanded, Rect Bounds, List<(string MemberId, Rect Bounds)> Members)>();
+        Rect? ungroupedCard = null;
+        CollectRailSlotBounds(host, ungroupedSlots, groupSlots, ref ungroupedCard);
+
+        var cards = new List<(string SlotId, Rect Bounds)>(groupSlots.Count + 1);
+        foreach (var (groupId, _, bounds, _) in groupSlots)
+        {
+            cards.Add((groupId, bounds));
+        }
+
+        if (ungroupedCard is { Height: > 0 } cardBounds)
+        {
+            cards.Add((AwSidebarState.UngroupedSlotId, cardBounds));
+        }
+        else if (ungroupedSlots.Count > 0)
+        {
+            var top = ungroupedSlots.Min(static s => s.Bounds.Top);
+            var bottom = ungroupedSlots.Max(static s => s.Bounds.Bottom);
+            var left = ungroupedSlots.Min(static s => s.Bounds.Left);
+            var right = ungroupedSlots.Max(static s => s.Bounds.Right);
+            cards.Add((AwSidebarState.UngroupedSlotId, new Rect(left, top, MathF.Max(1f, right - left), MathF.Max(1f, bottom - top))));
+        }
+
+        if (cards.Count < 2)
+        {
+            return new AwRailDropPlan(AwRailDropKind.None);
+        }
+
+        cards.Sort(static (a, b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
+
+        foreach (var (slotId, rect) in cards)
+        {
+            if (pointerY < rect.Top - 2.0 || pointerY > rect.Bottom + 2.0)
+            {
+                continue;
+            }
+
+            if (string.Equals(slotId, sourceGroupSlotId, StringComparison.Ordinal))
+            {
+                return new AwRailDropPlan(AwRailDropKind.None);
+            }
+
+            var midY = rect.Top + (rect.Height * 0.5);
+            return pointerY < midY
+                ? new AwRailDropPlan(AwRailDropKind.InsertGroupBefore, TargetGroupId: slotId)
+                : new AwRailDropPlan(AwRailDropKind.InsertGroupAfter, TargetGroupId: slotId);
+        }
+
+        if (pointerY < cards[0].Bounds.Top)
+        {
+            return string.Equals(cards[0].SlotId, sourceGroupSlotId, StringComparison.Ordinal)
+                ? new AwRailDropPlan(AwRailDropKind.None)
+                : new AwRailDropPlan(AwRailDropKind.InsertGroupBefore, TargetGroupId: cards[0].SlotId);
+        }
+
+        if (pointerY > cards[^1].Bounds.Bottom)
+        {
+            return string.Equals(cards[^1].SlotId, sourceGroupSlotId, StringComparison.Ordinal)
+                ? new AwRailDropPlan(AwRailDropKind.None)
+                : new AwRailDropPlan(AwRailDropKind.InsertGroupAfter, TargetGroupId: cards[^1].SlotId);
+        }
+
+        return new AwRailDropPlan(AwRailDropKind.None);
+    }
+
+    private void CommitGroupDropPlan(string sourceGroupSlotId, AwRailDropPlan plan)
+    {
+        var state = _state();
+        if (state is null || string.IsNullOrEmpty(plan.TargetGroupId))
+        {
+            return;
+        }
+
+        state.ReorderGroupSlot(
+            sourceGroupSlotId,
+            plan.TargetGroupId,
+            insertAfter: plan.Kind == AwRailDropKind.InsertGroupAfter,
+            defaultUngroupedAtEnd: _defaultUngroupedAtEnd);
     }
 
     private void CommitDropPlan(string sourceProjectId, AwRailDropPlan plan)

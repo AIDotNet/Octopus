@@ -44,7 +44,8 @@ public sealed record NewBotRequest(
     int CreationDepth = 0,
     string? Icon = null,
     BotStarterSetup? Starter = null,
-    int LookAroundIntervalHours = BotDefinition.DefaultLookAroundIntervalHours);
+    int LookAroundIntervalHours = BotDefinition.DefaultLookAroundIntervalHours,
+    string? Effort = null);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.

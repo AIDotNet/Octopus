@@ -1066,6 +1066,7 @@ public sealed class AgentProviderModelChoiceMessage
     public string Id { get; set; } = "";
     public string Label { get; set; } = "";
     public string? Tier { get; set; }
+    public List<string>? SupportedEfforts { get; set; }
 }
 
 public sealed class AgentProviderChoiceMessage

@@ -1256,6 +1256,12 @@
                                                         <span @key="@($"{capturedModelId}-mp-{mp}")" class="octo-prov-proto-chip">@ProviderProtocolNames.ShortLabel(mp)</span>
                                                     }
                                                 }
+                                                @if (model.SupportedEfforts is { Count: > 0 })
+                                                {
+                                                    <span class="octo-prov-proto-chip" data-slot="provider-model-efforts-badge" title="@string.Join(", ", model.SupportedEfforts)">
+                                                        @string.Join(" · ", model.SupportedEfforts)
+                                                    </span>
+                                                }
                                             </div>
                                             <AwA.Arc.Tooltip Content="@AwSettingsText.Bi("点击复制模型 ID", "Click to copy model ID")">
                                                 <div class="octo-prov-model-id-copy"
@@ -1338,6 +1344,45 @@
                                                         <span>@AppLangResources.Get(AppLangResourceKind.Cancel)</span>
                                                     </AwA.Arc.Button>
                                                 </div>
+                                            </div>
+                                            <div class="octo-col" style="gap: 5px; margin-top: 6px;">
+                                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap; align-items: flex-end;">
+                                                    <div style="flex: 1.6; min-width: 190px;">
+                                                        <text class="octo-settings-row-desc" style="font-size: 11px;">
+                                                            @AwSettingsText.Bi("思考级别（逗号分隔自定义，留空按默认推断）", "Reasoning Efforts (comma-separated custom levels; blank uses default)")
+                                                        </text>
+                                                        <AwA.Arc.Input Value="@EditModelEfforts"
+                                                                       ValueChanged="@(v => EditModelEfforts = v)"
+                                                                       Placeholder="low, medium, high, xhigh"
+                                                                       Rest="@(new AttributeDictionary { ["data-slot"] = "provider-model-efforts-input" })"
+                                                                       Size="ControlSize.Small" />
+                                                    </div>
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                                    Size="ControlSize.Small"
+                                                                    IsLoading="@(string.Equals(ProbingEffortsModelId, capturedModelId, StringComparison.OrdinalIgnoreCase))"
+                                                                    Disabled="@(!string.IsNullOrEmpty(ProbingEffortsModelId))"
+                                                                    Rest="@(new AttributeDictionary { ["data-slot"] = "provider-model-probe-efforts" })"
+                                                                    OnClick="@(e => _ = ProbeModelEffortsAsync(selected, capturedModelId))">
+                                                        <Icon Document="@ArcIcons.Sparkles" Size="12px" />
+                                                        <span>@AwSettingsText.Bi("一键探测", "Auto-probe")</span>
+                                                    </AwA.Arc.Button>
+                                                </div>
+                                                <div class="octo-row-inline" style="gap: 4px; flex-wrap: wrap;">
+                                                    @foreach (var effortToken in QuickEffortTokens)
+                                                    {
+                                                        var capturedEffort = effortToken;
+                                                        var activeEffort = ParseCustomEffortList(EditModelEfforts).Contains(capturedEffort, StringComparer.OrdinalIgnoreCase);
+                                                        <div @key="@($"medit-ef-{capturedModelId}-{capturedEffort}")"
+                                                             class="@(activeEffort ? "octo-prov-proto-toggle active" : "octo-prov-proto-toggle")"
+                                                             @onclick="@(() => ToggleEditModelEffortToken(capturedEffort))">
+                                                            <text>@capturedEffort</text>
+                                                        </div>
+                                                    }
+                                                </div>
+                                                @if (!string.IsNullOrWhiteSpace(ModelEffortProbeHint))
+                                                {
+                                                    <text class="octo-settings-row-desc" style="font-size: 11px;" data-slot="provider-model-probe-hint">@ModelEffortProbeHint</text>
+                                                }
                                             </div>
                                             @if (providerEnabledProtocols.Count > 1)
                                             {
@@ -1464,6 +1509,18 @@
 
     [State]
     private string _editModelContextWindow = "";
+
+    [State]
+    private string _editModelEfforts = "";
+
+    [State]
+    private string _probingEffortsModelId = "";
+
+    [State]
+    private string _modelEffortProbeHint = "";
+
+    private static readonly string[] QuickEffortTokens =
+        ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
     [State]
     private bool _showGoToHostingCta;
@@ -2205,12 +2262,151 @@
         if (string.Equals(EditingModelId, model.Id, StringComparison.OrdinalIgnoreCase))
         {
             EditingModelId = "";
+            ModelEffortProbeHint = "";
             return;
         }
 
         EditingModelId = model.Id;
         EditModelDisplayName = model.DisplayName ?? "";
         EditModelContextWindow = model.ContextWindow is > 0 ? model.ContextWindow.Value.ToString(CultureInfo.InvariantCulture) : "";
+        EditModelEfforts = model.SupportedEfforts is { Count: > 0 } ? string.Join(", ", model.SupportedEfforts) : "";
+        ModelEffortProbeHint = "";
+    }
+
+    private void ToggleEditModelEffortToken(string token)
+    {
+        var current = ParseCustomEffortList(EditModelEfforts);
+        var idx = current.FindIndex(e => string.Equals(e, token, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            current.RemoveAt(idx);
+        }
+        else
+        {
+            current.Add(token);
+        }
+
+        var ordered = ModelEffortInference.SortByEffortRank(current, static e => e);
+        EditModelEfforts = string.Join(", ", ordered);
+    }
+
+    public static List<string> ParseCustomEffortList(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        foreach (var part in text.Split([',', ';', ' ', '\t', '\r', '\n', '，', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length > 0 && part.Length <= 32 && seen.Add(part))
+            {
+                result.Add(part);
+            }
+        }
+
+        return ModelEffortInference.SortByEffortRank(result, static e => e);
+    }
+
+    public async Task ProbeModelEffortsAsync(ModelProviderRecord provider, string modelId)
+    {
+        if (!string.IsNullOrEmpty(ProbingEffortsModelId))
+        {
+            return;
+        }
+
+        var svc = EffectiveDiagnostics;
+        if (svc is null)
+        {
+            ModelEffortProbeHint = AwSettingsText.Bi("诊断服务不可用，已保留当前自定义配置。", "Diagnostics service unavailable; keeping custom value.");
+            return;
+        }
+
+        var model = provider.Models.FirstOrDefault(x => string.Equals(x.Id, modelId, StringComparison.OrdinalIgnoreCase));
+        var targetProtocol = model?.Protocols is { Count: > 0 } restricted
+            ? provider.GetEnabledEndpoints().FirstOrDefault(ep => restricted.Contains(ep.Protocol))?.Protocol ?? restricted[0]
+            : provider.GetEnabledEndpoints().FirstOrDefault()?.Protocol ?? provider.Protocol;
+        var draftKey = string.Equals(provider.Id, SelectedProviderId, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(EditApiKey)
+            ? EditApiKey.Trim()
+            : null;
+        var customBefore = ParseCustomEffortList(EditModelEfforts);
+        var candidates = customBefore.Count > 0
+            ? customBefore.Concat(["minimal", "low", "medium", "high", "xhigh", "max"]).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : null;
+
+        ProbingEffortsModelId = modelId;
+        ModelEffortProbeHint = AwSettingsText.Bi("正在探测该模型支持的思考级别…", "Probing supported reasoning effort levels…");
+
+        try
+        {
+            var result = await svc.ProbeSupportedEffortsAsync(
+                provider,
+                targetProtocol,
+                modelId,
+                candidateEfforts: candidates,
+                overrideApiKey: draftKey).ConfigureAwait(false);
+
+            void ApplyResult()
+            {
+                if (result.Succeeded && result.SupportedEfforts.Count > 0)
+                {
+                    var detected = result.SupportedEfforts.ToList();
+                    EditModelEfforts = string.Join(", ", detected);
+                    UpdateProviderFlag(provider.Id, record =>
+                    {
+                        var targetModel = record.Models.FirstOrDefault(x => string.Equals(x.Id, modelId, StringComparison.OrdinalIgnoreCase));
+                        if (targetModel is not null)
+                        {
+                            targetModel.SupportedEfforts = [.. detected];
+                        }
+                    });
+                    ModelEffortProbeHint = AwSettingsText.Bi(
+                        $"探测成功并已保存：{string.Join(" / ", detected)}",
+                        $"Probed & saved: {string.Join(" / ", detected)}");
+                    ShowToast(ModelEffortProbeHint);
+                }
+                else
+                {
+                    ModelEffortProbeHint = AwSettingsText.Bi(
+                        $"自动探测失败（{result.ErrorMessage ?? "上游未返回有效档位"}），已回退保留当前自定义配置。",
+                        $"Auto-probe failed ({result.ErrorMessage ?? "no levels accepted"}); kept your custom configuration.");
+                }
+
+                ProbingEffortsModelId = "";
+            }
+
+            if (global::Octopus.App.Composition.AwAppHost.IsInitialized
+                && global::Octopus.App.Composition.AwAppHost.TryGetExisting<AwPlatformServices>() is { } platform)
+            {
+                platform.Dispatcher.Post(ApplyResult);
+            }
+            else
+            {
+                ApplyResult();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
+        {
+            void ApplyError()
+            {
+                ModelEffortProbeHint = AwSettingsText.Bi(
+                    $"自动探测异常（{ex.Message}），已保留当前自定义配置。",
+                    $"Auto-probe error ({ex.Message}); kept your custom configuration.");
+                ProbingEffortsModelId = "";
+            }
+
+            if (global::Octopus.App.Composition.AwAppHost.IsInitialized
+                && global::Octopus.App.Composition.AwAppHost.TryGetExisting<AwPlatformServices>() is { } platform)
+            {
+                platform.Dispatcher.Post(ApplyError);
+            }
+            else
+            {
+                ApplyError();
+            }
+        }
     }
 
     private void OnInlineModelEditorKeyDown(KeyEvent e, string providerId, string modelId)
@@ -2232,6 +2428,7 @@
         int? nextCtx = int.TryParse(EditModelContextWindow.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
             ? parsed
             : null;
+        var nextEfforts = ParseCustomEffortList(EditModelEfforts);
 
         UpdateProviderFlag(providerId, record =>
         {
@@ -2239,8 +2436,10 @@
             if (m is null) return;
             m.DisplayName = nextName;
             m.ContextWindow = nextCtx;
+            m.SupportedEfforts = nextEfforts.Count > 0 ? nextEfforts : null;
         });
         EditingModelId = "";
+        ModelEffortProbeHint = "";
         ShowToast(AwSettingsText.Bi("已更新模型信息。", "Updated model metadata."));
     }
 

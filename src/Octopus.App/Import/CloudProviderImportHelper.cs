@@ -67,6 +67,7 @@ public static class CloudProviderImportHelper
                             Tier = spec.Tier,
                             SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
                             ContextWindow = spec.ContextWindow,
+                            Protocols = spec.Protocols is { Count: > 0 } ? [.. spec.Protocols] : null,
                         });
                     }
                 }
@@ -93,6 +94,20 @@ public static class CloudProviderImportHelper
                     : item.Name.Trim(),
                 Protocol = protocolName,
                 BaseUrl = baseUrl,
+                Endpoints = item.Endpoints is { Count: > 0 }
+                    ?
+                    [
+                        .. item.Endpoints.Select(static ep => new HostProviderEndpointMessage
+                        {
+                            Protocol = ProviderProtocolNames.ToConfigName(ep.Protocol),
+                            BaseUrl = ep.Protocol == ProviderProtocol.GeminiOfficialKey ? "" : (ep.BaseUrl ?? "").Trim().TrimEnd('/'),
+                            Enabled = ep.Enabled,
+                            AuthEnvPreference = ep.AuthEnvPreference,
+                            Headers = ep.Headers.Count > 0 ? new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal) : null,
+                        }),
+                    ]
+                    : null,
+                Headers = item.Headers.Count > 0 ? new Dictionary<string, string>(item.Headers, StringComparer.Ordinal) : null,
                 Enabled = true,
                 AllowRemoteTunnel = item.AllowRemoteTunnel,
                 ApiKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim(),
@@ -114,6 +129,7 @@ public static class CloudProviderImportHelper
                             Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
                             SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
                             ContextWindow = m.ContextWindow,
+                            Protocols = m.Protocols is { Count: > 0 } ? [.. m.Protocols.Select(ProviderProtocolNames.ToConfigName)] : null,
                         }),
                     ]
                     : null,
@@ -291,6 +307,7 @@ public static class CloudProviderImportHelper
                 Tier = m.Tier,
                 SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
                 ContextWindow = m.ContextWindow,
+                Protocols = m.Protocols is { Count: > 0 } ? [.. m.Protocols] : null,
             }),
         ];
 }

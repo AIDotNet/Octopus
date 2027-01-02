@@ -102,6 +102,8 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenGitSourceFile { get; set; }
 
+    public Action<AwGitRepositoryGroup, string>? OnRevealGitFileInTree { get; set; }
+
     public Action<AwGitRepositoryGroup, GitChange>? OnStageGitChange { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnUnstageGitChange { get; set; }
@@ -367,6 +369,7 @@ public sealed class AwExplorerPanelView : Component
         OnFetchBackWorkspace = o.OnFetchBackWorkspace;
         OnOpenGitDiff = o.OnOpenGitDiff;
         OnOpenGitSourceFile = o.OnOpenGitSourceFile;
+        OnRevealGitFileInTree = o.OnRevealGitFileInTree;
         OnStageGitChange = o.OnStageGitChange;
         OnUnstageGitChange = o.OnUnstageGitChange;
         OnStageAllGitChanges = o.OnStageAllGitChanges;
@@ -964,6 +967,9 @@ public sealed class AwExplorerPanelView : Component
             AwExplorerTabKind.Files => new AwFileTreeView
             {
                 RenderVersion = _filesVersion,
+                InitialScrollOffsetY = State.GetFileTreeScrollOffset(State.ProjectPath),
+                ScrollToSelectedRequestVersion = State.ScrollToSelectedVersion,
+                OnScrollOffsetChanged = (path, offset) => State.SetFileTreeScrollOffset(path, offset),
                 RootNodes = State.RootFiles,
                 NameSearchResults = State.CanSearchLocalFiles && OnSearchSubmitted is not null ? State.NameSearchResults : null,
                 ProjectName = State.ResolvedProjectName,
@@ -1048,6 +1054,7 @@ public sealed class AwExplorerPanelView : Component
                 IsLoading = State.IsLoadingGit,
                 OnOpenDiff = OnOpenGitDiff,
                 OnOpenSourceFile = OnOpenGitSourceFile,
+                OnRevealInFileTree = OnRevealGitFileInTree,
                 OnStageChange = OnStageGitChange,
                 OnUnstageChange = OnUnstageGitChange,
                 OnStageAll = OnStageAllGitChanges,
@@ -1299,6 +1306,7 @@ public sealed class AwExplorerPanelView : Component
                 or nameof(AwExplorerPanelState.ShowHiddenFiles)
                 or nameof(AwExplorerPanelState.FileFilterText)
                 or nameof(AwExplorerPanelState.SelectedFilePath)
+                or nameof(AwExplorerPanelState.ScrollToSelectedVersion)
                 or nameof(AwExplorerPanelState.IsLoadingFiles)
                 or nameof(AwExplorerPanelState.RootFiles)
                 or nameof(AwExplorerPanelState.NameSearchResults):

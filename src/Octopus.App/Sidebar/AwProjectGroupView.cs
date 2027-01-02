@@ -49,9 +49,13 @@ public sealed class AwProjectGroupView : Component
 
     public string? DraggingProjectId { get; set; }
 
+    public string? DraggingGroupSlotId { get; set; }
+
     public AwRailDropPlan? DropPlan { get; set; }
 
     public Action<string, PointerEvent>? OnProjectPointerDown { get; set; }
+
+    public Action<string, PointerEvent>? OnGroupPointerDown { get; set; }
 
     /// <summary>Notifies the parent rail whenever animated height changes so the active pill tracks in lockstep.</summary>
     public Action? OnLayoutHeightChanged { get; set; }
@@ -167,22 +171,23 @@ public sealed class AwProjectGroupView : Component
         frame.Attributes["data-slot"] = "rail-group-frame";
 
         var rootChildren = new NodeList { frame };
-        if (groupDropKind == AwRailDropKind.InsertBefore)
+        if (groupDropKind is AwRailDropKind.InsertBefore or AwRailDropKind.InsertGroupBefore)
         {
             var beforeLine = new Div { Class = "octopus-rail-drop-line before" };
             beforeLine.Attributes["data-drop-mark"] = "before";
             rootChildren.Add(beforeLine);
         }
-        else if (groupDropKind == AwRailDropKind.InsertAfter)
+        else if (groupDropKind is AwRailDropKind.InsertAfter or AwRailDropKind.InsertGroupAfter)
         {
             var afterLine = new Div { Class = "octopus-rail-drop-line after" };
             afterLine.Attributes["data-drop-mark"] = "after";
             rootChildren.Add(afterLine);
         }
 
+        var isDraggingThisGroup = string.Equals(DraggingGroupSlotId, group.Id, StringComparison.Ordinal);
         var root = new Div
         {
-            Class = "octopus-rail-group-root",
+            Class = isDraggingThisGroup ? "octopus-rail-group-root dragging" : "octopus-rail-group-root",
             Children = rootChildren,
         };
         root.Attributes["data-project-group"] = group.Id;
@@ -281,6 +286,9 @@ public sealed class AwProjectGroupView : Component
         {
             Class = hasActive ? "octopus-rail-tile active" : "octopus-rail-tile inactive",
             Style = $"background-color:{folderBg};",
+            OnPointerDown = OnGroupPointerDown is not null && string.IsNullOrWhiteSpace(group.RemoteHost)
+                ? e => OnGroupPointerDown(group.Id, e)
+                : null,
             OnClick = e =>
             {
                 if (AwSidebarStyles.IsContextMenuGesture(e))
@@ -367,6 +375,9 @@ public sealed class AwProjectGroupView : Component
         var headerBtn = new Div
         {
             Class = "octopus-rail-group-header",
+            OnPointerDown = OnGroupPointerDown is not null && string.IsNullOrWhiteSpace(group.RemoteHost)
+                ? e => OnGroupPointerDown(group.Id, e)
+                : null,
             OnClick = e =>
             {
                 if (AwSidebarStyles.IsContextMenuGesture(e))
@@ -694,6 +705,7 @@ public sealed class AwProjectGroupView : Component
         && ReferenceEquals(o.State, State)
         && string.Equals(o.ActiveProjectId, ActiveProjectId, StringComparison.Ordinal)
         && string.Equals(o.DraggingProjectId, DraggingProjectId, StringComparison.Ordinal)
+        && string.Equals(o.DraggingGroupSlotId, DraggingGroupSlotId, StringComparison.Ordinal)
         && Equals(o.DropPlan, DropPlan)
         && ReferenceEquals(o.ClockOverride, ClockOverride)
         && ReferenceEquals(o.MotionLevelOverride, MotionLevelOverride);
@@ -712,8 +724,10 @@ public sealed class AwProjectGroupView : Component
         OnToggleGroup = o.OnToggleGroup;
         OnSelectProject = o.OnSelectProject;
         DraggingProjectId = o.DraggingProjectId;
+        DraggingGroupSlotId = o.DraggingGroupSlotId;
         DropPlan = o.DropPlan;
         OnProjectPointerDown = o.OnProjectPointerDown;
+        OnGroupPointerDown = o.OnGroupPointerDown;
         OnLayoutHeightChanged = o.OnLayoutHeightChanged;
         ClockOverride = o.ClockOverride;
         MotionLevelOverride = o.MotionLevelOverride;

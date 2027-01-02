@@ -116,6 +116,11 @@ internal static class ProjectsDocumentNormalizer
         if (document.ExpandedGroupId is not null && !groupIds.Contains(document.ExpandedGroupId))
             document.ExpandedGroupId = null;
 
+        if (document.UngroupedGroupIndex is { } ungroupedIdx)
+        {
+            document.UngroupedGroupIndex = Math.Clamp(ungroupedIdx, 0, document.Groups.Count);
+        }
+
         if (!string.IsNullOrWhiteSpace(document.ActiveDeviceKey))
             document.ActiveDeviceKey = DeviceKeys.Normalize(document.ActiveDeviceKey);
         else

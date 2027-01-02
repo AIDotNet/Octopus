@@ -44,6 +44,8 @@ public sealed class AwGitBranchGraphView : Component
 
     public Action<AwGitCommitEntry, AwGitChangeEntry>? OnOpenFile { get; set; }
 
+    public Action<AwGitCommitEntry, AwGitChangeEntry>? OnRevealFile { get; set; }
+
     protected override bool PropsEqual(Component other) =>
         other is AwGitBranchGraphView o
         && ReferenceEquals(Commits, o.Commits)
@@ -63,6 +65,7 @@ public sealed class AwGitBranchGraphView : Component
         OnLoadMore = o.OnLoadMore;
         OnLoadFiles = o.OnLoadFiles;
         OnOpenFile = o.OnOpenFile;
+        OnRevealFile = o.OnRevealFile;
     }
 
     protected override void OnUnmount() => Watch(null);
@@ -365,7 +368,15 @@ public sealed class AwGitBranchGraphView : Component
         var list = new Div { Class = "octopus-git-graph-files" };
         foreach (var file in entry.ChangedFiles.Take(MaxFiles))
         {
-            list.Children.Add(AwGitRepositoriesView.BuildCommitFileRow(entry.Hash, file, () => OnOpenFile?.Invoke(entry, file)));
+            var capturedFile = file;
+            Action? reveal = OnRevealFile is not null && !string.IsNullOrWhiteSpace(capturedFile.FullPath)
+                ? () => OnRevealFile?.Invoke(entry, capturedFile)
+                : null;
+            list.Children.Add(AwGitRepositoriesView.BuildCommitFileRow(
+                entry.Hash,
+                capturedFile,
+                () => OnOpenFile?.Invoke(entry, capturedFile),
+                reveal));
         }
 
         if (entry.ChangedFiles.Count > MaxFiles)

@@ -247,11 +247,21 @@
                     @foreach (var prov in snap.Providers)
                     {
                         var captured = prov;
+                        var enabledProtocols = captured.Endpoints is { Count: > 0 }
+                            ? captured.Endpoints.Where(static ep => ep.Enabled && !string.IsNullOrWhiteSpace(ep.Protocol)).Select(static ep => ep.Protocol).ToList()
+                            : [];
+                        if (enabledProtocols.Count == 0 && !string.IsNullOrWhiteSpace(captured.Protocol))
+                        {
+                            enabledProtocols.Add(captured.Protocol);
+                        }
                         <div @key="@captured.Id" class="octo-settings-row">
                             <div class="octo-settings-row-info">
                                 <div class="octo-row-inline" style="flex-wrap: wrap;">
                                     <text style="font-weight: 600;">@captured.Name</text>
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Protocol</AwA.Arc.Badge>
+                                    @foreach (var epProto in enabledProtocols)
+                                    {
+                                        <AwA.Arc.Badge @key="@epProto" Variant="BadgeVariant.Accent">@epProto</AwA.Arc.Badge>
+                                    }
                                     <AwA.Arc.Badge Variant="@(captured.HasSecret ? BadgeVariant.Success : BadgeVariant.Warning)">
                                         @(captured.HasSecret ? AwSettingsText.Bi("密钥就绪", "Key Ready") : AwSettingsText.Bi("未设密钥", "No Key"))
                                     </AwA.Arc.Badge>

@@ -9,6 +9,7 @@ using AwAUI.Rhi.Metal;
 using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
+using Octopus.Mobile.Common.Ui;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Notifications;
@@ -23,7 +24,9 @@ namespace Octopus.Mobile.iOS;
 /// </summary>
 internal static class IosHostBootstrap
 {
-    private static RenderBackend? s_renderer;
+    private static BackgroundGuardedRenderBackend? s_renderer;
+    private static UIHost? s_host;
+    private static volatile bool s_isBackgrounded;
 
     /// <summary>Before the first window: what the app runs on, from this phone's keychain (or made-up data with --demo).</summary>
     public static void ConfigureProcess(bool demo)
@@ -85,9 +88,10 @@ internal static class IosHostBootstrap
         });
 
         // Prefer hardware Metal GPU rendering on iOS with automatic fallback to software rasterization.
+        // Wrap Metal with a background guard so no GPU work is submitted if CADisplayLink fires after DidEnterBackground.
         const long mib = 1024L * 1024L;
-        var renderer = MetalRenderer.Create(preferGpu: true);
-        renderer.ConfigureCacheOptions(new RenderCacheOptions
+        var metalRenderer = MetalRenderer.Create(preferGpu: true);
+        metalRenderer.ConfigureCacheOptions(new RenderCacheOptions
         {
             MaxGpuResourceBytes = 32 * mib,
             MaxGpuImageCacheBytes = 12 * mib,
@@ -95,6 +99,10 @@ internal static class IosHostBootstrap
             MaxRasterImageCacheBytes = 12 * mib,
             MaxGlyphCacheBytes = 4 * mib,
         });
+        var renderer = new BackgroundGuardedRenderBackend(
+            metalRenderer,
+            externalBackgroundCheck: static () => NSThread.IsMain && UIApplication.SharedApplication.ApplicationState == UIApplicationState.Background);
+        renderer.SetBackgrounded(s_isBackgrounded);
         s_renderer = renderer;
 
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: false);
@@ -106,6 +114,7 @@ internal static class IosHostBootstrap
         {
             HostConfigured = host =>
             {
+                s_host = host;
                 host.Root.UseArcFonts();
                 ArcTheme.Attach(host.Root);
 
@@ -121,7 +130,7 @@ internal static class IosHostBootstrap
         };
 
         var attachment = lifetime.Attach(application);
-        return new IosHostSession(attachment, renderer);
+        return new IosHostSession(attachment, renderer, lifetime.Host);
     }
 
     public static void ApplyNativeInterfaceStyle()
@@ -147,6 +156,19 @@ internal static class IosHostBootstrap
         });
     }
 
+    public static void SetBackgrounded(bool backgrounded)
+    {
+        s_isBackgrounded = backgrounded;
+        var renderer = s_renderer;
+        renderer?.SetBackgrounded(backgrounded);
+
+        if (!backgrounded && renderer is not null && renderer.ConsumeSkippedFrames() > 0 && s_host is { } host)
+        {
+            host.Root.RootElement.MarkDirty(ElementDirtyFlags.Paint);
+            host.RequestFrame();
+        }
+    }
+
     public static void TrimMemory() => s_renderer?.TrimMemory(aggressive: true);
 
     private static void OpenBrowser(Uri address)
@@ -156,7 +178,7 @@ internal static class IosHostBootstrap
             UIApplication.SharedApplication.OpenUrl(new NSUrl(address.AbsoluteUri), new UIApplicationOpenUrlOptions(), null));
     }
 
-    private sealed class IosHostSession(IDisposable attachment, RenderBackend renderer) : IDisposable
+    private sealed class IosHostSession(IDisposable attachment, BackgroundGuardedRenderBackend renderer, UIHost? host) : IDisposable
     {
         private int _disposed;
 
@@ -166,6 +188,10 @@ internal static class IosHostBootstrap
             if (ReferenceEquals(s_renderer, renderer))
             {
                 s_renderer = null;
+            }
+            if (ReferenceEquals(s_host, host))
+            {
+                s_host = null;
             }
             attachment.Dispose();
             renderer.Dispose();
@@ -235,21 +261,31 @@ public sealed class AppDelegate : AwAUIAppDelegate
 
     public override void DidEnterBackground(UIApplication application)
     {
-        base.DidEnterBackground(application);
-        IosHostBootstrap.TrimMemory();
+        // Block GPU submissions before any background notification can trigger UI invalidations,
+        // then pause AwAUI's CADisplayLink last so no callback re-arms it on the way out.
+        IosHostBootstrap.SetBackgrounded(true);
         MobileHost.RefreshLiveStatus();
         BeginBackgroundGraceTask();
         MobileHost.NotifyBackgrounded();
+        base.DidEnterBackground(application);
+        IosHostBootstrap.TrimMemory();
     }
 
     public override void WillEnterForeground(UIApplication application)
     {
+        IosHostBootstrap.SetBackgrounded(false);
         base.WillEnterForeground(application);
         EndBackgroundGraceTask();
         IosHostBootstrap.ApplyNativeInterfaceStyle();
         IosHostBootstrap.SyncControlCenterOverrides();
         MobileHost.NotifyForegrounded();
         MobileHost.RefreshLiveStatus();
+    }
+
+    public override void OnActivated(UIApplication application)
+    {
+        IosHostBootstrap.SetBackgrounded(false);
+        base.OnActivated(application);
     }
 
     private static void OnPreferencesChanged()
@@ -352,8 +388,19 @@ public sealed class SceneDelegate : AwAUISceneDelegate
     protected override IDisposable? OnAttachPlatform(IosPlatform platform) =>
         IosHostBootstrap.Attach(platform);
 
+    public override void WillEnterForeground(UIScene scene)
+    {
+        IosHostBootstrap.SetBackgrounded(false);
+        base.WillEnterForeground(scene);
+        IosHostBootstrap.ApplyNativeInterfaceStyle();
+        IosHostBootstrap.SyncControlCenterOverrides();
+        MobileHost.NotifyForegrounded();
+        MobileHost.RefreshLiveStatus();
+    }
+
     public override void DidBecomeActive(UIScene scene)
     {
+        IosHostBootstrap.SetBackgrounded(false);
         base.DidBecomeActive(scene);
         IosHostBootstrap.ApplyNativeInterfaceStyle();
         IosHostBootstrap.SyncControlCenterOverrides();
@@ -363,10 +410,13 @@ public sealed class SceneDelegate : AwAUISceneDelegate
 
     public override void DidEnterBackground(UIScene scene)
     {
-        base.DidEnterBackground(scene);
-        IosHostBootstrap.TrimMemory();
+        // Block GPU submissions before any background notification can trigger UI invalidations,
+        // then pause AwAUI's CADisplayLink last so no callback re-arms it on the way out.
+        IosHostBootstrap.SetBackgrounded(true);
         MobileHost.RefreshLiveStatus();
         MobileHost.NotifyBackgrounded();
+        base.DidEnterBackground(scene);
+        IosHostBootstrap.TrimMemory();
     }
 }
 

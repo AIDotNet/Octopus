@@ -289,6 +289,7 @@ public sealed class TerminalCore : IDisposable
     public bool IsParserGround => _observer.IsGround;
 
     public bool HasSelection => _hasSelection;
+    public bool IsViewportAtBottom => _disposed || _backend.IsViewportAtBottom;
 
     public TerminalSearchHandle? ActiveSearch => _activeSearch;
 

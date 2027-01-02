@@ -678,6 +678,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         Id = bot.Id,
         AgentId = bot.AgentId,
         Model = bot.Model,
+        Effort = bot.Effort,
         BackendRef = bot.BackendRef,
         PermissionMode = bot.PermissionMode,
         WhoCanAsk = bot.WhoCanAsk,
@@ -701,6 +702,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             AgentId = after.AgentId != before.AgentId ? after.AgentId : null,
             // On the wire an empty string clears an override and null leaves it alone.
             Model = after.Model != before.Model ? after.Model ?? string.Empty : null,
+            Effort = after.Effort != before.Effort ? after.Effort ?? string.Empty : null,
             BackendRef = after.BackendRef != before.BackendRef ? after.BackendRef ?? string.Empty : null,
             PermissionMode = after.PermissionMode != before.PermissionMode ? after.PermissionMode : null,
             WhoCanAsk = after.WhoCanAsk != before.WhoCanAsk ? after.WhoCanAsk : null,
@@ -713,7 +715,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             NotifyUnableToComplete = after.NotifyUnableToComplete != before.NotifyUnableToComplete ? after.NotifyUnableToComplete : null,
         };
 
-        var changed = update.AgentId is not null || update.Model is not null || update.BackendRef is not null
+        var changed = update.AgentId is not null || update.Model is not null || update.Effort is not null || update.BackendRef is not null
             || update.PermissionMode is not null || update.WhoCanAsk is not null || update.LookAroundEnabled is not null
             || update.LookAroundIntervalHours is not null || update.TidyUpMemoryEnabled is not null || update.StaleAfterDays is not null
             || update.NotifyNeedsPermission is not null || update.NotifyTaskCompleted is not null || update.NotifyUnableToComplete is not null;
@@ -725,6 +727,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     {
         if (update.AgentId is not null) target.AgentId = source.AgentId;
         if (update.Model is not null) target.Model = source.Model;
+        if (update.Effort is not null) target.Effort = source.Effort;
         if (update.BackendRef is not null) target.BackendRef = source.BackendRef;
         if (update.PermissionMode is not null) target.PermissionMode = source.PermissionMode;
         if (update.WhoCanAsk is not null) target.WhoCanAsk = source.WhoCanAsk;
@@ -3261,6 +3264,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             Slug = string.IsNullOrWhiteSpace(message.Slug) ? "bot" : message.Slug,
             AgentId = string.IsNullOrWhiteSpace(message.AgentId) ? "claude" : message.AgentId,
             Model = !string.IsNullOrWhiteSpace(message.Model) ? message.Model : message.DefaultModelId,
+            Effort = string.IsNullOrWhiteSpace(message.Effort) ? null : message.Effort.Trim(),
             BackendRef = message.BackendRef,
             HostDeviceKey = $"remote:{normalizedHostId}",
             WorkingDirectory = string.IsNullOrWhiteSpace(message.HomePath) ? null : message.HomePath,

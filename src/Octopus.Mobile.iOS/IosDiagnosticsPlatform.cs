@@ -190,19 +190,15 @@ internal sealed class IosDiagnosticsPlatform : IMobileDiagnosticsPlatform
                     var ts = payload.TimeStampEnd is { } end
                         ? DateTimeOffset.FromUnixTimeSeconds((long)end.SecondsSince1970)
                         : DateTimeOffset.Now;
-                    var json = payload.JsonRepresentation?.ToString(NSStringEncoding.UTF8) ?? "";
-                    if (json.Length > 32_000) json = json[..32_000] + "\n… (truncated)";
-
+                    var rawJson = payload.JsonRepresentation?.ToString(NSStringEncoding.UTF8) ?? "";
                     var crashCount = payload.CrashDiagnostics?.Length ?? 0;
                     var hangCount = payload.HangDiagnostics?.Length ?? 0;
                     var reason = crashCount > 0 ? "iOS.MetricKit.Crash" : hangCount > 0 ? "iOS.MetricKit.Hang" : "iOS.MetricKit.Diagnostic";
-                    var description = string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"Apple MetricKit payload (crashes={crashCount}, hangs={hangCount})");
+                    var formatted = MetricKitPayloadFormatter.Format(rawJson, crashCount, hangCount);
                     var id = string.Create(CultureInfo.InvariantCulture, $"ios-mx-{ts.ToUnixTimeSeconds()}-{crashCount}-{hangCount}");
 
                     MobileDiagnostics.RecordNativeExit(
-                        new NativeExitRecord(id, ts, reason, description, json),
+                        new NativeExitRecord(id, ts, reason, formatted.Summary, formatted.Details),
                         raiseNotice: crashCount > 0 || hangCount > 0);
                 }
                 catch

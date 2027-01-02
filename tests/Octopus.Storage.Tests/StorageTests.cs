@@ -729,4 +729,25 @@ public class SettingsStoreTests
             Assert.Equal(ComposerSendShortcuts.Enter, reloaded.Current.ComposerSendShortcut);
         }
     }
+
+    [Fact]
+    public void TerminalScrollOnInputDefaultsToTrueAndRoundTrips()
+    {
+        using var paths = new TempPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+        // Legacy settings file without scrollOnInput must keep default true.
+        File.WriteAllText(paths.SettingsFile, "{\"terminal\":{\"fontSize\":14}}");
+
+        using (var legacy = new JsonSettingsStore(paths))
+        {
+            legacy.Load();
+            Assert.True(legacy.Current.Terminal.ScrollOnInput);
+            legacy.Update(s => s.Terminal.ScrollOnInput = false);
+            legacy.Flush();
+        }
+
+        using var reloaded = new JsonSettingsStore(paths);
+        reloaded.Load();
+        Assert.False(reloaded.Current.Terminal.ScrollOnInput);
+    }
 }

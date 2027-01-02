@@ -417,6 +417,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
             using (_explorerState.BeginBatchUpdate())
             {
+                if (!string.IsNullOrWhiteSpace(_explorerState.ProjectPath) && _explorerState.RootFiles.Count > 0)
+                {
+                    _explorerState.CaptureExpandedDirectories(_explorerState.ProjectPath);
+                }
+
                 _explorerState.ProjectPath = remotePath;
                 _explorerState.ProjectName = _projects.Current?.Name ?? ExtractRemoteName(remotePath);
                 _explorerState.WorkspaceBranchBanner = null;
@@ -461,6 +466,17 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             var entries = await entriesTask.ConfigureAwait(false);
             var (groups, statusByRemotePath) = await gitTask.ConfigureAwait(false);
             var nodes = BuildRemoteTreeNodes(entries, remotePath, depth: 0, statusByRemotePath);
+            var savedExpanded = _explorerState.GetSavedExpandedDirectories(remotePath);
+            if (savedExpanded.Count > 0)
+            {
+                await RestoreRemoteExpandedDirectoriesAsync(
+                    client,
+                    remotePath,
+                    nodes,
+                    savedExpanded,
+                    statusByRemotePath,
+                    ct).ConfigureAwait(false);
+            }
 
             await RunOnUiAsync(() =>
             {
@@ -638,6 +654,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
                 node.HasUnloadedChildren = false;
                 node.IsExpanded = true;
+                _explorerState.CaptureExpandedDirectories(_explorerState.ProjectPath);
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -649,6 +666,61 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         finally
         {
             await RunOnUiAsync(() => node.IsLoadingChildren = false, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RestoreRemoteExpandedDirectoriesAsync(
+        RemoteHostClient client,
+        string remoteRoot,
+        List<AwFileTreeNode> rootNodes,
+        IReadOnlySet<string> savedExpanded,
+        Dictionary<string, string> statusByRemotePath,
+        CancellationToken cancellationToken)
+    {
+        const int maxRestoredDirectories = 24;
+        var restoredCount = 0;
+        var queue = new Queue<AwFileTreeNode>(rootNodes);
+
+        while (queue.Count > 0 && restoredCount < maxRestoredDirectories)
+        {
+            var node = queue.Dequeue();
+            if (!node.IsDirectory)
+            {
+                continue;
+            }
+
+            var normalized = NormalizeRemotePath(node.FullPath);
+            if (!savedExpanded.Contains(normalized))
+            {
+                continue;
+            }
+
+            restoredCount++;
+            try
+            {
+                var childEntries = await client.ListFolderAsync(node.FullPath, cancellationToken).ConfigureAwait(false);
+                var children = BuildRemoteTreeNodes(childEntries, remoteRoot, node.Depth + 1, statusByRemotePath);
+                node.Children.Clear();
+                foreach (var child in children)
+                {
+                    node.Children.Add(child);
+                    if (child.IsDirectory)
+                    {
+                        queue.Enqueue(child);
+                    }
+                }
+
+                node.HasUnloadedChildren = false;
+                node.IsExpanded = true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Best-effort restore: skip vanished or inaccessible remote folders.
+            }
         }
     }
 

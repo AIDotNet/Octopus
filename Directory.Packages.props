@@ -1,8 +1,8 @@
 <Project>
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AwAUIVersion>0.4.2</AwAUIVersion>
-        <AwAUIArcVersion>0.4.1</AwAUIArcVersion>
+        <AwAUIVersion>0.4.3</AwAUIVersion>
+        <AwAUIArcVersion>0.4.2</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <!-- Syntax-preserving edits to native agent configuration. -->

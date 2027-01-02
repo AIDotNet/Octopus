@@ -156,6 +156,9 @@ public sealed partial class AwTerminalTabState : ObservableObject
     private bool _confirmMultilinePaste = true;
 
     [ObservableProperty]
+    private bool _scrollOnInput = true;
+
+    [ObservableProperty]
     private bool _enableInlineImages = true;
 
     [ObservableProperty]
@@ -239,6 +242,7 @@ public sealed partial class AwTerminalTabState : ObservableObject
         ScrollbackLines = Math.Max(500, terminal.ScrollbackLines);
         TerminalFontFamily = terminal.FontFamily ?? string.Empty;
         ConfirmMultilinePaste = terminal.ConfirmMultilinePaste;
+        ScrollOnInput = terminal.ScrollOnInput;
         EnableInlineImages = terminal.EnableInlineImages;
         InlineImageMaxMemoryMb = terminal.InlineImageMaxMemoryMb;
         InlineImageMaxSingleMb = terminal.InlineImageMaxSingleMb;

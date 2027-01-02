@@ -17,7 +17,7 @@
     <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
         @if (Vm.HasConnectionBanner)
         {
-            <div data-name="ConnectionBanner" class="p bar" style="grid-column: 1; grid-row: 1; padding: 8px 12px;">
+            <div @key="@("connection-banner")" data-name="ConnectionBanner" class="p bar" style="grid-column: 1; grid-row: 1; padding: 8px 12px;">
                 <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
                     <Glyph Icon="@ArcIcons.CircleAlert" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
                     <text data-name="ConnectionBannerText" class="t wrap-text secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.ConnectionBannerMessage</text>
@@ -25,16 +25,16 @@
                 </div>
             </div>
         }
-        <div class="p fill" style="grid-column: 1; grid-row: 2;">
-            <MArea Name="Terminal" HoldKey="screen" Class="terminal-host" Ref="@_surface" OnPress="@OnTerminalPressed" OnMove="@OnTerminalMoved" OnRelease="@OnTerminalReleased" OnCancel="@(_ => ResetTouch())" OnLongPress="@_hold.OnLongPress">
+        <div @key="@("terminal-surface")" class="p fill" style="grid-column: 1; grid-row: 2;">
+            <MArea @key="@("terminal-area")" Name="Terminal" HoldKey="screen" Class="terminal-host" Ref="@_surface" OnPress="@OnTerminalPressed" OnMove="@OnTerminalMoved" OnRelease="@OnTerminalReleased" OnCancel="@(_ => ResetTouch())" OnLongPress="@_hold.OnLongPress">
                 @_terminal
             </MArea>
             @if (Vm.IsInitialLoading)
             {
-                <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Terminal" RetryCommand="@Vm.ReconnectCommand" StatusText="@Vm.LoadingStatusText" Name="TerminalLoadingView" />
+                <SessionLoadingView @key="@("terminal-loading")" LocationText="@Vm.Location" Mode="SessionLoadingMode.Terminal" RetryCommand="@Vm.ReconnectCommand" StatusText="@Vm.LoadingStatusText" Name="TerminalLoadingView" />
             }
         </div>
-        <div data-name="InputBars" class="v" style="grid-column: 1; grid-row: 3;">
+        <div @key="@("input-bars")" data-name="InputBars" class="v" style="grid-column: 1; grid-row: 3;">
             @* A picture on its way to the host: how far it is. *@
             @if (Vm.IsUploading)
             {

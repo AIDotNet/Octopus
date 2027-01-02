@@ -277,6 +277,8 @@ public sealed class ProjectsDocument
     public List<Project> Projects { get; set; } = [];
     /// <summary>The groups, in their order on the rail (after the projects in no group).</summary>
     public List<ProjectGroup> Groups { get; set; } = [];
+    /// <summary>Optional display index of the ungrouped projects block relative to <see cref="Groups"/> (0 = top, Groups.Count = bottom); null uses each sidebar layout's default.</summary>
+    public int? UngroupedGroupIndex { get; set; }
     /// <summary>The one group that is open on the rail; opening another closes it. Null: all closed.</summary>
     public string? ExpandedGroupId { get; set; }
     /// <summary>The device currently shown on the sidebar rail (<see cref="DeviceKeys"/>); null follows the active project or local.</summary>

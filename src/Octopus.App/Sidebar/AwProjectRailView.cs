@@ -41,7 +41,7 @@ public sealed class AwProjectRailView : Component
 
     public AwProjectRailView()
     {
-        _drag = new AwProjectDragController(() => State, _railRootRef, _entriesHostRef, Invalidate, SchedulePillSync);
+        _drag = new AwProjectDragController(() => State, _railRootRef, _entriesHostRef, Invalidate, SchedulePillSync, defaultUngroupedAtEnd: false);
     }
 
     public AwSidebarState? State { get; set; }
@@ -115,33 +115,38 @@ public sealed class AwProjectRailView : Component
         {
             var visibleProjects = state.VisibleProjectsForCurrentDevice();
             var ungrouped = visibleProjects.Where(static p => string.IsNullOrEmpty(p.GroupId)).ToList();
-            foreach (var proj in ungrouped)
+            foreach (var slot in state.GetOrderedGroupSlots(defaultUngroupedAtEnd: false))
             {
-                var isActive = string.Equals(proj.Id, activeProjectId, StringComparison.Ordinal);
-                if (isActive)
+                if (slot is null)
                 {
-                    hasVisibleActiveTarget = true;
+                    foreach (var proj in ungrouped)
+                    {
+                        var isActive = string.Equals(proj.Id, activeProjectId, StringComparison.Ordinal);
+                        if (isActive)
+                        {
+                            hasVisibleActiveTarget = true;
+                        }
+
+                        var isDragged = _drag.IsDragging && string.Equals(proj.Id, _drag.DraggingProjectId, StringComparison.Ordinal);
+                        var dropKind = _drag.DropPlan is { } plan
+                            && string.Equals(plan.TargetProjectId, proj.Id, StringComparison.Ordinal)
+                                ? plan.Kind
+                                : AwRailDropKind.None;
+
+                        projectEntries.Add(BuildProjectSlot(
+                            proj,
+                            isActive,
+                            HandleProjectClick,
+                            isDragged,
+                            dropKind,
+                            _drag.Begin,
+                            state));
+                    }
+
+                    continue;
                 }
 
-                var isDragged = _drag.IsDragging && string.Equals(proj.Id, _drag.DraggingProjectId, StringComparison.Ordinal);
-                var dropKind = _drag.DropPlan is { } plan
-                    && string.Equals(plan.TargetProjectId, proj.Id, StringComparison.Ordinal)
-                        ? plan.Kind
-                        : AwRailDropKind.None;
-
-                projectEntries.Add(BuildProjectSlot(
-                    proj,
-                    isActive,
-                    HandleProjectClick,
-                    isDragged,
-                    dropKind,
-                    _drag.Begin,
-                    state));
-            }
-
-            foreach (var group in state.Groups)
-            {
-                var members = visibleProjects.Where(p => string.Equals(p.GroupId, group.Id, StringComparison.Ordinal)).ToList();
+                var members = visibleProjects.Where(p => string.Equals(p.GroupId, slot.Id, StringComparison.Ordinal)).ToList();
                 if (members.Count == 0)
                 {
                     continue;
@@ -154,16 +159,18 @@ public sealed class AwProjectRailView : Component
 
                 projectEntries.Add(new AwProjectGroupView
                 {
-                    Key = $"rail-group-{group.Id}",
-                    Group = group,
+                    Key = $"rail-group-{slot.Id}",
+                    Group = slot,
                     Members = members,
                     State = state,
                     ActiveProjectId = activeProjectId,
                     OnToggleGroup = HandleGroupToggleClick,
                     OnSelectProject = HandleProjectClick,
                     DraggingProjectId = _drag.IsDragging ? _drag.DraggingProjectId : null,
+                    DraggingGroupSlotId = _drag.IsDraggingGroup ? _drag.DraggingGroupSlotId : null,
                     DropPlan = _drag.IsDragging ? _drag.DropPlan : null,
                     OnProjectPointerDown = _drag.Begin,
+                    OnGroupPointerDown = _drag.BeginGroup,
                     OnLayoutHeightChanged = SchedulePillSync,
                 });
             }
@@ -1146,6 +1153,11 @@ public sealed class AwProjectRailView : Component
 
     private void HandleGroupToggleClick(string groupId)
     {
+        if (_drag.ConsumeSuppressedGroupClick(groupId))
+        {
+            return;
+        }
+
         _drag.ClearSuppressedClick();
         State?.ToggleGroupExpanded(groupId);
     }

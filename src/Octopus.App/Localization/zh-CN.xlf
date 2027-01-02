@@ -277,6 +277,8 @@
     <unit id="TerminalRemoteReconnecting"><segment><source>Connection lost. Reconnecting…</source><target state="translated">连接已断开，正在重新连接…</target></segment></unit>
     <unit id="SettingsPasteConfirm"><segment><source>Confirm before pasting several lines</source><target state="translated">粘贴多行内容前确认</target></segment></unit>
     <unit id="SettingsPasteConfirmHint"><segment><source>Ask first when the text has more than one line. Programs that use bracketed paste are not asked.</source><target state="translated">文字多于一行时先确认。启用了括号粘贴模式的程序不会询问。</target></segment></unit>
+    <unit id="SettingsTerminalScrollOnInput"><segment><source>Scroll to bottom on input</source><target state="translated">输入时自动滚动到底部</target></segment></unit>
+    <unit id="SettingsTerminalScrollOnInputHint"><segment><source>Automatically scroll to the bottom when typing, pasting, or dictating into the terminal. Turn off to keep your reading position in scrollback.</source><target state="translated">在终端内键入、粘贴或语音听写时自动滚动到最新底部。关闭后可在向上查看历史输出时保持当前位置。</target></segment></unit>
     <unit id="SettingsKeyFindInTerminal"><segment><source>Find in terminal</source><target state="translated">在终端中查找</target></segment></unit>
     <unit id="TerminalSearchPlaceholder"><segment><source>Find in terminal</source><target state="translated">在终端中查找</target></segment></unit>
     <unit id="TerminalSearchPrevious"><segment><source>Previous match</source><target state="translated">上一个匹配</target></segment></unit>
@@ -433,6 +435,7 @@
     <unit id="ExplorerNoProjectHint"><segment><source>Add a project to browse its files here.</source><target state="translated">添加一个项目后，这里会显示它的文件。</target></segment></unit>
     <unit id="ExplorerCollapseAll"><segment><source>Collapse all</source><target state="translated">全部折叠</target></segment></unit>
     <unit id="ExplorerLocateActiveFile"><segment><source>Locate active file</source><target state="translated">定位当前文件</target></segment></unit>
+    <unit id="ExplorerRevealInFileTree"><segment><source>Reveal in file tree</source><target state="translated">在文件树中显示</target></segment></unit>
     <unit id="EditorGoToDefinition"><segment><source>Go to Definition</source><target state="translated">转到定义</target></segment></unit>
     <unit id="EditorGoToDeclaration"><segment><source>Go to Declaration</source><target state="translated">转到声明</target></segment></unit>
     <unit id="EditorGoToImplementation"><segment><source>Go to Implementation</source><target state="translated">转到实现</target></segment></unit>

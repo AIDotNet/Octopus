@@ -625,7 +625,8 @@
                                                      OnOpenGitDiff="HandleExplorerOpenGitDiff"
                                                      OnShowGitDiffRequested="@(node => _ = explorerRuntime.OpenFileNodeDiffAsync(node))"
                                                      OnOpenGitPullRequest="@((_, pullRequest) => explorerRuntime.OpenPullRequestInBrowser(pullRequest))"
-                                                     OnOpenGitSourceFile="@((_, change) => explorerRuntime.OpenFileTab(change.FullPath))"
+                                                     OnOpenGitSourceFile="@((repo, change) => { explorerRuntime.OpenFileTab(change.FullPath); if (change.Kind != GitChangeKind.Deleted && !string.IsNullOrWhiteSpace(change.FullPath)) { _ = explorerRuntime.RevealFileInExplorerAsync(change.FullPath, switchToFilesTab: false); } })"
+                                                     OnRevealGitFileInTree="@((repo, fullPath) => _ = explorerRuntime.RevealFileInExplorerAsync(fullPath, switchToFilesTab: true))"
                                                      OnSearchSubmitted="HandleExplorerSearch"
                                                      OnContentReplaceAll="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText, confirm: true))"
                                                      OnReplaceAllRequested="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText, confirm: true))"
@@ -688,7 +689,7 @@
                                                      OnResolveGitConflictUseTheirs="@((repo, change) => _ = explorerRuntime.ResolveGitConflictTheirsAsync(repo, change.Path))"
                                                      OnOpenGitThreeWayMerge="@((repo, change) => _ = explorerRuntime.OpenGitConflictMergeAsync(repo, change.Path))"
                                                      OnToggleCommitFiles="@((repo, commit) => _ = explorerRuntime.LoadGitCommitFilesAsync(repo, commit))"
-                                                     OnOpenCommitFileDiff="@((repo, commit, file) => _ = explorerRuntime.OpenGitCommitFileDiffAsync(repo, commit.Hash, file))"
+                                                     OnOpenCommitFileDiff="@((repo, commit, file) => { _ = explorerRuntime.OpenGitCommitFileDiffAsync(repo, commit.Hash, file); if (file.Kind != GitChangeKind.Deleted && !string.IsNullOrWhiteSpace(file.FullPath)) { _ = explorerRuntime.RevealFileInExplorerAsync(file.FullPath, switchToFilesTab: false); } })"
                                                      OnLoadMoreCommits="@(repo => _ = explorerRuntime.LoadMoreGitCommitsAsync(repo))" />
                             </div>
                         }
@@ -7408,6 +7409,10 @@
         if (Runtime is not null)
         {
             _ = Runtime.OpenGitDiffTabAsync(repo.RootPath, change);
+            if (change.Kind != GitChangeKind.Deleted && !string.IsNullOrWhiteSpace(change.FullPath))
+            {
+                _ = Runtime.RevealFileInExplorerAsync(change.FullPath, switchToFilesTab: false);
+            }
         }
     }
 

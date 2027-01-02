@@ -22,15 +22,28 @@ public sealed class AwFileTreeView : Component
 {
     private const string RootDropKey = "__root__";
     private const float DragThreshold = 5f;
+    private const double TreeRowPitch = 24.0;
     private const string InternalDragMime = "application/x-octopus-explorer-item";
 
+    private readonly ScrollController _scrollController = new();
+    private List<AwFileTreeNode> _lastVisibleNodes = [];
+    private string? _lastScrollProjectPath;
+    private int _appliedScrollToSelectedVersion;
     private string? _activeDropTargetKey;
     private (AwFileTreeNode Node, Point StartPosition)? _pendingDrag;
     private bool _startingDrag;
     private bool _draggingItem;
     private string? _suppressNextClickPath;
 
+    internal ScrollController ScrollController => _scrollController;
+
     public int RenderVersion { get; set; }
+
+    public double InitialScrollOffsetY { get; set; }
+
+    public int ScrollToSelectedRequestVersion { get; set; }
+
+    public Action<string, double>? OnScrollOffsetChanged { get; set; }
 
     public bool IsRemote { get; set; }
 
@@ -174,10 +187,17 @@ public sealed class AwFileTreeView : Component
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
+        _lastScrollProjectPath = ProjectPath;
+        ScheduleRestoreOrRevealScroll();
     }
 
     protected override void OnUnmount()
     {
+        if (!string.IsNullOrWhiteSpace(ProjectPath))
+        {
+            OnScrollOffsetChanged?.Invoke(ProjectPath, _scrollController.OffsetY);
+        }
+
         _activeDropTargetKey = null;
         _pendingDrag = null;
         _startingDrag = false;
@@ -246,12 +266,24 @@ public sealed class AwFileTreeView : Component
         && IsContentSearchTruncated == o.IsContentSearchTruncated
         && CanUndoLastReplace == o.CanUndoLastReplace
         && string.Equals(LastReplaceSummary, o.LastReplaceSummary, StringComparison.Ordinal)
-        && string.Equals(SelectedPath, o.SelectedPath, StringComparison.Ordinal);
+        && string.Equals(SelectedPath, o.SelectedPath, StringComparison.Ordinal)
+        && ScrollToSelectedRequestVersion == o.ScrollToSelectedRequestVersion;
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwFileTreeView)other;
+        var previousProjectPath = _lastScrollProjectPath;
+        var projectChanged = !string.Equals(previousProjectPath, o.ProjectPath, StringComparison.Ordinal);
+        if (projectChanged && !string.IsNullOrWhiteSpace(previousProjectPath))
+        {
+            OnScrollOffsetChanged?.Invoke(previousProjectPath, _scrollController.OffsetY);
+        }
+
+        var revealRequested = o.ScrollToSelectedRequestVersion != _appliedScrollToSelectedVersion;
         RenderVersion = o.RenderVersion;
+        InitialScrollOffsetY = o.InitialScrollOffsetY;
+        ScrollToSelectedRequestVersion = o.ScrollToSelectedRequestVersion;
+        OnScrollOffsetChanged = o.OnScrollOffsetChanged;
         IsRemote = o.IsRemote;
         StartDragOverride = o.StartDragOverride;
         RootNodes = o.RootNodes;
@@ -320,6 +352,91 @@ public sealed class AwFileTreeView : Component
         OnUploadDroppedFiles = o.OnUploadDroppedFiles;
         OnRefresh = o.OnRefresh;
         OnCollapseAll = o.OnCollapseAll;
+        _lastScrollProjectPath = o.ProjectPath;
+        if (projectChanged || revealRequested)
+        {
+            ScheduleRestoreOrRevealScroll();
+        }
+    }
+
+    private void ScheduleRestoreOrRevealScroll()
+    {
+        Root?.RequestAfterLayout(() =>
+        {
+            if (!IsMounted)
+            {
+                return;
+            }
+
+            if (ScrollToSelectedRequestVersion != _appliedScrollToSelectedVersion)
+            {
+                _appliedScrollToSelectedVersion = ScrollToSelectedRequestVersion;
+                if (TryScrollSelectedIntoView())
+                {
+                    return;
+                }
+            }
+
+            var targetOffset = double.IsFinite(InitialScrollOffsetY) && InitialScrollOffsetY > 0.0
+                ? InitialScrollOffsetY
+                : 0.0;
+            _scrollController.JumpTo(0.0, targetOffset);
+        });
+    }
+
+    private bool TryScrollSelectedIntoView()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedPath) || _lastVisibleNodes.Count == 0)
+        {
+            return false;
+        }
+
+        var comparison = IsRemote || OperatingSystem.IsLinux()
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        var normalizedTarget = NormalizeTreePath(SelectedPath, IsRemote);
+        var targetIndex = -1;
+        for (var i = 0; i < _lastVisibleNodes.Count; i++)
+        {
+            if (string.Equals(NormalizeTreePath(_lastVisibleNodes[i].FullPath, IsRemote), normalizedTarget, comparison))
+            {
+                targetIndex = i;
+                break;
+            }
+        }
+
+        if (targetIndex < 0)
+        {
+            return false;
+        }
+
+        // Leave a few parent rows visible above the revealed file so its folder context remains clear (#628).
+        var targetOffset = Math.Max(0.0, (targetIndex * TreeRowPitch) - (TreeRowPitch * 3.0));
+        _scrollController.JumpTo(0.0, targetOffset);
+        if (!string.IsNullOrWhiteSpace(ProjectPath))
+        {
+            OnScrollOffsetChanged?.Invoke(ProjectPath, _scrollController.OffsetY);
+        }
+
+        return true;
+    }
+
+    private static string NormalizeTreePath(string path, bool isRemote)
+    {
+        if (isRemote)
+        {
+            var normalized = path.Trim().Replace('\\', '/').TrimEnd('/');
+            return normalized.Length == 0 ? "/" : normalized;
+        }
+
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return path;
+        }
     }
 
     private Node BuildHeaderRow()
@@ -838,6 +955,8 @@ public sealed class AwFileTreeView : Component
             CollectVisibleNodes(RootNodes, isNameSearchActive ? FilterText.Trim() : string.Empty, ShowHiddenFiles, flatRows);
         }
 
+        _lastVisibleNodes = flatRows;
+
         var rows = new NodeList();
         foreach (var node in flatRows)
         {
@@ -864,6 +983,7 @@ public sealed class AwFileTreeView : Component
                 {
                     Orientation = ScrollOrientation.Vertical,
                     ShowFadeMask = false,
+                    ScrollController = _scrollController,
                     Class = "flex-1 min-h-0",
                     Children = new NodeList
                     {

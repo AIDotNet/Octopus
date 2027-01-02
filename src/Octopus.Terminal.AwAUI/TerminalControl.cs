@@ -83,6 +83,7 @@ public sealed partial class TerminalControl : Component
     private string _recoveryConfirmLabel = "Input is clean";
     private string _recoveryRestartLabel = "Restart";
     private bool _confirmMultilinePaste = true;
+    private bool _scrollOnInput = true;
     private bool _enableInlineImages = true;
     private int _inlineImageMaxMemoryMb = 32;
     private int _inlineImageMaxSingleMb = 8;
@@ -274,6 +275,12 @@ public sealed partial class TerminalControl : Component
     {
         get => _confirmMultilinePaste;
         set => _confirmMultilinePaste = value;
+    }
+
+    public bool ScrollOnInput
+    {
+        get => _scrollOnInput;
+        set => _scrollOnInput = value;
     }
 
     public bool EnableInlineImages
@@ -1246,12 +1253,27 @@ public sealed partial class TerminalControl : Component
 
     private void OnSurfaceWheel(WheelEvent e)
     {
-        if (e.DeltaY == 0f) return;
+        var hasDelta = e.DeltaY != 0f && float.IsFinite(e.DeltaY);
+        var hasPhaseBoundary = e.ScrollPhase is ScrollPhase.MayBegin or ScrollPhase.Began or ScrollPhase.Cancelled
+            || e.MomentumPhase is ScrollPhase.Ended or ScrollPhase.Cancelled;
+        if (!hasDelta && !hasPhaseBoundary) return;
+
         var local = ToLocalPoint(e.Position);
-        // Normalize AwAUI wheel delta (negative DeltaY = scroll up on standard wheel) to notches (+ = up, - = down).
-        var deltaNotches = e.DeltaY < 0f ? Math.Max(1.0, Math.Abs(e.DeltaY) / 40.0) : -Math.Max(1.0, Math.Abs(e.DeltaY) / 40.0);
-        var button = deltaNotches > 0 ? MouseButton.WheelUp : MouseButton.WheelDown;
-        var args = BuildPointerArgs(TerminalPointerKind.Wheel, local, MouseAction.Motion, button, e.Modifiers, deltaNotches);
+        // AwAUI WheelEvent.DeltaY is always in logical pixels using DOM sign (+ = down, - = up).
+        // Convert to terminal wheel convention (+ = up, - = down) without clamping or rescaling.
+        var wheelDelta = hasDelta ? -(double)e.DeltaY : 0.0;
+        var button = wheelDelta >= 0 ? MouseButton.WheelUp : MouseButton.WheelDown;
+        var args = BuildPointerArgs(
+            TerminalPointerKind.Wheel,
+            local,
+            MouseAction.Motion,
+            button,
+            e.Modifiers,
+            wheelDelta,
+            e.IsPrecise,
+            e.DeltaMode,
+            e.ScrollPhase,
+            e.MomentumPhase);
         OnPointer(args);
         if (args.Handled)
         {
@@ -1393,7 +1415,11 @@ public sealed partial class TerminalControl : Component
         MouseAction action,
         MouseButton button,
         KeyModifiers modifiers,
-        double wheelDelta)
+        double wheelDelta,
+        bool wheelIsPrecise = false,
+        WheelDeltaMode wheelDeltaMode = WheelDeltaMode.Line,
+        ScrollPhase wheelScrollPhase = ScrollPhase.None,
+        ScrollPhase wheelMomentumPhase = ScrollPhase.None)
     {
         var cellW = MathF.Max(1f, _metrics.CellWidth);
         var cellH = MathF.Max(1f, _metrics.CellHeight);
@@ -1402,7 +1428,16 @@ public sealed partial class TerminalControl : Component
         var mods = TerminalPlatformInput.ToKeyMods(modifiers);
         var mouse = new MouseInput(action, button, mods, local.X, local.Y);
         var geometry = new MouseGeometry(_lastContentBox.Width, _lastContentBox.Height, cellW, cellH, _padding, _padding, _padding + ScrollbarWidth, _padding);
-        return new TerminalPointerEventArgs(kind, new ViewportPoint(col, row), mouse, geometry, wheelDelta);
+        return new TerminalPointerEventArgs(
+            kind,
+            new ViewportPoint(col, row),
+            mouse,
+            geometry,
+            wheelDelta,
+            wheelIsPrecise,
+            wheelDeltaMode,
+            wheelScrollPhase,
+            wheelMomentumPhase);
     }
 
     private void OnPointer(TerminalPointerEventArgs e)
@@ -1564,7 +1599,8 @@ public sealed partial class TerminalControl : Component
             SetClipboardTextAsync,
             AllowPasteAsync,
             OpenSearch,
-            FocusRecovery);
+            FocusRecovery,
+            scrollOnInput: () => _scrollOnInput);
         IsRunning = session.IsRunning;
         UpdateRecoveryBar();
         if (!created)

@@ -680,6 +680,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             {
                 if (_core is null) return;
                 action(_core);
+                Volatile.Write(ref _lastViewportAtBottom, _core.IsViewportAtBottom ? 1 : 0);
+                Volatile.Write(ref _lastHasSelection, _core.HasSelection ? 1 : 0);
             }
         }
         finally

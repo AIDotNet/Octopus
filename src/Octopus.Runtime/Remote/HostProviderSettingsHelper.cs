@@ -13,6 +13,17 @@ internal static class HostProviderSettingsHelper
         Name = provider.Name,
         Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
         BaseUrl = provider.BaseUrl,
+        Endpoints =
+        [
+            .. provider.GetEffectiveEndpoints().Select(static ep => new HostProviderEndpointMessage
+            {
+                Protocol = ProviderProtocolNames.ToConfigName(ep.Protocol),
+                BaseUrl = ep.BaseUrl,
+                Enabled = ep.Enabled,
+                AuthEnvPreference = ep.AuthEnvPreference,
+                Headers = ep.Headers.Count > 0 ? new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal) : null,
+            }),
+        ],
         Enabled = provider.Enabled,
         HasSecret = hasSecret,
         ModelCount = provider.Models.Count(static m => m.Enabled),
@@ -34,6 +45,7 @@ internal static class HostProviderSettingsHelper
                 Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
                 SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
                 ContextWindow = m.ContextWindow,
+                Protocols = m.Protocols is { Count: > 0 } ? [.. m.Protocols.Select(ProviderProtocolNames.ToConfigName)] : null,
             }),
         ],
     };
@@ -110,28 +122,78 @@ internal static class HostProviderSettingsHelper
                 };
 
                 record.Name = incoming.Name.Trim();
-                record.Protocol = incomingProtocol;
-                record.BaseUrl = record.Protocol == ProviderProtocol.GeminiOfficialKey
-                    ? ""
-                    : incoming.BaseUrl?.Trim() ?? "";
                 record.Enabled = incoming.Enabled;
                 record.AllowRemoteTunnel = incoming.AllowRemoteTunnel;
-                if (record.Endpoints.Count <= 1)
+
+                if (incoming.AuthEnvPreference is not null)
                 {
-                    record.Endpoints =
-                    [
-                        new ProviderProtocolEndpoint
+                    var authEnv = incoming.AuthEnvPreference.Trim();
+                    record.AuthEnvPreference = authEnv.Length == 0 ? null : authEnv;
+                }
+
+                if (incoming.Headers is not null)
+                {
+                    record.Headers = SanitizeHeaders(incoming.Headers);
+                }
+
+                if (incoming.Endpoints is { Count: > 0 })
+                {
+                    var nextEndpoints = new List<ProviderProtocolEndpoint>(incoming.Endpoints.Count);
+                    var seenProtocols = new HashSet<ProviderProtocol>();
+                    foreach (var rawEndpoint in incoming.Endpoints)
+                    {
+                        if (rawEndpoint is null) continue;
+                        var epProtocol = ParseProviderProtocol(rawEndpoint.Protocol);
+                        if (!seenProtocols.Add(epProtocol)) continue;
+                        var epAuthEnv = string.IsNullOrWhiteSpace(rawEndpoint.AuthEnvPreference)
+                            ? null
+                            : rawEndpoint.AuthEnvPreference.Trim();
+                        nextEndpoints.Add(new ProviderProtocolEndpoint
                         {
-                            Protocol = record.Protocol,
-                            BaseUrl = record.BaseUrl,
-                            Enabled = true,
-                            AuthEnvPreference = record.AuthEnvPreference,
-                        },
-                    ];
+                            Protocol = epProtocol,
+                            BaseUrl = epProtocol == ProviderProtocol.GeminiOfficialKey
+                                ? ""
+                                : rawEndpoint.BaseUrl?.Trim() ?? "",
+                            Enabled = rawEndpoint.Enabled,
+                            AuthEnvPreference = epAuthEnv,
+                            Headers = SanitizeHeaders(rawEndpoint.Headers),
+                        });
+                    }
+
+                    if (nextEndpoints.Count > 0)
+                    {
+                        if (nextEndpoints.All(static ep => !ep.Enabled))
+                        {
+                            nextEndpoints[0].Enabled = true;
+                        }
+
+                        record.Endpoints = nextEndpoints;
+                        record.SyncLegacyFieldsFromEndpoints();
+                    }
                 }
                 else
                 {
-                    record.UpsertEndpoint(record.Protocol, record.BaseUrl, enabled: true);
+                    record.Protocol = incomingProtocol;
+                    record.BaseUrl = record.Protocol == ProviderProtocol.GeminiOfficialKey
+                        ? ""
+                        : incoming.BaseUrl?.Trim() ?? "";
+                    if (record.Endpoints.Count <= 1)
+                    {
+                        record.Endpoints =
+                        [
+                            new ProviderProtocolEndpoint
+                            {
+                                Protocol = record.Protocol,
+                                BaseUrl = record.BaseUrl,
+                                Enabled = true,
+                                AuthEnvPreference = record.AuthEnvPreference,
+                            },
+                        ];
+                    }
+                    else
+                    {
+                        record.UpsertEndpoint(record.Protocol, record.BaseUrl, enabled: true);
+                    }
                 }
 
                 if (incoming.ExternalId is not null)
@@ -150,12 +212,6 @@ internal static class HostProviderSettingsHelper
                 {
                     var vendor = incoming.ModelVendor.Trim();
                     record.ModelVendor = vendor.Length == 0 ? null : vendor;
-                }
-
-                if (incoming.AuthEnvPreference is not null)
-                {
-                    var authEnv = incoming.AuthEnvPreference.Trim();
-                    record.AuthEnvPreference = authEnv.Length == 0 ? null : authEnv;
                 }
 
                 if (incoming.IsolateConfigDir is { } isolateConfigDir)
@@ -196,6 +252,11 @@ internal static class HostProviderSettingsHelper
                                     ? [.. rawModel.SupportedEfforts]
                                     : (preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null),
                                 ContextWindow = rawModel.ContextWindow is > 0 ? rawModel.ContextWindow : preserved.ContextWindow,
+                                Protocols = rawModel.Protocols is not null
+                                    ? ParseModelProtocols(rawModel.Protocols)
+                                    : (incoming.Endpoints is not null
+                                        ? null
+                                        : (preserved.Protocols is { Count: > 0 } ? [.. preserved.Protocols] : null)),
                             });
                         }
                         else
@@ -208,6 +269,7 @@ internal static class HostProviderSettingsHelper
                                 Tier = TryParseModelTier(rawModel.Tier) ?? ModelSlotTier.None,
                                 SupportedEfforts = rawModel.SupportedEfforts is { Count: > 0 } ? [.. rawModel.SupportedEfforts] : null,
                                 ContextWindow = rawModel.ContextWindow is > 0 ? rawModel.ContextWindow : null,
+                                Protocols = ParseModelProtocols(rawModel.Protocols),
                             });
                         }
                     }
@@ -239,6 +301,7 @@ internal static class HostProviderSettingsHelper
                                     Tier = preserved.Tier,
                                     SupportedEfforts = preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null,
                                     ContextWindow = preserved.ContextWindow,
+                                    Protocols = preserved.Protocols is { Count: > 0 } ? [.. preserved.Protocols] : null,
                                 }
                                 : new ManagedModelSpec { Id = trimmedId, DisplayName = trimmedId, Enabled = true });
                         }
@@ -248,7 +311,7 @@ internal static class HostProviderSettingsHelper
                 }
 
                 ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
-                if (record.Protocol == ProviderProtocol.Anthropic)
+                if (record.SupportsProtocol(ProviderProtocol.Anthropic))
                 {
                     ProviderImportPlanner.InferAnthropicTiers(record.Models);
                 }
@@ -378,22 +441,26 @@ internal static class HostProviderSettingsHelper
         foreach (var provider in compatible)
         {
             if (!provider.Enabled) continue;
+            provider.TryResolveEndpointFor(definition.ProviderSupport?.Protocols, out var resolvedEndpoint);
+            var effectiveProtocol = resolvedEndpoint?.Protocol ?? provider.Protocol;
             var models = new List<AgentProviderModelChoiceMessage>();
             foreach (var model in provider.Models)
             {
                 if (!model.Enabled || string.IsNullOrWhiteSpace(model.Id)) continue;
+                if (resolvedEndpoint is not null && !model.SupportsProtocol(resolvedEndpoint.Protocol)) continue;
                 models.Add(new AgentProviderModelChoiceMessage
                 {
                     Id = model.Id,
                     Label = model.EffectiveLabel,
                     Tier = model.Tier == ModelSlotTier.None ? null : model.Tier.ToString(),
+                    SupportedEfforts = model.SupportedEfforts is { Count: > 0 } ? [.. model.SupportedEfforts] : null,
                 });
             }
             result.Add(new AgentProviderChoiceMessage
             {
                 Id = provider.Id,
                 Name = provider.Name,
-                Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
+                Protocol = ProviderProtocolNames.ToConfigName(effectiveProtocol),
                 Models = models,
             });
         }
@@ -416,6 +483,7 @@ internal static class HostProviderSettingsHelper
                     DisplayName = string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
                     Enabled = true,
                     Tier = TryParseModelTier(m.Tier) ?? ModelSlotTier.None,
+                    SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
                 }),
         ],
     };
@@ -424,4 +492,43 @@ internal static class HostProviderSettingsHelper
         !string.IsNullOrWhiteSpace(value) && Enum.TryParse<ModelSlotTier>(value.Trim(), ignoreCase: true, out var tier)
             ? tier
             : null;
+
+    private static List<ProviderProtocol>? ParseModelProtocols(List<string>? rawProtocols)
+    {
+        if (rawProtocols is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var parsed = new List<ProviderProtocol>(rawProtocols.Count);
+        var seen = new HashSet<ProviderProtocol>();
+        foreach (var raw in rawProtocols)
+        {
+            if (ProviderProtocolNames.TryParseConfigName(raw, out var proto) && seen.Add(proto))
+            {
+                parsed.Add(proto);
+            }
+        }
+
+        return parsed.Count > 0 ? parsed : null;
+    }
+
+    private static Dictionary<string, string> SanitizeHeaders(Dictionary<string, string>? headers)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (headers is null)
+        {
+            return result;
+        }
+
+        foreach (var (k, v) in headers)
+        {
+            if (!string.IsNullOrWhiteSpace(k))
+            {
+                result[k.Trim()] = v ?? "";
+            }
+        }
+
+        return result;
+    }
 }

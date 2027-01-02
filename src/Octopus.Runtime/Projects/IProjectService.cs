@@ -149,6 +149,8 @@ public interface IProjectService
 
     /// <summary>The groups of the rail, in order.</summary>
     IReadOnlyList<ProjectGroup> Groups { get; }
+    /// <summary>Optional display index of the ungrouped projects block relative to <see cref="Groups"/>; null uses layout default.</summary>
+    int? UngroupedGroupIndex { get; }
     /// <summary>The one open group; null when all are closed.</summary>
     string? ExpandedGroupId { get; }
     /// <summary>Adds a group holding the given projects and opens it (closing the open one).</summary>
@@ -167,6 +169,8 @@ public interface IProjectService
     void MoveProject(string projectId, string anchorProjectId, bool after);
     /// <summary>Moves the group right after or right before another group.</summary>
     void MoveGroup(string groupId, string anchorGroupId, bool after);
+    /// <summary>Sets the display index of the ungrouped projects block relative to <see cref="Groups"/> (null resets to layout default).</summary>
+    void SetUngroupedGroupIndex(int? index);
 
     Project? FindProjectOf(string itemId);
     ProjectItem? FindItem(string itemId);

@@ -29,6 +29,68 @@ namespace Octopus.App.Tests;
 public sealed class LiveBotRemoteLspTests
 {
     [Fact]
+    public void Bot_default_effort_and_home_chat_model_config_sync_bidirectionally_633()
+    {
+        using var session = AwTestApp.Fresh();
+        using var store = new JsonBotStore(session.Paths);
+        var service = new BotService(store, new AgentCatalog(session.Paths), new StubAgentScanner(), session.Settings,
+            new PathComparer(false), new BotHomeManager(new BotRootOptions(session.Paths.Home)));
+        service.Load();
+
+        var bot = service.CreateBot(new NewBotRequest(
+            Name: "CloudBot",
+            AgentId: "codex",
+            Color: "#0284C7",
+            TemplateId: "blank",
+            Soul: null,
+            Model: "gpt-5.4",
+            BackendRef: "provider:hub-1",
+            Effort: "xhigh"));
+
+        var homeChatId = bot.HomeChatId!;
+        var backingItem = service.GetBackingProject(bot).Items.Single(i => i.Id == homeChatId);
+        Assert.Equal("xhigh", bot.Effort);
+        Assert.Equal("gpt-5.4", backingItem.Launch?.Model);
+        Assert.Equal("xhigh", backingItem.Launch?.Effort);
+        Assert.Equal("provider:hub-1", backingItem.Launch?.BackendRef);
+
+        // 1. Updating Bot settings propagates Provider / Model / Effort into Home Chat and its backing launch options.
+        service.UpdateBotSettings(bot.Id, b =>
+        {
+            b.BackendRef = "provider:hub-2";
+            b.Model = "gpt-5.4-pro";
+            b.Effort = "high";
+        }, modelExplicit: true);
+
+        var afterBotUpdate = service.Bots.Single(b => b.Id == bot.Id);
+        var homeAfterBotUpdate = afterBotUpdate.Chats.Single(c => c.Id == homeChatId);
+        var itemAfterBotUpdate = service.GetBackingProject(afterBotUpdate).Items.Single(i => i.Id == homeChatId);
+        Assert.Equal("provider:hub-2", homeAfterBotUpdate.BackendRef);
+        Assert.Equal("gpt-5.4-pro", homeAfterBotUpdate.Model);
+        Assert.Equal("high", homeAfterBotUpdate.Effort);
+        Assert.Equal("provider:hub-2", itemAfterBotUpdate.Launch?.BackendRef);
+        Assert.Equal("gpt-5.4-pro", itemAfterBotUpdate.Launch?.Model);
+        Assert.Equal("high", itemAfterBotUpdate.Launch?.Effort);
+
+        // 2. Updating Home Chat's launch config mirrors Provider / Model / Effort back onto the Bot.
+        Assert.True(service.UpdateChatLaunch(homeChatId, chat =>
+        {
+            chat.BackendRef = "provider:hub-3";
+            chat.Model = "o4-mini";
+            chat.Effort = "xhigh";
+        }));
+
+        var afterHomeUpdate = service.Bots.Single(b => b.Id == bot.Id);
+        Assert.Equal("provider:hub-3", afterHomeUpdate.BackendRef);
+        Assert.Equal("o4-mini", afterHomeUpdate.Model);
+        Assert.Equal("xhigh", afterHomeUpdate.Effort);
+
+        // 3. Custom reasoning effort parser supports arbitrary levels beyond low/medium/high.
+        var parsed = Octopus.App.Settings.Providers.AwProvidersPageView.ParseCustomEffortList("xhigh, low, custom_deep, LOW");
+        Assert.Equal(["low", "xhigh", "custom_deep"], parsed);
+    }
+
+    [Fact]
     public void Bot_home_is_unique_after_agent_changes_and_reload_and_can_only_be_cleared()
     {
         using var session = AwTestApp.Fresh();

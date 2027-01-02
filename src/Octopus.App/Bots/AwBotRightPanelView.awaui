@@ -127,6 +127,11 @@
                                     var currentId = composer?.SelectedModelId;
                                     var currentLabel = choices?.FirstOrDefault(o => o.Value == currentId)?.Label
                                         ?? bot.Model ?? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent);
+                                    var efforts = BuildEffortOptions(bot, backend, currentId ?? bot.Model);
+                                    var currentEffort = bot.Effort?.Trim() ?? string.Empty;
+                                    var subtitleText = string.IsNullOrWhiteSpace(currentEffort)
+                                        ? $"{agentLabel} · {providerLabel}"
+                                        : $"{agentLabel} · {providerLabel} · {currentEffort}";
                                     var expanded = ExpandedModelBotId == bot.Id;
                                 }
                                 <div class="octo-bot-group-row clickable" data-slot="bot-setting-model"
@@ -134,7 +139,7 @@
                                     <AgentIcon AgentId="@bot.AgentId" AgentName="@agentLabel" Size="24" />
                                     <div class="octo-col" style="flex: 1; min-width: 0; gap: 3px;">
                                         <text class="truncate" style="font-weight: 600;" title="@currentLabel">@currentLabel</text>
-                                        <text class="truncate" style="font-size: 11px; color: var(--arc-text-secondary);">@(agentLabel + " · " + providerLabel)</text>
+                                        <text class="truncate" style="font-size: 11px; color: var(--arc-text-secondary);">@subtitleText</text>
                                     </div>
                                     <Icon Document="@(expanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="14px" />
                                 </div>
@@ -163,6 +168,19 @@
                                             <AwA.Arc.Select Value="@backend"
                                                             ValueChanged="@(v => PersistBotSetting(bot, b => b.BackendRef = string.IsNullOrWhiteSpace(v) ? null : v.Trim()))"
                                                             Options="@providers"
+                                                            Size="ControlSize.Small" />
+                                        </div>
+                                    </div>
+                                    <div class="octo-bot-group-sep" />
+                                    <div class="octo-bot-group-row" data-slot="bot-setting-effort">
+                                        <div class="octo-row-inline" style="gap: 8px;">
+                                            <Icon Document="@ArcIcons.Sparkles" Size="14px" />
+                                            <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.ReasoningEffortLabel)</text>
+                                        </div>
+                                        <div style="min-width: 126px;">
+                                            <AwA.Arc.Select Value="@currentEffort"
+                                                            ValueChanged="@(v => PersistBotSetting(bot, b => b.Effort = string.IsNullOrWhiteSpace(v) ? null : v.Trim()))"
+                                                            Options="@efforts"
                                                             Size="ControlSize.Small" />
                                         </div>
                                     </div>
@@ -2136,6 +2154,74 @@
         if (!string.IsNullOrWhiteSpace(selectedValue) && seen.Add(selectedValue))
         {
             options.Add(new SelectOption(selectedValue, FormatUnavailableBackendLabel(selectedValue)));
+        }
+
+        return options;
+    }
+
+    private IReadOnlyList<SelectOption> BuildEffortOptions(BotDefinition bot, string selectedBackend, string? modelId)
+    {
+        var defaultLabel = AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent);
+        var options = new List<SelectOption> { new(string.Empty, defaultLabel) };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { string.Empty };
+
+        IReadOnlyList<string>? configured = null;
+        if (AwBotUiHelpers.IsRemote(bot))
+        {
+            var hostId = AwBotRuntimeBridge.NormalizeRemoteHostId(bot.HostDeviceKey);
+            var remoteClient = _subscribedRemoteClient
+                ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+            var remoteAgent = !string.IsNullOrWhiteSpace(hostId)
+                ? remoteClient?.AgentsOf(hostId).FirstOrDefault(a => string.Equals(a.Id, bot.AgentId, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (remoteAgent is not null)
+            {
+                if (AgentBackendRefs.TryParseProvider(selectedBackend, out var remoteProviderId)
+                    && remoteAgent.Providers.FirstOrDefault(p => string.Equals(p.Id, remoteProviderId, StringComparison.Ordinal)) is { } remoteProv)
+                {
+                    var normalizedModel = AgentBackendRefs.NormalizeModelForProvider(modelId, remoteProv.Id);
+                    var matchedModel = !string.IsNullOrWhiteSpace(normalizedModel)
+                        ? remoteProv.Models.FirstOrDefault(m => string.Equals(m.Id, normalizedModel, StringComparison.OrdinalIgnoreCase))
+                        : remoteProv.Models.FirstOrDefault();
+                    if (matchedModel?.SupportedEfforts is { Count: > 0 } syncedEfforts)
+                    {
+                        configured = syncedEfforts;
+                    }
+                }
+
+                if (configured is null && remoteAgent.Efforts is { Count: > 0 })
+                {
+                    configured = [.. remoteAgent.Efforts.Where(static e => !string.IsNullOrWhiteSpace(e.Id)).Select(static e => e.Id)];
+                }
+            }
+        }
+        else if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providerService
+            && AgentBackendRefs.TryParseProvider(selectedBackend, out var localProviderId)
+            && providerService.Find(localProviderId) is { } localProv)
+        {
+            var normalizedModel = AgentBackendRefs.NormalizeModelForProvider(modelId, localProv.Id);
+            var matchedModel = !string.IsNullOrWhiteSpace(normalizedModel)
+                ? localProv.Models.FirstOrDefault(m => string.Equals(m.Id, normalizedModel, StringComparison.OrdinalIgnoreCase))
+                : localProv.Models.FirstOrDefault(static m => m.Enabled);
+            if (matchedModel?.SupportedEfforts is { Count: > 0 } localEfforts)
+            {
+                configured = localEfforts;
+            }
+        }
+
+        foreach (var effort in configured ?? ModelEffortInference.StandardLevels)
+        {
+            var trimmed = effort?.Trim();
+            if (!string.IsNullOrEmpty(trimmed) && seen.Add(trimmed))
+            {
+                options.Add(new SelectOption(trimmed, trimmed));
+            }
+        }
+
+        var current = bot.Effort?.Trim();
+        if (!string.IsNullOrEmpty(current) && seen.Add(current))
+        {
+            options.Add(new SelectOption(current, current));
         }
 
         return options;

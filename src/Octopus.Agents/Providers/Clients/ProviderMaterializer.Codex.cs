@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -61,12 +62,14 @@ public sealed partial class ProviderMaterializer
 
         var catalogPath = Path.Combine(isolatedDir, "catalog.json");
         var configPath = Path.Combine(isolatedDir, "config.toml");
+        var nativeConfig = Path.Combine(_home, ".codex", "config.toml");
+        var nativeContext = CodexNativeConfigSync.TryReadNativeContextSettings(nativeConfig);
 
         var effectiveModels = ResolveEffectiveModels(provider, selectedModelId);
         string? effectiveCatalogPath = null;
         if (effectiveModels.Count > 0)
         {
-            WriteCodexCatalog(catalogPath, effectiveModels);
+            WriteCodexCatalog(catalogPath, effectiveModels, nativeContext.ModelContextWindow);
             effectiveCatalogPath = catalogPath;
         }
         else if (File.Exists(catalogPath))
@@ -75,7 +78,7 @@ public sealed partial class ProviderMaterializer
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
-        WriteCodexConfig(configPath, provider, selectedModelId, effectiveBaseUrl, effectiveCatalogPath, officialOpenAi);
+        WriteCodexConfig(configPath, provider, selectedModelId, effectiveBaseUrl, effectiveCatalogPath, officialOpenAi, nativeContext);
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -93,7 +96,7 @@ public sealed partial class ProviderMaterializer
     private const string CodexCatalogBaseInstructions =
         "You are Codex, a coding agent running in the Codex CLI. Work in the user's workspace, use the available tools to read, edit and run code, and report results concisely.";
 
-    private void WriteCodexCatalog(string catalogPath, IReadOnlyList<ManagedModelSpec> effectiveModels)
+    private void WriteCodexCatalog(string catalogPath, IReadOnlyList<ManagedModelSpec> effectiveModels, int? nativeContextWindow = null)
     {
         var modelsArr = new JsonArray();
         var priority = 1;
@@ -101,7 +104,10 @@ public sealed partial class ProviderMaterializer
         {
             var levels = new JsonArray();
             var efforts = ModelEffortInference.ResolveEffectiveEfforts(m.Id, m.SupportedEfforts, ProviderProtocol.OpenAIResponses);
-            var contextWindow = ModelEffortInference.ResolveEffectiveContextWindow(m.Id, m.ContextWindow, ProviderProtocol.OpenAIResponses);
+            // Honor explicit native ~/.codex/config.toml model_context_window ahead of provider/catalog defaults (#631).
+            var contextWindow = nativeContextWindow is > 0
+                ? nativeContextWindow.Value
+                : ModelEffortInference.ResolveEffectiveContextWindow(m.Id, m.ContextWindow, ProviderProtocol.OpenAIResponses);
             foreach (var ef in efforts)
             {
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
@@ -144,7 +150,14 @@ public sealed partial class ProviderMaterializer
         AtomicFile.WriteAllText(catalogPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string? selectedModelId, string baseUrl, string? catalogPath, bool? officialOpenAi)
+    private void WriteCodexConfig(
+        string configPath,
+        ModelProviderRecord provider,
+        string? selectedModelId,
+        string baseUrl,
+        string? catalogPath,
+        bool? officialOpenAi,
+        CodexNativeContextSettings nativeContext = default)
     {
         // Current Codex CLI removed `wire_api = "chat"` and rejects the entire config.toml with
         // "Invalid configuration; using defaults.", silently falling back to the built-in OpenAI provider
@@ -162,6 +175,14 @@ public sealed partial class ProviderMaterializer
         if (!string.IsNullOrWhiteSpace(defaultModel))
         {
             sb.AppendLine($"model = \"{EscapeToml(defaultModel)}\"");
+        }
+        if (nativeContext.ModelContextWindow is > 0)
+        {
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"model_context_window = {nativeContext.ModelContextWindow.Value}"));
+        }
+        if (nativeContext.ModelAutoCompactTokenLimit is > 0)
+        {
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"model_auto_compact_token_limit = {nativeContext.ModelAutoCompactTokenLimit.Value}"));
         }
         var nativeConfig = Path.Combine(_home, ".codex", "config.toml");
         var webSearchMode = ResolveCodexWebSearchMode(nativeConfig, officialOpenAi ?? IsOfficialOpenAiEndpoint(baseUrl));

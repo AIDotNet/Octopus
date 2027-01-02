@@ -46,6 +46,7 @@ public partial class TerminalPage : ITerminalSurface
 
     public TerminalPage()
     {
+        _terminal.Key = "terminal-control";
         _hold = new HoldArea(_ => OnHeld(), TimeSpan.FromMilliseconds(650), edgeGuard: 16);
         _replies = new UiTimer(ReplyRefresh, OnReplyRefresh);
         _readyPoll = new UiTimer(ReadyPollInterval, OnReadyPoll);

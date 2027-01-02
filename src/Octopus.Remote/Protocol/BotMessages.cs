@@ -10,6 +10,8 @@ public sealed class BotMessage
     public string Slug { get; set; } = "bot";
     public string AgentId { get; set; } = "claude";
     public string? Model { get; set; }
+    /// <summary>Optional default reasoning/thinking effort id configured on the host for this bot (#633).</summary>
+    public string? Effort { get; set; }
     /// <summary>Optional default backend ref (e.g. <c>provider:&lt;id&gt;</c>) configured on the host for this bot.</summary>
     public string? BackendRef { get; set; }
     /// <summary>Version 1 hosts support editing the extended bot settings.</summary>
@@ -104,6 +106,8 @@ public sealed class CreateBotMessage
     public string? AgentId { get; set; }
     /// <summary>Optional default model, supported when the host advertises <c>bot.create-model</c>.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional default reasoning/thinking effort id configured on the host (#633).</summary>
+    public string? Effort { get; set; }
     /// <summary>Optional default backend ref (e.g. <c>provider:&lt;id&gt;</c>) configured on the host.</summary>
     public string? BackendRef { get; set; }
     /// <summary>Optional preferred chat surface (<c>gui</c> or <c>terminal</c>); defaults to <c>gui</c>.</summary>
@@ -142,6 +146,8 @@ public sealed class UpdateBotMessage
     public string? AgentId { get; set; }
     /// <summary>Null leaves the model unchanged; an empty string clears the override.</summary>
     public string? Model { get; set; }
+    /// <summary>Null leaves the default reasoning effort unchanged; an empty string clears the override (#633).</summary>
+    public string? Effort { get; set; }
     /// <summary>Null leaves the backend unchanged; an empty string clears the override.</summary>
     public string? BackendRef { get; set; }
     public string? PermissionMode { get; set; }

@@ -1511,6 +1511,16 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         }
         var conversation = GetOrCreateConversation(option.ItemId);
         await conversation.SetOptionAsync(option).ConfigureAwait(false);
+        if (string.Equals(option.Kind, AcpOptionKinds.Model, StringComparison.OrdinalIgnoreCase))
+        {
+            var nextModel = string.IsNullOrWhiteSpace(option.Value) ? null : option.Value.Trim();
+            _bots?.UpdateChatLaunch(option.ItemId, chat => chat.Model = nextModel);
+        }
+        else if (string.Equals(option.Kind, AcpOptionKinds.Effort, StringComparison.OrdinalIgnoreCase))
+        {
+            var nextEffort = string.IsNullOrWhiteSpace(option.Value) ? null : option.Value.Trim();
+            _bots?.UpdateChatLaunch(option.ItemId, chat => chat.Effort = nextEffort);
+        }
     }
 
     public async Task ManageQueueAsync(AcpQueueActionMessage action)

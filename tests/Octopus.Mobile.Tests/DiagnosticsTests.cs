@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Text;
 using AwA.Arc;
+using AwAUI;
+using AwAUI.Graphics;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Common.Ui;
 using Octopus.Mobile.Demo;
@@ -352,6 +354,175 @@ public class DiagnosticsTests : IDisposable
         Phone.Pump();
         Assert.True(diagVm.IsEmpty);
         Assert.Empty(diagVm.Records);
+    }
+
+    [Fact]
+    public void MetricKit_formatter_extracts_metadata_and_top_stack_before_compact_json()
+    {
+        var payload = """
+            {
+              "timeStampBegin": "2027-01-02 14:34:46",
+              "timeStampEnd": "2027-01-02 14:34:46",
+              "crashDiagnostics": [
+                {
+                  "diagnosticMetaData": {
+                    "signal": 6,
+                    "exceptionType": 6,
+                    "exceptionCode": 0,
+                    "terminationReason": "Namespace METAL, Code 1 Background execution not permitted",
+                    "osVersion": "iPhone OS 27.3",
+                    "appBuildVersion": "23"
+                  },
+                  "callStackTree": {
+                    "callStackPerThread": true,
+                    "callStacks": [
+                      {
+                        "threadAttributed": false,
+                        "callStackRootFrames": [
+                          {
+                            "binaryName": "libsystem_kernel.dylib",
+                            "binaryUUID": "00000000-0000-0000-0000-000000000000",
+                            "offsetIntoBinaryTextSegment": 16
+                          }
+                        ]
+                      },
+                      {
+                        "threadAttributed": true,
+                        "callStackRootFrames": [
+                          {
+                            "binaryName": "libsystem_kernel.dylib",
+                            "binaryUUID": "ED6C1CEB-F6F2-3589-8BE4-A24816C4FC40",
+                            "offsetIntoBinaryTextSegment": 5820,
+                            "sampleCount": 1,
+                            "subFrames": [
+                              {
+                                "binaryName": "Octopus.Mobile.iOS",
+                                "binaryUUID": "CF894F29-9038-3311-A37E-3E87D2356176",
+                                "offsetIntoBinaryTextSegment": 5966000,
+                                "sampleCount": 1,
+                                "subFrames": [
+                                  {
+                                    "binaryName": "dyld",
+                                    "binaryUUID": "946BA50C-CBDD-3103-BA13-50019BB249FD",
+                                    "offsetIntoBinaryTextSegment": 21712,
+                                    "sampleCount": 1
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
+        var formatted = MetricKitPayloadFormatter.Format(payload, crashCount: 1, hangCount: 0);
+
+        Assert.Contains("6 (SIGABRT)", formatted.Summary);
+        Assert.Contains("Background execution not permitted", formatted.Summary);
+        Assert.Contains("--- Crash #1 ---", formatted.Details);
+        Assert.Contains("#00 libsystem_kernel.dylib +0x16bc [ED6C1CEB-F6F2-3589-8BE4-A24816C4FC40]", formatted.Details);
+        Assert.Contains("#01 Octopus.Mobile.iOS +0x5b08b0 [CF894F29-9038-3311-A37E-3E87D2356176]", formatted.Details);
+        Assert.Contains("#02 dyld +0x54d0 [946BA50C-CBDD-3103-BA13-50019BB249FD]", formatted.Details);
+        Assert.True(formatted.Details.IndexOf("--- Raw MetricKit Payload", StringComparison.Ordinal) < 2000);
+
+        // Entry-first stacks (dyld at root) are reversed so frame #00 is still the crash site.
+        var reversedPayload = """
+            {
+              "crashDiagnostics": [
+                {
+                  "callStackTree": {
+                    "callStacks": [
+                      {
+                        "threadAttributed": true,
+                        "callStackRootFrames": [
+                          {
+                            "binaryName": "dyld",
+                            "binaryUUID": "946BA50C-CBDD-3103-BA13-50019BB249FD",
+                            "offsetIntoBinaryTextSegment": 21712,
+                            "subFrames": [
+                              {
+                                "binaryName": "Octopus.Mobile.iOS",
+                                "binaryUUID": "CF894F29-9038-3311-A37E-3E87D2356176",
+                                "offsetIntoBinaryTextSegment": 5966000
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+        var reversedFormatted = MetricKitPayloadFormatter.Format(reversedPayload, crashCount: 1, hangCount: 0);
+        Assert.Contains("#00 Octopus.Mobile.iOS +0x5b08b0", reversedFormatted.Details);
+        Assert.Contains("#01 dyld +0x54d0", reversedFormatted.Details);
+    }
+
+    [Fact]
+    public void BackgroundGuardedRenderBackend_suppresses_gpu_renders_while_backgrounded()
+    {
+        var osBackgrounded = false;
+        using var inner = new FakeRenderBackend();
+        using var guarded = new BackgroundGuardedRenderBackend(inner, () => osBackgrounded);
+        using var target = guarded.CreateOffscreenTarget(new PixelSize(100, 100), 2.0);
+        var list = DisplayList.Empty;
+        var options = default(RenderOptions);
+
+        // Foreground: renders reach the inner GPU target.
+        target.Render(list, in options);
+        Assert.Equal(1, inner.RenderCalls);
+        Assert.Equal(0, guarded.SkippedFrameCount);
+
+        // Explicit background flag suppresses GPU render and reports LastFramePresented=true to avoid spin-loops.
+        inner.NextLastFramePresented = false;
+        guarded.SetBackgrounded(true);
+        Assert.True(target.LastFramePresented);
+        target.Render(list, in options);
+        target.Render(list, in options);
+        Assert.Equal(1, inner.RenderCalls);
+        Assert.Equal(2, guarded.SkippedFrameCount);
+        Assert.Equal(2, guarded.ConsumeSkippedFrames());
+        Assert.Equal(0, guarded.SkippedFrameCount);
+
+        // External OS background check (e.g. UIApplicationState.Background) also blocks GPU submission.
+        guarded.SetBackgrounded(false);
+        osBackgrounded = true;
+        target.Render(list, in options);
+        Assert.Equal(1, inner.RenderCalls);
+        Assert.Equal(1, guarded.SkippedFrameCount);
+
+        // Returning to foreground restores normal GPU rendering.
+        osBackgrounded = false;
+        Assert.False(target.LastFramePresented);
+        target.Render(list, in options);
+        Assert.Equal(2, inner.RenderCalls);
+    }
+
+    private sealed class FakeRenderBackend : RenderBackend
+    {
+        public int RenderCalls { get; private set; }
+        public bool NextLastFramePresented { get; set; } = true;
+        public override string Name => "FakeMetal";
+        public override BackendCapabilities Capabilities => BackendCapabilities.None;
+        public override RenderTarget CreateRenderTarget(NativeSurface surface) => new FakeTarget(this);
+        public override RenderTarget CreateOffscreenTarget(PixelSize size, double scale) => new FakeTarget(this);
+
+        private sealed class FakeTarget(FakeRenderBackend owner) : RenderTarget
+        {
+            public override PixelSize PixelSize => new(100, 100);
+            public override double Scale => 2.0;
+            public override bool LastFramePresented => owner.NextLastFramePresented;
+            public override void Resize(PixelSize size, double scale) { }
+            public override void Render(DisplayList content, in RenderOptions options) => owner.RenderCalls++;
+            public override void ReadPixels(PixelRect rect, Span<byte> destination, PixelFormat format) => destination.Fill(0xAB);
+        }
     }
 
     private sealed class FakeDiagnosticsPlatform(string root) : IMobileDiagnosticsPlatform

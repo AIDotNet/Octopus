@@ -615,7 +615,11 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler<AwProjectGroupItem>? GroupAppearanceRequested;
 
+    public const string UngroupedSlotId = "__ungrouped__";
+
     public event EventHandler<(string GroupId, bool MoveUp)>? GroupMoveRequested;
+    public event EventHandler<(string SourceGroupId, string TargetGroupId, bool InsertAfter)>? GroupReordered;
+    public event EventHandler<int?>? UngroupedGroupIndexChanged;
 
     public event EventHandler<(string GroupId, bool MergeWorkspaces)>? GroupMergeWorkspacesToggled;
 
@@ -1332,28 +1336,164 @@ public sealed partial class AwSidebarState : ObservableObject
         return true;
     }
 
-    public bool ReorderGroup(string sourceGroupId, string targetGroupId, bool insertAfter)
+    public int? UngroupedGroupIndex { get; private set; }
+
+    public void SetUngroupedGroupIndex(int? index, bool notify = true)
     {
-        if (string.IsNullOrWhiteSpace(sourceGroupId)
-            || string.IsNullOrWhiteSpace(targetGroupId)
-            || string.Equals(sourceGroupId, targetGroupId, StringComparison.Ordinal))
+        int? normalized = index is { } raw ? Math.Clamp(raw, 0, _groups.Count) : null;
+        if (UngroupedGroupIndex == normalized)
+        {
+            return;
+        }
+
+        UngroupedGroupIndex = normalized;
+        if (notify)
+        {
+            NotifyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Returns the display sequence of group slots, inserting <c>null</c> for the ungrouped projects block at
+    /// <see cref="UngroupedGroupIndex"/> (or at the layout's default position when unset) (#624).
+    /// </summary>
+    public IReadOnlyList<AwProjectGroupItem?> GetOrderedGroupSlots(bool defaultUngroupedAtEnd)
+    {
+        var result = new List<AwProjectGroupItem?>(_groups.Count + 1);
+        foreach (var g in _groups)
+        {
+            result.Add(g);
+        }
+
+        var ungroupedPos = UngroupedGroupIndex is { } idx
+            ? Math.Clamp(idx, 0, result.Count)
+            : (defaultUngroupedAtEnd ? result.Count : 0);
+        result.Insert(ungroupedPos, null);
+        return result;
+    }
+
+    public bool ReorderGroup(string sourceGroupId, string targetGroupId, bool insertAfter) =>
+        ReorderGroupSlot(sourceGroupId, targetGroupId, insertAfter, defaultUngroupedAtEnd: true);
+
+    /// <summary>
+    /// Reorders a named project group or the <see cref="UngroupedSlotId"/> card before/after another group slot (#624).
+    /// </summary>
+    public bool ReorderGroupSlot(string sourceSlotId, string targetSlotId, bool insertAfter, bool defaultUngroupedAtEnd = true)
+    {
+        if (string.IsNullOrWhiteSpace(sourceSlotId)
+            || string.IsNullOrWhiteSpace(targetSlotId)
+            || string.Equals(sourceSlotId, targetSlotId, StringComparison.Ordinal))
         {
             return false;
         }
 
-        var sourceIndex = _groups.FindIndex(g => string.Equals(g.Id, sourceGroupId, StringComparison.Ordinal));
-        var targetIndex = _groups.FindIndex(g => string.Equals(g.Id, targetGroupId, StringComparison.Ordinal));
-        if (sourceIndex < 0 || targetIndex < 0)
+        var isSourceUngrouped = string.Equals(sourceSlotId, UngroupedSlotId, StringComparison.Ordinal);
+        var isTargetUngrouped = string.Equals(targetSlotId, UngroupedSlotId, StringComparison.Ordinal);
+        var groupById = new Dictionary<string, AwProjectGroupItem>(_groups.Count, StringComparer.Ordinal);
+        foreach (var g in _groups)
+        {
+            groupById[g.Id] = g;
+        }
+
+        if ((!isSourceUngrouped && !groupById.ContainsKey(sourceSlotId))
+            || (!isTargetUngrouped && !groupById.ContainsKey(targetSlotId)))
         {
             return false;
         }
 
-        var group = _groups[sourceIndex];
-        _groups.RemoveAt(sourceIndex);
-        var newTargetIndex = _groups.FindIndex(g => string.Equals(g.Id, targetGroupId, StringComparison.Ordinal));
-        var insertAt = insertAfter ? newTargetIndex + 1 : newTargetIndex;
-        _groups.Insert(Math.Clamp(insertAt, 0, _groups.Count), group);
+        // Prevent dragging local groups across remote-mirrored groups or reordering remote groups directly.
+        if (!isSourceUngrouped && !string.IsNullOrWhiteSpace(groupById[sourceSlotId].RemoteHost))
+        {
+            return false;
+        }
+
+        var currentUngroupedPos = UngroupedGroupIndex is { } idx
+            ? Math.Clamp(idx, 0, _groups.Count)
+            : (defaultUngroupedAtEnd ? _groups.Count : 0);
+        var slots = new List<string>(_groups.Count + 1);
+        foreach (var g in _groups)
+        {
+            slots.Add(g.Id);
+        }
+
+        slots.Insert(currentUngroupedPos, UngroupedSlotId);
+        var sourceIndex = slots.IndexOf(sourceSlotId);
+        var targetIndex = slots.IndexOf(targetSlotId);
+        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex == targetIndex)
+        {
+            return false;
+        }
+
+        slots.RemoveAt(sourceIndex);
+        var newTargetIndex = slots.IndexOf(targetSlotId);
+        var insertAt = Math.Clamp(insertAfter ? newTargetIndex + 1 : newTargetIndex, 0, slots.Count);
+        slots.Insert(insertAt, sourceSlotId);
+
+        var nextUngroupedPos = slots.IndexOf(UngroupedSlotId);
+        var nextGroups = new List<AwProjectGroupItem>(_groups.Count);
+        foreach (var slotId in slots)
+        {
+            if (!string.Equals(slotId, UngroupedSlotId, StringComparison.Ordinal))
+            {
+                nextGroups.Add(groupById[slotId]);
+            }
+        }
+
+        var groupsOrderChanged = false;
+        for (var i = 0; i < _groups.Count; i++)
+        {
+            if (!string.Equals(_groups[i].Id, nextGroups[i].Id, StringComparison.Ordinal))
+            {
+                groupsOrderChanged = true;
+                break;
+            }
+        }
+
+        var shouldUpdateUngrouped = isSourceUngrouped || isTargetUngrouped
+            || (UngroupedGroupIndex.HasValue && UngroupedGroupIndex.Value != nextUngroupedPos);
+        var ungroupedChanged = shouldUpdateUngrouped && UngroupedGroupIndex != nextUngroupedPos;
+        if (!groupsOrderChanged && !ungroupedChanged)
+        {
+            return false;
+        }
+
+        (string SourceGroupId, string TargetGroupId, bool InsertAfter)? groupMoveEvent = null;
+        if (groupsOrderChanged && !isSourceUngrouped)
+        {
+            var movedIdx = nextGroups.FindIndex(g => string.Equals(g.Id, sourceSlotId, StringComparison.Ordinal));
+            if (movedIdx > 0)
+            {
+                groupMoveEvent = (sourceSlotId, nextGroups[movedIdx - 1].Id, true);
+            }
+            else if (nextGroups.Count > 1)
+            {
+                groupMoveEvent = (sourceSlotId, nextGroups[1].Id, false);
+            }
+        }
+
+        if (groupsOrderChanged)
+        {
+            _groups.Clear();
+            _groups.AddRange(nextGroups);
+        }
+
+        if (ungroupedChanged)
+        {
+            UngroupedGroupIndex = nextUngroupedPos;
+        }
+
         NotifyChanged();
+
+        if (groupMoveEvent is { } moved)
+        {
+            GroupReordered?.Invoke(this, moved);
+        }
+
+        if (ungroupedChanged)
+        {
+            UngroupedGroupIndexChanged?.Invoke(this, UngroupedGroupIndex);
+        }
+
         return true;
     }
 

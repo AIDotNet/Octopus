@@ -12,7 +12,15 @@ public sealed record ProviderDiagnosticRequest(
     string? Prompt = null,
     string? OverrideBaseUrl = null,
     string? OverrideApiKey = null,
-    int TimeoutSeconds = 30);
+    int TimeoutSeconds = 30,
+    string? ReasoningEffort = null);
+
+/// <summary>Result of probing which reasoning/thinking effort levels a model accepts on an upstream provider (#633).</summary>
+public sealed record ProviderEffortProbeResult(
+    bool Succeeded,
+    IReadOnlyList<string> SupportedEfforts,
+    string? Summary = null,
+    string? ErrorMessage = null);
 
 /// <summary>Token usage counters extracted from an upstream response when available.</summary>
 public sealed record ProviderDiagnosticUsage(
@@ -93,4 +101,14 @@ public interface IProviderDiagnosticsService
         ProviderBatchTestRequest request,
         Action<ProviderBatchModelEvent>? onModelEvent = null,
         CancellationToken cancellationToken = default);
+
+    Task<ProviderEffortProbeResult> ProbeSupportedEffortsAsync(
+        ModelProviderRecord provider,
+        ProviderProtocol protocol,
+        string modelId,
+        IReadOnlyList<string>? candidateEfforts = null,
+        string? overrideBaseUrl = null,
+        string? overrideApiKey = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ProviderEffortProbeResult(false, [], ErrorMessage: "Effort probing is not available."));
 }

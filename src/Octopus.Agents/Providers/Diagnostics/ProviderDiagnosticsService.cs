@@ -137,7 +137,7 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
         var effectiveStream = subscriptionCreds is not null || request.Stream;
         var targetUrl = BuildInferenceUrl(request.Protocol, baseUri, modelId, effectiveStream);
         var sanitizedUrl = SanitizeUrl(targetUrl);
-        var requestBody = BuildRequestBodyJson(request.Protocol, modelId, prompt, maxTokens, effectiveStream);
+        var requestBody = BuildRequestBodyJson(request.Protocol, modelId, prompt, maxTokens, effectiveStream, request.ReasoningEffort);
         if (subscriptionCreds is not null && request.Protocol == ProviderProtocol.OpenAIResponses)
         {
             var shaped = CodexGatewayShaping.ShapeResponsesRequestBody(Encoding.UTF8.GetBytes(requestBody));
@@ -625,8 +625,151 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
         }
     }
 
-    public static string BuildRequestBodyJson(ProviderProtocol protocol, string modelId, string prompt, int maxOutputTokens, bool stream)
+    public async Task<ProviderEffortProbeResult> ProbeSupportedEffortsAsync(
+        ModelProviderRecord provider,
+        ProviderProtocol protocol,
+        string modelId,
+        IReadOnlyList<string>? candidateEfforts = null,
+        string? overrideBaseUrl = null,
+        string? overrideApiKey = null,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(provider);
+        var trimmedModel = modelId?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmedModel))
+        {
+            return new ProviderEffortProbeResult(false, [], ErrorMessage: "Model ID is required.");
+        }
+
+        IReadOnlyList<string> candidates = candidateEfforts is { Count: > 0 }
+            ? [.. candidateEfforts.Where(static e => !string.IsNullOrWhiteSpace(e)).Select(static e => e.Trim().ToLowerInvariant()).Distinct(StringComparer.OrdinalIgnoreCase)]
+            : ["minimal", "low", "medium", "high", "xhigh", "max"];
+        if (candidates.Count == 0)
+        {
+            return new ProviderEffortProbeResult(false, [], ErrorMessage: "No candidate reasoning effort levels to probe.");
+        }
+
+        var outcomes = new ProviderDiagnosticOutcome[candidates.Count];
+        using var gate = new SemaphoreSlim(3, 3);
+        var tasks = new Task[candidates.Count];
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var index = i;
+            var effort = candidates[i];
+            tasks[i] = Task.Run(async () =>
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var req = new ProviderDiagnosticRequest(
+                        Provider: provider,
+                        Protocol: protocol,
+                        ModelId: trimmedModel,
+                        Stream: false,
+                        MaxOutputTokens: 16,
+                        Prompt: "Reply OK.",
+                        OverrideBaseUrl: overrideBaseUrl,
+                        OverrideApiKey: overrideApiKey,
+                        TimeoutSeconds: 12,
+                        ReasoningEffort: effort);
+                    outcomes[index] = await TestModelAsync(req, onProgress: null, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, cancellationToken);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        var accepted = new List<string>();
+        var hinted = new List<string>();
+        string? lastError = null;
+        for (var i = 0; i < outcomes.Length; i++)
+        {
+            var outcome = outcomes[i];
+            if (outcome.Succeeded)
+            {
+                accepted.Add(candidates[i]);
+            }
+            else
+            {
+                lastError ??= outcome.ErrorMessage;
+                ExtractHintedEffortsFromError(outcome.ErrorMessage, hinted);
+                ExtractHintedEffortsFromError(outcome.RawBody, hinted);
+            }
+        }
+
+        if (accepted.Count > 0)
+        {
+            var ordered = ModelEffortInference.SortByEffortRank(accepted, static e => e);
+            return new ProviderEffortProbeResult(
+                Succeeded: true,
+                SupportedEfforts: ordered,
+                Summary: string.Join(", ", ordered));
+        }
+
+        if (hinted.Count > 0)
+        {
+            var orderedHinted = ModelEffortInference.SortByEffortRank(
+                hinted.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                static e => e);
+            return new ProviderEffortProbeResult(
+                Succeeded: true,
+                SupportedEfforts: orderedHinted,
+                Summary: string.Join(", ", orderedHinted));
+        }
+
+        return new ProviderEffortProbeResult(
+            Succeeded: false,
+            SupportedEfforts: [],
+            ErrorMessage: lastError ?? "Upstream did not accept any probed reasoning effort levels.");
+    }
+
+    private static void ExtractHintedEffortsFromError(string? text, List<string> target)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        // OpenAI / compatible gateways often report: "Supported values are: 'low', 'medium', 'high', 'xhigh'."
+        var markerIndex = text.IndexOf("supported values", StringComparison.OrdinalIgnoreCase);
+        if (markerIndex < 0)
+        {
+            markerIndex = text.IndexOf("must be one of", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (markerIndex < 0)
+        {
+            return;
+        }
+
+        var slice = text[markerIndex..Math.Min(text.Length, markerIndex + 240)];
+        foreach (var token in KnownProbeHintTokens)
+        {
+            if (slice.Contains($"'{token}'", StringComparison.OrdinalIgnoreCase)
+                || slice.Contains($"\"{token}\"", StringComparison.OrdinalIgnoreCase)
+                || slice.Contains($"`{token}`", StringComparison.OrdinalIgnoreCase))
+            {
+                target.Add(token);
+            }
+        }
+    }
+
+    private static readonly string[] KnownProbeHintTokens =
+        ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
+    public static string BuildRequestBodyJson(
+        ProviderProtocol protocol,
+        string modelId,
+        string prompt,
+        int maxOutputTokens,
+        bool stream,
+        string? reasoningEffort = null)
+    {
+        var trimmedEffort = string.IsNullOrWhiteSpace(reasoningEffort) ? null : reasoningEffort.Trim();
         var buffer = new ArrayBufferWriter<byte>(256);
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
@@ -637,6 +780,13 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
                     writer.WriteString("model", modelId);
                     writer.WriteNumber("max_tokens", maxOutputTokens);
                     writer.WriteBoolean("stream", stream);
+                    if (trimmedEffort is not null)
+                    {
+                        writer.WritePropertyName("output_config");
+                        writer.WriteStartObject();
+                        writer.WriteString("effort", trimmedEffort);
+                        writer.WriteEndObject();
+                    }
                     writer.WritePropertyName("messages");
                     writer.WriteStartArray();
                     writer.WriteStartObject();
@@ -649,6 +799,13 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
                     writer.WriteString("model", modelId);
                     writer.WriteNumber("max_output_tokens", maxOutputTokens);
                     writer.WriteBoolean("stream", stream);
+                    if (trimmedEffort is not null)
+                    {
+                        writer.WritePropertyName("reasoning");
+                        writer.WriteStartObject();
+                        writer.WriteString("effort", trimmedEffort);
+                        writer.WriteEndObject();
+                    }
                     writer.WriteString("input", prompt);
                     break;
                 case ProviderProtocol.Gemini:
@@ -668,12 +825,23 @@ public sealed class ProviderDiagnosticsService : IProviderDiagnosticsService
                     writer.WritePropertyName("generationConfig");
                     writer.WriteStartObject();
                     writer.WriteNumber("maxOutputTokens", maxOutputTokens);
+                    if (trimmedEffort is not null)
+                    {
+                        writer.WritePropertyName("thinkingConfig");
+                        writer.WriteStartObject();
+                        writer.WriteString("thinkingLevel", trimmedEffort.ToUpperInvariant());
+                        writer.WriteEndObject();
+                    }
                     writer.WriteEndObject();
                     break;
                 default:
                     writer.WriteString("model", modelId);
                     writer.WriteNumber("max_tokens", maxOutputTokens);
                     writer.WriteBoolean("stream", stream);
+                    if (trimmedEffort is not null)
+                    {
+                        writer.WriteString("reasoning_effort", trimmedEffort);
+                    }
                     writer.WritePropertyName("messages");
                     writer.WriteStartArray();
                     writer.WriteStartObject();

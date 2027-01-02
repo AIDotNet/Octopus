@@ -5,11 +5,13 @@ using AwAUI.Media;
 using AwAUI.Platform;
 using AwAUI.UI;
 using AwAUI.WebView;
+using Octopus.App.Composition;
 using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
 using Octopus.App.Preview;
 using Octopus.App.RunConfigs;
+using Octopus.App.Runtime;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Xunit;
@@ -709,6 +711,215 @@ public sealed class FilesExplorerPluginsTests
         Assert.Null(repo.StatusMessage);
         Assert.False(repo.StatusIsError);
         Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-status"));
+    }
+
+    [Fact]
+    public void AwGitRepositoriesView_multi_repo_separates_branch_row_with_full_tooltip_and_collapses_commits_by_default_626_627()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var repoA = new AwGitRepositoryGroup(
+            "repo-a",
+            "very-long-repository-directory-name-that-used-to-squeeze-branch",
+            "/workspace/very-long-repository-directory-name-that-used-to-squeeze-branch",
+            "feat/very-long-feature-branch-name-626");
+        repoA.CommitEntries.Add(new AwGitCommitEntry(
+            "abcdef1234567890",
+            "abcdef1",
+            "fix: initial commit",
+            "dev",
+            "2m ago",
+            DateTimeOffset.UtcNow));
+        var repoB = new AwGitRepositoryGroup("repo-b", "second-repo", "/workspace/second-repo", "main");
+
+        var explorerState = new AwExplorerPanelState("/workspace")
+        {
+            ActiveTab = AwExplorerTabKind.Git,
+            IsLoadingGit = false,
+        };
+        explorerState.GitRepositories.Add(repoA);
+        explorerState.GitRepositories.Add(repoB);
+
+        var explorerView = new AwExplorerPanelView { State = explorerState };
+        using var handle = session.MountNode(explorerView, new Size(260, 640));
+
+        // #626: Multi-repo mode renders a dedicated branch row and includes full branch name in tooltip.
+        var branchRow = FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-branch-row");
+        Assert.NotNull(branchRow);
+        var branchBtn = FindByAttribute(branchRow!, "data-slot", "git-repo-branch");
+        Assert.NotNull(branchBtn);
+        Assert.Contains("feat/very-long-feature-branch-name-626", branchBtn!.GetAttribute("title") ?? string.Empty);
+
+        // #627: Recent commits section defaults to collapsed and toggles open on header click.
+        var commitsSection = FindByAttribute(handle.Root.RootElement, "data-slot", "git-commits-section");
+        Assert.NotNull(commitsSection);
+        Assert.Equal("false", commitsSection!.GetAttribute("data-expanded"));
+
+        var commitsHeader = FindByAttribute(commitsSection!, "data-slot", "git-commits-header");
+        Assert.NotNull(commitsHeader);
+        ClickElement(handle, commitsHeader!);
+        session.PumpFrames(2);
+
+        commitsSection = FindByAttribute(handle.Root.RootElement, "data-slot", "git-commits-section");
+        Assert.NotNull(commitsSection);
+        Assert.Equal("true", commitsSection!.GetAttribute("data-expanded"));
+    }
+
+    [Fact]
+    public void AwExplorerPanelView_preserves_file_tree_scroll_offset_across_tab_switches_and_reveals_from_git_625_628()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var explorerState = new AwExplorerPanelState("/workspace/scroll-demo")
+        {
+            ActiveTab = AwExplorerTabKind.Files,
+            IsLoadingFiles = false,
+            IsLoadingGit = false,
+        };
+        for (var i = 0; i < 60; i++)
+        {
+            explorerState.RootFiles.Add(new AwFileTreeNode(
+                $"/workspace/scroll-demo/file-{i:D2}.cs",
+                $"file-{i:D2}.cs",
+                $"file-{i:D2}.cs",
+                isDirectory: false));
+        }
+
+        var repo = new AwGitRepositoryGroup("repo-main", "scroll-demo", "/workspace/scroll-demo", "main");
+        repo.UnstagedChanges.Add(new GitChange(
+            "file-45.cs",
+            "/workspace/scroll-demo/file-45.cs",
+            GitChangeKind.Modified,
+            IsStaged: false));
+        explorerState.GitRepositories.Add(repo);
+
+        string? revealedPath = null;
+        var explorerView = new AwExplorerPanelView
+        {
+            State = explorerState,
+            OnRevealGitFileInTree = (_, fullPath) =>
+            {
+                revealedPath = fullPath;
+                explorerState.SelectedFilePath = fullPath;
+                explorerState.RequestScrollToSelected();
+                explorerState.SelectBuiltInTab(AwExplorerTabKind.Files);
+            },
+        };
+        using var handle = session.MountNode(explorerView, new Size(320, 480));
+        session.PumpFrames(2);
+
+        // 1. Scroll the file tree down, switch to Git tab, and return to Files tab: scroll offset is preserved (#625).
+        var listEl = FindByAttribute(handle.Root.RootElement, "data-slot", "file-tree-list");
+        Assert.NotNull(listEl);
+        var initialScroll = Assert.IsType<ScrollController>(listEl!.GetScrollContainer());
+        initialScroll.JumpTo(0.0, 240.0);
+        session.PumpFrames(2);
+
+        explorerState.SelectBuiltInTab(AwExplorerTabKind.Git);
+        session.PumpFrames(3);
+        Assert.True(explorerState.GetFileTreeScrollOffset("/workspace/scroll-demo") >= 200.0);
+
+        explorerState.SelectBuiltInTab(AwExplorerTabKind.Files);
+        session.PumpFrames(3);
+        var remountedListEl = FindByAttribute(handle.Root.RootElement, "data-slot", "file-tree-list");
+        Assert.NotNull(remountedListEl);
+        var remountedScroll = Assert.IsType<ScrollController>(remountedListEl!.GetScrollContainer());
+        Assert.True(remountedScroll.OffsetY >= 200.0);
+
+        // 2. From Git tab, hover the changed file row and click its inline Reveal in File Tree button (#628).
+        explorerState.SelectBuiltInTab(AwExplorerTabKind.Git);
+        session.PumpFrames(3);
+        var changeRow = FindByAttribute(handle.Root.RootElement, "data-slot", "git-change-row");
+        Assert.NotNull(changeRow);
+        var revealBtn = FindByAttribute(changeRow!, "data-slot", "git-row-reveal-file");
+        Assert.NotNull(revealBtn);
+        var btnRect = revealBtn!.BoundingRect;
+        var btnCenter = new Point((float)(btnRect.X + (btnRect.Width * 0.5)), (float)(btnRect.Y + (btnRect.Height * 0.5)));
+        var hoverMove = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            btnCenter,
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(5));
+        handle.Window.SendPointer(in hoverMove);
+        session.PumpFrames(2);
+        ClickElement(handle, revealBtn);
+        session.PumpFrames(3);
+
+        Assert.Equal("/workspace/scroll-demo/file-45.cs", revealedPath);
+        Assert.Equal(AwExplorerTabKind.Files, explorerState.ActiveTab);
+        Assert.Equal("/workspace/scroll-demo/file-45.cs", explorerState.SelectedFilePath);
+        var revealedListEl = FindByAttribute(handle.Root.RootElement, "data-slot", "file-tree-list");
+        Assert.NotNull(revealedListEl);
+        var revealedScroll = Assert.IsType<ScrollController>(revealedListEl!.GetScrollContainer());
+        Assert.True(revealedScroll.OffsetY > 0.0);
+    }
+
+    [Fact]
+    public async Task AwWorkbenchRuntime_reveals_deep_unloaded_file_and_restores_expanded_dirs_across_projects_625_628()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"octopus-explorer-625-628-{Guid.NewGuid():N}");
+        var projectA = Path.Combine(tempRoot, "proj-a");
+        var projectB = Path.Combine(tempRoot, "proj-b");
+        var deepDir = Path.Combine(projectA, "alpha", "beta", "gamma");
+        var deepFile = Path.Combine(deepDir, "Target.cs");
+        Directory.CreateDirectory(deepDir);
+        Directory.CreateDirectory(projectB);
+        await File.WriteAllTextAsync(deepFile, "// deep file", ct);
+        await File.WriteAllTextAsync(Path.Combine(projectB, "README.md"), "# B", ct);
+
+        try
+        {
+            using var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.RefreshExplorerAsync(projectA, ct);
+
+            // Initial depth is 1, so "alpha" starts collapsed with unloaded children.
+            var alphaNode = Assert.Single(runtime.ExplorerState.RootFiles, n => string.Equals(n.Name, "alpha", StringComparison.Ordinal));
+            Assert.False(alphaNode.IsExpanded);
+            Assert.True(alphaNode.HasUnloadedChildren);
+
+            // #628: RevealFileInExplorerAsync lazily loads alpha -> beta -> gamma and selects Target.cs.
+            runtime.ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Git);
+            await runtime.RevealFileInExplorerAsync(deepFile, switchToFilesTab: true, ct);
+
+            Assert.Equal(AwExplorerTabKind.Files, runtime.ExplorerState.ActiveTab);
+            Assert.Equal(Path.GetFullPath(deepFile), runtime.ExplorerState.SelectedFilePath);
+            Assert.True(runtime.ExplorerState.ScrollToSelectedVersion > 0);
+            Assert.True(alphaNode.IsExpanded);
+            var betaNode = Assert.Single(alphaNode.Children, n => string.Equals(n.Name, "beta", StringComparison.Ordinal));
+            Assert.True(betaNode.IsExpanded);
+            var gammaNode = Assert.Single(betaNode.Children, n => string.Equals(n.Name, "gamma", StringComparison.Ordinal));
+            Assert.True(gammaNode.IsExpanded);
+            Assert.Contains(gammaNode.Children, n => string.Equals(n.Name, "Target.cs", StringComparison.Ordinal));
+
+            // #625: Switching to project B and back to project A restores expanded deep directories.
+            await runtime.RefreshExplorerAsync(projectB, ct);
+            Assert.Contains(runtime.ExplorerState.RootFiles, n => string.Equals(n.Name, "README.md", StringComparison.Ordinal));
+
+            await runtime.RefreshExplorerAsync(projectA, ct);
+            var restoredAlpha = Assert.Single(runtime.ExplorerState.RootFiles, n => string.Equals(n.Name, "alpha", StringComparison.Ordinal));
+            Assert.True(restoredAlpha.IsExpanded);
+            var restoredBeta = Assert.Single(restoredAlpha.Children, n => string.Equals(n.Name, "beta", StringComparison.Ordinal));
+            Assert.True(restoredBeta.IsExpanded);
+            var restoredGamma = Assert.Single(restoredBeta.Children, n => string.Equals(n.Name, "gamma", StringComparison.Ordinal));
+            Assert.True(restoredGamma.IsExpanded);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     [Fact]

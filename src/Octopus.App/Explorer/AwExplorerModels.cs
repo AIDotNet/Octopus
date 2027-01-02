@@ -1037,6 +1037,105 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public partial string? SelectedFilePath { get; set; }
 
     [ObservableProperty]
+    public partial int ScrollToSelectedVersion { get; set; }
+
+    private readonly Dictionary<string, double> _fileTreeScrollOffsets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _expandedDirectoriesByProject = new(StringComparer.Ordinal);
+
+    public double GetFileTreeScrollOffset(string? projectPath) =>
+        NormalizeProjectStateKey(projectPath) is { } key && _fileTreeScrollOffsets.TryGetValue(key, out var offset)
+            ? offset
+            : 0.0;
+
+    public void SetFileTreeScrollOffset(string? projectPath, double offset)
+    {
+        if (NormalizeProjectStateKey(projectPath) is not { } key)
+        {
+            return;
+        }
+
+        _fileTreeScrollOffsets[key] = double.IsFinite(offset) && offset > 0.0 ? offset : 0.0;
+    }
+
+    public HashSet<string> CaptureExpandedDirectories(string? projectPath = null)
+    {
+        var key = NormalizeProjectStateKey(projectPath ?? ProjectPath);
+        var comparer = IsRemoteWorkspace || OperatingSystem.IsLinux()
+            ? StringComparer.Ordinal
+            : StringComparer.OrdinalIgnoreCase;
+        var expanded = new HashSet<string>(comparer);
+        CollectExpanded(RootFiles, expanded, IsRemoteWorkspace);
+        if (key is not null)
+        {
+            _expandedDirectoriesByProject[key] = expanded;
+        }
+
+        return expanded;
+
+        static void CollectExpanded(IEnumerable<AwFileTreeNode> nodes, HashSet<string> target, bool isRemote)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.IsDirectory && node.IsExpanded)
+                {
+                    target.Add(NormalizeDirectoryEntryPath(node.FullPath, isRemote));
+                    if (node.Children.Count > 0)
+                    {
+                        CollectExpanded(node.Children, target, isRemote);
+                    }
+                }
+            }
+        }
+    }
+
+    public IReadOnlySet<string> GetSavedExpandedDirectories(string? projectPath)
+    {
+        if (NormalizeProjectStateKey(projectPath) is { } key
+            && _expandedDirectoriesByProject.TryGetValue(key, out var saved))
+        {
+            return saved;
+        }
+
+        return new HashSet<string>(StringComparer.Ordinal);
+    }
+
+    public void RequestScrollToSelected() => ScrollToSelectedVersion++;
+
+    private static string? NormalizeProjectStateKey(string? projectPath)
+    {
+        if (string.IsNullOrWhiteSpace(projectPath))
+        {
+            return null;
+        }
+
+        var trimmed = projectPath.Trim().Replace('\\', '/').TrimEnd('/');
+        if (trimmed.Length == 0)
+        {
+            return "/";
+        }
+
+        return OperatingSystem.IsLinux() ? trimmed : trimmed.ToLowerInvariant();
+    }
+
+    private static string NormalizeDirectoryEntryPath(string fullPath, bool isRemote)
+    {
+        if (isRemote)
+        {
+            var normalized = fullPath.Trim().Replace('\\', '/').TrimEnd('/');
+            return normalized.Length == 0 ? "/" : normalized;
+        }
+
+        try
+        {
+            return Path.GetFullPath(fullPath);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return fullPath;
+        }
+    }
+
+    [ObservableProperty]
     public partial string SearchQuery { get; set; } = string.Empty;
 
     [ObservableProperty]
@@ -1211,6 +1310,11 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public void CollapseAllFolders()
     {
         CollapseRecursive(RootFiles);
+        if (NormalizeProjectStateKey(ProjectPath) is { } key)
+        {
+            _expandedDirectoriesByProject.Remove(key);
+        }
+
         OnPropertyChanged(nameof(RootFiles));
 
         static void CollapseRecursive(IEnumerable<AwFileTreeNode> nodes)

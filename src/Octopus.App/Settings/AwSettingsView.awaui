@@ -1279,6 +1279,18 @@
                         Name = p.Name,
                         Protocol = ProviderProtocolNames.ToConfigName(p.Protocol),
                         BaseUrl = p.BaseUrl,
+                        Endpoints =
+                        [
+                            .. p.GetEffectiveEndpoints().Select(static ep => new HostProviderEndpointMessage
+                            {
+                                Protocol = ProviderProtocolNames.ToConfigName(ep.Protocol),
+                                BaseUrl = ep.BaseUrl,
+                                Enabled = ep.Enabled,
+                                AuthEnvPreference = ep.AuthEnvPreference,
+                                Headers = ep.Headers.Count > 0 ? new Dictionary<string, string>(ep.Headers, StringComparer.Ordinal) : null,
+                            }),
+                        ],
+                        Headers = p.Headers.Count > 0 ? new Dictionary<string, string>(p.Headers, StringComparer.Ordinal) : null,
                         Enabled = p.Enabled,
                         AllowRemoteTunnel = p.AllowRemoteTunnel,
                         ApiKey = secret,
@@ -1296,6 +1308,9 @@
                                 DisplayName = m.DisplayName,
                                 Enabled = m.Enabled,
                                 Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+                                SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+                                ContextWindow = m.ContextWindow,
+                                Protocols = m.Protocols is { Count: > 0 } ? [.. m.Protocols.Select(ProviderProtocolNames.ToConfigName)] : null,
                             }),
                         ],
                     });

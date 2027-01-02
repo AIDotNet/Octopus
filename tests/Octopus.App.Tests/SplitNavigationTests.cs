@@ -2,6 +2,7 @@ using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Dialogs;
 using Octopus.App.Localization;
@@ -18,6 +19,49 @@ namespace Octopus.App.Tests;
 public sealed class SplitNavigationTests
 {
     private const string History = "view:octopus.agent-usage/octopus.agent-usage.history";
+
+    [Theory]
+    [InlineData(1360)]
+    [InlineData(800)]
+    public void Conversation_keeps_expanded_commands_and_replies_in_the_same_column(int width)
+    {
+        using var shell = new Workbench(preset: WorkbenchLayoutPresets.Split, width: width);
+        shell.Runtime.ThemeService.SetTheme("dark");
+        var view = Assert.IsType<AwAgentGuiTabView>(shell.Runtime.ActiveProjectDock?.ActivePane?.Content);
+        var messages = view.State.Messages;
+        messages.Add(new AwTimelineMessageItem
+        {
+            Id = "request",
+            Kind = AwTimelineItemKind.User,
+            Text = "Check the navigation tests and show the command for running them again.",
+        });
+        var reply = new AwTimelineMessageItem
+        {
+            Id = "reply",
+            Kind = AwTimelineItemKind.Assistant,
+            MarkdownText = "**Navigation tests passed.** Both layouts keep the active tab visible.\n\n```sh\nnpm test -- navigation\n```",
+        };
+        reply.ToolCalls.Add(new AwToolCallStep
+        {
+            Id = "test",
+            Kind = "execute",
+            Title = "Shell",
+            Status = "done",
+            CommandPreview = "npm test -- packages/workbench/navigation/tests/active-tab-visibility-in-split-workspaces.spec.ts",
+            TerminalOutput = "PASS  navigation\n2 tests passed",
+        });
+        reply.IsWorkGroupExpanded = true;
+        messages.Add(reply);
+        shell.Pump(30);
+        shell.Click(shell.Need("timeline-tool-step-header"));
+        shell.Shot($"conversation-{width}");
+        var column = shell.Need("timeline-assistant-message").GetBoundingClientRect();
+        foreach (var slot in new[] { "timeline-user-message", "timeline-tool-command", "timeline-tool-stdout" })
+        {
+            var rect = shell.Need(slot).GetBoundingClientRect();
+            Assert.True(rect.Width > 0 && rect.Left >= column.Left - 1 && rect.Right <= column.Right + 1, $"{slot}: {rect} in {column}");
+        }
+    }
 
     [Fact]
     public void A_fresh_desktop_shows_one_set_of_features_a_project_tree_and_an_accessible_device_switcher()
