@@ -2341,6 +2341,7 @@
     <unit id="TerminalCollabRecoveryFocusHint"><segment><source>Press {0} to focus actions.</source><target state="translated">按 {0} 聚焦操作。</target></segment></unit>
     <unit id="SettingsNavSandboxes"><segment><source>Sandboxes</source><target state="translated">沙盒</target></segment></unit>
     <unit id="SandboxProviderAppleContainer"><segment><source>Apple Container (macOS)</source><target state="translated">Apple Container (macOS)</target></segment></unit>
+    <unit id="SandboxProviderWslContainer"><segment><source>WSL Containers (Windows)</source><target state="translated">WSL Containers (Windows)</target></segment></unit>
     <unit id="SandboxProviderRemoteDocker"><segment><source>Remote Docker</source><target state="translated">远程 Docker (Remote Docker)</target></segment></unit>
     <unit id="SandboxProviderOpenSandbox"><segment><source>OpenSandbox (Self-hosted Cloud)</source><target state="translated">自建 OpenSandbox 云端</target></segment></unit>
     <unit id="SandboxProviderOctopusCloud"><segment><source>Octopus Cloud (Managed Host)</source><target state="translated">Octopus Cloud (官方免费云主机)</target></segment></unit>

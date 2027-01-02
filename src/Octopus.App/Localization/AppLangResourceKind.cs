@@ -2377,6 +2377,7 @@ public enum AppLangResourceKind
     // Sandboxes & per-worktree isolation.
     SettingsNavSandboxes,
     SandboxProviderAppleContainer,
+    SandboxProviderWslContainer,
     SandboxProviderRemoteDocker,
     SandboxProviderOpenSandbox,
     SandboxProviderOctopusCloud,

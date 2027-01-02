@@ -125,6 +125,7 @@ public sealed class SandboxManager : ISandboxManager, IDisposable
             SandboxProviderKind.Docker,
             SandboxProviderKind.Podman,
             SandboxProviderKind.AppleContainer,
+            SandboxProviderKind.WslContainer,
         ];
 
         var tasks = localKinds
@@ -560,10 +561,11 @@ public sealed class SandboxManager : ISandboxManager, IDisposable
         var profile = !string.IsNullOrWhiteSpace(profileIdOverride)
             ? _store.Current.Profiles.FirstOrDefault(p => string.Equals(p.Id, profileIdOverride, StringComparison.Ordinal))
             : ResolveProfile(project, null);
-        profile ??= _store.Current.Profiles.FirstOrDefault(p => p.ProviderKind is SandboxProviderKind.Docker or SandboxProviderKind.Podman);
+        profile ??= _store.Current.Profiles.FirstOrDefault(
+            p => p.ProviderKind is SandboxProviderKind.Docker or SandboxProviderKind.Podman or SandboxProviderKind.WslContainer);
         if (profile is null)
         {
-            throw new InvalidOperationException("No Docker or Podman sandbox profile is configured to build the Dockerfile.");
+            throw new InvalidOperationException("No Docker, Podman, or WSL Containers sandbox profile is configured to build the Dockerfile.");
         }
 
         var provider = GetProvider(profile.ProviderKind)

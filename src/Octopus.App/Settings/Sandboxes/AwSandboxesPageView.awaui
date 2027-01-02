@@ -464,6 +464,7 @@
     private bool NeedsEndpoint =>
         EditProvider is nameof(SandboxProviderKind.Docker)
             or nameof(SandboxProviderKind.Podman)
+            or nameof(SandboxProviderKind.WslContainer)
             or nameof(SandboxProviderKind.RemoteDocker)
             or nameof(SandboxProviderKind.OpenSandbox);
 
@@ -472,6 +473,7 @@
         nameof(SandboxProviderKind.OpenSandbox) => "http://localhost:5237",
         nameof(SandboxProviderKind.RemoteDocker) => "tcp://host:2376",
         nameof(SandboxProviderKind.Podman) => "unix:///run/podman/podman.sock",
+        nameof(SandboxProviderKind.WslContainer) => "wslc.exe",
         _ => "unix:///var/run/docker.sock",
     };
 
@@ -506,6 +508,7 @@
         new(nameof(SandboxProviderKind.Docker), "Docker"),
         new(nameof(SandboxProviderKind.Podman), "Podman"),
         new(nameof(SandboxProviderKind.AppleContainer), AppLangResources.Get(AppLangResourceKind.SandboxProviderAppleContainer)),
+        new(nameof(SandboxProviderKind.WslContainer), AppLangResources.Get(AppLangResourceKind.SandboxProviderWslContainer)),
         new(nameof(SandboxProviderKind.RemoteDocker), AppLangResources.Get(AppLangResourceKind.SandboxProviderRemoteDocker)),
         new(nameof(SandboxProviderKind.OpenSandbox), AppLangResources.Get(AppLangResourceKind.SandboxProviderOpenSandbox)),
     ];
@@ -652,6 +655,10 @@
         {
             _runtimes.Add(new RuntimeStatusItem(SandboxProviderKind.AppleContainer, "Apple Container (macOS)", false, notDetected, ""));
         }
+        if (OperatingSystem.IsWindows())
+        {
+            _runtimes.Add(new RuntimeStatusItem(SandboxProviderKind.WslContainer, "WSL Containers (Windows)", false, notDetected, ""));
+        }
     }
 
     private void OnDetectRuntimes(global::AwAUI.UI.PointerEvent e) => _ = DetectRuntimesAsync();
@@ -675,6 +682,10 @@
             if (OperatingSystem.IsMacOS())
             {
                 targets.Add((SandboxProviderKind.AppleContainer, "Apple Container (macOS)"));
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                targets.Add((SandboxProviderKind.WslContainer, "WSL Containers (Windows)"));
             }
 
             var updated = new List<RuntimeStatusItem>(targets.Count);
@@ -1159,6 +1170,7 @@
         SandboxProviderKind.Docker => "Docker",
         SandboxProviderKind.Podman => "Podman",
         SandboxProviderKind.AppleContainer => AppLangResources.Get(AppLangResourceKind.SandboxProviderAppleContainer),
+        SandboxProviderKind.WslContainer => AppLangResources.Get(AppLangResourceKind.SandboxProviderWslContainer),
         SandboxProviderKind.RemoteDocker => AppLangResources.Get(AppLangResourceKind.SandboxProviderRemoteDocker),
         SandboxProviderKind.OpenSandbox => AppLangResources.Get(AppLangResourceKind.SandboxProviderOpenSandbox),
         SandboxProviderKind.OctopusCloud => AppLangResources.Get(AppLangResourceKind.SandboxProviderOctopusCloud),

@@ -9,6 +9,8 @@ public enum SandboxProviderKind
     Podman,
     /// <summary>macOS native Apple Container CLI.</summary>
     AppleContainer,
+    /// <summary>Windows native WSL Containers (<c>wslc.exe</c>).</summary>
+    WslContainer,
     /// <summary>Remote Docker Engine reachable over TCP/TLS or an SSH host alias.</summary>
     RemoteDocker,
     /// <summary>Self-hosted OpenSandbox Server or ControlPlane (HTTP REST + WebSocket PTY).</summary>
@@ -100,6 +102,14 @@ public sealed record SandboxProviderCapabilities(
             SupportsNetworkPolicy: true,
             SupportsResourceLimits: true,
             SupportsPreviewUrl: false),
+        SandboxProviderKind.WslContainer => new(
+            SupportsPerWorktreeSandbox: true,
+            SupportsBindMount: true,
+            SupportsDynamicPortMapping: true,
+            SupportsNetworkPolicy: true,
+            SupportsResourceLimits: true,
+            SupportsPreviewUrl: false,
+            SupportsAcpStdio: true),
         SandboxProviderKind.RemoteDocker => new(
             SupportsPerWorktreeSandbox: true,
             SupportsBindMount: false,

@@ -6,6 +6,7 @@ using Octopus.Sandbox.Providers.Docker;
 using Octopus.Sandbox.Providers.OpenSandbox;
 using Octopus.Sandbox.Providers.Podman;
 using Octopus.Sandbox.Providers.RemoteDocker;
+using Octopus.Sandbox.Providers.WslContainer;
 using Octopus.Sandbox.Security;
 using Octopus.Sandbox.Signals;
 
@@ -19,6 +20,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISandboxProvider, DockerSandboxProvider>();
         services.AddSingleton<ISandboxProvider, PodmanSandboxProvider>();
         services.AddSingleton<ISandboxProvider, AppleContainerSandboxProvider>();
+        services.AddSingleton<ISandboxProvider, WslContainerSandboxProvider>();
         services.AddSingleton<ISandboxProvider, RemoteDockerSandboxProvider>();
         services.AddSingleton<ISandboxProvider, OpenSandboxProvider>();
         services.AddSingleton<ISandboxProvider, OctopusCloudSandboxProvider>();
